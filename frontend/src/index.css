@@ -1,0 +1,70 @@
+:root {
+  /* Surfaces */
+  --bg-base: #131416;
+  --bg-elevated: #1c1e21;
+  --bg-surface: #222427;
+  --bg-hover: #2a2d31;
+  --bg-active: #2f3237;
+  --bg-sidebar: #0f1012;
+  --border-default: #2e3035;
+  --border-subtle: #1e2023;
+
+  /* Brand */
+  --color-primary: #006fff;
+  --color-primary-hover: #1a7fff;
+  --color-primary-active: #0055cc;
+  --color-primary-subtle: rgba(0, 111, 255, 0.12);
+
+  /* Status */
+  --color-success: #00b373;
+  --color-success-subtle: rgba(0, 179, 115, 0.12);
+  --color-warning: #f5a623;
+  --color-warning-subtle: rgba(245, 166, 35, 0.12);
+  --color-error: #f03d3d;
+  --color-error-subtle: rgba(240, 61, 61, 0.12);
+  --color-info: #00b4d8;
+
+  /* Text */
+  --text-primary: #f0f1f2;
+  --text-secondary: #9ea3ad;
+  --text-tertiary: #6b7280;
+  --text-link: #006fff;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* Typography */
+  --font-primary: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
+
+  /* Layout */
+  --sidebar-width: 220px;
+  --topbar-height: 48px;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body, #root { height: 100%; width: 100%; overflow: hidden; }
+
+body {
+  font-family: var(--font-primary);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg-base);
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-default); border-radius: 3px; }
+
+a { color: var(--text-link); text-decoration: none; }
+a:hover { text-decoration: underline; }

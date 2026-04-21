@@ -1,0 +1,269 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using MikrotikNetwork.Api.Data;
+using MikrotikNetwork.Api.Dtos;
+using MikrotikNetwork.Api.Models;
+using MikrotikNetwork.Api.Services;
+
+namespace MikrotikNetwork.Api.Controllers;
+
+[ApiController]
+[Route("api/v1/[controller]")]
+public class UnifiController(AppDbContext db, UnifiApiService unifiApi) : ControllerBase
+{
+    // === Config CRUD ===
+
+    [HttpGet("config")]
+    public async Task<ActionResult<UnifiConfigDto?>> GetConfig()
+    {
+        var config = await db.UnifiConfigs.FirstOrDefaultAsync();
+        if (config is null) return Ok((UnifiConfigDto?)null);
+        return Ok(ToDto(config));
+    }
+
+    [HttpPost("config")]
+    public async Task<ActionResult<UnifiConfigDto>> CreateConfig([FromBody] UnifiConfigCreateDto dto)
+    {
+        // Only allow one config
+        var existing = await db.UnifiConfigs.FirstOrDefaultAsync();
+        if (existing is not null)
+            return Conflict(new { error = "UniFi config already exists. Use PUT to update." });
+
+        var config = new UnifiConfig
+        {
+            Id = Guid.NewGuid(),
+            ApiHost = dto.ApiHost.TrimEnd('/'),
+            EncryptedApiKey = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(dto.ApiKey)),
+            SiteName = dto.SiteName,
+            PollingIntervalSeconds = dto.PollingIntervalSeconds,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        // Test connection
+        config.ConnectionStatus = await unifiApi.TestConnectionAsync(config.ApiHost, dto.ApiKey);
+
+        db.UnifiConfigs.Add(config);
+        await db.SaveChangesAsync();
+
+        return CreatedAtAction(nameof(GetConfig), ToDto(config));
+    }
+
+    [HttpPut("config")]
+    public async Task<ActionResult<UnifiConfigDto>> UpdateConfig([FromBody] UnifiConfigUpdateDto dto)
+    {
+        var config = await db.UnifiConfigs.FirstOrDefaultAsync();
+        if (config is null) return NotFound();
+
+        if (dto.ApiHost is not null) config.ApiHost = dto.ApiHost.TrimEnd('/');
+        if (dto.SiteName is not null) config.SiteName = dto.SiteName;
+        if (dto.Enabled.HasValue) config.Enabled = dto.Enabled.Value;
+        if (dto.PollingIntervalSeconds.HasValue) config.PollingIntervalSeconds = dto.PollingIntervalSeconds.Value;
+
+        string apiKey = DecryptApiKey(config.EncryptedApiKey);
+        if (dto.ApiKey is not null)
+        {
+            apiKey = dto.ApiKey;
+            config.EncryptedApiKey = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(dto.ApiKey));
+        }
+
+        config.ConnectionStatus = await unifiApi.TestConnectionAsync(config.ApiHost, apiKey);
+
+        await db.SaveChangesAsync();
+        return Ok(ToDto(config));
+    }
+
+    [HttpDelete("config")]
+    public async Task<IActionResult> DeleteConfig()
+    {
+        var config = await db.UnifiConfigs.FirstOrDefaultAsync();
+        if (config is null) return NotFound();
+
+        // Cascade deletes will clean up devices/clients/networks
+        db.UnifiConfigs.Remove(config);
+        await db.SaveChangesAsync();
+        return NoContent();
+    }
+
+    // === Sites (live from UniFi API) ===
+
+    [HttpGet("sites")]
+    public async Task<ActionResult<List<UnifiSiteDto>>> GetSites([FromQuery] string? apiHost, [FromQuery] string? apiKey)
+    {
+        // Use provided params or fall back to stored config
+        string host, key;
+        if (apiHost is not null && apiKey is not null)
+        {
+            host = apiHost;
+            key = apiKey;
+        }
+        else
+        {
+            var config = await db.UnifiConfigs.FirstOrDefaultAsync();
+            if (config is null) return BadRequest(new { error = "No UniFi config. Provide apiHost and apiKey query params." });
+            host = config.ApiHost;
+            key = DecryptApiKey(config.EncryptedApiKey);
+        }
+
+        try
+        {
+            var sites = await unifiApi.GetSitesAsync(host, key);
+            return Ok(sites);
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { error = $"Failed to fetch sites: {ex.Message}" });
+        }
+    }
+
+    // === Sync (pull data from UniFi into local DB) ===
+
+    [HttpPost("sync")]
+    public async Task<ActionResult<object>> Sync()
+    {
+        var config = await db.UnifiConfigs.FirstOrDefaultAsync();
+        if (config is null) return NotFound(new { error = "No UniFi config." });
+        if (config.SiteName is null) return BadRequest(new { error = "Site not configured." });
+
+        var apiKey = DecryptApiKey(config.EncryptedApiKey);
+
+        try
+        {
+            // Sync devices
+            var apiDevices = await unifiApi.GetDevicesAsync(config.ApiHost, apiKey, config.SiteName);
+            var existingDevices = await db.UnifiDevices.Where(d => d.UnifiConfigId == config.Id).ToListAsync();
+            db.UnifiDevices.RemoveRange(existingDevices);
+            foreach (var d in apiDevices)
+            {
+                // Derive device type from features list
+                string? deviceType = null;
+                if (d.Features is { Count: > 0 })
+                {
+                    if (d.Features.Contains("accessPoint")) deviceType = "AP";
+                    else if (d.Features.Contains("switching")) deviceType = "Switch";
+                    else if (d.Features.Contains("gateway")) deviceType = "Gateway";
+                    else deviceType = d.Features[0];
+                }
+
+                db.UnifiDevices.Add(new UnifiDevice
+                {
+                    UnifiConfigId = config.Id,
+                    Name = d.Name,
+                    Mac = d.MacAddress ?? "",
+                    Model = d.Model,
+                    FirmwareVersion = d.FirmwareVersion,
+                    Status = d.State ?? "Unknown",
+                    Ip = d.IpAddress,
+                    DeviceType = deviceType,
+                    LastSeenAt = DateTime.UtcNow
+                });
+            }
+
+            // Sync clients
+            var apiClients = await unifiApi.GetClientsAsync(config.ApiHost, apiKey, config.SiteName);
+            var existingClients = await db.UnifiClients.Where(c => c.UnifiConfigId == config.Id).ToListAsync();
+            db.UnifiClients.RemoveRange(existingClients);
+            foreach (var c in apiClients)
+            {
+                db.UnifiClients.Add(new UnifiClient
+                {
+                    UnifiConfigId = config.Id,
+                    Hostname = c.Name,
+                    Ip = c.IpAddress,
+                    Mac = c.Id ?? "",
+                    IsWired = string.Equals(c.Type, "WIRED", StringComparison.OrdinalIgnoreCase),
+                    LastSeenAt = DateTime.UtcNow
+                });
+            }
+
+            // Sync networks
+            var apiNetworks = await unifiApi.GetNetworksAsync(config.ApiHost, apiKey, config.SiteName);
+            var existingNetworks = await db.UnifiNetworks.Where(n => n.UnifiConfigId == config.Id).ToListAsync();
+            db.UnifiNetworks.RemoveRange(existingNetworks);
+            foreach (var n in apiNetworks)
+            {
+                db.UnifiNetworks.Add(new UnifiNetwork
+                {
+                    UnifiConfigId = config.Id,
+                    Name = n.Name ?? "",
+                    VlanId = n.VlanId,
+                    Purpose = n.Management,
+                    DhcpEnabled = n.Enabled ?? false,
+                    LastUpdatedAt = DateTime.UtcNow
+                });
+            }
+
+            config.LastPolledAt = DateTime.UtcNow;
+            config.ConnectionStatus = "Connected";
+            await db.SaveChangesAsync();
+
+            return Ok(new { devices = apiDevices.Count, clients = apiClients.Count, networks = apiNetworks.Count });
+        }
+        catch (Exception ex)
+        {
+            config.ConnectionStatus = "Error";
+            await db.SaveChangesAsync();
+            return BadRequest(new { error = $"Sync failed: {ex.Message}" });
+        }
+    }
+
+    // === Cached data endpoints ===
+
+    [HttpGet("devices")]
+    public async Task<ActionResult<List<UnifiDeviceDto>>> GetDevices()
+    {
+        var config = await db.UnifiConfigs.FirstOrDefaultAsync();
+        if (config is null) return Ok(new List<UnifiDeviceDto>());
+
+        var devices = await db.UnifiDevices
+            .Where(d => d.UnifiConfigId == config.Id)
+            .OrderBy(d => d.Name)
+            .Select(d => new UnifiDeviceDto(d.Id.ToString(), d.Name, d.Mac, d.Model, d.FirmwareVersion, d.Status, d.Ip, d.UptimeSeconds, d.DeviceType, d.LastSeenAt))
+            .ToListAsync();
+
+        return Ok(devices);
+    }
+
+    [HttpGet("clients")]
+    public async Task<ActionResult<List<UnifiClientDto>>> GetClients()
+    {
+        var config = await db.UnifiConfigs.FirstOrDefaultAsync();
+        if (config is null) return Ok(new List<UnifiClientDto>());
+
+        var clients = await db.UnifiClients
+            .Where(c => c.UnifiConfigId == config.Id)
+            .OrderBy(c => c.Hostname)
+            .Select(c => new UnifiClientDto(c.Id.ToString(), c.Hostname, c.Ip, c.Mac, c.IsWired ? "WIRED" : "WIRELESS", null, c.LastSeenAt))
+            .ToListAsync();
+
+        return Ok(clients);
+    }
+
+    [HttpGet("networks")]
+    public async Task<ActionResult<List<UnifiNetworkDto>>> GetNetworks()
+    {
+        var config = await db.UnifiConfigs.FirstOrDefaultAsync();
+        if (config is null) return Ok(new List<UnifiNetworkDto>());
+
+        var networks = await db.UnifiNetworks
+            .Where(n => n.UnifiConfigId == config.Id)
+            .OrderBy(n => n.Name)
+            .Select(n => new UnifiNetworkDto(n.Id.ToString(), n.Name, n.Purpose, n.VlanId, n.DhcpEnabled, false, n.LastUpdatedAt))
+            .ToListAsync();
+
+        return Ok(networks);
+    }
+
+    // === Helpers ===
+
+    private static UnifiConfigDto ToDto(UnifiConfig c) => new(
+        c.Id, c.ApiHost, c.SiteName, c.Enabled,
+        c.PollingIntervalSeconds, c.ConnectionStatus,
+        c.CreatedAt, c.LastPolledAt
+    );
+
+    private static string DecryptApiKey(string encrypted)
+    {
+        // TODO: Replace with Data Protection API before production
+        return System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(encrypted));
+    }
+}

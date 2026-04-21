@@ -1,0 +1,31 @@
+.page { display: flex; flex-direction: column; gap: 24px; max-width: 1440px; }
+.header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.title { font-size: 20px; font-weight: 600; }
+.loading { color: var(--text-secondary); padding: 48px; text-align: center; }
+
+.searchWrap {
+  position: relative; display: flex; align-items: center;
+}
+.searchIcon { position: absolute; left: 12px; color: var(--text-tertiary); pointer-events: none; }
+.searchInput {
+  background: var(--bg-base); border: 1px solid var(--border-default); border-radius: 6px;
+  padding: 0 12px 0 34px; height: 32px; font-size: 14px; color: var(--text-primary);
+  font-family: inherit; outline: none; min-width: 280px; transition: border-color 120ms;
+}
+.searchInput:focus { border-color: var(--color-primary); background: var(--bg-elevated); }
+.searchInput::placeholder { color: var(--text-tertiary); }
+
+.tableWrap { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; }
+.table thead th {
+  height: 36px; font-size: 11px; font-weight: 500; text-transform: uppercase;
+  letter-spacing: 0.06em; color: var(--text-tertiary); text-align: left; padding: 0 16px;
+  border-bottom: 1px solid var(--border-default);
+}
+.table tbody td {
+  height: 40px; padding: 0 16px; font-size: 14px; color: var(--text-primary);
+  border-bottom: 1px solid var(--border-subtle); font-variant-numeric: tabular-nums;
+}
+.table tbody tr:last-child td { border-bottom: none; }
+.table tbody tr:hover { background: var(--bg-hover); }
+.caption { font-size: 11px; color: var(--text-tertiary); }

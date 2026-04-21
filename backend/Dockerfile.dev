@@ -1,0 +1,11 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0
+WORKDIR /src
+
+COPY MikrotikNetwork.slnx .
+COPY MikrotikNetwork.Api/MikrotikNetwork.Api.csproj MikrotikNetwork.Api/
+RUN dotnet restore
+
+COPY . .
+EXPOSE 8080
+
+ENTRYPOINT ["dotnet", "watch", "run", "--project", "MikrotikNetwork.Api", "--urls", "http://+:8080"]

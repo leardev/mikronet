@@ -1,0 +1,43 @@
+.page { display: flex; flex-direction: column; gap: 24px; max-width: 1440px; }
+.title { font-size: 20px; font-weight: 600; }
+.loading { color: var(--text-secondary); padding: 48px; text-align: center; }
+
+.mapContainer { display: flex; flex-direction: column; gap: 16px; }
+.mapPlaceholder {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 48px; color: var(--text-tertiary); gap: 8px;
+  border: 1px dashed var(--border-default); border-radius: 8px; min-height: 300px;
+}
+.mapHint { font-size: 12px; }
+.countryBubbles { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; }
+.bubble {
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; background: var(--color-primary-subtle); color: var(--color-primary);
+  font-size: 10px; font-weight: 600; flex-shrink: 0;
+}
+
+.tableWrap { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; }
+.table thead th {
+  height: 36px; font-size: 11px; font-weight: 500; text-transform: uppercase;
+  letter-spacing: 0.06em; color: var(--text-tertiary); text-align: left; padding: 0 16px;
+  border-bottom: 1px solid var(--border-default);
+}
+.table tbody td {
+  height: 40px; padding: 0 16px; font-size: 14px; color: var(--text-primary);
+  border-bottom: 1px solid var(--border-subtle); font-variant-numeric: tabular-nums;
+}
+.table tbody tr:last-child td { border-bottom: none; }
+.table tbody tr:hover { background: var(--bg-hover); }
+
+.country { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.countryCode {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 20px; border-radius: 3px; background: var(--bg-surface);
+  font-size: 10px; font-weight: 600; color: var(--text-secondary);
+  font-family: var(--font-mono);
+}
+
+.totalCell { display: flex; align-items: center; gap: 8px; }
+.barWrap { width: 80px; height: 4px; background: var(--border-subtle); border-radius: 2px; overflow: hidden; flex-shrink: 0; }
+.bar { height: 100%; background: var(--color-primary); border-radius: 2px; transition: width 200ms; }

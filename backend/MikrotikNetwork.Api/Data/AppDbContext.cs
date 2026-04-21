@@ -1,0 +1,127 @@
+using Microsoft.EntityFrameworkCore;
+using MikrotikNetwork.Api.Models;
+
+namespace MikrotikNetwork.Api.Data;
+
+public class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
+
+    public DbSet<Device> Devices => Set<Device>();
+    public DbSet<DeviceMetric> DeviceMetrics => Set<DeviceMetric>();
+    public DbSet<MonitoredHost> MonitoredHosts => Set<MonitoredHost>();
+    public DbSet<LatencyMeasurement> LatencyMeasurements => Set<LatencyMeasurement>();
+    public DbSet<ArpEntry> ArpEntries => Set<ArpEntry>();
+    public DbSet<TrafficEntry> TrafficEntries => Set<TrafficEntry>();
+    public DbSet<GeoTrafficSummary> GeoTrafficSummaries => Set<GeoTrafficSummary>();
+    public DbSet<WanInfo> WanInfos => Set<WanInfo>();
+    public DbSet<UnifiConfig> UnifiConfigs => Set<UnifiConfig>();
+    public DbSet<UnifiDevice> UnifiDevices => Set<UnifiDevice>();
+    public DbSet<UnifiClient> UnifiClients => Set<UnifiClient>();
+    public DbSet<UnifiNetwork> UnifiNetworks => Set<UnifiNetwork>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        // Device
+        modelBuilder.Entity<Device>(e =>
+        {
+            e.HasKey(d => d.Id);
+            e.HasIndex(d => d.Host).IsUnique();
+            e.Property(d => d.DeviceType).HasConversion<string>().HasMaxLength(20);
+            e.Property(d => d.Status).HasConversion<string>().HasMaxLength(20);
+        });
+
+        // DeviceMetric
+        modelBuilder.Entity<DeviceMetric>(e =>
+        {
+            e.HasKey(m => m.Id);
+            e.HasIndex(m => new { m.DeviceId, m.Timestamp });
+            e.HasOne(m => m.Device).WithMany(d => d.Metrics).HasForeignKey(m => m.DeviceId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // MonitoredHost
+        modelBuilder.Entity<MonitoredHost>(e =>
+        {
+            e.HasKey(h => h.Id);
+            e.HasIndex(h => h.Host).IsUnique();
+        });
+
+        // LatencyMeasurement
+        modelBuilder.Entity<LatencyMeasurement>(e =>
+        {
+            e.HasKey(l => l.Id);
+            e.HasIndex(l => new { l.MonitoredHostId, l.Timestamp });
+            e.HasOne(l => l.MonitoredHost).WithMany().HasForeignKey(l => l.MonitoredHostId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // ArpEntry
+        modelBuilder.Entity<ArpEntry>(e =>
+        {
+            e.HasKey(a => a.Id);
+            e.HasIndex(a => new { a.DeviceId, a.MacAddress });
+            e.HasOne(a => a.Device).WithMany(d => d.ArpEntries).HasForeignKey(a => a.DeviceId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // TrafficEntry
+        modelBuilder.Entity<TrafficEntry>(e =>
+        {
+            e.HasKey(t => t.Id);
+            e.HasIndex(t => new { t.DeviceId, t.Timestamp });
+            e.HasIndex(t => t.Application);
+            e.HasIndex(t => t.DestinationCountry);
+            e.HasOne(t => t.Device).WithMany().HasForeignKey(t => t.DeviceId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // GeoTrafficSummary
+        modelBuilder.Entity<GeoTrafficSummary>(e =>
+        {
+            e.HasKey(g => g.Id);
+            e.HasIndex(g => new { g.BucketTime, g.CountryCode }).IsUnique();
+        });
+
+        // WanInfo
+        modelBuilder.Entity<WanInfo>(e =>
+        {
+            e.HasKey(w => w.Id);
+            e.HasIndex(w => w.DeviceId).IsUnique();
+            e.HasOne(w => w.Device).WithMany().HasForeignKey(w => w.DeviceId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // UnifiConfig
+        modelBuilder.Entity<UnifiConfig>(e =>
+        {
+            e.HasKey(c => c.Id);
+        });
+
+        // UnifiDevice
+        modelBuilder.Entity<UnifiDevice>(e =>
+        {
+            e.HasKey(d => d.Id);
+            e.HasIndex(d => new { d.UnifiConfigId, d.Mac }).IsUnique();
+            e.HasOne(d => d.UnifiConfig).WithMany().HasForeignKey(d => d.UnifiConfigId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // UnifiClient
+        modelBuilder.Entity<UnifiClient>(e =>
+        {
+            e.HasKey(c => c.Id);
+            e.HasIndex(c => new { c.UnifiConfigId, c.Mac }).IsUnique();
+            e.HasOne(c => c.UnifiConfig).WithMany().HasForeignKey(c => c.UnifiConfigId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // UnifiNetwork
+        modelBuilder.Entity<UnifiNetwork>(e =>
+        {
+            e.HasKey(n => n.Id);
+            e.HasIndex(n => new { n.UnifiConfigId, n.Name }).IsUnique();
+            e.HasOne(n => n.UnifiConfig).WithMany().HasForeignKey(n => n.UnifiConfigId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // Seed default monitored hosts
+        modelBuilder.Entity<MonitoredHost>().HasData(
+            new MonitoredHost { Id = Guid.Parse("a1000000-0000-0000-0000-000000000001"), Label = "Google", Host = "8.8.8.8", SortOrder = 1 },
+            new MonitoredHost { Id = Guid.Parse("a1000000-0000-0000-0000-000000000002"), Label = "Cloudflare", Host = "1.1.1.1", SortOrder = 2 },
+            new MonitoredHost { Id = Guid.Parse("a1000000-0000-0000-0000-000000000003"), Label = "Facebook", Host = "facebook.com", SortOrder = 3 }
+        );
+    }
+}

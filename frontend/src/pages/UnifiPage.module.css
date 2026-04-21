@@ -1,0 +1,74 @@
+.page { display: flex; flex-direction: column; gap: 24px; max-width: 1440px; }
+.header { display: flex; align-items: center; justify-content: space-between; }
+.headerActions { display: flex; align-items: center; gap: 12px; }
+.title { font-size: 20px; font-weight: 600; }
+.loading { color: var(--text-secondary); padding: 48px; text-align: center; }
+
+/* Tabs */
+.tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--border-default);
+}
+.tab {
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  transition: all 120ms ease-out;
+  font-family: inherit;
+}
+.tab:hover:not(:disabled) { color: var(--text-primary); }
+.tab:disabled { opacity: 0.4; cursor: default; }
+.tabActive { color: var(--text-primary); border-bottom-color: var(--color-primary); }
+
+/* Form */
+.form { display: flex; flex-direction: column; gap: 12px; }
+.formActions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.error { font-size: 12px; color: var(--color-error); }
+
+.siteRow { display: flex; align-items: flex-end; gap: 8px; }
+.siteSelect { flex: 1; }
+
+.statusRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+}
+.statusLabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.lastSync {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  margin-left: auto;
+}
+
+/* Tables */
+.tableWrap { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; }
+.table thead th {
+  height: 36px; font-size: 11px; font-weight: 500; text-transform: uppercase;
+  letter-spacing: 0.06em; color: var(--text-tertiary); text-align: left; padding: 0 16px;
+  border-bottom: 1px solid var(--border-default);
+}
+.table tbody td {
+  height: 40px; padding: 0 16px; font-size: 14px; color: var(--text-primary);
+  border-bottom: 1px solid var(--border-subtle); font-variant-numeric: tabular-nums;
+}
+.table tbody tr:last-child td { border-bottom: none; }
+.table tbody tr:hover { background: var(--bg-hover); }
+.name { font-weight: 600; }
+
+/* Spin animation for sync */
+@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.spin { animation: spin 1s linear infinite; }
