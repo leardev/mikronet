@@ -7,11 +7,12 @@ import styles from './UnifiPage.module.css';
 
 export function UnifiPage() {
   const queryClient = useQueryClient();
-  const { data: config, isLoading } = useQuery({ queryKey: ['unifi-config'], queryFn: api.getUnifiConfig, refetchInterval: false });
-  const { data: clients } = useQuery({ queryKey: ['unifi-clients'], queryFn: api.getUnifiClients, enabled: !!config });
-  const { data: networks } = useQuery({ queryKey: ['unifi-networks'], queryFn: api.getUnifiNetworks, enabled: !!config });
+  const { data: config, isLoading } = useQuery({ queryKey: ['unifi-config'], queryFn: api.getUnifiConfig, refetchInterval: false, staleTime: 60_000 });
+  const { data: clients } = useQuery({ queryKey: ['unifi-clients'], queryFn: api.getUnifiClients, enabled: !!config, refetchInterval: false, staleTime: 60_000 });
+  const { data: networks } = useQuery({ queryKey: ['unifi-networks'], queryFn: api.getUnifiNetworks, enabled: !!config, refetchInterval: false, staleTime: 60_000 });
+  const { data: wifiBroadcasts } = useQuery({ queryKey: ['unifi-wifi'], queryFn: api.getUnifiWifiBroadcasts, enabled: !!config, refetchInterval: false, staleTime: 60_000 });
 
-  const [tab, setTab] = useState<'settings' | 'clients' | 'networks'>('settings');
+  const [tab, setTab] = useState<'settings' | 'clients' | 'networks' | 'wifi'>('settings');
 
   if (isLoading) return <div className={styles.loading}>Loading...</div>;
 
@@ -35,11 +36,15 @@ export function UnifiPage() {
         <button className={`${styles.tab} ${tab === 'networks' ? styles.tabActive : ''}`} onClick={() => setTab('networks')} disabled={!config}>
           UniFi Networks{networks ? ` (${networks.length})` : ''}
         </button>
+        <button className={`${styles.tab} ${tab === 'wifi' ? styles.tabActive : ''}`} onClick={() => setTab('wifi')} disabled={!config}>
+          WiFi{wifiBroadcasts ? ` (${wifiBroadcasts.length})` : ''}
+        </button>
       </div>
 
       {tab === 'settings' && (config ? <ConfigEditor config={config} /> : <ConfigSetup />)}
       {tab === 'clients' && <ClientsTab />}
       {tab === 'networks' && <NetworksTab />}
+      {tab === 'wifi' && <WifiTab />}
     </div>
   );
 }
@@ -52,6 +57,7 @@ function SyncButton() {
       queryClient.invalidateQueries({ queryKey: ['unifi-devices'] });
       queryClient.invalidateQueries({ queryKey: ['unifi-clients'] });
       queryClient.invalidateQueries({ queryKey: ['unifi-networks'] });
+      queryClient.invalidateQueries({ queryKey: ['unifi-wifi'] });
       queryClient.invalidateQueries({ queryKey: ['unifi-config'] });
     },
   });
@@ -67,7 +73,7 @@ function SyncButton() {
 function ConfigSetup() {
   const queryClient = useQueryClient();
   const [form, setForm] = useState<UnifiConfigCreateDto>({ apiHost: '', apiKey: '' });
-  const [sites, setSites] = useState<{ name: string; description: string }[]>([]);
+  const [sites, setSites] = useState<{ id: string; name: string }[]>([]);
   const [fetchingSites, setFetchingSites] = useState(false);
 
   const createMut = useMutation({
@@ -201,6 +207,13 @@ function ClientsTab() {
     <Card title="Connected Clients">
       <div className={styles.tableWrap}>
         <table className={styles.table}>
+          <colgroup>
+            <col />
+            <col style={{ width: '16%' }} />
+            <col style={{ width: '16%' }} />
+            <col style={{ width: '12%' }} />
+            <col style={{ width: '20%' }} />
+          </colgroup>
           <thead>
             <tr>
               <th>Name</th>
@@ -239,6 +252,13 @@ function NetworksTab() {
     <Card title="Networks">
       <div className={styles.tableWrap}>
         <table className={styles.table}>
+          <colgroup>
+            <col />
+            <col style={{ width: '15%' }} />
+            <col style={{ width: '18%' }} />
+            <col style={{ width: '12%' }} />
+            <col style={{ width: '12%' }} />
+          </colgroup>
           <thead>
             <tr>
               <th>Name</th>
@@ -256,6 +276,74 @@ function NetworksTab() {
                 <td>{n.management ?? '—'}</td>
                 <td>{n.enabled ? 'Yes' : 'No'}</td>
                 <td>{n.isDefault ? 'Yes' : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
+function formatFrequencies(freqs: string | null): string {
+  if (!freqs) return '—';
+  return freqs.split(',').map(f => `${f} GHz`).join(', ');
+}
+
+function formatSecurity(type: string | null): string {
+  if (!type) return '—';
+  const map: Record<string, string> = {
+    OPEN: 'Open',
+    WPA2: 'WPA2',
+    WPA3: 'WPA3',
+    WPA2_WPA3: 'WPA2/WPA3',
+    WPA_WPA2: 'WPA/WPA2',
+  };
+  return map[type] ?? type;
+}
+
+function WifiTab() {
+  const { data: broadcasts, isLoading } = useQuery({ queryKey: ['unifi-wifi'], queryFn: api.getUnifiWifiBroadcasts });
+
+  if (isLoading) return <div className={styles.loading}>Loading...</div>;
+  if (!broadcasts || broadcasts.length === 0) {
+    return <Card><EmptyState icon={<Wifi size={24} />} title="No WiFi broadcasts" description="Run a sync to fetch WiFi broadcast information from the UniFi controller." /></Card>;
+  }
+
+  return (
+    <Card title="WiFi Broadcasts">
+      <div className={styles.tableWrap}>
+        <table className={styles.table}>
+          <colgroup>
+            <col />
+            <col style={{ width: '13%' }} />
+            <col style={{ width: '15%' }} />
+            <col style={{ width: '18%' }} />
+            <col style={{ width: '10%' }} />
+            <col style={{ width: '10%' }} />
+            <col style={{ width: '10%' }} />
+          </colgroup>
+          <thead>
+            <tr>
+              <th>SSID</th>
+              <th>Type</th>
+              <th>Security</th>
+              <th>Bands</th>
+              <th>Enabled</th>
+              <th>Hidden</th>
+              <th>Isolation</th>
+            </tr>
+          </thead>
+          <tbody>
+            {broadcasts.map(b => (
+              <tr key={b.id}>
+                <td className={styles.name}>{b.name}</td>
+                <td>{b.wifiType ?? '—'}</td>
+                <td>{formatSecurity(b.securityType)}</td>
+                <td>{formatFrequencies(b.broadcastingFrequencies)}</td>
+                <td>{b.enabled ? <span className={styles.enabled}>Yes</span> : <span className={styles.disabled}>No</span>}</td>
+                <td>{b.hideName ? 'Yes' : '—'}</td>
+                <td>{b.clientIsolationEnabled ? 'Yes' : '—'}</td>
               </tr>
             ))}
           </tbody>

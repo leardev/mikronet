@@ -1,4 +1,4 @@
-.page { display: flex; flex-direction: column; gap: 24px; max-width: 1440px; }
+.page { display: flex; flex-direction: column; gap: 24px; }
 .title { font-size: 20px; font-weight: 600; }
 .loading { color: var(--text-secondary); padding: 48px; text-align: center; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(350px, 1fr)); gap: 16px; }

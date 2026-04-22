@@ -46,11 +46,19 @@ public record DashboardDto(
     int TotalDevices,
     int OnlineDevices,
     int TotalClients,
-    double TotalThroughputTx,
-    double TotalThroughputRx,
+    long TotalThroughputTx,
+    long TotalThroughputRx,
     int AlertCount,
     WanInfoDto? WanInfo,
-    IReadOnlyList<DeviceDto> Devices
+    IReadOnlyList<DeviceDto> Devices,
+    IReadOnlyList<DashboardLatencyDto> Latency
+);
+
+public record DashboardLatencyDto(
+    Guid Id,
+    string Label,
+    string Host,
+    double? LatencyMs
 );
 
 public record WanInfoDto(
@@ -92,13 +100,45 @@ public record TrafficByApplicationDto(
     long TxBytes,
     long RxBytes,
     long TotalBytes,
-    double Percentage
+    double Percentage,
+    IReadOnlyList<TrafficDestinationDto>? TopDestinations
+);
+
+public record TrafficDestinationDto(
+    string? Domain,
+    string? Ip,
+    string? Asn,
+    long TxBytes,
+    long RxBytes,
+    long TotalBytes
 );
 
 public record TrafficSummaryDto(
     long TotalTxBytes,
     long TotalRxBytes,
     IReadOnlyList<TrafficByApplicationDto> Applications
+);
+
+public record TrafficByClientDto(
+    string SourceIp,
+    string? Hostname,
+    long TxBytes,
+    long RxBytes
+);
+
+public record ClientTrafficByAppDto(
+    string Application,
+    long TxBytes,
+    long RxBytes,
+    long TotalBytes,
+    double Percentage,
+    IReadOnlyList<TrafficDestinationDto>? TopDestinations
+);
+
+public record ClientTrafficSummaryDto(
+    long TotalTxBytes,
+    long TotalRxBytes,
+    IReadOnlyList<ClientTrafficByAppDto> Applications
 );
 
 // === Geo Traffic DTOs ===
@@ -123,6 +163,38 @@ public record ArpEntryDto(
     string? Hostname,
     bool IsComplete,
     DateTime LastSeenAt
+);
+
+// === Unified Client DTOs ===
+
+public record ClientDto(
+    long Id,
+    string MacAddress,
+    string? IpAddress,
+    string? Hostname,
+    string? DisplayName,
+    string Icon,
+    string? MacVendor,
+    string Source,
+    string? Interface,
+    bool? IsWired,
+    string? WifiTechnology,
+    int? WifiChannel,
+    int? LinkSpeedMbps,
+    int? Rssi,
+    int? Signal,
+    long TxRate,
+    long RxRate,
+    long TxBytes,
+    long RxBytes,
+    long? UptimeSeconds,
+    DateTime FirstSeenAt,
+    DateTime LastSeenAt
+);
+
+public record ClientUpdateDto(
+    string? DisplayName,
+    string? Icon
 );
 
 // === Monitored Host Create ===
@@ -196,5 +268,18 @@ public record UnifiNetworkDto(
     int? VlanId,
     bool Enabled,
     bool IsDefault,
+    DateTime LastUpdatedAt
+);
+
+public record UnifiWifiBroadcastDto(
+    string Id,
+    string Name,
+    bool Enabled,
+    bool HideName,
+    string? SecurityType,
+    string? WifiType,
+    string? BroadcastingFrequencies,
+    bool ClientIsolationEnabled,
+    string? BroadcastingDeviceFilterType,
     DateTime LastUpdatedAt
 );

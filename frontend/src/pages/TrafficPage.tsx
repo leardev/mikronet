@@ -1,18 +1,81 @@
+import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api } from '../api';
+import { api, type TrafficByApplicationDto, type TrafficDestinationDto } from '../api';
 import { Card, EmptyState } from '../components/ui';
 import { formatBytes } from '../utils';
-import { Activity } from 'lucide-react';
+import { Activity, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Globe, Users } from 'lucide-react';
+import { AppIcon, getAppColor } from '../components/AppIcons';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import styles from './TrafficPage.module.css';
 
-const COLORS = ['#006fff', '#00b373', '#f5a623', '#f03d3d', '#00b4d8', '#4da6ff', '#9ea3ad', '#6b7280'];
+type SortKey = 'application' | 'txBytes' | 'rxBytes' | 'totalBytes' | 'percentage';
+type SortDir = 'asc' | 'desc';
+
+function getSortValue(a: TrafficByApplicationDto, key: SortKey): string | number {
+  switch (key) {
+    case 'application': return a.application.toLowerCase();
+    case 'txBytes': return a.txBytes;
+    case 'rxBytes': return a.rxBytes;
+    case 'totalBytes': return a.totalBytes;
+    case 'percentage': return a.percentage;
+    default: return 0;
+  }
+}
 
 export function TrafficPage() {
+  const [sortKey, setSortKey] = useState<SortKey>('totalBytes');
+  const [sortDir, setSortDir] = useState<SortDir>('desc');
+  const [selectedApp, setSelectedApp] = useState<string | null>(null);
+
   const { data, isLoading } = useQuery({
     queryKey: ['traffic'],
     queryFn: () => api.getTrafficApplications(24),
+    refetchInterval: 5_000,
   });
+
+  const { data: appClients } = useQuery({
+    queryKey: ['traffic-app-clients', selectedApp],
+    queryFn: () => api.getTrafficAppClients(selectedApp!, 24),
+    enabled: !!selectedApp,
+  });
+
+  const { data: appDestinations } = useQuery({
+    queryKey: ['traffic-app-destinations', selectedApp],
+    queryFn: () => api.getTrafficAppDestinations(selectedApp!, 24),
+    enabled: !!selectedApp,
+  });
+
+  const sorted = useMemo(() => {
+    if (!data) return [];
+    return [...data.applications].sort((a, b) => {
+      const av = getSortValue(a, sortKey);
+      const bv = getSortValue(b, sortKey);
+      let cmp = 0;
+      if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
+      else cmp = String(av).localeCompare(String(bv));
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [data, sortKey, sortDir]);
+
+  function toggleSort(key: SortKey) {
+    if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    else { setSortKey(key); setSortDir(key === 'application' ? 'asc' : 'desc'); }
+  }
+
+  function SortHeader({ label, sortId, align }: { label: string; sortId: SortKey; align?: 'right' }) {
+    const active = sortKey === sortId;
+    return (
+      <th
+        className={`${styles.sortable} ${align === 'right' ? styles.thRight : ''}`}
+        onClick={() => toggleSort(sortId)}
+      >
+        <span className={styles.thContent}>
+          {label}
+          {active && (sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
+        </span>
+      </th>
+    );
+  }
 
   const chartData = data?.applications.slice(0, 10).map((a) => ({
     name: a.application,
@@ -34,11 +97,11 @@ export function TrafficPage() {
       ) : (
         <>
           <div className={styles.statsRow}>
-            <Card title="Upload">
-              <div className={styles.bigStat}>{formatBytes(data.totalTxBytes)}</div>
-            </Card>
             <Card title="Download">
-              <div className={styles.bigStat}>{formatBytes(data.totalRxBytes)}</div>
+              <div className={`${styles.bigStat} ${styles.download}`}><ArrowDown size={18} />{formatBytes(data.totalRxBytes)}</div>
+            </Card>
+            <Card title="Upload">
+              <div className={`${styles.bigStat} ${styles.upload}`}><ArrowUp size={18} />{formatBytes(data.totalTxBytes)}</div>
             </Card>
           </div>
 
@@ -49,12 +112,15 @@ export function TrafficPage() {
                   <XAxis type="number" tickFormatter={(v: number) => formatBytes(v)} stroke="#6b7280" fontSize={11} />
                   <YAxis type="category" dataKey="name" stroke="#6b7280" fontSize={12} width={80} />
                   <Tooltip
-                    contentStyle={{ background: '#1c1e21', border: '1px solid #2e3035', borderRadius: 6, fontSize: 12 }}
+                    contentStyle={{ background: '#1c1e21', border: '1px solid #2e3035', borderRadius: 6, fontSize: 12, color: '#e5e7eb' }}
+                    labelStyle={{ color: '#9ca3af' }}
+                    itemStyle={{ color: '#e5e7eb' }}
                     formatter={(value: number) => formatBytes(value)}
+                    cursor={{ fill: 'rgba(255,255,255,0.04)' }}
                   />
                   <Bar dataKey="total" radius={[0, 4, 4, 0]}>
-                    {chartData.map((_, i) => (
-                      <Cell key={i} fill={COLORS[i % COLORS.length]} />
+                    {chartData.map((entry) => (
+                      <Cell key={entry.name} fill={getAppColor(entry.name)} />
                     ))}
                   </Bar>
                 </BarChart>
@@ -62,34 +128,127 @@ export function TrafficPage() {
             </div>
           </Card>
 
-          <Card title="Application Breakdown">
-            <div className={styles.tableWrap}>
-              <table className={styles.table}>
-                <thead>
-                  <tr>
-                    <th>Application</th>
-                    <th>Upload</th>
-                    <th>Download</th>
-                    <th>Total</th>
-                    <th>%</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.applications.map((a) => (
-                    <tr key={a.application}>
-                      <td className={styles.appName}>{a.application}</td>
-                      <td>{formatBytes(a.txBytes)}</td>
-                      <td>{formatBytes(a.rxBytes)}</td>
-                      <td>{formatBytes(a.totalBytes)}</td>
-                      <td>{a.percentage}%</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <div className={styles.splitLayout}>
+            <div className={styles.splitMain}>
+              <Card title="Application Breakdown">
+                <div className={styles.tableWrap}>
+                  <table className={styles.table}>
+                    <colgroup>
+                      <col />
+                      <col style={{ width: '16%' }} />
+                      <col style={{ width: '16%' }} />
+                      <col style={{ width: '16%' }} />
+                      <col style={{ width: '8%' }} />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <SortHeader label="Application" sortId="application" />
+                        <SortHeader label="Download" sortId="rxBytes" align="right" />
+                        <SortHeader label="Upload" sortId="txBytes" align="right" />
+                        <SortHeader label="Total" sortId="totalBytes" align="right" />
+                        <SortHeader label="%" sortId="percentage" align="right" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sorted.map((a) => (
+                        <tr
+                          key={a.application}
+                          className={`${styles.clickableRow} ${selectedApp === a.application ? styles.activeRow : ''}`}
+                          onClick={() => setSelectedApp(selectedApp === a.application ? null : a.application)}
+                        >
+                          <td className={styles.appName}>
+                            <AppIcon name={a.application} />
+                            <span>{a.application}</span>
+                          </td>
+                          <td className={styles.thRight}>
+                            <span className={styles.download}><ArrowDown size={11} />{formatBytes(a.rxBytes)}</span>
+                          </td>
+                          <td className={styles.thRight}>
+                            <span className={styles.upload}><ArrowUp size={11} />{formatBytes(a.txBytes)}</span>
+                          </td>
+                          <td className={styles.thRight}>{formatBytes(a.totalBytes)}</td>
+                          <td className={styles.thRight}>{a.percentage}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
             </div>
-          </Card>
+
+            {selectedApp && (
+              <div className={styles.splitSide}>
+                <Card title={selectedApp}>
+                  <button className={styles.closeBtn} onClick={() => setSelectedApp(null)}>✕</button>
+
+                  <div className={styles.sideSection}>
+                    <div className={styles.sideSectionTitle}><Globe size={13} /> Destinations</div>
+                    {!appDestinations || appDestinations.length === 0 ? (
+                      <div className={styles.emptyDetail}>No destination data yet.</div>
+                    ) : (
+                      <div className={styles.detailList}>
+                        {appDestinations.map((d, i) => (
+                          <DestinationRow key={i} dest={d} />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className={styles.sideSection}>
+                    <div className={styles.sideSectionTitle}><Users size={13} /> Clients</div>
+                    {!appClients || appClients.length === 0 ? (
+                      <div className={styles.emptyDetail}>No client data available.</div>
+                    ) : (
+                      <div className={styles.detailList}>
+                        {appClients.map((c) => (
+                          <div key={c.sourceIp} className={styles.detailItem}>
+                            <div className={styles.detailName}>{c.hostname || c.sourceIp}</div>
+                            <div className={styles.detailStats}>
+                              <span className={styles.download}><ArrowDown size={10} />{formatBytes(c.rxBytes)}</span>
+                              <span className={styles.upload}><ArrowUp size={10} />{formatBytes(c.txBytes)}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </Card>
+              </div>
+            )}
+          </div>
         </>
       )}
+    </div>
+  );
+}
+
+function DestinationRow({ dest }: { dest: TrafficDestinationDto }) {
+  const domain = dest.domain;
+  const ip = dest.ip;
+  // Extract root domain for favicon (strip subdomains for cleaner lookup)
+  const faviconDomain = domain ? domain.replace(/^.*?\.(?=[^.]+\.[^.]+$)/, '') : null;
+  return (
+    <div className={styles.detailItem}>
+      <div className={styles.destInfo}>
+        <div className={styles.destDomain}>
+          {faviconDomain && (
+            <img
+              className={styles.favicon}
+              src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(faviconDomain)}&sz=16`}
+              alt=""
+              width={16}
+              height={16}
+            />
+          )}
+          {domain || ip || 'Unknown'}
+        </div>
+        {ip && <div className={styles.destIp}>{ip}{domain ? '' : ' (no DNS)'}</div>}
+        {dest.asn && <div className={styles.destAsn}>{dest.asn}</div>}
+      </div>
+      <div className={styles.detailStats}>
+        <span className={styles.download}><ArrowDown size={10} />{formatBytes(dest.rxBytes)}</span>
+        <span className={styles.upload}><ArrowUp size={10} />{formatBytes(dest.txBytes)}</span>
+      </div>
     </div>
   );
 }

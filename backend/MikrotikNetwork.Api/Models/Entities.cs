@@ -171,6 +171,12 @@ public class TrafficEntry
     [MaxLength(45)]
     public string? DestinationIp { get; set; }
 
+    [MaxLength(255)]
+    public string? DestinationDomain { get; set; }
+
+    [MaxLength(200)]
+    public string? DestinationAsn { get; set; }
+
     [MaxLength(2)]
     public string? DestinationCountry { get; set; }
 }
@@ -223,7 +229,79 @@ public class WanInfo
 
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
+// === Unified Client ===
 
+public class Client
+{
+    public long Id { get; set; }
+
+    [Required, MaxLength(17)]
+    public string MacAddress { get; set; } = string.Empty;
+
+    [MaxLength(45)]
+    public string? IpAddress { get; set; }
+
+    [MaxLength(200)]
+    public string? Hostname { get; set; }
+
+    [MaxLength(200)]
+    public string? DisplayName { get; set; }
+
+    /// <summary>Icon key from a predefined set (e.g. "laptop", "phone", "tablet", "desktop", "tv", "iot", "printer", "camera", "console", "speaker", "server", "unknown")</summary>
+    [MaxLength(30)]
+    public string Icon { get; set; } = "unknown";
+
+    [MaxLength(200)]
+    public string? MacVendor { get; set; }
+
+    /// <summary>Source: "Mikrotik", "UniFi", or "Both"</summary>
+    [MaxLength(20)]
+    public string Source { get; set; } = "Mikrotik";
+
+    [MaxLength(50)]
+    public string? Interface { get; set; }
+
+    /// <summary>true = wired, false = wireless, null = unknown</summary>
+    public bool? IsWired { get; set; }
+
+    /// <summary>WiFi standard: "wifi4", "wifi5", "wifi6", "wifi6e", "wifi7", or null for wired</summary>
+    [MaxLength(20)]
+    public string? WifiTechnology { get; set; }
+
+    /// <summary>WiFi channel number, null for wired</summary>
+    public int? WifiChannel { get; set; }
+
+    /// <summary>Link speed in Mbps for wired or WiFi TX rate</summary>
+    public int? LinkSpeedMbps { get; set; }
+
+    public int? Rssi { get; set; }
+
+    public int? Signal { get; set; }
+
+    /// <summary>Live TX rate in bytes/sec (updated each poll)</summary>
+    public long TxRate { get; set; }
+
+    /// <summary>Live RX rate in bytes/sec (updated each poll)</summary>
+    public long RxRate { get; set; }
+
+    /// <summary>Total TX bytes since first seen</summary>
+    public long TxBytes { get; set; }
+
+    /// <summary>Total RX bytes since first seen</summary>
+    public long RxBytes { get; set; }
+
+    /// <summary>Previous poll TX bytes for rate calculation</summary>
+    public long PrevTxBytes { get; set; }
+
+    /// <summary>Previous poll RX bytes for rate calculation</summary>
+    public long PrevRxBytes { get; set; }
+
+    public long? UptimeSeconds { get; set; }
+
+    public DateTime FirstSeenAt { get; set; } = DateTime.UtcNow;
+
+    public DateTime LastSeenAt { get; set; } = DateTime.UtcNow;
+}
 // === UniFi Network Application Integration ===
 
 public class UnifiConfig
@@ -337,6 +415,41 @@ public class UnifiNetwork
 
     [MaxLength(100)]
     public string? DhcpRange { get; set; }
+
+    public DateTime LastUpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class UnifiWifiBroadcast
+{
+    public long Id { get; set; }
+
+    public Guid UnifiConfigId { get; set; }
+    public UnifiConfig UnifiConfig { get; set; } = null!;
+
+    [Required, MaxLength(100)]
+    public string BroadcastId { get; set; } = string.Empty;
+
+    [Required, MaxLength(200)]
+    public string Name { get; set; } = string.Empty;
+
+    public bool Enabled { get; set; }
+
+    public bool HideName { get; set; }
+
+    [MaxLength(50)]
+    public string? SecurityType { get; set; }
+
+    [MaxLength(50)]
+    public string? WifiType { get; set; }
+
+    /// <summary>Comma-separated list: "2.4,5,6"</summary>
+    [MaxLength(20)]
+    public string? BroadcastingFrequencies { get; set; }
+
+    public bool ClientIsolationEnabled { get; set; }
+
+    [MaxLength(50)]
+    public string? BroadcastingDeviceFilterType { get; set; }
 
     public DateTime LastUpdatedAt { get; set; } = DateTime.UtcNow;
 }

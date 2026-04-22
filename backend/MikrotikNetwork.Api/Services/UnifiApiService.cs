@@ -89,6 +89,20 @@ public class UnifiApiService(IHttpClientFactory httpClientFactory, ILogger<Unifi
         return json?.Data ?? [];
     }
 
+    public async Task<List<WifiBroadcastApiModel>> GetWifiBroadcastsAsync(string apiHost, string apiKey, string siteId)
+    {
+        using var client = CreateClient(apiHost, apiKey);
+        var url = $"{ApiPrefix}/v1/sites/{Uri.EscapeDataString(siteId)}/wifi/broadcasts?limit={PageLimit}";
+        var response = await client.GetAsync(url);
+        var body = await response.Content.ReadAsStringAsync();
+        logger.LogDebug("GET {Url} → {Status}: {Body}", url, (int)response.StatusCode, Truncate(body));
+        response.EnsureSuccessStatusCode();
+
+        var json = JsonSerializer.Deserialize<PaginatedResponse<WifiBroadcastApiModel>>(body, JsonOptions);
+        logger.LogInformation("UniFi WiFi broadcasts: totalCount={Total}, returned={Count}", json?.TotalCount, json?.Data?.Count ?? 0);
+        return json?.Data ?? [];
+    }
+
     public async Task<string> TestConnectionAsync(string apiHost, string apiKey)
     {
         try
@@ -170,6 +184,7 @@ public class UnifiApiService(IHttpClientFactory httpClientFactory, ILogger<Unifi
         public string? Name { get; set; }
         public string? ConnectedAt { get; set; }
         public string? IpAddress { get; set; }
+        public string? MacAddress { get; set; }
     }
 
     public class ClientDetailApiModel
@@ -181,6 +196,16 @@ public class UnifiApiService(IHttpClientFactory httpClientFactory, ILogger<Unifi
         public string? IpAddress { get; set; }
         public string? MacAddress { get; set; }
         public string? UplinkDeviceId { get; set; }
+        public string? WifiTechnology { get; set; }
+        public int? Channel { get; set; }
+        public int? Rssi { get; set; }
+        public int? Signal { get; set; }
+        public long? TxBytes { get; set; }
+        public long? RxBytes { get; set; }
+        public long? TxRate { get; set; }
+        public long? RxRate { get; set; }
+        public int? WiredRateMbps { get; set; }
+        public long? Uptime { get; set; }
     }
 
     public class NetworkApiModel
@@ -191,5 +216,28 @@ public class UnifiApiService(IHttpClientFactory httpClientFactory, ILogger<Unifi
         public bool? Enabled { get; set; }
         public int? VlanId { get; set; }
         public bool? Default { get; set; }
+    }
+
+    public class WifiBroadcastApiModel
+    {
+        public string? Type { get; set; }
+        public string? Id { get; set; }
+        public string? Name { get; set; }
+        public bool? Enabled { get; set; }
+        public bool? HideName { get; set; }
+        public bool? ClientIsolationEnabled { get; set; }
+        public SecurityConfigModel? SecurityConfiguration { get; set; }
+        public BroadcastDeviceFilterModel? BroadcastingDeviceFilter { get; set; }
+        public List<double>? BroadcastingFrequenciesGHz { get; set; }
+    }
+
+    public class SecurityConfigModel
+    {
+        public string? Type { get; set; }
+    }
+
+    public class BroadcastDeviceFilterModel
+    {
+        public string? Type { get; set; }
     }
 }

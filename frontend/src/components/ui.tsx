@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import styles from './ui.module.css';
 
 /* ---- Stat Card ---- */
-export function StatCard({ label, value, trend }: { label: string; value: string | number; trend?: { direction: 'up' | 'down' | 'neutral'; text: string } }) {
+export function StatCard({ label, value, trend }: { label: string; value: ReactNode; trend?: { direction: 'up' | 'down' | 'neutral'; text: string } }) {
   return (
     <div className={styles.statCard}>
       <div className={styles.statValue}>{value}</div>
@@ -34,6 +34,24 @@ export function StatusBadge({ status }: { status: string }) {
 }
 
 /* ---- Card ---- */
+
+/* ---- Source Badge ---- */
+const DEVICE_TYPE_LABELS: Record<string, string> = {
+  RouterOsRouter: 'RouterOS Router',
+  RouterOsSwitch: 'RouterOS Switch',
+  SwitchOsSwitch: 'SwitchOS Switch',
+};
+export function formatDeviceType(raw: string): string {
+  return DEVICE_TYPE_LABELS[raw] ?? raw;
+}
+
+export function SourceBadge({ source }: { source: string }) {
+  const variant = source === 'UniFi' ? 'unifi' : 'mikrotik';
+  return (
+    <span className={`${styles.sourceBadge} ${styles[`source-${variant}`]}`}>{source}</span>
+  );
+}
+
 export function Card({ title, actions, children }: { title?: string; actions?: ReactNode; children: ReactNode }) {
   return (
     <div className={styles.card}>

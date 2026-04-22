@@ -192,11 +192,36 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi) : Contro
                 });
             }
 
+            // Sync WiFi broadcasts
+            var apiBroadcasts = await unifiApi.GetWifiBroadcastsAsync(config.ApiHost, apiKey, config.SiteName);
+            var existingBroadcasts = await db.UnifiWifiBroadcasts.Where(b => b.UnifiConfigId == config.Id).ToListAsync();
+            db.UnifiWifiBroadcasts.RemoveRange(existingBroadcasts);
+            foreach (var b in apiBroadcasts)
+            {
+                var freqs = b.BroadcastingFrequenciesGHz != null
+                    ? string.Join(",", b.BroadcastingFrequenciesGHz.Select(f => f.ToString("0.#")))
+                    : null;
+                db.UnifiWifiBroadcasts.Add(new UnifiWifiBroadcast
+                {
+                    UnifiConfigId = config.Id,
+                    BroadcastId = b.Id ?? "",
+                    Name = b.Name ?? "",
+                    Enabled = b.Enabled ?? false,
+                    HideName = b.HideName ?? false,
+                    SecurityType = b.SecurityConfiguration?.Type,
+                    WifiType = b.Type,
+                    BroadcastingFrequencies = freqs,
+                    ClientIsolationEnabled = b.ClientIsolationEnabled ?? false,
+                    BroadcastingDeviceFilterType = b.BroadcastingDeviceFilter?.Type,
+                    LastUpdatedAt = DateTime.UtcNow
+                });
+            }
+
             config.LastPolledAt = DateTime.UtcNow;
             config.ConnectionStatus = "Connected";
             await db.SaveChangesAsync();
 
-            return Ok(new { devices = apiDevices.Count, clients = apiClients.Count, networks = apiNetworks.Count });
+            return Ok(new { devices = apiDevices.Count, clients = apiClients.Count, networks = apiNetworks.Count, wifiBroadcasts = apiBroadcasts.Count });
         }
         catch (Exception ex)
         {
@@ -251,6 +276,24 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi) : Contro
             .ToListAsync();
 
         return Ok(networks);
+    }
+
+    [HttpGet("wifi/broadcasts")]
+    public async Task<ActionResult<List<UnifiWifiBroadcastDto>>> GetWifiBroadcasts()
+    {
+        var config = await db.UnifiConfigs.FirstOrDefaultAsync();
+        if (config is null) return Ok(new List<UnifiWifiBroadcastDto>());
+
+        var broadcasts = await db.UnifiWifiBroadcasts
+            .Where(b => b.UnifiConfigId == config.Id)
+            .OrderBy(b => b.Name)
+            .Select(b => new UnifiWifiBroadcastDto(
+                b.Id.ToString(), b.Name, b.Enabled, b.HideName,
+                b.SecurityType, b.WifiType, b.BroadcastingFrequencies,
+                b.ClientIsolationEnabled, b.BroadcastingDeviceFilterType, b.LastUpdatedAt))
+            .ToListAsync();
+
+        return Ok(broadcasts);
     }
 
     // === Helpers ===

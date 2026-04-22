@@ -1,0 +1,121 @@
+import {
+  Laptop, Monitor, Smartphone, Tablet, Tv, Speaker,
+  Camera, Printer, Gamepad2, Server, Router, Network,
+  Wifi, Cpu, Thermometer, Bell, Lightbulb, Plug,
+  Watch, Headphones, HardDrive, HelpCircle,
+} from 'lucide-react';
+
+const ICON_MAP: Record<string, React.ComponentType<{ size?: number; className?: string }>> = {
+  laptop: Laptop,
+  desktop: Monitor,
+  phone: Smartphone,
+  tablet: Tablet,
+  tv: Tv,
+  speaker: Speaker,
+  camera: Camera,
+  printer: Printer,
+  console: Gamepad2,
+  server: Server,
+  router: Router,
+  switch: Network,
+  ap: Wifi,
+  iot: Cpu,
+  thermostat: Thermometer,
+  doorbell: Bell,
+  light: Lightbulb,
+  plug: Plug,
+  watch: Watch,
+  headphones: Headphones,
+  nas: HardDrive,
+  unknown: HelpCircle,
+};
+
+export const ALL_ICONS = Object.keys(ICON_MAP);
+
+/** Auto-guess an icon based on hostname, MAC vendor, or other hints. */
+export function guessIcon(hostname: string | null, vendor: string | null): string {
+  const h = (hostname ?? '').toLowerCase();
+  const v = (vendor ?? '').toLowerCase();
+
+  // Phones
+  if (/iphone|android|pixel|galaxy\s?s|oneplus|huawei\s?p|xperia|redmi|poco|oppo\s?a|realme/i.test(h))
+    return 'phone';
+  if (/apple/i.test(v) && /iphone/i.test(h)) return 'phone';
+
+  // Tablets
+  if (/ipad|galaxy\s?tab|surface\s?go|kindle|fire\s?hd/i.test(h)) return 'tablet';
+
+  // Watches / Wearables
+  if (/watch|band|fitbit|garmin/i.test(h)) return 'watch';
+
+  // Headphones / Audio
+  if (/airpod|buds|headph|beat|jabra|bose|soundlink/i.test(h)) return 'headphones';
+  if (/sonos|homepod|echo|alexa|google\s?home|nest\s?audio/i.test(h)) return 'speaker';
+
+  // TVs / Streaming
+  if (/apple\s?tv|chromecast|fire\s?tv|roku|shield|smart\s?tv|samsung.*tv|lg.*tv|bravia|tizen/i.test(h))
+    return 'tv';
+  if (/samsung/i.test(v) && /tv/i.test(h)) return 'tv';
+
+  // Consoles
+  if (/playstation|ps[45]|xbox|nintendo|switch/i.test(h)) return 'console';
+
+  // Cameras
+  if (/cam|hikvision|dahua|reolink|unifi.*protect|doorbell/i.test(h)) return 'camera';
+  if (/doorbell/i.test(h)) return 'doorbell';
+
+  // Printers
+  if (/printer|epson|canon.*mf|brother.*hl|hp.*laserjet|hp.*officejet/i.test(h)) return 'printer';
+  if (/canon|epson|brother|hewlett|xerox|lexmark/i.test(v) && !/laptop|desktop/i.test(h)) return 'printer';
+
+  // Network devices
+  if (/mikrotik|routeros|routerboard/i.test(h) || /mikrotik|routerboard/i.test(v)) return 'router';
+  if (/ubiquiti|unifi|edgerouter/i.test(h) || /ubiquiti/i.test(v)) return 'ap';
+  if (/openwrt|dd-wrt|tp-link.*router|asus.*rt-|netgear.*r[0-9]/i.test(h)) return 'router';
+
+  // Servers / VMs / Infrastructure
+  if (/proxmox|pve|esxi|vmware|hyperv|qemu|kvm/i.test(h)) return 'server';
+  if (/proxmox|super\s?micro|dell.*server|hpe.*proliant/i.test(v)) return 'server';
+  if (/docker|k8s|kubernetes|node-|srv-|server|truenas|freenas|unraid|synology|qnap/i.test(h))
+    return 'server';
+  if (/synology|qnap|netgear.*readynas|buffalo.*nas|western\s?digital.*my\s?cloud/i.test(h))
+    return 'nas';
+  if (/synology|qnap/i.test(v)) return 'nas';
+
+  // IoT / Smart Home
+  if (/nest|hue|shelly|tasmota|tuya|sonoff|zigbee|z-wave|esp32|esp8266|wled/i.test(h))
+    return 'iot';
+  if (/espressif|tuya|shelly/i.test(v)) return 'iot';
+  if (/thermostat|tado|ecobee|honeywell\s?home/i.test(h)) return 'thermostat';
+  if (/ring|nest\s?door/i.test(h)) return 'doorbell';
+  if (/hue.*bulb|lifx|wiz|nanoleaf|ikea.*tradfri/i.test(h)) return 'light';
+  if (/smart\s?plug|tp-link.*hs|kasa|wemo/i.test(h)) return 'plug';
+
+  // Laptops (vendor-based)
+  if (/macbook|thinkpad|latitude|elitebook|xps|surface\s?pro|surface\s?laptop|zenbook|spectre/i.test(h))
+    return 'laptop';
+
+  // Desktops
+  if (/imac|mac\s?mini|mac\s?pro|optiplex|precision|desktop|workstation/i.test(h)) return 'desktop';
+
+  // Vendor-based phone detection
+  if (/apple/i.test(v) && !/(macbook|imac|mac\s?mini|mac\s?pro|apple\s?tv|homepod|airpod)/i.test(h))
+    return 'phone';  // Apple devices without specific hostname are often iPhones
+  if (/samsung/i.test(v) && !/tv/i.test(h)) return 'phone';
+  if (/oneplus|xiaomi|huawei|oppo|vivo|realme|motorola|google/i.test(v)) return 'phone';
+
+  // Vendor-based laptop/desktop
+  if (/lenovo|dell|hp|hewlett.*packard|asus|acer|msi/i.test(v)) return 'laptop';
+  if (/intel|amd.*corp/i.test(v)) return 'desktop';
+
+  // Vendor-based IoT/network
+  if (/raspberry|pi\s?foundation/i.test(v)) return 'iot';
+  if (/tp-link|netgear|asus.*tek|d-link|zyxel|linksys/i.test(v)) return 'router';
+
+  return 'unknown';
+}
+
+export function DeviceIcon({ icon, size = 16, className }: { icon: string; size?: number; className?: string }) {
+  const Icon = ICON_MAP[icon] ?? ICON_MAP.unknown;
+  return <Icon size={size} className={className} />;
+}

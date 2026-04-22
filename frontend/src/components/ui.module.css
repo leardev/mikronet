@@ -49,6 +49,14 @@
 .badge-info { background: rgba(0, 180, 216, 0.12); color: var(--color-info); }
 .badge-muted { background: rgba(107, 114, 128, 0.12); color: var(--text-tertiary); }
 
+/* ---- Source Badge ---- */
+.sourceBadge {
+  display: inline-block; font-size: 10px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: 0.04em; padding: 2px 6px; border-radius: 4px;
+}
+.source-mikrotik { background: rgba(0, 179, 179, 0.12); color: #00cccc; }
+.source-unifi { background: rgba(140, 100, 255, 0.12); color: #a78bfa; }
+
 /* ---- Card ---- */
 .card {
   background: var(--bg-elevated);

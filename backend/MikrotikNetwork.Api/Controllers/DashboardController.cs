@@ -13,18 +13,11 @@ public class DashboardController(AppDbContext db) : ControllerBase
     public async Task<ActionResult<DashboardDto>> Get()
     {
         var devices = await db.Devices.ToListAsync();
-        var totalClients = await db.ArpEntries
-            .Select(a => a.MacAddress)
-            .Distinct()
-            .CountAsync();
 
-        var latestMetrics = await db.DeviceMetrics
-            .GroupBy(m => m.DeviceId)
-            .Select(g => g.OrderByDescending(m => m.Timestamp).First())
-            .ToListAsync();
-
-        var totalTx = latestMetrics.Sum(m => m.TxRate ?? 0);
-        var totalRx = latestMetrics.Sum(m => m.RxRate ?? 0);
+        // Throughput from unified Client table (live rates updated by polling)
+        var totalTx = await db.Clients.SumAsync(c => c.TxRate);
+        var totalRx = await db.Clients.SumAsync(c => c.RxRate);
+        var clientCount = await db.Clients.CountAsync();
 
         var alertCount = devices.Count(d => d.Status == Models.DeviceStatus.Error || d.Status == Models.DeviceStatus.Offline);
 
@@ -48,15 +41,47 @@ public class DashboardController(AppDbContext db) : ControllerBase
             "Mikrotik"
         )).ToList();
 
+        // Include UniFi devices
+        var unifiDevices = await db.UnifiDevices.ToListAsync();
+        var unifiDeviceDtos = unifiDevices.Select(d => new DeviceDto(
+            Guid.Empty, d.Name ?? "Unknown", d.Ip ?? "—", 0, "",
+            d.DeviceType ?? "UniFi", d.Status,
+            d.Model, d.FirmwareVersion, d.Mac, null,
+            null, null, null, d.UptimeSeconds,
+            d.LastSeenAt, d.LastSeenAt,
+            "UniFi"
+        )).ToList();
+
+        var allDevices = deviceDtos.Concat(unifiDeviceDtos).ToList();
+        var onlineMikrotik = devices.Count(d => d.Status == Models.DeviceStatus.Online);
+        var onlineUnifi = unifiDevices.Count(d => string.Equals(d.Status, "Online", StringComparison.OrdinalIgnoreCase));
+
+        // Latency: latest measurement per enabled monitored host
+        var latencyData = await db.MonitoredHosts
+            .Where(h => h.Enabled)
+            .OrderBy(h => h.SortOrder)
+            .Select(h => new DashboardLatencyDto(
+                h.Id,
+                h.Label,
+                h.Host,
+                db.LatencyMeasurements
+                    .Where(m => m.MonitoredHostId == h.Id)
+                    .OrderByDescending(m => m.Timestamp)
+                    .Select(m => (double?)m.LatencyMs)
+                    .FirstOrDefault()
+            ))
+            .ToListAsync();
+
         return Ok(new DashboardDto(
-            devices.Count,
-            devices.Count(d => d.Status == Models.DeviceStatus.Online),
-            totalClients,
+            allDevices.Count,
+            onlineMikrotik + onlineUnifi,
+            clientCount,
             totalTx,
             totalRx,
             alertCount,
             wanInfo,
-            deviceDtos
+            allDevices,
+            latencyData
         ));
     }
 }

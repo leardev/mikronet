@@ -64,6 +64,105 @@ namespace MikrotikNetwork.Api.Migrations
                     b.ToTable("ArpEntries");
                 });
 
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.Client", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("DisplayName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTime>("FirstSeenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Hostname")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Icon")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("Interface")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("IpAddress")
+                        .HasMaxLength(45)
+                        .HasColumnType("character varying(45)");
+
+                    b.Property<bool?>("IsWired")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("LastSeenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("LinkSpeedMbps")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("MacAddress")
+                        .IsRequired()
+                        .HasMaxLength(17)
+                        .HasColumnType("character varying(17)");
+
+                    b.Property<string>("MacVendor")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<long>("PrevRxBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("PrevTxBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("Rssi")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("RxBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("RxRate")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("Signal")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<long>("TxBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("TxRate")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("UptimeSeconds")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("WifiChannel")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("WifiTechnology")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IpAddress");
+
+                    b.HasIndex("MacAddress")
+                        .IsUnique();
+
+                    b.ToTable("Clients");
+                });
+
             modelBuilder.Entity("MikrotikNetwork.Api.Models.Device", b =>
                 {
                     b.Property<Guid>("Id")
@@ -317,9 +416,17 @@ namespace MikrotikNetwork.Api.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<string>("DestinationAsn")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<string>("DestinationCountry")
                         .HasMaxLength(2)
                         .HasColumnType("character varying(2)");
+
+                    b.Property<string>("DestinationDomain")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
 
                     b.Property<string>("DestinationIp")
                         .HasMaxLength(45)
@@ -555,6 +662,62 @@ namespace MikrotikNetwork.Api.Migrations
                     b.ToTable("UnifiNetworks");
                 });
 
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.UnifiWifiBroadcast", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("BroadcastId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("BroadcastingDeviceFilterType")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("BroadcastingFrequencies")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<bool>("ClientIsolationEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("HideName")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("LastUpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("SecurityType")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<Guid>("UnifiConfigId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("WifiType")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UnifiConfigId");
+
+                    b.ToTable("UnifiWifiBroadcasts");
+                });
+
             modelBuilder.Entity("MikrotikNetwork.Api.Models.WanInfo", b =>
                 {
                     b.Property<Guid>("Id")
@@ -669,6 +832,17 @@ namespace MikrotikNetwork.Api.Migrations
                 });
 
             modelBuilder.Entity("MikrotikNetwork.Api.Models.UnifiNetwork", b =>
+                {
+                    b.HasOne("MikrotikNetwork.Api.Models.UnifiConfig", "UnifiConfig")
+                        .WithMany()
+                        .HasForeignKey("UnifiConfigId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("UnifiConfig");
+                });
+
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.UnifiWifiBroadcast", b =>
                 {
                     b.HasOne("MikrotikNetwork.Api.Models.UnifiConfig", "UnifiConfig")
                         .WithMany()

@@ -9,7 +9,7 @@ import styles from './LatencyPage.module.css';
 const COLORS = ['#006fff', '#00b373', '#f5a623', '#f03d3d', '#00b4d8'];
 
 export function LatencyPage() {
-  const { data: hosts, isLoading } = useQuery({ queryKey: ['latency-hosts'], queryFn: api.getLatencyHosts });
+  const { data: hosts, isLoading } = useQuery({ queryKey: ['latency-hosts'], queryFn: api.getLatencyHosts, refetchInterval: 5_000 });
 
   return (
     <div className={styles.page}>
@@ -36,6 +36,7 @@ function LatencyCard({ host, color }: { host: { id: string; label: string; host:
   const { data } = useQuery({
     queryKey: ['latency-detail', host.id],
     queryFn: () => api.getLatencyDetail(host.id, 24),
+    refetchInterval: 5_000,
   });
 
   const chartData = data?.measurements.map((m) => ({

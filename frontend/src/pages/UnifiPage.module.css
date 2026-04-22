@@ -1,4 +1,4 @@
-.page { display: flex; flex-direction: column; gap: 24px; max-width: 1440px; }
+.page { display: flex; flex-direction: column; gap: 24px; }
 .header { display: flex; align-items: center; justify-content: space-between; }
 .headerActions { display: flex; align-items: center; gap: 12px; }
 .title { font-size: 20px; font-weight: 600; }
@@ -55,7 +55,7 @@
 
 /* Tables */
 .tableWrap { overflow-x: auto; }
-.table { width: 100%; border-collapse: collapse; }
+.table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .table thead th {
   height: 36px; font-size: 11px; font-weight: 500; text-transform: uppercase;
   letter-spacing: 0.06em; color: var(--text-tertiary); text-align: left; padding: 0 16px;
@@ -64,10 +64,15 @@
 .table tbody td {
   height: 40px; padding: 0 16px; font-size: 14px; color: var(--text-primary);
   border-bottom: 1px solid var(--border-subtle); font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .table tbody tr:last-child td { border-bottom: none; }
 .table tbody tr:hover { background: var(--bg-hover); }
 .name { font-weight: 600; }
+
+/* Status labels */
+.enabled { color: var(--color-success); font-weight: 500; }
+.disabled { color: var(--text-tertiary); }
 
 /* Spin animation for sync */
 @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }

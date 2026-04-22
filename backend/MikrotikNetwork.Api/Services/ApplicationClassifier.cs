@@ -13,21 +13,35 @@ public static class ApplicationClassifier
     /// </summary>
     public static string Classify(string protocol, int? dstPort, string? dstIp)
     {
-        if (dstPort is null) return "Unknown";
-
-        var port = dstPort.Value;
         var proto = protocol.ToUpperInvariant();
 
-        // Well-known ports first
-        var byPort = ClassifyByPort(proto, port);
-        if (byPort != null) return byPort;
-
-        // IP-range based classification
+        // IP-range based classification first (works regardless of port)
         if (dstIp != null)
         {
             var byIp = ClassifyByIp(dstIp);
             if (byIp != null) return byIp;
         }
+
+        if (dstPort is null or 0)
+        {
+            // Protocols without ports
+            return proto switch
+            {
+                "ICMP" => "ICMP",
+                "GRE" => "GRE / VPN",
+                "ESP" => "IPSec VPN",
+                "AH" => "IPSec VPN",
+                "OSPF" => "OSPF",
+                "IGMP" => "IGMP",
+                _ => proto
+            };
+        }
+
+        var port = dstPort.Value;
+
+        // Well-known ports
+        var byPort = ClassifyByPort(proto, port);
+        if (byPort != null) return byPort;
 
         // Fallback — high ports
         if (port >= 1024)
@@ -40,20 +54,44 @@ public static class ApplicationClassifier
     {
         return port switch
         {
+            // QUIC/HTTP3 must come before generic 443
+            443 when proto == "UDP" => "QUIC / HTTP3",
+
+            // Web
             80 => "HTTP",
             443 => "HTTPS",
             8443 => "HTTPS (Alt)",
+            8080 or 8081 or 8888 => "HTTP Proxy",
+
+            // Proxmox
+            8006 => "Proxmox VE",
+            8007 => "Proxmox Backup Server",
+
+            // DNS
             53 => "DNS",
             853 => "DNS over TLS",
             5353 => "mDNS",
+            5355 => "LLMNR",
+
+            // Remote Access
             22 => "SSH",
             23 => "Telnet",
+            3389 => "RDP",
+            >= 5900 and <= 5909 => "VNC",
+
+            // File Transfer
             21 or 20 => "FTP",
+            69 => "TFTP",
+            115 => "SFTP",
+            873 => "rsync",
+            2049 => "NFS",
+            445 => "SMB / CIFS",
+            137 or 138 or 139 => "NetBIOS / SMB",
+
+            // Email
             25 or 465 or 587 => "Email (SMTP)",
             110 or 995 => "Email (POP3)",
             143 or 993 => "Email (IMAP)",
-            3389 => "RDP",
-            >= 5900 and <= 5909 => "VNC",
 
             // VPN
             1194 => "OpenVPN",
@@ -62,39 +100,78 @@ public static class ApplicationClassifier
             1723 => "PPTP VPN",
             51820 => "WireGuard",
 
+            // Database
+            3306 => "MySQL",
+            5432 => "PostgreSQL",
+            1433 or 1434 => "MSSQL",
+            27017 => "MongoDB",
+            6379 => "Redis",
+            11211 => "Memcached",
+            9200 or 9300 => "Elasticsearch",
+
+            // Message Queues / Middleware
+            5672 or 5671 => "AMQP / RabbitMQ",
+            9092 => "Kafka",
+            1883 or 8883 => "MQTT",
+
+            // Directory / Auth
+            389 or 636 => "LDAP",
+            88 => "Kerberos",
+            749 => "Kerberos Admin",
+
+            // Printing
+            631 => "IPP (Printing)",
+            9100 => "RAW Print",
+
+            // Voice / Chat (guarded patterns first)
+            3478 when proto == "UDP" => "STUN / TURN",
+            >= 50000 and <= 50100 when proto == "UDP" => "TeamSpeak (Voice)",
+            >= 16384 and <= 16487 when proto == "UDP" => "RTP (VoIP)",
+
             // Gaming
-            >= 3478 and <= 3480 => "Battle.net",           // Blizzard
-            1119 or 1120 => "Battle.net",           // Blizzard classic
-            >= 27015 and <= 27030 => "Steam",                // Steam game servers
-            >= 27036 and <= 27037 => "Steam",                // Steam local
+            >= 3478 and <= 3480 => "Battle.net",
+            1119 or 1120 => "Battle.net",
+            >= 27015 and <= 27030 => "Steam",
+            >= 27036 and <= 27037 => "Steam",
             4380 => "Steam",
             6672 or 14242 or 14243 => "Epic Games",
             9339 or 9345 => "Supercell",
             5222 or 5223 => "XMPP / Game Chat",
             3074 => "Xbox Live",
             >= 3658 and <= 3659 => "PlayStation Network",
+            25565 => "Minecraft",
 
             // Voice / Chat
             9987 => "TeamSpeak",
-            >= 50000 and <= 50100 when proto == "UDP" => "TeamSpeak (Voice)",
-            // Discord uses 443 (caught above) + UDP 50000-65535
-            // Mumble
             64738 => "Mumble",
+            5060 or 5061 => "SIP (VoIP)",
 
             // Streaming
             1935 => "RTMP (Streaming)",
             554 => "RTSP (Streaming)",
             8554 => "RTSP (Alt)",
 
-            // NTP / SNMP / Syslog
+            // Infrastructure
             123 => "NTP",
             161 or 162 => "SNMP",
             514 => "Syslog",
-
-            // DHCP
             67 or 68 => "DHCP",
+            546 or 547 => "DHCPv6",
+            179 => "BGP",
+            520 or 521 => "RIP",
 
-            // Mikrotik 
+            // Container / Orchestration
+            2375 or 2376 => "Docker",
+            6443 => "Kubernetes API",
+            2379 or 2380 => "etcd",
+            8500 or 8501 => "Consul",
+
+            // Monitoring
+            9090 => "Prometheus",
+            3000 => "Grafana",
+            8086 => "InfluxDB",
+
+            // Mikrotik
             8291 => "Winbox",
             8728 or 8729 => "RouterOS API",
 

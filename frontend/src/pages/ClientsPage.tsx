@@ -1,66 +1,458 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { api } from '../api';
-import { Card, EmptyState } from '../components/ui';
-import { Users, Search } from 'lucide-react';
+import { useState, useMemo } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { api, type ClientDto, type ClientUpdateDto } from '../api';
+import { Card, EmptyState, Button, SourceBadge } from '../components/ui';
+import { DeviceIcon, ALL_ICONS, guessIcon } from '../components/DeviceIcon';
+import { formatBytes, formatBitsPerSec } from '../utils';
+import { Users, Search, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Cable, Wifi, X } from 'lucide-react';
+import { AppIcon } from '../components/AppIcons';
 import styles from './ClientsPage.module.css';
 
+/** Get the effective icon: use user-set icon, or auto-guess from hostname/vendor. */
+function effectiveIcon(c: ClientDto): string {
+  if (c.icon && c.icon !== 'unknown') return c.icon;
+  return guessIcon(c.hostname, c.macVendor);
+}
+
+/** Display source: for WiFi clients from "Multiple" sources, show "UniFi" since WiFi data comes from UniFi. */
+function displaySource(c: ClientDto): string {
+  if (c.source === 'Multiple' && c.isWired === false) return 'UniFi';
+  return c.source;
+}
+
+type SortKey = 'name' | 'ipAddress' | 'vendor' | 'connection' | 'rxRate' | 'txRate' | 'activity';
+type SortDir = 'asc' | 'desc';
+
+/** Last 5 chars of MAC: "bc:22" */
+function macSuffix(mac: string): string {
+  return mac.length >= 5 ? mac.slice(-5) : mac;
+}
+
+/** Determine if client was seen recently (within 60s) */
+function isOnline(lastSeenAt: string): boolean {
+  return Date.now() - new Date(lastSeenAt).getTime() < 60_000;
+}
+
+/** Derive WiFi experience label from signal (dBm) */
+function getExperience(signal: number | null): string | null {
+  if (signal === null) return null;
+  if (signal > -50) return 'Excellent';
+  if (signal > -65) return 'Good';
+  if (signal > -75) return 'Fair';
+  return 'Poor';
+}
+
+/** Format WiFi technology + streams: "WiFi 4, 1x1" */
+function formatWifiTech(tech: string | null): string | null {
+  if (!tech) return null;
+  const map: Record<string, string> = {
+    wifi4: 'WiFi 4', wifi5: 'WiFi 5', wifi6: 'WiFi 6',
+    wifi6e: 'WiFi 6E', wifi7: 'WiFi 7',
+  };
+  return map[tech.toLowerCase()] ?? tech;
+}
+
+/** Format channel info: "1 (2.4 GHz)" or "44 (5 GHz)" */
+function formatChannel(ch: number | null): string | null {
+  if (ch === null) return null;
+  let band = '2.4 GHz';
+  if (ch >= 32 && ch <= 177) band = '5 GHz';
+  else if (ch > 177) band = '6 GHz';
+  return `${ch} (${band})`;
+}
+
+function getConnectionLabel(c: ClientDto): string {
+  if (c.interface) return c.interface;
+  if (c.isWired === true) return c.linkSpeedMbps ? `${c.linkSpeedMbps} Mbps` : 'Wired';
+  if (c.isWired === false) return 'WiFi';
+  return '—';
+}
+
+function getSortValue(c: ClientDto, key: SortKey): string | number {
+  switch (key) {
+    case 'name': return (c.displayName || c.hostname || c.macAddress).toLowerCase();
+    case 'ipAddress': return c.ipAddress ?? '';
+    case 'vendor': return (c.macVendor ?? '').toLowerCase();
+    case 'connection': return getConnectionLabel(c);
+    case 'rxRate': return c.rxRate;
+    case 'txRate': return c.txRate;
+    case 'activity': return c.txRate + c.rxRate;
+    default: return 0;
+  }
+}
+
 export function ClientsPage() {
+  const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
+  const [sourceFilter, setSourceFilter] = useState<string>('');
+  const [selectedClientId, setSelectedClientId] = useState<number | null>(null);
+  const [sortKey, setSortKey] = useState<SortKey>('name');
+  const [sortDir, setSortDir] = useState<SortDir>('asc');
+
   const { data: clients, isLoading } = useQuery({
-    queryKey: ['clients', search],
-    queryFn: () => api.getClients(undefined, search || undefined),
+    queryKey: ['clients', search, sourceFilter],
+    queryFn: () => api.getClients(search || undefined, sourceFilter || undefined),
+    refetchInterval: 5_000,
   });
+
+  const sorted = useMemo(() => {
+    if (!clients) return [];
+    return [...clients].sort((a, b) => {
+      const av = getSortValue(a, sortKey);
+      const bv = getSortValue(b, sortKey);
+      let cmp = 0;
+      if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
+      else cmp = String(av).localeCompare(String(bv));
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [clients, sortKey, sortDir]);
+
+  // Always derive selectedClient from fresh query data so the detail panel stays up-to-date
+  const selectedClient = useMemo(() => {
+    if (selectedClientId === null || !clients) return null;
+    return clients.find(c => c.id === selectedClientId) ?? null;
+  }, [clients, selectedClientId]);
+
+  function toggleSort(key: SortKey) {
+    if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    else { setSortKey(key); setSortDir('asc'); }
+  }
+
+  function SortHeader({ label, sortId, align }: { label: string; sortId: SortKey; align?: 'right' }) {
+    const active = sortKey === sortId;
+    return (
+      <th
+        className={`${styles.sortable} ${align === 'right' ? styles.thRight : ''}`}
+        onClick={() => toggleSort(sortId)}
+      >
+        <span className={styles.thContent}>
+          {label}
+          {active && (sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
+        </span>
+      </th>
+    );
+  }
 
   return (
     <div className={styles.page}>
       <div className={styles.header}>
         <h1 className={styles.title}>Clients</h1>
-        <div className={styles.searchWrap}>
-          <Search size={14} className={styles.searchIcon} />
-          <input
-            className={styles.searchInput}
-            placeholder="Search by IP, MAC, or hostname..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+        <div className={styles.filters}>
+          <div className={styles.searchWrap}>
+            <Search size={14} className={styles.searchIcon} />
+            <input
+              className={styles.searchInput}
+              placeholder="Search by IP, MAC, name, or vendor..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <select
+            className={styles.filterSelect}
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value)}
+          >
+            <option value="">All Sources</option>
+            <option value="Mikrotik">Mikrotik</option>
+            <option value="UniFi">UniFi</option>
+            <option value="Multiple">Multiple</option>
+          </select>
         </div>
       </div>
 
-      <Card>
-        {isLoading ? (
-          <div className={styles.loading}>Loading...</div>
-        ) : !clients || clients.length === 0 ? (
-          <EmptyState icon={<Users size={24} />} title="No clients" description="ARP entries will appear once a router is connected." />
-        ) : (
-          <div className={styles.tableWrap}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>IP Address</th>
-                  <th>MAC Address</th>
-                  <th>Hostname</th>
-                  <th>Interface</th>
-                  <th>Device</th>
-                  <th>Last Seen</th>
-                </tr>
-              </thead>
-              <tbody>
-                {clients.map((c) => (
-                  <tr key={c.id}>
-                    <td className="mono">{c.ipAddress}</td>
-                    <td className="mono">{c.macAddress}</td>
-                    <td>{c.hostname ?? '—'}</td>
-                    <td>{c.interface ?? '—'}</td>
-                    <td>{c.deviceName}</td>
-                    <td className={styles.caption}>{new Date(c.lastSeenAt).toLocaleString()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      {sorted.length > 0 && (
+        <div className={styles.stats}>
+          <div className={styles.statItem}>
+            <span className={styles.statValue}>{sorted.length}</span>
+            <span className={styles.statLabel}>Total</span>
+          </div>
+          <div className={styles.statItem}>
+            <span className={styles.statValue}>{sorted.filter(c => c.isWired === true).length}</span>
+            <span className={styles.statLabel}>Wired</span>
+          </div>
+          <div className={styles.statItem}>
+            <span className={styles.statValue}>{sorted.filter(c => c.isWired === false).length}</span>
+            <span className={styles.statLabel}>Wireless</span>
+          </div>
+          <div className={styles.statItem}>
+            <span className={styles.statValue}>
+              {formatBitsPerSec(sorted.reduce((sum, c) => sum + c.txRate + c.rxRate, 0))}
+            </span>
+            <span className={styles.statLabel}>Total Activity</span>
+          </div>
+        </div>
+      )}
+
+      <div className={styles.splitLayout}>
+        <div className={styles.splitMain}>
+          <Card>
+            {isLoading ? (
+              <div className={styles.loading}>Loading...</div>
+            ) : sorted.length === 0 ? (
+              <EmptyState icon={<Users size={24} />} title="No clients" description="Clients will appear once devices are connected and polled." />
+            ) : (
+              <div className={styles.tableWrap}>
+                <table className={styles.table}>
+                  <colgroup>
+                    <col style={{ width: '22%' }} />
+                    <col style={{ width: '14%' }} />
+                    <col style={{ width: '12%' }} />
+                    <col style={{ width: '14%' }} />
+                    <col style={{ width: '9%' }} />
+                    <col style={{ width: '9%' }} />
+                    <col style={{ width: '9%' }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <SortHeader label="Name" sortId="name" />
+                      <SortHeader label="Vendor" sortId="vendor" />
+                      <SortHeader label="Connection" sortId="connection" />
+                      <SortHeader label="IP Address" sortId="ipAddress" />
+                      <SortHeader label="Activity" sortId="activity" align="right" />
+                      <SortHeader label="Download" sortId="rxRate" align="right" />
+                      <SortHeader label="Upload" sortId="txRate" align="right" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sorted.map((c) => (
+                      <ClientRow
+                        key={c.id}
+                        client={c}
+                        active={selectedClientId === c.id}
+                        onClick={() => setSelectedClientId(selectedClientId === c.id ? null : c.id)}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </div>
+
+        {selectedClient && (
+          <div className={styles.splitSide}>
+            <ClientDetailPanel
+              client={selectedClient}
+              onClose={() => setSelectedClientId(null)}
+              onSaved={() => {
+                setSelectedClientId(null);
+                queryClient.invalidateQueries({ queryKey: ['clients'] });
+              }}
+            />
           </div>
         )}
-      </Card>
+      </div>
     </div>
+  );
+}
+
+function ClientDetailPanel({ client, onClose, onSaved }: { client: ClientDto; onClose: () => void; onSaved: () => void }) {
+  const name = client.displayName || client.hostname || client.macAddress;
+  const [editName, setEditName] = useState(client.displayName ?? '');
+  const [editIcon, setEditIcon] = useState(effectiveIcon(client));
+  const online = isOnline(client.lastSeenAt);
+
+  const updateMut = useMutation({
+    mutationFn: (dto: ClientUpdateDto) => api.updateClient(client.id, dto),
+    onSuccess: onSaved,
+  });
+
+  const { data: trafficData } = useQuery({
+    queryKey: ['client-traffic', client.id],
+    queryFn: () => api.getClientTraffic(client.id, 24),
+  });
+
+  return (
+    <Card>
+      <button className={styles.closeBtn} onClick={onClose}><X size={16} /></button>
+
+      <div className={styles.detailHeader}>
+        <span className={`${styles.statusDot} ${online ? styles.online : styles.offline}`} />
+        <DeviceIcon icon={effectiveIcon(client)} size={24} />
+        <div className={styles.detailHeaderInfo}>
+          <span className={styles.detailHeaderName}>{name}</span>
+          <span className={styles.detailHeaderMac}>{client.macAddress}</span>
+        </div>
+      </div>
+
+      <div className={styles.detailSection}>
+        <div className={styles.detailGrid}>
+          <div className={styles.detailGridItem}>
+            <span className={styles.detailGridLabel}>IP Address</span>
+            <span className={`${styles.detailGridValue} mono`}>{client.ipAddress ?? '—'}</span>
+          </div>
+          <div className={styles.detailGridItem}>
+            <span className={styles.detailGridLabel}>Vendor</span>
+            <span className={styles.detailGridValue}>{client.macVendor ?? '—'}</span>
+          </div>
+          <div className={styles.detailGridItem}>
+            <span className={styles.detailGridLabel}>Source</span>
+            <SourceBadge source={displaySource(client)} />
+          </div>
+          <div className={styles.detailGridItem}>
+            <span className={styles.detailGridLabel}>Connection</span>
+            <span className={styles.detailGridValue}>{getConnectionLabel(client)}</span>
+          </div>
+          {client.isWired === false && (
+            <>
+              {client.wifiTechnology && (
+                <div className={styles.detailGridItem}>
+                  <span className={styles.detailGridLabel}>WiFi</span>
+                  <span className={styles.detailGridValue}>{formatWifiTech(client.wifiTechnology)}</span>
+                </div>
+              )}
+              {client.wifiChannel !== null && (
+                <div className={styles.detailGridItem}>
+                  <span className={styles.detailGridLabel}>Channel</span>
+                  <span className={styles.detailGridValue}>{formatChannel(client.wifiChannel)}</span>
+                </div>
+              )}
+              {client.signal !== null && (
+                <div className={styles.detailGridItem}>
+                  <span className={styles.detailGridLabel}>Experience</span>
+                  <span className={`${styles.detailGridValue} ${styles.experience} ${styles[`exp${getExperience(client.signal)}`]}`}>
+                    {getExperience(client.signal)}
+                  </span>
+                </div>
+              )}
+            </>
+          )}
+          <div className={styles.detailGridItem}>
+            <span className={styles.detailGridLabel}>Activity</span>
+            <span className={styles.detailGridValue}>
+              <span className={styles.download}><ArrowDown size={10} />{formatBitsPerSec(client.rxRate)}</span>
+              {' '}
+              <span className={styles.upload}><ArrowUp size={10} />{formatBitsPerSec(client.txRate)}</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className={styles.detailSectionEdit}>
+        <div className={styles.editSectionTitle}>Edit</div>
+        <div className={styles.editField}>
+          <label className={styles.editLabel}>Display Name</label>
+          <input
+            className={styles.editInput}
+            value={editName}
+            onChange={(e) => setEditName(e.target.value)}
+            placeholder={client.hostname ?? client.macAddress}
+          />
+        </div>
+        <div className={styles.editField}>
+          <label className={styles.editLabel}>Icon</label>
+          <div className={styles.iconGrid}>
+            {ALL_ICONS.map((ic) => (
+              <button
+                key={ic}
+                type="button"
+                className={`${styles.iconOption} ${editIcon === ic ? styles.iconSelected : ''}`}
+                onClick={() => setEditIcon(ic)}
+                title={ic}
+              >
+                <DeviceIcon icon={ic} size={18} />
+              </button>
+            ))}
+          </div>
+        </div>
+        <Button
+          onClick={() => updateMut.mutate({ displayName: editName || undefined, icon: editIcon })}
+          disabled={updateMut.isPending}
+        >
+          {updateMut.isPending ? 'Saving...' : 'Save'}
+        </Button>
+      </div>
+
+      {trafficData && trafficData.applications.length > 0 && (
+        <div className={styles.detailSection}>
+          <div className={styles.detailSectionTitle}>Traffic (24h)</div>
+          <div className={styles.detailList}>
+            {trafficData.applications.map((a) => (
+              <div key={a.application} className={styles.trafficAppBlock}>
+                <div className={styles.detailItem}>
+                  <div className={styles.detailItemName}>
+                    <AppIcon name={a.application} size={14} />
+                    <span>{a.application}</span>
+                  </div>
+                  <div className={styles.detailItemStats}>
+                    <span className={styles.download}><ArrowDown size={10} />{formatBytes(a.rxBytes)}</span>
+                    <span className={styles.upload}><ArrowUp size={10} />{formatBytes(a.txBytes)}</span>
+                  </div>
+                </div>
+                {a.topDestinations && a.topDestinations.length > 0 && (
+                  <div className={styles.destList}>
+                    {a.topDestinations.map((d, i) => {
+                      const domain = d.domain;
+                      const faviconDomain = domain ? domain.replace(/^.*?\.(?=[^.]+\.[^.]+$)/, '') : null;
+                      return (
+                        <div key={i} className={styles.destRow}>
+                          <div className={styles.destRowInfo}>
+                            {faviconDomain && (
+                              <img
+                                className={styles.destFavicon}
+                                src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(faviconDomain)}&sz=16`}
+                                alt=""
+                                width={14}
+                                height={14}
+                              />
+                            )}
+                            <span className={styles.destRowDomain}>{domain || d.ip || 'Unknown'}</span>
+                          </div>
+                          {d.ip && <div className={styles.destRowIp}>{d.ip}</div>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: boolean; onClick: () => void }) {
+  const name = c.displayName || c.hostname || c.macAddress;
+  const suffix = macSuffix(c.macAddress);
+  const online = isOnline(c.lastSeenAt);
+  const connectionLabel = getConnectionLabel(c);
+
+  return (
+    <tr className={`${styles.clickableRow} ${active ? styles.activeRow : ''}`} onClick={onClick}>
+      <td className={styles.nameCell}>
+        <span className={`${styles.statusDot} ${styles.nameDot} ${online ? styles.online : styles.offline}`} />
+        <DeviceIcon icon={effectiveIcon(c)} size={16} className={styles.nameIcon} />
+        <span className={styles.clientName}>{name}</span>
+        {' '}
+        <span className={styles.macSuffix}>{suffix}</span>
+      </td>
+      <td className={styles.vendorCell}>{c.macVendor ?? '—'}</td>
+      <td className={styles.connectionCell}>
+        {c.isWired !== null && (
+          <span className={styles.connectionIcon}>
+            {c.isWired ? <Cable size={12} /> : <Wifi size={12} />}
+          </span>
+        )}
+        {connectionLabel}
+      </td>
+      <td className={`${styles.ipCell} mono`}>{c.ipAddress ?? '—'}</td>
+      <td className={`${styles.bandwidthCell} mono`}>
+        {(c.txRate + c.rxRate) > 0 ? formatBitsPerSec(c.txRate + c.rxRate) : '0 bps'}
+      </td>
+      <td className={`${styles.bandwidthCell} mono`}>
+        <span className={styles.download}>
+          <ArrowDown size={11} />
+          {c.rxRate > 0 ? formatBitsPerSec(c.rxRate) : '0 bps'}
+        </span>
+      </td>
+      <td className={`${styles.bandwidthCell} mono`}>
+        <span className={styles.upload}>
+          <ArrowUp size={11} />
+          {c.txRate > 0 ? formatBitsPerSec(c.txRate) : '0 bps'}
+        </span>
+      </td>
+    </tr>
   );
 }

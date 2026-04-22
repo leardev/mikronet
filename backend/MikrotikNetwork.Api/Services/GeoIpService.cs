@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net;
 using MaxMind.Db;
 
@@ -37,6 +38,57 @@ public sealed class GeoIpService : IDisposable
     }
 
     public bool IsAvailable => _reader != null;
+
+    /// <summary>
+    /// Downloads the free DB-IP Lite Country MMDB if the file doesn't exist.
+    /// Call before the service is resolved from DI.
+    /// </summary>
+    public static async Task EnsureDatabaseAsync(string dbPath, ILogger logger)
+    {
+        if (File.Exists(dbPath))
+        {
+            logger.LogInformation("GeoIP database already exists at {Path}", dbPath);
+            return;
+        }
+
+        var dir = Path.GetDirectoryName(dbPath);
+        if (dir != null) Directory.CreateDirectory(dir);
+
+        // Try current month first, then previous month
+        var now = DateTime.UtcNow;
+        var months = new[] { now, now.AddMonths(-1) };
+
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
+
+        foreach (var month in months)
+        {
+            var url = $"https://download.db-ip.com/free/dbip-country-lite-{month:yyyy-MM}.mmdb.gz";
+            try
+            {
+                logger.LogInformation("Downloading GeoIP database from {Url}...", url);
+                using var response = await http.GetAsync(url);
+                response.EnsureSuccessStatusCode();
+
+                var tempPath = dbPath + ".tmp";
+                await using (var gzStream = await response.Content.ReadAsStreamAsync())
+                await using (var decompressed = new GZipStream(gzStream, CompressionMode.Decompress))
+                await using (var fileStream = File.Create(tempPath))
+                {
+                    await decompressed.CopyToAsync(fileStream);
+                }
+                File.Move(tempPath, dbPath, overwrite: true);
+
+                logger.LogInformation("GeoIP database downloaded to {Path}", dbPath);
+                return;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to download GeoIP database from {Url}", url);
+            }
+        }
+
+        logger.LogWarning("Could not download GeoIP database. Geo lookups will be unavailable.");
+    }
 
     public GeoIpResult? Lookup(string ipString)
     {

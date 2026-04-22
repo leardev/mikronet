@@ -72,6 +72,14 @@ export interface DashboardDto {
   alertCount: number;
   wanInfo: WanInfoDto | null;
   devices: DeviceDto[];
+  latency: DashboardLatencyDto[];
+}
+
+export interface DashboardLatencyDto {
+  id: string;
+  label: string;
+  host: string;
+  latencyMs: number | null;
 }
 
 export interface MonitoredHostDto {
@@ -94,18 +102,50 @@ export interface LatencyHostDetailDto {
   measurements: LatencyDataPointDto[];
 }
 
+export interface TrafficDestinationDto {
+  domain: string | null;
+  ip: string | null;
+  asn: string | null;
+  txBytes: number;
+  rxBytes: number;
+  totalBytes: number;
+}
+
 export interface TrafficByApplicationDto {
   application: string;
   txBytes: number;
   rxBytes: number;
   totalBytes: number;
   percentage: number;
+  topDestinations: TrafficDestinationDto[] | null;
 }
 
 export interface TrafficSummaryDto {
   totalTxBytes: number;
   totalRxBytes: number;
   applications: TrafficByApplicationDto[];
+}
+
+export interface TrafficByClientDto {
+  sourceIp: string;
+  hostname: string | null;
+  txBytes: number;
+  rxBytes: number;
+}
+
+export interface ClientTrafficByAppDto {
+  application: string;
+  txBytes: number;
+  rxBytes: number;
+  totalBytes: number;
+  percentage: number;
+  topDestinations: TrafficDestinationDto[] | null;
+}
+
+export interface ClientTrafficSummaryDto {
+  totalTxBytes: number;
+  totalRxBytes: number;
+  applications: ClientTrafficByAppDto[];
 }
 
 export interface GeoTrafficCountryDto {
@@ -126,6 +166,36 @@ export interface ArpEntryDto {
   hostname: string | null;
   isComplete: boolean;
   lastSeenAt: string;
+}
+
+export interface ClientDto {
+  id: number;
+  macAddress: string;
+  ipAddress: string | null;
+  hostname: string | null;
+  displayName: string | null;
+  icon: string;
+  macVendor: string | null;
+  source: string;
+  interface: string | null;
+  isWired: boolean | null;
+  wifiTechnology: string | null;
+  wifiChannel: number | null;
+  linkSpeedMbps: number | null;
+  rssi: number | null;
+  signal: number | null;
+  txRate: number;
+  rxRate: number;
+  txBytes: number;
+  rxBytes: number;
+  uptimeSeconds: number | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+}
+
+export interface ClientUpdateDto {
+  displayName?: string;
+  icon?: string;
 }
 
 export interface DeviceCreateDto {
@@ -203,6 +273,19 @@ export interface UnifiNetworkDto {
   lastUpdatedAt: string;
 }
 
+export interface UnifiWifiBroadcastDto {
+  id: string;
+  name: string;
+  enabled: boolean;
+  hideName: boolean;
+  securityType: string | null;
+  wifiType: string | null;
+  broadcastingFrequencies: string | null;
+  clientIsolationEnabled: boolean;
+  broadcastingDeviceFilterType: string | null;
+  lastUpdatedAt: string;
+}
+
 // API functions
 export const api = {
   getDashboard: () => fetchJson<DashboardDto>('/dashboard'),
@@ -226,16 +309,37 @@ export const api = {
     const qs = params.toString();
     return fetchJson<TrafficSummaryDto>(`/traffic/applications${qs ? `?${qs}` : ''}`);
   },
+  getTrafficAppClients: (appName: string, hours?: number) => {
+    const params = new URLSearchParams();
+    if (hours) params.set('hours', String(hours));
+    const qs = params.toString();
+    return fetchJson<TrafficByClientDto[]>(`/traffic/applications/${encodeURIComponent(appName)}/clients${qs ? `?${qs}` : ''}`);
+  },
+  getTrafficAppDestinations: (appName: string, hours?: number) => {
+    const params = new URLSearchParams();
+    if (hours) params.set('hours', String(hours));
+    const qs = params.toString();
+    return fetchJson<TrafficDestinationDto[]>(`/traffic/applications/${encodeURIComponent(appName)}/destinations${qs ? `?${qs}` : ''}`);
+  },
+  getClientTraffic: (clientId: number, hours?: number) => {
+    const params = new URLSearchParams();
+    if (hours) params.set('hours', String(hours));
+    const qs = params.toString();
+    return fetchJson<ClientTrafficSummaryDto>(`/traffic/clients/${clientId}/applications${qs ? `?${qs}` : ''}`);
+  },
   getGeoTraffic: (hours?: number) =>
     fetchJson<GeoTrafficCountryDto[]>(`/traffic/geo${hours ? `?hours=${hours}` : ''}`),
 
-  getClients: (deviceId?: string, search?: string) => {
+  getClients: (search?: string, source?: string) => {
     const params = new URLSearchParams();
-    if (deviceId) params.set('deviceId', deviceId);
     if (search) params.set('search', search);
+    if (source) params.set('source', source);
     const qs = params.toString();
-    return fetchJson<ArpEntryDto[]>(`/clients${qs ? `?${qs}` : ''}`);
+    return fetchJson<ClientDto[]>(`/clients${qs ? `?${qs}` : ''}`);
   },
+  getClient: (id: number) => fetchJson<ClientDto>(`/clients/${id}`),
+  updateClient: (id: number, dto: ClientUpdateDto) => putJson<ClientDto>(`/clients/${id}`, dto),
+  getClientIcons: () => fetchJson<string[]>('/clients/icons'),
 
   // === UniFi Integration ===
   getUnifiConfig: () => fetchJson<UnifiConfigDto | null>('/unifi/config'),
@@ -249,8 +353,9 @@ export const api = {
     const qs = params.toString();
     return fetchJson<UnifiSiteDto[]>(`/unifi/sites${qs ? `?${qs}` : ''}`);
   },
-  syncUnifi: () => postJson<{ devices: number; clients: number; networks: number }>('/unifi/sync', {}),
+  syncUnifi: () => postJson<{ devices: number; clients: number; networks: number; wifiBroadcasts: number }>('/unifi/sync', {}),
   getUnifiDevices: () => fetchJson<UnifiDeviceDto[]>('/unifi/devices'),
   getUnifiClients: () => fetchJson<UnifiClientDto[]>('/unifi/clients'),
   getUnifiNetworks: () => fetchJson<UnifiNetworkDto[]>('/unifi/networks'),
+  getUnifiWifiBroadcasts: () => fetchJson<UnifiWifiBroadcastDto[]>('/unifi/wifi/broadcasts'),
 };

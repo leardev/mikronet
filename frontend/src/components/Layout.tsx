@@ -4,7 +4,6 @@ import {
   Server,
   Users,
   Activity,
-  Clock,
   Globe,
   Settings,
 } from 'lucide-react';
@@ -15,7 +14,6 @@ const NAV_ITEMS = [
   { to: '/devices', icon: Server, label: 'Devices' },
   { to: '/clients', icon: Users, label: 'Clients' },
   { to: '/traffic', icon: Activity, label: 'Traffic' },
-  { to: '/latency', icon: Clock, label: 'Latency' },
   { to: '/map', icon: Globe, label: 'Map' },
   { to: '/settings', icon: Settings, label: 'Settings' },
 ];

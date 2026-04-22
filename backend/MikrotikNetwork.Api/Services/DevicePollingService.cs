@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.Sockets;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
@@ -9,14 +10,27 @@ public class DevicePollingService(
     IServiceScopeFactory scopeFactory,
     GeoIpService geoIp,
     UnifiApiService unifiApi,
+    MacVendorService macVendor,
     ILogger<DevicePollingService> logger) : BackgroundService
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(4);
 
+    // Track previous connection byte totals per device to compute deltas
+    private readonly ConcurrentDictionary<string, long> _prevConnectionBytes = new();
+
+    // Reverse DNS cache: IP → domain name (populated from RouterOS DNS cache + PTR lookups)
+    private readonly ConcurrentDictionary<string, string> _dnsReverseMap = new(StringComparer.OrdinalIgnoreCase);
+
+    // Cache of IPs we've already attempted PTR lookups for (to avoid repeated failures)
+    private readonly ConcurrentDictionary<string, bool> _ptrAttempted = new(StringComparer.OrdinalIgnoreCase);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+
+        // Load MAC vendor database in the background
+        _ = macVendor.TryLoadFullDatabaseAsync();
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -50,6 +64,9 @@ public class DevicePollingService(
 
         // Poll UniFi in parallel alongside Mikrotik devices
         tasks.Add(PollUnifiAsync(ct));
+
+        // Poll latency targets
+        tasks.Add(PollLatencyAsync(ct));
 
         await Task.WhenAll(tasks);
     }
@@ -92,8 +109,14 @@ public class DevicePollingService(
                     arp.Hostname = hostname;
             }
 
-            // --- Firewall connections → Traffic + Geo ---
-            await PollConnectionsAsync(client, db, device, ct);
+            // --- DNS cache → reverse IP→domain map ---
+            await PollDnsCacheAsync(client, ct);
+
+            // --- Firewall connections → Traffic + Geo + per-client bandwidth ---
+            var perClientBytes = await PollConnectionsWithClientBytesAsync(client, db, device, ct);
+
+            // --- Sync unified Client records from ARP + connection data ---
+            await SyncMikrotikClientsAsync(db, device, dhcpHostnames, perClientBytes, ct);
 
             device.Status = DeviceStatus.Online;
             device.LastSeenAt = DateTime.UtcNow;
@@ -259,73 +282,206 @@ public class DevicePollingService(
         return result;
     }
 
-    // ========== Connection Tracking → Traffic + Geo ==========
+    // ========== DNS Cache → IP→Domain Reverse Map ==========
 
-    private async Task PollConnectionsAsync(RouterOsClient client, AppDbContext db, Device device, CancellationToken ct)
+    private async Task PollDnsCacheAsync(RouterOsClient client, CancellationToken ct)
     {
+        try
+        {
+            var entries = await client.ExecuteAsync("/ip/dns/cache/print", ct);
+            foreach (var entry in entries)
+            {
+                entry.TryGetValue("name", out var name);
+                entry.TryGetValue("address", out var address);
+                entry.TryGetValue("type", out var type);
+
+                // Only care about A/AAAA records that resolved to an IP
+                if (name == null || address == null) continue;
+                if (type != null && type != "A" && type != "AAAA") continue;
+
+                // Store IP → domain (most recent wins)
+                _dnsReverseMap[address] = name;
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Failed to poll DNS cache (non-critical)");
+        }
+    }
+
+    // ========== Connection Tracking → Traffic + Geo + Per-Client Bytes ==========
+
+    private async Task<Dictionary<string, (long TxBytes, long RxBytes)>> PollConnectionsWithClientBytesAsync(
+        RouterOsClient client, AppDbContext db, Device device, CancellationToken ct)
+    {
+        var perClientBytes = new Dictionary<string, (long TxBytes, long RxBytes)>(StringComparer.OrdinalIgnoreCase);
+
         try
         {
             var connections = await client.ExecuteAsync("/ip/firewall/connection/print", ct);
             var now = DateTime.UtcNow;
             var bucketTime = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc);
+            var deviceKey = device.Id.ToString();
 
-            // Aggregate by application
-            var trafficAgg = new Dictionary<string, (string Protocol, int Port, string? DstIp, long TxBytes, long RxBytes)>();
-            // Aggregate by country
+            // Build a snapshot of current cumulative bytes keyed by connection identifier
+            // and compute per-app / per-geo / per-client aggregates from DELTAS only
+            var trafficAgg = new Dictionary<(string App, string? SourceIp, string? DstDomain), (string Protocol, int Port, string? DstIp, string? DstDomain, string? DstAsn, long TxBytes, long RxBytes)>();
             var geoAgg = new Dictionary<string, (string? CountryName, long TxBytes, long RxBytes, long Count)>();
+
+            // Debug: log first connection's raw fields to diagnose classification
+            if (connections.Count > 0)
+            {
+                var sample = connections[0];
+                var keys = string.Join(", ", sample.Select(kv => $"{kv.Key}={kv.Value}"));
+                logger.LogDebug("Connection sample: {Keys}", keys);
+            }
 
             foreach (var conn in connections)
             {
                 conn.TryGetValue("protocol", out var protocol);
+                conn.TryGetValue("src-address", out var srcAddrRaw);
                 conn.TryGetValue("dst-address", out var dstAddrRaw);
+                conn.TryGetValue("dst-port", out var dstPortStr);
+                conn.TryGetValue("src-port", out var srcPortStr);
                 conn.TryGetValue("orig-bytes", out var origBytesStr);
                 conn.TryGetValue("repl-bytes", out var replBytesStr);
+                conn.TryGetValue("orig-fasttrack-bytes", out var origFtStr);
+                conn.TryGetValue("repl-fasttrack-bytes", out var replFtStr);
 
                 if (protocol == null || dstAddrRaw == null) continue;
 
-                long.TryParse(origBytesStr ?? "0", out var txBytes);
-                long.TryParse(replBytesStr ?? "0", out var rxBytes);
+                // Only track outbound traffic (private src → public dst).
+                // Inbound connections produce unclassifiable "proto/port" unknowns.
+                var srcIp = srcAddrRaw;
+                if (srcIp == null || !IsPrivateIp(srcIp)) continue;
 
-                var (dstIp, dstPort) = ParseAddress(dstAddrRaw);
+                long.TryParse(origBytesStr ?? "0", out var origBytes);
+                long.TryParse(replBytesStr ?? "0", out var replBytes);
+                long.TryParse(origFtStr ?? "0", out var origFtBytes);
+                long.TryParse(replFtStr ?? "0", out var replFtBytes);
+                var totalTx = origBytes + origFtBytes;
+                var totalRx = replBytes + replFtBytes;
+
+                // Port comes as a separate field in RouterOS API
+                int? dstPort = int.TryParse(dstPortStr, out var dp) ? dp : null;
+                var dstIp = dstAddrRaw;
+                // Also try ParseAddress as fallback for "IP:PORT" format
+                if (dstPort == null)
+                {
+                    var (parsedIp, parsedPort) = ParseAddress(dstAddrRaw);
+                    dstIp = parsedIp;
+                    dstPort = parsedPort;
+                }
                 if (dstIp == null) continue;
+
+                // Build a unique key for this connection to track deltas
+                var connKey = $"{deviceKey}:{srcAddrRaw}:{srcPortStr}:{dstAddrRaw}:{dstPortStr}:{protocol}";
+                var prevTotal = _prevConnectionBytes.GetValueOrDefault(connKey, 0L);
+                var currentTotal = totalTx + totalRx;
+                _prevConnectionBytes[connKey] = currentTotal;
+
+                // Delta = new bytes since last poll for this connection
+                var deltaTx = prevTotal == 0 ? 0 : (totalTx + totalRx > prevTotal ? totalTx + totalRx - prevTotal : 0);
+                // Split delta proportionally between TX and RX
+                long deltaForTx = 0, deltaForRx = 0;
+                if (deltaTx > 0 && (totalTx + totalRx) > 0)
+                {
+                    var ratio = (double)totalTx / (totalTx + totalRx);
+                    deltaForTx = (long)(deltaTx * ratio);
+                    deltaForRx = deltaTx - deltaForTx;
+                }
+
+                // Per-client cumulative bytes (for rate calculation in Client table)
+                if (srcIp != null && IsPrivateIp(srcIp))
+                {
+                    if (!perClientBytes.TryGetValue(srcIp, out var existing))
+                        perClientBytes[srcIp] = (totalTx, totalRx);
+                    else
+                        perClientBytes[srcIp] = (existing.TxBytes + totalTx, existing.RxBytes + totalRx);
+                }
+
+                // Skip if no new bytes (connection was already tracked)
+                if (deltaForTx == 0 && deltaForRx == 0) continue;
 
                 // Classify application
                 var app = ApplicationClassifier.Classify(protocol, dstPort, dstIp);
-
-                // Refine with GeoIP ASN data
                 var geo = geoIp.Lookup(dstIp);
                 if (geo != null)
                     app = ApplicationClassifier.RefineByAsn(app, geo.AsOrganization);
 
-                // Aggregate traffic by app
-                if (!trafficAgg.TryGetValue(app, out var existing))
+                // Resolve destination domain from DNS cache, or try reverse DNS
+                if (!_dnsReverseMap.TryGetValue(dstIp, out var dstDomain))
                 {
-                    trafficAgg[app] = (protocol.ToUpperInvariant(), dstPort ?? 0, dstIp, txBytes, rxBytes);
+                    // Try async reverse DNS for IPs not in RouterOS cache
+                    if (!_ptrAttempted.ContainsKey(dstIp))
+                    {
+                        _ptrAttempted[dstIp] = true;
+                        try
+                        {
+                            var hostEntry = await System.Net.Dns.GetHostEntryAsync(dstIp);
+                            if (hostEntry.HostName != dstIp)
+                            {
+                                _dnsReverseMap[dstIp] = hostEntry.HostName;
+                                dstDomain = hostEntry.HostName;
+                            }
+                        }
+                        catch { /* PTR lookup failed — no domain */ }
+                    }
+                }
+                var dstAsn = geo?.AsOrganization;
+
+                // Aggregate DELTA traffic by app + source IP + destination domain
+                var sourceIpKey = srcIp != null && IsPrivateIp(srcIp) ? srcIp : null;
+                var aggKey = (app, sourceIpKey, dstDomain);
+                if (!trafficAgg.TryGetValue(aggKey, out var existingTraffic))
+                {
+                    trafficAgg[aggKey] = (protocol.ToUpperInvariant(), dstPort ?? 0, dstIp, dstDomain, dstAsn, deltaForTx, deltaForRx);
                 }
                 else
                 {
-                    trafficAgg[app] = (existing.Protocol, existing.Port, existing.DstIp,
-                        existing.TxBytes + txBytes, existing.RxBytes + rxBytes);
+                    trafficAgg[aggKey] = (existingTraffic.Protocol, existingTraffic.Port, existingTraffic.DstIp,
+                        existingTraffic.DstDomain, existingTraffic.DstAsn ?? dstAsn,
+                        existingTraffic.TxBytes + deltaForTx, existingTraffic.RxBytes + deltaForRx);
                 }
 
-                // Aggregate geo traffic
+                // Aggregate DELTA geo traffic
                 if (geo != null && geo.CountryCode != "??")
                 {
                     if (!geoAgg.TryGetValue(geo.CountryCode, out var geoEntry))
                     {
-                        geoAgg[geo.CountryCode] = (geo.CountryName, txBytes, rxBytes, 1);
+                        geoAgg[geo.CountryCode] = (geo.CountryName, deltaForTx, deltaForRx, 1);
                     }
                     else
                     {
                         geoAgg[geo.CountryCode] = (geoEntry.CountryName,
-                            geoEntry.TxBytes + txBytes, geoEntry.RxBytes + rxBytes, geoEntry.Count + 1);
+                            geoEntry.TxBytes + deltaForTx, geoEntry.RxBytes + deltaForRx, geoEntry.Count + 1);
                     }
                 }
             }
 
-            // Save traffic entries (one per app per poll)
-            foreach (var (app, data) in trafficAgg)
+            // Clean up stale connection keys (connections that have closed)
+            var activeKeys = new HashSet<string>();
+            foreach (var conn in connections)
             {
+                conn.TryGetValue("protocol", out var p);
+                conn.TryGetValue("src-address", out var s);
+                conn.TryGetValue("dst-address", out var d);
+                conn.TryGetValue("src-port", out var sp);
+                conn.TryGetValue("dst-port", out var dpp);
+                if (p != null && d != null)
+                    activeKeys.Add($"{deviceKey}:{s}:{sp}:{d}:{dpp}:{p}");
+            }
+            var prefix = $"{deviceKey}:";
+            foreach (var key in _prevConnectionBytes.Keys)
+            {
+                if (key.StartsWith(prefix) && !activeKeys.Contains(key))
+                    _prevConnectionBytes.TryRemove(key, out _);
+            }
+
+            // Save delta traffic entries (only non-zero)
+            foreach (var ((app, sourceIp, _), data) in trafficAgg)
+            {
+                if (data.TxBytes == 0 && data.RxBytes == 0) continue;
                 db.TrafficEntries.Add(new TrafficEntry
                 {
                     DeviceId = device.Id,
@@ -335,15 +491,18 @@ public class DevicePollingService(
                     Port = data.Port,
                     TxBytes = data.TxBytes,
                     RxBytes = data.RxBytes,
-                    SourceIp = null,
+                    SourceIp = sourceIp,
                     DestinationIp = data.DstIp,
+                    DestinationDomain = data.DstDomain?.Length > 255 ? data.DstDomain[..255] : data.DstDomain,
+                    DestinationAsn = data.DstAsn?.Length > 200 ? data.DstAsn[..200] : data.DstAsn,
                     DestinationCountry = geoIp.Lookup(data.DstIp ?? "")?.CountryCode
                 });
             }
 
-            // Upsert geo traffic summaries (hourly buckets)
+            // Upsert DELTA geo traffic summaries (hourly buckets)
             foreach (var (countryCode, data) in geoAgg)
             {
+                if (data.TxBytes == 0 && data.RxBytes == 0) continue;
                 var existingGeo = await db.GeoTrafficSummaries
                     .FirstOrDefaultAsync(g => g.BucketTime == bucketTime && g.CountryCode == countryCode, ct);
 
@@ -367,13 +526,109 @@ public class DevicePollingService(
                 }
             }
 
-            logger.LogDebug("Device {Name}: {Conn} connections → {Apps} apps, {Countries} countries",
-                device.Name, connections.Count, trafficAgg.Count, geoAgg.Count);
+            logger.LogDebug("Device {Name}: {Conn} connections → {Apps} apps, {Countries} countries, {Clients} client IPs",
+                device.Name, connections.Count, trafficAgg.Count, geoAgg.Count, perClientBytes.Count);
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to fetch connection tracking from {Name}", device.Name);
         }
+
+        return perClientBytes;
+    }
+
+    // ========== Sync Mikrotik Clients → unified Client table ==========
+
+    private async Task SyncMikrotikClientsAsync(
+        AppDbContext db, Device device,
+        Dictionary<string, string> dhcpHostnames,
+        Dictionary<string, (long TxBytes, long RxBytes)> perClientBytes,
+        CancellationToken ct)
+    {
+        try
+        {
+            var arpEntries = await db.ArpEntries
+                .Where(a => a.DeviceId == device.Id)
+                .ToListAsync(ct);
+
+            // Load existing clients by MAC
+            var existingClients = await db.Clients.ToDictionaryAsync(c => c.MacAddress.ToUpperInvariant(), ct);
+            var now = DateTime.UtcNow;
+
+            foreach (var arp in arpEntries)
+            {
+                var macUpper = arp.MacAddress.ToUpperInvariant();
+                var hostname = arp.Hostname;
+                if (hostname == null && dhcpHostnames.TryGetValue(macUpper, out var dhcpName))
+                    hostname = dhcpName;
+
+                // Per-client bandwidth from connections
+                perClientBytes.TryGetValue(arp.IpAddress, out var clientBytes);
+
+                if (existingClients.TryGetValue(macUpper, out var client))
+                {
+                    // Update existing
+                    client.IpAddress = arp.IpAddress;
+                    if (hostname != null) client.Hostname = hostname;
+                    client.Interface = arp.Interface;
+                    client.LastSeenAt = now;
+
+                    // Calculate rate (bytes/sec) from difference since last poll
+                    if (clientBytes.TxBytes > 0 || clientBytes.RxBytes > 0)
+                    {
+                        var prevTx = client.PrevTxBytes;
+                        var prevRx = client.PrevRxBytes;
+                        client.TxRate = clientBytes.TxBytes > prevTx ? (clientBytes.TxBytes - prevTx) / (long)PollInterval.TotalSeconds : 0;
+                        client.RxRate = clientBytes.RxBytes > prevRx ? (clientBytes.RxBytes - prevRx) / (long)PollInterval.TotalSeconds : 0;
+                        client.PrevTxBytes = clientBytes.TxBytes;
+                        client.PrevRxBytes = clientBytes.RxBytes;
+                        client.TxBytes = clientBytes.TxBytes;
+                        client.RxBytes = clientBytes.RxBytes;
+                    }
+
+                    // Update source
+                    if (client.Source == "UniFi") client.Source = "Multiple";
+                    else if (client.Source != "Multiple") client.Source = "Mikrotik";
+
+                    // Vendor lookup if missing
+                    client.MacVendor ??= macVendor.Lookup(arp.MacAddress);
+                }
+                else
+                {
+                    var newClient = new Client
+                    {
+                        MacAddress = arp.MacAddress,
+                        IpAddress = arp.IpAddress,
+                        Hostname = hostname,
+                        Interface = arp.Interface,
+                        Source = "Mikrotik",
+                        MacVendor = macVendor.Lookup(arp.MacAddress),
+                        TxBytes = clientBytes.TxBytes,
+                        RxBytes = clientBytes.RxBytes,
+                        PrevTxBytes = clientBytes.TxBytes,
+                        PrevRxBytes = clientBytes.RxBytes,
+                        FirstSeenAt = now,
+                        LastSeenAt = now
+                    };
+                    db.Clients.Add(newClient);
+                    existingClients[macUpper] = newClient;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to sync unified clients from {Name}", device.Name);
+        }
+    }
+
+    private static bool IsPrivateIp(string ip)
+    {
+        if (!System.Net.IPAddress.TryParse(ip, out var addr)) return false;
+        var bytes = addr.GetAddressBytes();
+        if (bytes.Length != 4) return false;
+        return bytes[0] == 10 ||
+               (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+               (bytes[0] == 192 && bytes[1] == 168);
     }
 
     // ========== UniFi Polling ==========
@@ -435,21 +690,74 @@ public class DevicePollingService(
                 db.UnifiDevices.Add(uDevice);
             }
 
-            // Fetch clients
+            // Fetch clients (list + detail for enrichment)
             var apiClients = await unifiApi.GetClientsAsync(config.ApiHost, apiKey, config.SiteName);
-            var existingClients = await db.UnifiClients.Where(c => c.UnifiConfigId == config.Id).ToListAsync(ct);
-            db.UnifiClients.RemoveRange(existingClients);
+            var existingUnifiClients = await db.UnifiClients.Where(c => c.UnifiConfigId == config.Id).ToListAsync(ct);
+            db.UnifiClients.RemoveRange(existingUnifiClients);
+
+            // Load unified Client table for merging
+            var unifiedClients = await db.Clients.ToDictionaryAsync(c => c.MacAddress.ToUpperInvariant(), ct);
+            var now = DateTime.UtcNow;
+
             foreach (var c in apiClients)
             {
+                var isWired = string.Equals(c.Type, "WIRED", StringComparison.OrdinalIgnoreCase);
+                var mac = c.MacAddress ?? c.Id ?? "";
+
                 db.UnifiClients.Add(new UnifiClient
                 {
                     UnifiConfigId = config.Id,
                     Hostname = c.Name,
                     Ip = c.IpAddress,
-                    Mac = c.Id ?? "",
-                    IsWired = string.Equals(c.Type, "WIRED", StringComparison.OrdinalIgnoreCase),
-                    LastSeenAt = DateTime.UtcNow
+                    Mac = mac,
+                    IsWired = isWired,
+                    LastSeenAt = now
                 });
+
+                // Fetch detail for WiFi/wired info and bandwidth
+                UnifiApiService.ClientDetailApiModel? detail = null;
+                if (c.Id is not null)
+                {
+                    try { detail = await unifiApi.GetClientDetailAsync(config.ApiHost, apiKey, config.SiteName, c.Id); }
+                    catch { /* detail is optional */ }
+                }
+
+                // Sync to unified Client table
+                var macUpper = mac.ToUpperInvariant();
+                if (string.IsNullOrWhiteSpace(macUpper)) continue;
+
+                if (unifiedClients.TryGetValue(macUpper, out var unified))
+                {
+                    // Update existing
+                    if (c.IpAddress != null) unified.IpAddress = c.IpAddress;
+                    if (c.Name != null) unified.Hostname = c.Name;
+                    unified.IsWired = isWired;
+                    unified.LastSeenAt = now;
+
+                    if (unified.Source == "Mikrotik") unified.Source = "Multiple";
+                    else if (unified.Source != "Multiple") unified.Source = "UniFi";
+
+                    unified.MacVendor ??= macVendor.Lookup(mac);
+
+                    if (detail != null) ApplyUnifiDetail(unified, detail, isWired);
+                }
+                else
+                {
+                    var newClient = new Client
+                    {
+                        MacAddress = mac,
+                        IpAddress = c.IpAddress,
+                        Hostname = c.Name,
+                        Source = "UniFi",
+                        IsWired = isWired,
+                        MacVendor = macVendor.Lookup(mac),
+                        FirstSeenAt = now,
+                        LastSeenAt = now
+                    };
+                    if (detail != null) ApplyUnifiDetail(newClient, detail, isWired);
+                    db.Clients.Add(newClient);
+                    unifiedClients[macUpper] = newClient;
+                }
             }
 
             // Fetch networks
@@ -481,6 +789,141 @@ public class DevicePollingService(
             logger.LogWarning(ex, "UniFi polling failed");
             config.ConnectionStatus = "Error";
             await db.SaveChangesAsync(ct);
+        }
+    }
+
+    // ========== Latency Polling ==========
+
+    private async Task PollLatencyAsync(CancellationToken ct)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var hosts = await db.MonitoredHosts.Where(h => h.Enabled).ToListAsync(ct);
+        if (hosts.Count == 0) return;
+
+        var tasks = hosts.Select(h => PingHostAsync(db, h, ct));
+        await Task.WhenAll(tasks);
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    private async Task PingHostAsync(AppDbContext db, MonitoredHost host, CancellationToken ct)
+    {
+        try
+        {
+            using var ping = new System.Net.NetworkInformation.Ping();
+            // Resolve hostname if needed
+            string target = host.Host;
+            if (!System.Net.IPAddress.TryParse(host.Host, out _))
+            {
+                try
+                {
+                    var addresses = await System.Net.Dns.GetHostAddressesAsync(host.Host, ct);
+                    if (addresses.Length > 0)
+                        target = addresses[0].ToString();
+                    else
+                    {
+                        db.LatencyMeasurements.Add(new LatencyMeasurement
+                        {
+                            MonitoredHostId = host.Id,
+                            LatencyMs = null,
+                            IsTimeout = true,
+                            Timestamp = DateTime.UtcNow
+                        });
+                        return;
+                    }
+                }
+                catch
+                {
+                    db.LatencyMeasurements.Add(new LatencyMeasurement
+                    {
+                        MonitoredHostId = host.Id,
+                        LatencyMs = null,
+                        IsTimeout = true,
+                        Timestamp = DateTime.UtcNow
+                    });
+                    return;
+                }
+            }
+
+            var reply = await ping.SendPingAsync(target, 3000);
+            if (reply.Status == System.Net.NetworkInformation.IPStatus.Success)
+            {
+                db.LatencyMeasurements.Add(new LatencyMeasurement
+                {
+                    MonitoredHostId = host.Id,
+                    LatencyMs = reply.RoundtripTime,
+                    IsTimeout = false,
+                    Timestamp = DateTime.UtcNow
+                });
+            }
+            else
+            {
+                db.LatencyMeasurements.Add(new LatencyMeasurement
+                {
+                    MonitoredHostId = host.Id,
+                    LatencyMs = null,
+                    IsTimeout = true,
+                    Timestamp = DateTime.UtcNow
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Ping to {Host} failed", host.Host);
+            db.LatencyMeasurements.Add(new LatencyMeasurement
+            {
+                MonitoredHostId = host.Id,
+                LatencyMs = null,
+                IsTimeout = true,
+                Timestamp = DateTime.UtcNow
+            });
+        }
+    }
+
+    // ========== UniFi Client Detail → Unified Client ==========
+
+    private static void ApplyUnifiDetail(Client client, UnifiApiService.ClientDetailApiModel detail, bool isWired)
+    {
+        client.Rssi = detail.Rssi;
+        client.Signal = detail.Signal;
+        client.UptimeSeconds = detail.Uptime;
+
+        if (isWired)
+        {
+            client.WifiTechnology = null;
+            client.WifiChannel = null;
+            client.LinkSpeedMbps = detail.WiredRateMbps;
+        }
+        else
+        {
+            client.WifiTechnology = detail.WifiTechnology;
+            client.WifiChannel = detail.Channel;
+        }
+
+        // Bandwidth calculation from UniFi cumulative byte counters
+        if (detail.TxBytes.HasValue && detail.RxBytes.HasValue)
+        {
+            var prevTx = client.PrevTxBytes;
+            var prevRx = client.PrevRxBytes;
+            client.TxBytes = detail.TxBytes.Value;
+            client.RxBytes = detail.RxBytes.Value;
+            // Only calculate rate if we have a previous value
+            if (prevTx > 0 || prevRx > 0)
+            {
+                // Use 5-second interval estimate
+                client.TxRate = detail.TxBytes.Value > prevTx ? (detail.TxBytes.Value - prevTx) / 5 : 0;
+                client.RxRate = detail.RxBytes.Value > prevRx ? (detail.RxBytes.Value - prevRx) / 5 : 0;
+            }
+            else if (detail.TxRate.HasValue && detail.RxRate.HasValue)
+            {
+                // Use the API-provided rates if available
+                client.TxRate = detail.TxRate.Value;
+                client.RxRate = detail.RxRate.Value;
+            }
+            client.PrevTxBytes = detail.TxBytes.Value;
+            client.PrevRxBytes = detail.RxBytes.Value;
         }
     }
 

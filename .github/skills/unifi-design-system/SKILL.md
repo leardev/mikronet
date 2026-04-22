@@ -203,6 +203,52 @@ Labels: `12px / 500 / #9ea3ad / margin-bottom 4px`
 
 IP/MAC columns: monospace 12px #9ea3ad. Actions: icon buttons visible on row hover only.
 
+### Client Table (UniFi Layout)
+
+The client/device table follows the UniFi Network Application pattern: a dense, wide table where every row begins with a **status dot** and **device icon**, followed by the client name with a muted MAC suffix.
+
+**Column order (matching UniFi):**
+
+| # | Column | Content | Alignment |
+|---|--------|---------|-----------|
+| 1 | (dot + icon) | 8px status dot (green=online, gray=offline) + 16px device icon | center, 52px fixed |
+| 2 | Name | `{displayName \|\| hostname} {mac_suffix}` — suffix is last 5 chars of MAC (e.g. "bc:22") in `--text-tertiary` | left |
+| 3 | Vendor | MAC vendor or "—" in `--text-secondary`, 12px, truncated | left |
+| 4 | Connection | Interface/AP name or Wired/WiFi indicator | left |
+| 5 | WiFi | Technology + streams: "WiFi 4, 1x1", "WiFi 6, 2x2" or "—" | left |
+| 6 | Experience | Signal quality: "Excellent" / "Good" / "Fair" / "Poor" or "—" | left |
+| 7 | Channel | "1 (2.4 GHz, 40 MHz)" format or "—" | left |
+| 8 | IP Address | Monospace, `--text-secondary` | left |
+| 9 | Activity | Total bandwidth (bps) | right |
+| 10 | Download | `↓` arrow + rate in **light-blue** `#4da6ff` | right |
+| 11 | Upload | `↑` arrow + rate in **purple** `#a78bfa` | right |
+
+**Status dot spec:**
+```css
+.statusDot {
+  width: 8px; height: 8px; border-radius: 50%;
+  flex-shrink: 0;
+}
+.statusDot.online  { background: #00b373; }
+.statusDot.offline { background: #6b7280; }
+```
+
+**Experience badge colors:**
+| Quality | Color | Condition |
+|---------|-------|-----------|
+| Excellent | `#00b373` (green) | signal > −50 dBm |
+| Good | `#4da6ff` (blue) | signal > −65 dBm |
+| Fair | `#f5a623` (amber) | signal > −75 dBm |
+| Poor | `#f03d3d` (red) | signal ≤ −75 dBm |
+
+**Name cell format:**
+- Primary text: display name or hostname, 14px / 500 / `--text-primary`
+- MAC suffix: last 5 chars of MAC address, 14px / 400 / `--text-tertiary`, inline after name with a space
+
+**Channel cell format:**
+- Derive band from channel: channels 1–14 → "2.4 GHz", 32–177 → "5 GHz", 1–7 (6 GHz) → "6 GHz"
+- Format: `"{channel} ({band})"` — e.g. "1 (2.4 GHz)", "44 (5 GHz)"
+
 ### Status Badges
 
 ```css

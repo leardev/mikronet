@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type DeviceCreateDto } from '../api';
-import { Card, Button, StatusBadge, Modal, Input, Select, EmptyState } from '../components/ui';
+import { api, type DeviceCreateDto, type DeviceDto } from '../api';
+import { Card, Button, StatusBadge, Modal, Input, Select, EmptyState, SourceBadge, formatDeviceType } from '../components/ui';
 import { formatUptime, formatPercent } from '../utils';
-import { Server, Plus, Trash2, Wifi } from 'lucide-react';
+import { Server, Plus, Trash2, Wifi, ChevronUp, ChevronDown } from 'lucide-react';
 import styles from './DevicesPage.module.css';
 
 const DEVICE_TYPES = [
@@ -12,11 +12,64 @@ const DEVICE_TYPES = [
   { value: 'SwitchOsSwitch', label: 'SwitchOS Switch' },
 ];
 
+type DevSortKey = 'status' | 'name' | 'source' | 'type' | 'host' | 'mac' | 'model' | 'firmware' | 'cpu' | 'uptime';
+type SortDir = 'asc' | 'desc';
+
+function getDevSortValue(d: DeviceDto, key: DevSortKey): string | number {
+  switch (key) {
+    case 'status': return d.status;
+    case 'name': return d.name.toLowerCase();
+    case 'source': return d.source;
+    case 'type': return d.deviceType;
+    case 'host': return d.host;
+    case 'mac': return d.macAddress ?? '';
+    case 'model': return (d.model ?? '').toLowerCase();
+    case 'firmware': return d.firmwareVersion ?? '';
+    case 'cpu': return d.cpuUsage ?? -1;
+    case 'uptime': return d.uptimeSeconds ?? -1;
+    default: return 0;
+  }
+}
+
 export function DevicesPage() {
   const queryClient = useQueryClient();
-  const { data: devices, isLoading } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices });
+  const { data: devices, isLoading } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices, refetchInterval: 5_000 });
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState<DeviceCreateDto>({ name: '', host: '', port: 8728, username: 'admin', password: '', deviceType: 'RouterOsRouter' });
+  const [sortKey, setSortKey] = useState<DevSortKey>('name');
+  const [sortDir, setSortDir] = useState<SortDir>('asc');
+
+  const sorted = useMemo(() => {
+    if (!devices) return [];
+    return [...devices].sort((a, b) => {
+      const av = getDevSortValue(a, sortKey);
+      const bv = getDevSortValue(b, sortKey);
+      let cmp = 0;
+      if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
+      else cmp = String(av).localeCompare(String(bv));
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [devices, sortKey, sortDir]);
+
+  function toggleSort(key: DevSortKey) {
+    if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    else { setSortKey(key); setSortDir('asc'); }
+  }
+
+  function SortHeader({ label, sortId, align }: { label: string; sortId: DevSortKey; align?: 'right' }) {
+    const active = sortKey === sortId;
+    return (
+      <th
+        className={`${styles.sortable} ${align === 'right' ? styles.thRight : ''}`}
+        onClick={() => toggleSort(sortId)}
+      >
+        <span className={styles.thContent}>
+          {label}
+          {active && (sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
+        </span>
+      </th>
+    );
+  }
 
   const createMut = useMutation({
     mutationFn: (dto: DeviceCreateDto) => api.createDevice(dto),
@@ -52,36 +105,49 @@ export function DevicesPage() {
         ) : (
           <div className={styles.tableWrap}>
             <table className={styles.table}>
+              <colgroup>
+                <col style={{ width: '7%' }} />
+                <col />
+                <col style={{ width: '8%' }} />
+                <col style={{ width: '12%' }} />
+                <col style={{ width: '14%' }} />
+                <col style={{ width: '12%' }} />
+                <col style={{ width: '12%' }} />
+                <col style={{ width: '10%' }} />
+                <col style={{ width: '6%' }} />
+                <col style={{ width: '8%' }} />
+                <col style={{ width: 40 }} />
+              </colgroup>
               <thead>
                 <tr>
-                  <th>Status</th>
-                  <th>Name</th>
-                  <th>Source</th>
-                  <th>Type</th>
-                  <th>IP Address</th>
-                  <th>MAC Address</th>
-                  <th>Model</th>
-                  <th>Firmware</th>
-                  <th>CPU</th>
-                  <th>Uptime</th>
+                  <SortHeader label="Status" sortId="status" />
+                  <SortHeader label="Name" sortId="name" />
+                  <SortHeader label="Source" sortId="source" />
+                  <SortHeader label="Type" sortId="type" />
+                  <SortHeader label="IP Address" sortId="host" />
+                  <SortHeader label="MAC Address" sortId="mac" />
+                  <SortHeader label="Model" sortId="model" />
+                  <SortHeader label="Firmware" sortId="firmware" />
+                  <SortHeader label="CPU" sortId="cpu" align="right" />
+                  <SortHeader label="Uptime" sortId="uptime" />
                   <th></th>
                 </tr>
               </thead>
               <tbody>
-                {devices.map((d) => (
+                {sorted.map((d) => (
                   <tr key={d.id}>
                     <td><StatusBadge status={d.status} /></td>
                     <td className={styles.name}>
                       {d.source === 'UniFi' && <Wifi size={14} className={styles.sourceIcon} />}
                       {d.name}
                     </td>
-                    <td><span className={`${styles.sourceBadge} ${d.source === 'UniFi' ? styles.sourceUnifi : styles.sourceMikrotik}`}>{d.source}</span></td>
-                    <td>{DEVICE_TYPES.find(t => t.value === d.deviceType)?.label ?? d.deviceType}</td>
+                    <td><SourceBadge source={d.source} /></td>
+                    <td>{formatDeviceType(d.deviceType)}</td>
                     <td className="mono">{d.host ? `${d.host}${d.port ? `:${d.port}` : ''}` : '—'}</td>
                     <td className="mono">{d.macAddress ?? '—'}</td>
                     <td>{d.model ?? '—'}</td>
                     <td>{d.firmwareVersion ?? '—'}</td>
-                    <td>{formatPercent(d.cpuUsage)}</td>
+                    <td className={styles.thRight}>{formatPercent(d.cpuUsage)}</td>
                     <td>{formatUptime(d.uptimeSeconds)}</td>
                     <td>
                       {d.source === 'Mikrotik' && (

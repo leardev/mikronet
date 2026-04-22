@@ -9,38 +9,88 @@ namespace MikrotikNetwork.Api.Controllers;
 [Route("api/v1/[controller]")]
 public class ClientsController(AppDbContext db) : ControllerBase
 {
-    [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<ArpEntryDto>>> GetAll([FromQuery] Guid? deviceId = null, [FromQuery] string? search = null)
-    {
-        var query = db.ArpEntries.Include(a => a.Device).AsQueryable();
+    /// <summary>Available device icon names for client assignment.</summary>
+    private static readonly string[] AvailableIcons =
+    [
+        "laptop", "desktop", "phone", "tablet", "tv", "speaker",
+        "camera", "printer", "console", "server", "router", "switch",
+        "ap", "iot", "thermostat", "doorbell", "light", "plug",
+        "watch", "headphones", "nas", "unknown"
+    ];
 
-        if (deviceId.HasValue)
-            query = query.Where(a => a.DeviceId == deviceId.Value);
+    [HttpGet]
+    public async Task<ActionResult<IReadOnlyList<ClientDto>>> GetAll([FromQuery] string? search = null, [FromQuery] string? source = null)
+    {
+        var query = db.Clients.AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(source))
+            query = query.Where(c => c.Source == source);
 
         if (!string.IsNullOrWhiteSpace(search))
         {
             var term = search.Trim().ToLower();
-            query = query.Where(a =>
-                a.IpAddress.ToLower().Contains(term) ||
-                a.MacAddress.ToLower().Contains(term) ||
-                (a.Hostname != null && a.Hostname.ToLower().Contains(term)));
+            query = query.Where(c =>
+                (c.IpAddress != null && c.IpAddress.ToLower().Contains(term)) ||
+                c.MacAddress.ToLower().Contains(term) ||
+                (c.Hostname != null && c.Hostname.ToLower().Contains(term)) ||
+                (c.DisplayName != null && c.DisplayName.ToLower().Contains(term)) ||
+                (c.MacVendor != null && c.MacVendor.ToLower().Contains(term)));
         }
 
-        var entries = await query
-            .OrderBy(a => a.IpAddress)
-            .Select(a => new ArpEntryDto(
-                a.Id,
-                a.DeviceId,
-                a.Device.Name,
-                a.IpAddress,
-                a.MacAddress,
-                a.Interface,
-                a.Hostname,
-                a.IsComplete,
-                a.LastSeenAt
+        var clients = await query
+            .OrderByDescending(c => c.LastSeenAt)
+            .Select(c => new ClientDto(
+                c.Id, c.MacAddress, c.IpAddress, c.Hostname, c.DisplayName,
+                c.Icon, c.MacVendor, c.Source, c.Interface,
+                c.IsWired, c.WifiTechnology, c.WifiChannel, c.LinkSpeedMbps,
+                c.Rssi, c.Signal, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,
+                c.UptimeSeconds, c.FirstSeenAt, c.LastSeenAt
             ))
             .ToListAsync();
 
-        return Ok(entries);
+        return Ok(clients);
     }
+
+    [HttpGet("{id:long}")]
+    public async Task<ActionResult<ClientDto>> GetById(long id)
+    {
+        var c = await db.Clients.FindAsync(id);
+        if (c is null) return NotFound();
+
+        return Ok(new ClientDto(
+            c.Id, c.MacAddress, c.IpAddress, c.Hostname, c.DisplayName,
+            c.Icon, c.MacVendor, c.Source, c.Interface,
+            c.IsWired, c.WifiTechnology, c.WifiChannel, c.LinkSpeedMbps,
+            c.Rssi, c.Signal, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,
+            c.UptimeSeconds, c.FirstSeenAt, c.LastSeenAt
+        ));
+    }
+
+    [HttpPut("{id:long}")]
+    public async Task<ActionResult<ClientDto>> Update(long id, [FromBody] ClientUpdateDto dto)
+    {
+        var c = await db.Clients.FindAsync(id);
+        if (c is null) return NotFound();
+
+        if (dto.DisplayName is not null) c.DisplayName = dto.DisplayName;
+        if (dto.Icon is not null)
+        {
+            if (!AvailableIcons.Contains(dto.Icon))
+                return BadRequest(new { error = $"Invalid icon. Must be one of: {string.Join(", ", AvailableIcons)}" });
+            c.Icon = dto.Icon;
+        }
+
+        await db.SaveChangesAsync();
+
+        return Ok(new ClientDto(
+            c.Id, c.MacAddress, c.IpAddress, c.Hostname, c.DisplayName,
+            c.Icon, c.MacVendor, c.Source, c.Interface,
+            c.IsWired, c.WifiTechnology, c.WifiChannel, c.LinkSpeedMbps,
+            c.Rssi, c.Signal, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,
+            c.UptimeSeconds, c.FirstSeenAt, c.LastSeenAt
+        ));
+    }
+
+    [HttpGet("icons")]
+    public ActionResult<string[]> GetIcons() => Ok(AvailableIcons);
 }

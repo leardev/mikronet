@@ -1,12 +1,31 @@
+import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api } from '../api';
-import { StatCard, Card, StatusBadge, EmptyState } from '../components/ui';
-import { formatBitsPerSec, formatUptime } from '../utils';
-import { Server } from 'lucide-react';
+import { api, type DashboardLatencyDto, type DeviceDto } from '../api';
+import { StatCard, Card, StatusBadge, EmptyState, SourceBadge, formatDeviceType } from '../components/ui';
+import { formatBitsPerSec, formatUptime, formatLatency } from '../utils';
+import { Server, ArrowDown, ArrowUp, ChevronUp, ChevronDown } from 'lucide-react';
+import { TargetIcon } from '../components/TargetIcons';
+import { LineChart, Line, ResponsiveContainer, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import styles from './DashboardPage.module.css';
 
+type DashDevSortKey = 'status' | 'name' | 'source' | 'type' | 'host' | 'model' | 'uptime';
+type SortDir = 'asc' | 'desc';
+
+function getDashDevSort(d: DeviceDto, key: DashDevSortKey): string | number {
+  switch (key) {
+    case 'status': return d.status;
+    case 'name': return d.name.toLowerCase();
+    case 'source': return d.source;
+    case 'type': return d.deviceType;
+    case 'host': return d.host;
+    case 'model': return (d.model ?? '').toLowerCase();
+    case 'uptime': return d.uptimeSeconds ?? -1;
+    default: return 0;
+  }
+}
+
 export function DashboardPage() {
-  const { data, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: api.getDashboard });
+  const { data, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: api.getDashboard, refetchInterval: 5_000 });
 
   if (isLoading) return <div className={styles.loading}>Loading...</div>;
   if (!data) return <EmptyState icon={<Server size={24} />} title="No data" description="Connect a device to get started." />;
@@ -17,8 +36,12 @@ export function DashboardPage() {
         <StatCard label="Devices" value={data.totalDevices} />
         <StatCard label="Online" value={data.onlineDevices} />
         <StatCard label="Clients" value={data.totalClients} />
-        <StatCard label="Throughput ↑" value={formatBitsPerSec(data.totalThroughputTx)} />
-        <StatCard label="Throughput ↓" value={formatBitsPerSec(data.totalThroughputRx)} />
+        <StatCard label="Download" value={
+          <span className={styles.download}><ArrowDown size={14} />{formatBitsPerSec(data.totalThroughputRx)}</span>
+        } />
+        <StatCard label="Upload" value={
+          <span className={styles.upload}><ArrowUp size={14} />{formatBitsPerSec(data.totalThroughputTx)}</span>
+        } />
         <StatCard label="Alerts" value={data.alertCount} />
       </div>
 
@@ -49,38 +72,169 @@ export function DashboardPage() {
         </Card>
       )}
 
+      {data.latency.length > 0 && (
+        <Card title="Latency">
+          <div className={styles.latencyGrid}>
+            {data.latency.map((l) => (
+              <LatencyCard key={l.id} target={l} />
+            ))}
+          </div>
+        </Card>
+      )}
+
       <Card title="Devices">
         {data.devices.length === 0 ? (
           <EmptyState icon={<Server size={24} />} title="No devices" description="Add a Mikrotik device to get started." />
         ) : (
-          <div className={styles.tableWrap}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>Status</th>
-                  <th>Name</th>
-                  <th>Type</th>
-                  <th>IP Address</th>
-                  <th>Model</th>
-                  <th>Uptime</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.devices.map((d) => (
-                  <tr key={d.id}>
-                    <td><StatusBadge status={d.status} /></td>
-                    <td className={styles.deviceName}>{d.name}</td>
-                    <td>{d.deviceType}</td>
-                    <td className="mono">{d.host}</td>
-                    <td>{d.model ?? '—'}</td>
-                    <td>{formatUptime(d.uptimeSeconds)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DeviceTable devices={data.devices} />
         )}
       </Card>
+    </div>
+  );
+}
+
+const LATENCY_COLORS: Record<string, string> = {
+  google: '#4285f4',
+  cloudflare: '#f48120',
+  facebook: '#1877f2',
+};
+
+function getLatencyColor(label: string, host: string): string {
+  const key = `${label} ${host}`.toLowerCase();
+  if (key.includes('google') || host === '8.8.8.8' || host === '8.8.4.4') return LATENCY_COLORS.google;
+  if (key.includes('cloudflare') || host === '1.1.1.1' || host === '1.0.0.1') return LATENCY_COLORS.cloudflare;
+  if (key.includes('facebook') || key.includes('meta')) return LATENCY_COLORS.facebook;
+  return '#006fff';
+}
+
+function LatencyCard({ target }: { target: DashboardLatencyDto }) {
+  const color = getLatencyColor(target.label, target.host);
+
+  const { data } = useQuery({
+    queryKey: ['latency-detail', target.id],
+    queryFn: () => api.getLatencyDetail(target.id, 1),
+    refetchInterval: 5_000,
+  });
+
+  const chartData = data?.measurements.map((m) => ({
+    ms: m.latencyMs ?? 0,
+  })) ?? [];
+
+  return (
+    <div className={styles.latencyItem}>
+      <div className={styles.latencyTop}>
+        <span className={styles.latencyIcon} style={{ color }}>
+          <TargetIcon label={target.label} host={target.host} size={20} />
+        </span>
+        <div className={styles.latencyInfo}>
+          <span className={styles.latencyLabel}>{target.label}</span>
+          <span className={styles.latencyHost}>{target.host}</span>
+        </div>
+        <span className={`${styles.latencyValue} ${target.latencyMs === null ? styles.latencyTimeout : ''}`}>
+          {formatLatency(target.latencyMs)}
+        </span>
+      </div>
+      {chartData.length > 2 && (
+        <div className={styles.latencyChart}>
+          <ResponsiveContainer width="100%" height={80}>
+            <LineChart data={chartData} margin={{ left: 4, right: 4, top: 4, bottom: 4 }}>
+              <CartesianGrid horizontal={true} vertical={false} stroke="#2e3035" strokeDasharray="3 3" />
+              <YAxis
+                type="number"
+                domain={[0, (max: number) => Math.ceil(max * 1.1)]}
+                width={32}
+                tickFormatter={(v: number) => `${Math.round(v)}`}
+                stroke="none"
+                fontSize={9}
+                tick={{ fill: '#6b7280' }}
+                axisLine={false}
+                tickLine={false}
+                tickCount={5}
+              />
+              <Tooltip
+                contentStyle={{ background: '#1c1e21', border: '1px solid #2e3035', borderRadius: 6, fontSize: 12, color: '#f0f1f2', padding: '4px 8px' }}
+                labelStyle={{ display: 'none' }}
+                formatter={(value: number) => [`${value.toFixed(1)} ms`, 'Latency']}
+                isAnimationActive={false}
+              />
+              <Line type="monotone" dataKey="ms" stroke={color} strokeWidth={1.5} dot={false} activeDot={{ r: 3, fill: color }} isAnimationActive={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DeviceTable({ devices }: { devices: DeviceDto[] }) {
+  const [sortKey, setSortKey] = useState<DashDevSortKey>('name');
+  const [sortDir, setSortDir] = useState<SortDir>('asc');
+
+  const sorted = useMemo(() => {
+    return [...devices].sort((a, b) => {
+      const av = getDashDevSort(a, sortKey);
+      const bv = getDashDevSort(b, sortKey);
+      let cmp = 0;
+      if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
+      else cmp = String(av).localeCompare(String(bv));
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [devices, sortKey, sortDir]);
+
+  function toggleSort(key: DashDevSortKey) {
+    if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    else { setSortKey(key); setSortDir('asc'); }
+  }
+
+  function SortHeader({ label, sortId }: { label: string; sortId: DashDevSortKey }) {
+    const active = sortKey === sortId;
+    return (
+      <th className={styles.sortable} onClick={() => toggleSort(sortId)}>
+        <span className={styles.thContent}>
+          {label}
+          {active && (sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
+        </span>
+      </th>
+    );
+  }
+
+  return (
+    <div className={styles.tableWrap}>
+      <table className={styles.table}>
+        <colgroup>
+          <col style={{ width: '8%' }} />
+          <col />
+          <col style={{ width: '10%' }} />
+          <col style={{ width: '14%' }} />
+          <col style={{ width: '14%' }} />
+          <col style={{ width: '14%' }} />
+          <col style={{ width: '10%' }} />
+        </colgroup>
+        <thead>
+          <tr>
+            <SortHeader label="Status" sortId="status" />
+            <SortHeader label="Name" sortId="name" />
+            <SortHeader label="Source" sortId="source" />
+            <SortHeader label="Type" sortId="type" />
+            <SortHeader label="IP Address" sortId="host" />
+            <SortHeader label="Model" sortId="model" />
+            <SortHeader label="Uptime" sortId="uptime" />
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((d, i) => (
+            <tr key={d.id !== '00000000-0000-0000-0000-000000000000' ? d.id : `unifi-${i}`}>
+              <td><StatusBadge status={d.status} /></td>
+              <td className={styles.deviceName}>{d.name}</td>
+              <td><SourceBadge source={d.source} /></td>
+              <td>{formatDeviceType(d.deviceType)}</td>
+              <td className="mono">{d.host}</td>
+              <td>{d.model ?? '—'}</td>
+              <td>{formatUptime(d.uptimeSeconds)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

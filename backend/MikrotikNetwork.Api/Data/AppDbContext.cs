@@ -15,10 +15,12 @@ public class AppDbContext : DbContext
     public DbSet<TrafficEntry> TrafficEntries => Set<TrafficEntry>();
     public DbSet<GeoTrafficSummary> GeoTrafficSummaries => Set<GeoTrafficSummary>();
     public DbSet<WanInfo> WanInfos => Set<WanInfo>();
+    public DbSet<Client> Clients => Set<Client>();
     public DbSet<UnifiConfig> UnifiConfigs => Set<UnifiConfig>();
     public DbSet<UnifiDevice> UnifiDevices => Set<UnifiDevice>();
     public DbSet<UnifiClient> UnifiClients => Set<UnifiClient>();
     public DbSet<UnifiNetwork> UnifiNetworks => Set<UnifiNetwork>();
+    public DbSet<UnifiWifiBroadcast> UnifiWifiBroadcasts => Set<UnifiWifiBroadcast>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -85,6 +87,14 @@ public class AppDbContext : DbContext
             e.HasKey(w => w.Id);
             e.HasIndex(w => w.DeviceId).IsUnique();
             e.HasOne(w => w.Device).WithMany().HasForeignKey(w => w.DeviceId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // Client (unified)
+        modelBuilder.Entity<Client>(e =>
+        {
+            e.HasKey(c => c.Id);
+            e.HasIndex(c => c.MacAddress).IsUnique();
+            e.HasIndex(c => c.IpAddress);
         });
 
         // UnifiConfig
