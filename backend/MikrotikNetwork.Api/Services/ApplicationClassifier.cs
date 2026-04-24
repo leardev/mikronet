@@ -147,6 +147,7 @@ public static class ApplicationClassifier
             // Synology DSM
             5000 when proto == "TCP" => "Synology DSM",
             5001 when proto == "TCP" => "Synology DSM (HTTPS)",
+            6556 when proto == "TCP" => "CheckMK Agent",
 
             // DNS
             53 => "DNS",

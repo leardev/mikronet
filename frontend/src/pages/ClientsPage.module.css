@@ -493,6 +493,9 @@
   align-items: center;
   padding: 6px 0;
   border-bottom: 1px solid var(--border-subtle);
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .detailItem:last-child {
@@ -506,6 +509,15 @@
   font-size: 13px;
   font-weight: 500;
   color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.detailItemName > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .detailItemStats {
@@ -513,6 +525,7 @@
   gap: 10px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
 /* Traffic app block with nested destinations */

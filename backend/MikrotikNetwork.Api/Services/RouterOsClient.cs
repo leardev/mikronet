@@ -120,6 +120,19 @@ public sealed class RouterOsClient : IDisposable
             else if (sentence[0] == "!trap")
             {
                 var msg = sentence.FirstOrDefault(w => w.StartsWith("=message="));
+                // RouterOS always follows !trap with !done — drain it to keep the stream in sync.
+                // If we throw immediately, the orphaned !done stays in the buffer and corrupts
+                // the next command's response (stream desyncs, causing DNS replies to appear
+                // as connection tracking entries, etc.).
+                try
+                {
+                    while (true)
+                    {
+                        var drain = await ReadSentenceAsync(ct);
+                        if (drain.Count > 0 && drain[0] == "!done") break;
+                    }
+                }
+                catch { /* best-effort drain */ }
                 throw new InvalidOperationException($"Command error: {msg?[9..] ?? "unknown"}");
             }
             else if (sentence[0] == "!fatal")

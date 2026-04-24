@@ -19,6 +19,9 @@ public class DevicePollingService(
     // Track in-flight poll tasks per device — skip cycle if previous is still running
     private readonly ConcurrentDictionary<Guid, Task> _deviceTasks = new();
 
+    // Track when we last polled each device so we can compute accurate elapsed time for rates
+    private readonly ConcurrentDictionary<Guid, DateTime> _deviceLastPollTime = new();
+
     // Track previous connection byte totals per device to compute deltas
     private readonly ConcurrentDictionary<string, long> _prevConnectionBytes = new();
 
@@ -99,6 +102,12 @@ public class DevicePollingService(
     {
         try
         {
+            var now = DateTime.UtcNow;
+            var elapsedSeconds = _deviceLastPollTime.TryGetValue(device.Id, out var lastPoll)
+                ? Math.Max(1.0, (now - lastPoll).TotalSeconds)
+                : PollInterval.TotalSeconds;
+            _deviceLastPollTime[device.Id] = now;
+
             var password = System.Text.Encoding.UTF8.GetString(
                 Convert.FromBase64String(device.EncryptedPassword));
 
@@ -129,7 +138,7 @@ public class DevicePollingService(
             var perClientBytes = await PollConnectionsWithClientBytesAsync(client, db, device, ct);
 
             // --- Sync unified Client records from ARP + connection data ---
-            await SyncMikrotikClientsAsync(db, device, dhcpHostnames, perClientBytes, ct);
+            await SyncMikrotikClientsAsync(db, device, dhcpHostnames, perClientBytes, elapsedSeconds, ct);
 
             device.Status = DeviceStatus.Online;
             device.LastSeenAt = DateTime.UtcNow;
@@ -222,6 +231,16 @@ public class DevicePollingService(
             catch { /* IPv6 not enabled on this device */ }
 
             var now = DateTime.UtcNow;
+
+            // Debug: log raw counts and first entry to diagnose filtering
+            logger.LogDebug("Device {Name}: raw ARP count={Arp}, raw ND count={Nd}",
+                device.Name, arpList.Count, ndList.Count);
+            if (arpList.Count > 0)
+            {
+                var sample = arpList[0];
+                logger.LogDebug("Device {Name}: ARP sample fields: {Fields}",
+                    device.Name, string.Join(", ", sample.Select(kv => $"{kv.Key}={kv.Value}")));
+            }
 
             var existing = await db.ArpEntries
                 .Where(a => a.DeviceId == device.Id)
@@ -489,6 +508,11 @@ public class DevicePollingService(
             // Merge both tables — processing is identical; addresses are just wider
             var allConnections = connections.Concat(connections6).ToList();
 
+            // Fetch the router's own interface subnets so we can identify clients even when
+            // their IPs are public (e.g. Hetzner Cloud VMs that all have public addresses).
+            var localSubnets = await FetchLocalSubnetsAsync(client, ct);
+            logger.LogDebug("Device {Name}: fetched {Count} local subnets", device.Name, localSubnets.Count);
+
             var now = DateTime.UtcNow;
             var bucketTime = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc);
             var deviceKey = device.Id.ToString();
@@ -506,6 +530,7 @@ public class DevicePollingService(
                 logger.LogDebug("Connection sample: {Keys}", keys);
             }
 
+            int skippedNoProto = 0, skippedSrcNotLocal = 0;
             foreach (var conn in allConnections)
             {
                 conn.TryGetValue("protocol", out var protocol);
@@ -518,12 +543,29 @@ public class DevicePollingService(
                 conn.TryGetValue("orig-fasttrack-bytes", out var origFtStr);
                 conn.TryGetValue("repl-fasttrack-bytes", out var replFtStr);
 
-                if (protocol == null || dstAddrRaw == null) continue;
+                // Require src-address + dst-address: real connection entries always have both.
+                // DNS cache/static entries (which can contaminate the stream after a desync)
+                // only have "name", "data", "type" — they are safely dropped here.
+                if (srcAddrRaw == null || dstAddrRaw == null)
+                {
+                    skippedNoProto++;
+                    if (skippedNoProto == 1)
+                        logger.LogDebug("Device {Name}: first skipped conn fields: {Fields}", device.Name,
+                            string.Join(", ", conn.Select(kv => $"{kv.Key}={kv.Value}")));
+                    continue;
+                }
 
-                // Only track outbound traffic (private src → public dst).
-                // Inbound connections produce unclassifiable "proto/port" unknowns.
-                var srcIp = srcAddrRaw;
-                if (srcIp == null || !IsPrivateIp(srcIp)) continue;
+                // protocol may be absent for DNAT-tracked connections on some RouterOS versions;
+                // default to "tcp" so port-based classification still works.
+                var proto = protocol ?? "tcp";
+
+                // src-address arrives as "IP:PORT" (e.g. "10.0.0.5:54321") — strip the port.
+                // We then accept the source if it's RFC1918 private OR falls within one of
+                // the router's own directly-connected subnets (handles public-IP cloud VMs).
+                var (srcIp, _) = ParseAddress(srcAddrRaw);
+                if (srcIp == null) continue;
+                var srcIsLocal = IsPrivateIp(srcIp) || IsInLocalSubnet(srcIp, localSubnets);
+                if (!srcIsLocal) { skippedSrcNotLocal++; continue; }
 
                 long.TryParse(origBytesStr ?? "0", out var origBytes);
                 long.TryParse(replBytesStr ?? "0", out var replBytes);
@@ -545,7 +587,7 @@ public class DevicePollingService(
                 if (dstIp == null) continue;
 
                 // Build a unique key for this connection to track deltas
-                var connKey = $"{deviceKey}:{srcAddrRaw}:{srcPortStr}:{dstAddrRaw}:{dstPortStr}:{protocol}";
+                var connKey = $"{deviceKey}:{srcAddrRaw}:{srcPortStr}:{dstAddrRaw}:{dstPortStr}:{proto}";
                 var prevTotal = _prevConnectionBytes.GetValueOrDefault(connKey, 0L);
                 var currentTotal = totalTx + totalRx;
                 _prevConnectionBytes[connKey] = currentTotal;
@@ -561,20 +603,19 @@ public class DevicePollingService(
                     deltaForRx = deltaTx - deltaForTx;
                 }
 
-                // Per-client cumulative bytes (for rate calculation in Client table)
-                if (srcIp != null && IsPrivateIp(srcIp))
-                {
-                    if (!perClientBytes.TryGetValue(srcIp, out var existing))
-                        perClientBytes[srcIp] = (totalTx, totalRx);
-                    else
-                        perClientBytes[srcIp] = (existing.TxBytes + totalTx, existing.RxBytes + totalRx);
-                }
-
                 // Skip if no new bytes (connection was already tracked)
                 if (deltaForTx == 0 && deltaForRx == 0) continue;
 
+                // Accumulate DELTA bytes per client IP for this poll interval.
+                // Using deltas (not cumulative) avoids the startup spike where prev=0 and
+                // cumulative bytes from long-lived connections inflate the rate enormously.
+                if (!perClientBytes.TryGetValue(srcIp, out var existing))
+                    perClientBytes[srcIp] = (deltaForTx, deltaForRx);
+                else
+                    perClientBytes[srcIp] = (existing.TxBytes + deltaForTx, existing.RxBytes + deltaForRx);
+
                 // Classify application
-                var app = ApplicationClassifier.Classify(protocol, dstPort, dstIp);
+                var app = ApplicationClassifier.Classify(proto, dstPort, dstIp);
                 var geo = geoIp.Lookup(dstIp);
                 if (geo != null)
                     app = ApplicationClassifier.RefineByAsn(app, geo.AsName, geo.AsDomain);
@@ -605,11 +646,10 @@ public class DevicePollingService(
                 var dstAsn = geo?.AsName;
 
                 // Aggregate DELTA traffic by app + source IP + destination domain
-                var sourceIpKey = srcIp != null && IsPrivateIp(srcIp) ? srcIp : null;
-                var aggKey = (app, sourceIpKey, dstDomain);
+                var aggKey = (app, srcIp, dstDomain);
                 if (!trafficAgg.TryGetValue(aggKey, out var existingTraffic))
                 {
-                    trafficAgg[aggKey] = (protocol.ToUpperInvariant(), dstPort ?? 0, dstIp, dstDomain, dstAsn, deltaForTx, deltaForRx);
+                    trafficAgg[aggKey] = (proto.ToUpperInvariant(), dstPort ?? 0, dstIp, dstDomain, dstAsn, deltaForTx, deltaForRx);
                 }
                 else
                 {
@@ -642,8 +682,8 @@ public class DevicePollingService(
                 conn.TryGetValue("dst-address", out var d);
                 conn.TryGetValue("src-port", out var sp);
                 conn.TryGetValue("dst-port", out var dpp);
-                if (p != null && d != null)
-                    activeKeys.Add($"{deviceKey}:{s}:{sp}:{d}:{dpp}:{p}");
+                if (s != null && d != null)
+                    activeKeys.Add($"{deviceKey}:{s}:{sp}:{d}:{dpp}:{p ?? "tcp"}");
             }
             var prefix = $"{deviceKey}:";
             foreach (var key in _prevConnectionBytes.Keys)
@@ -700,8 +740,8 @@ public class DevicePollingService(
                 }
             }
 
-            logger.LogDebug("Device {Name}: {Conn} connections (IPv4+IPv6) → {Apps} apps, {Countries} countries, {Clients} client IPs",
-                device.Name, allConnections.Count, trafficAgg.Count, geoAgg.Count, perClientBytes.Count);
+            logger.LogDebug("Device {Name}: {Conn} connections (IPv4+IPv6) → {Apps} apps, {Countries} countries, {Clients} client IPs (skipped: {NoProto} no-proto, {NotLocal} src-not-local)",
+                device.Name, allConnections.Count, trafficAgg.Count, geoAgg.Count, perClientBytes.Count, skippedNoProto, skippedSrcNotLocal);
         }
         catch (Exception ex)
         {
@@ -717,6 +757,7 @@ public class DevicePollingService(
         AppDbContext db, Device device,
         Dictionary<string, string> dhcpHostnames,
         Dictionary<string, (long TxBytes, long RxBytes)> perClientBytes,
+        double elapsedSeconds,
         CancellationToken ct)
     {
         try
@@ -729,6 +770,9 @@ public class DevicePollingService(
             var existingClients = await db.Clients.ToDictionaryAsync(c => c.MacAddress.ToUpperInvariant(), ct);
             var now = DateTime.UtcNow;
 
+            // Track which IPs were serviced via ARP so we can handle the rest from connection data
+            var arpKnownIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
             foreach (var arp in arpEntries)
             {
                 var macUpper = arp.MacAddress.ToUpperInvariant();
@@ -740,6 +784,9 @@ public class DevicePollingService(
                     hostname = dnsName;
                 if (hostname == null && arp.Ipv6Address != null && _dnsReverseMap.TryGetValue(arp.Ipv6Address, out var dnsName6))
                     hostname = dnsName6;
+
+                if (arp.IpAddress != null) arpKnownIps.Add(arp.IpAddress);
+                if (arp.Ipv6Address != null) arpKnownIps.Add(arp.Ipv6Address);
 
                 // Per-client bandwidth: sum IPv4 + IPv6 traffic so nothing is missed
                 perClientBytes.TryGetValue(arp.IpAddress ?? "", out var ipv4Bytes);
@@ -756,17 +803,14 @@ public class DevicePollingService(
                     client.Interface = arp.Interface;
                     client.LastSeenAt = now;
 
-                    // Calculate rate (bytes/sec) from difference since last poll
+                    // Calculate rate (bytes/sec) directly from interval delta bytes.
+                    // perClientBytes now holds delta bytes for this poll, not cumulative sums.
                     if (clientBytes.TxBytes > 0 || clientBytes.RxBytes > 0)
                     {
-                        var prevTx = client.PrevTxBytes;
-                        var prevRx = client.PrevRxBytes;
-                        client.TxRate = clientBytes.TxBytes > prevTx ? (clientBytes.TxBytes - prevTx) / (long)PollInterval.TotalSeconds : 0;
-                        client.RxRate = clientBytes.RxBytes > prevRx ? (clientBytes.RxBytes - prevRx) / (long)PollInterval.TotalSeconds : 0;
-                        client.PrevTxBytes = clientBytes.TxBytes;
-                        client.PrevRxBytes = clientBytes.RxBytes;
-                        client.TxBytes = clientBytes.TxBytes;
-                        client.RxBytes = clientBytes.RxBytes;
+                        client.TxRate = (long)(clientBytes.TxBytes / elapsedSeconds);
+                        client.RxRate = (long)(clientBytes.RxBytes / elapsedSeconds);
+                        client.TxBytes += clientBytes.TxBytes;
+                        client.RxBytes += clientBytes.RxBytes;
                     }
 
                     // Update source
@@ -798,11 +842,123 @@ public class DevicePollingService(
                     existingClients[macUpper] = newClient;
                 }
             }
+
+            // --- Fallback: create clients from connection-tracking data for IPs with no ARP entry ---
+            // This handles cloud/L3-routed devices where the router has no ARP table for connected VMs.
+            foreach (var (ip, (txBytes, rxBytes)) in perClientBytes)
+            {
+                if (arpKnownIps.Contains(ip)) continue; // already handled above
+
+                // Generate a stable synthetic MAC from the IP so we can track this client across polls
+                var synMac = SyntheticMacFromIp(ip);
+                var macUpper = synMac.ToUpperInvariant();
+                _dnsReverseMap.TryGetValue(ip, out var hostname);
+
+                if (existingClients.TryGetValue(macUpper, out var client))
+                {
+                    client.IpAddress = ip;
+                    if (hostname != null) client.Hostname = hostname;
+                    client.LastSeenAt = now;
+
+                    // txBytes/rxBytes are interval deltas — compute rate directly
+                    client.TxRate = (long)(txBytes / elapsedSeconds);
+                    client.RxRate = (long)(rxBytes / elapsedSeconds);
+                    client.TxBytes += txBytes;
+                    client.RxBytes += rxBytes;
+
+                    if (client.Source == "UniFi") client.Source = "Multiple";
+                    else if (client.Source != "Multiple") client.Source = "Mikrotik";
+                }
+                else
+                {
+                    var newClient = new Client
+                    {
+                        MacAddress = synMac,
+                        IpAddress = ip,
+                        Hostname = hostname,
+                        Source = "Mikrotik",
+                        TxBytes = txBytes,
+                        RxBytes = rxBytes,
+                        TxRate = (long)(txBytes / elapsedSeconds),
+                        RxRate = (long)(rxBytes / elapsedSeconds),
+                        FirstSeenAt = now,
+                        LastSeenAt = now
+                    };
+                    db.Clients.Add(newClient);
+                    existingClients[macUpper] = newClient;
+                }
+            }
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to sync unified clients from {Name}", device.Name);
         }
+    }
+
+    // ========== Network Helpers ==========
+
+    /// <summary>Fetches all interface IP/mask pairs from the router to define "local" subnets.</summary>
+    private static async Task<List<(byte[] Network, int Prefix)>> FetchLocalSubnetsAsync(RouterOsClient client, CancellationToken ct)
+    {
+        var result = new List<(byte[], int)>();
+        try
+        {
+            var addresses = await client.ExecuteAsync("/ip/address/print", ct);
+            foreach (var addr in addresses)
+            {
+                if (!addr.TryGetValue("address", out var cidr)) continue;
+                var slash = cidr.IndexOf('/');
+                if (slash < 0) continue;
+                var ipPart = cidr[..slash];
+                if (!int.TryParse(cidr[(slash + 1)..], out var prefix)) continue;
+                if (!System.Net.IPAddress.TryParse(ipPart, out var parsed)) continue;
+                // Mask the interface IP to get the network address
+                var ipBytes = parsed.GetAddressBytes();
+                var netBytes = (byte[])ipBytes.Clone();
+                for (int i = 0; i < netBytes.Length; i++)
+                {
+                    var bitsLeft = Math.Max(0, prefix - i * 8);
+                    var mask = bitsLeft >= 8 ? 0xFF : (bitsLeft == 0 ? 0x00 : (0xFF << (8 - bitsLeft)) & 0xFF);
+                    netBytes[i] &= (byte)mask;
+                }
+                result.Add((netBytes, prefix));
+            }
+        }
+        catch { /* non-critical */ }
+        return result;
+    }
+
+    private static bool IsInLocalSubnet(string ip, List<(byte[] Network, int Prefix)> subnets)
+    {
+        if (!System.Net.IPAddress.TryParse(ip, out var addr)) return false;
+        var ipBytes = addr.GetAddressBytes();
+        foreach (var (netBytes, prefix) in subnets)
+        {
+            if (netBytes.Length != ipBytes.Length) continue;
+            bool match = true;
+            for (int i = 0; i < ipBytes.Length && match; i++)
+            {
+                var bitsLeft = Math.Max(0, prefix - i * 8);
+                var mask = bitsLeft >= 8 ? 0xFF : (bitsLeft == 0 ? 0x00 : (0xFF << (8 - bitsLeft)) & 0xFF);
+                match = (ipBytes[i] & mask) == (netBytes[i] & mask);
+            }
+            if (match) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Generates a stable synthetic MAC address from an IP for devices with no ARP table.
+    /// Uses the locally-administered unicast prefix 02:00 followed by the 4 IP octets.
+    /// </summary>
+    private static string SyntheticMacFromIp(string ip)
+    {
+        if (!System.Net.IPAddress.TryParse(ip, out var addr)) return "02:00:00:00:00:00";
+        var b = addr.GetAddressBytes();
+        if (b.Length == 4)
+            return $"02:00:{b[0]:X2}:{b[1]:X2}:{b[2]:X2}:{b[3]:X2}";
+        // IPv6: use first 6 bytes of the address
+        return $"02:{b[0]:X2}:{b[1]:X2}:{b[2]:X2}:{b[3]:X2}:{b[4]:X2}";
     }
 
     private static bool IsPrivateIp(string ip)
@@ -1009,14 +1165,17 @@ public class DevicePollingService(
         var hosts = await db.MonitoredHosts.Where(h => h.Enabled).ToListAsync(ct);
         if (hosts.Count == 0) return;
 
-        var tasks = hosts.Select(h => PingHostAsync(db, h, ct));
-        await Task.WhenAll(tasks);
+        // Run pings concurrently but keep db access single-threaded
+        var results = await Task.WhenAll(hosts.Select(h => PingHostAsync(h, ct)));
+        foreach (var measurement in results)
+            db.LatencyMeasurements.Add(measurement);
 
         await db.SaveChangesAsync(ct);
     }
 
-    private async Task PingHostAsync(AppDbContext db, MonitoredHost host, CancellationToken ct)
+    private async Task<LatencyMeasurement> PingHostAsync(MonitoredHost host, CancellationToken ct)
     {
+        var timestamp = DateTime.UtcNow;
         try
         {
             using var ping = new System.Net.NetworkInformation.Ping();
@@ -1030,62 +1189,31 @@ public class DevicePollingService(
                     if (addresses.Length > 0)
                         target = addresses[0].ToString();
                     else
-                    {
-                        db.LatencyMeasurements.Add(new LatencyMeasurement
-                        {
-                            MonitoredHostId = host.Id,
-                            LatencyMs = null,
-                            IsTimeout = true,
-                            Timestamp = DateTime.UtcNow
-                        });
-                        return;
-                    }
+                        return new LatencyMeasurement { MonitoredHostId = host.Id, IsTimeout = true, Timestamp = timestamp };
                 }
                 catch
                 {
-                    db.LatencyMeasurements.Add(new LatencyMeasurement
-                    {
-                        MonitoredHostId = host.Id,
-                        LatencyMs = null,
-                        IsTimeout = true,
-                        Timestamp = DateTime.UtcNow
-                    });
-                    return;
+                    return new LatencyMeasurement { MonitoredHostId = host.Id, IsTimeout = true, Timestamp = timestamp };
                 }
             }
 
             var reply = await ping.SendPingAsync(target, 3000);
             if (reply.Status == System.Net.NetworkInformation.IPStatus.Success)
             {
-                db.LatencyMeasurements.Add(new LatencyMeasurement
+                return new LatencyMeasurement
                 {
                     MonitoredHostId = host.Id,
                     LatencyMs = reply.RoundtripTime,
                     IsTimeout = false,
-                    Timestamp = DateTime.UtcNow
-                });
+                    Timestamp = timestamp
+                };
             }
-            else
-            {
-                db.LatencyMeasurements.Add(new LatencyMeasurement
-                {
-                    MonitoredHostId = host.Id,
-                    LatencyMs = null,
-                    IsTimeout = true,
-                    Timestamp = DateTime.UtcNow
-                });
-            }
+            return new LatencyMeasurement { MonitoredHostId = host.Id, IsTimeout = true, Timestamp = timestamp };
         }
         catch (Exception ex)
         {
             logger.LogDebug(ex, "Ping to {Host} failed", host.Host);
-            db.LatencyMeasurements.Add(new LatencyMeasurement
-            {
-                MonitoredHostId = host.Id,
-                LatencyMs = null,
-                IsTimeout = true,
-                Timestamp = DateTime.UtcNow
-            });
+            return new LatencyMeasurement { MonitoredHostId = host.Id, IsTimeout = true, Timestamp = timestamp };
         }
     }
 
