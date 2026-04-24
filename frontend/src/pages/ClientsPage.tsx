@@ -6,6 +6,7 @@ import { DeviceIcon, ALL_ICONS, guessIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec } from '../utils';
 import { Users, Search, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Cable, Wifi, X } from 'lucide-react';
 import { AppIcon, FaviconImg, VendorIcon } from '../components/AppIcons';
+import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange } from '../components/TimeRangeSelector';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import styles from './ClientsPage.module.css';
 
@@ -90,6 +91,7 @@ export function ClientsPage() {
   const [selectedClientId, setSelectedClientId] = useState<number | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
+  const [hours, setHours] = useState(DEFAULT_HOURS);
 
   const { data: clients, isLoading } = useQuery({
     queryKey: ['clients', search, sourceFilter],
@@ -146,6 +148,7 @@ export function ClientsPage() {
       <div className={styles.header}>
         <h1 className={styles.title}>Clients</h1>
         <div className={styles.filters}>
+          <TimeRangeSelector value={hours} onChange={setHours} />
           <div className={styles.searchWrap}>
             <Search size={14} className={styles.searchIcon} />
             <input
@@ -236,6 +239,7 @@ export function ClientsPage() {
           <div className={styles.splitSide}>
             <ClientDetailPanel
               client={selectedClient}
+              hours={hours}
               onClose={() => setSelectedClientId(null)}
               onSaved={() => {
                 setSelectedClientId(null);
@@ -249,7 +253,7 @@ export function ClientsPage() {
   );
 }
 
-function ClientDetailPanel({ client, onClose, onSaved }: { client: ClientDto; onClose: () => void; onSaved: () => void }) {
+function ClientDetailPanel({ client, onClose, onSaved, hours }: { client: ClientDto; onClose: () => void; onSaved: () => void; hours: number }) {
   const name = client.displayName || client.hostname || client.macAddress;
   const [editName, setEditName] = useState(client.displayName ?? '');
   const [editIcon, setEditIcon] = useState(effectiveIcon(client));
@@ -261,8 +265,8 @@ function ClientDetailPanel({ client, onClose, onSaved }: { client: ClientDto; on
   });
 
   const { data: trafficData } = useQuery({
-    queryKey: ['client-traffic', client.id],
-    queryFn: () => api.getClientTraffic(client.id, 24),
+    queryKey: ['client-traffic', client.id, hours],
+    queryFn: () => api.getClientTraffic(client.id, hours),
   });
 
   return (
@@ -401,7 +405,7 @@ function ClientDetailPanel({ client, onClose, onSaved }: { client: ClientDto; on
       {trafficData && trafficData.applications.length > 0 && (
         <div className={styles.detailSection}>
           <div className={styles.detailSectionTitle}>
-            Traffic (24h)
+            Traffic ({formatTimeRange(hours)})
             {' — '}
             <span className={styles.download}><ArrowDown size={9} />{formatBytes(trafficData.totalRxBytes)}</span>
             {' '}
@@ -447,7 +451,7 @@ function ClientDetailPanel({ client, onClose, onSaved }: { client: ClientDto; on
 
       {trafficData && trafficData.topDestinations && trafficData.topDestinations.length > 0 && (
         <div className={styles.detailSection}>
-          <div className={styles.detailSectionTitle}>Top Destinations (24h)</div>
+          <div className={styles.detailSectionTitle}>Top Destinations ({formatTimeRange(hours)})</div>
           <div className={styles.detailList}>
             {trafficData.topDestinations.map((d, i) => {
               const domain = d.domain;
@@ -499,11 +503,9 @@ function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: 
         ) : '—'}
       </td>
       <td className={styles.connectionCell}>
-        {c.isWired !== null && (
-          <span className={styles.connectionIcon}>
-            {c.isWired ? <Cable size={12} /> : <Wifi size={12} />}
-          </span>
-        )}
+        <span className={styles.connectionIcon}>
+          {c.isWired === false ? <Wifi size={12} /> : <Cable size={12} />}
+        </span>
         {connectionLabel}
       </td>
       <td className={`${styles.ipCell} mono`}>

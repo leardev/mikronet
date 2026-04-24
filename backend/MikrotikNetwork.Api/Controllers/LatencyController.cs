@@ -30,7 +30,7 @@ public class LatencyController(AppDbContext db) : ControllerBase
     }
 
     [HttpGet("hosts/{id:guid}")]
-    public async Task<ActionResult<LatencyHostDetailDto>> GetHostDetail(Guid id, [FromQuery] int hours = 24)
+    public async Task<ActionResult<LatencyHostDetailDto>> GetHostDetail(Guid id, [FromQuery] double hours = 24)
     {
         var host = await db.MonitoredHosts.FindAsync(id);
         if (host is null) return NotFound();

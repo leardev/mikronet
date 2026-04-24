@@ -267,6 +267,8 @@
 .connectionIcon {
   display: inline-flex;
   color: var(--text-tertiary);
+  margin-right: 4px;
+  vertical-align: middle;
 }
 
 .wifiCell {
@@ -482,6 +484,10 @@
 }
 
 .detailSectionTitle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
   font-size: 11px;
   font-weight: 500;
   text-transform: uppercase;

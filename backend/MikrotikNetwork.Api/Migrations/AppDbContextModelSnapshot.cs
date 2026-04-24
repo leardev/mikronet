@@ -42,6 +42,31 @@ namespace MikrotikNetwork.Api.Migrations
                         {
                             Key = "traffic.dnsEnrichment",
                             Value = "true"
+                        },
+                        new
+                        {
+                            Key = "retention.deviceMetrics.days",
+                            Value = "30"
+                        },
+                        new
+                        {
+                            Key = "retention.latency.days",
+                            Value = "30"
+                        },
+                        new
+                        {
+                            Key = "retention.traffic.days",
+                            Value = "14"
+                        },
+                        new
+                        {
+                            Key = "retention.geoTraffic.days",
+                            Value = "30"
+                        },
+                        new
+                        {
+                            Key = "retention.arpEntries.days",
+                            Value = "7"
                         });
                 });
 

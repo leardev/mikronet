@@ -1,0 +1,36 @@
+.selector {
+    display: flex;
+    gap: 0;
+    border: 1px solid var(--border-default);
+    border-radius: 6px;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.option {
+    padding: 0 12px;
+    height: 28px;
+    font-size: 12px;
+    font-weight: 500;
+    font-family: inherit;
+    color: var(--text-secondary);
+    background: transparent;
+    border: none;
+    border-right: 1px solid var(--border-default);
+    cursor: pointer;
+    transition: all 120ms ease-out;
+}
+
+.option:last-child {
+    border-right: none;
+}
+
+.option:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.option.active {
+    background: var(--color-primary);
+    color: #fff;
+}

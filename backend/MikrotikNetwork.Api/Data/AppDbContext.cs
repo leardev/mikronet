@@ -136,7 +136,12 @@ public class AppDbContext : DbContext
 
         // Seed default app settings
         modelBuilder.Entity<AppSetting>().HasData(
-            new AppSetting { Key = "traffic.dnsEnrichment", Value = "true" }
+            new AppSetting { Key = "traffic.dnsEnrichment", Value = "true" },
+            new AppSetting { Key = "retention.deviceMetrics.days", Value = "30" },
+            new AppSetting { Key = "retention.latency.days", Value = "30" },
+            new AppSetting { Key = "retention.traffic.days", Value = "14" },
+            new AppSetting { Key = "retention.geoTraffic.days", Value = "30" },
+            new AppSetting { Key = "retention.arpEntries.days", Value = "7" }
         );
 
         // Seed default monitored hosts

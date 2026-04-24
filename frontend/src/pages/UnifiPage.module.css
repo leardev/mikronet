@@ -299,3 +299,102 @@
   transform: translateX(18px);
   background: #fff;
 }
+
+/* Data Retention */
+.retentionInput {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.daysInput {
+  width: 72px;
+  height: 32px;
+  padding: 0 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  outline: none;
+  transition: border-color 120ms ease-out;
+}
+
+.daysInput:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px rgba(0, 111, 255, 0.2);
+}
+
+.daysInput::-webkit-inner-spin-button,
+.daysInput::-webkit-outer-spin-button {
+  opacity: 1;
+}
+
+.daysLabel {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* Purge section */
+.purgeSection {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.purgeRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 16px 0;
+}
+
+.purgeInfo {
+  flex: 1;
+  min-width: 0;
+}
+
+.purgeInfo .settingDesc {
+  margin-top: 4px;
+}
+
+.purgeDivider {
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.confirmGroup {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.purgeResult {
+  margin-top: 8px;
+  padding: 12px 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+}
+
+.purgeResultTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-success);
+  display: block;
+  margin-bottom: 8px;
+}
+
+.purgeResultGrid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}

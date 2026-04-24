@@ -10,7 +10,7 @@ namespace MikrotikNetwork.Api.Controllers;
 public class TrafficController(AppDbContext db) : ControllerBase
 {
     [HttpGet("applications")]
-    public async Task<ActionResult<TrafficSummaryDto>> GetByApplication([FromQuery] int hours = 24, [FromQuery] Guid? deviceId = null)
+    public async Task<ActionResult<TrafficSummaryDto>> GetByApplication([FromQuery] double hours = 24, [FromQuery] Guid? deviceId = null)
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
@@ -72,7 +72,7 @@ public class TrafficController(AppDbContext db) : ControllerBase
     }
 
     [HttpGet("search")]
-    public async Task<ActionResult<TrafficSearchResultDto>> SearchTraffic([FromQuery] string q, [FromQuery] int hours = 24)
+    public async Task<ActionResult<TrafficSearchResultDto>> SearchTraffic([FromQuery] string q, [FromQuery] double hours = 24)
     {
         if (string.IsNullOrWhiteSpace(q) || q.Length < 2)
             return Ok(new TrafficSearchResultDto([]));
@@ -184,7 +184,7 @@ public class TrafficController(AppDbContext db) : ControllerBase
     }
 
     [HttpGet("applications/destinations/{*appName}")]
-    public async Task<ActionResult<IReadOnlyList<TrafficDestinationDto>>> GetDestinationsByApplication(string appName, [FromQuery] int hours = 24)
+    public async Task<ActionResult<IReadOnlyList<TrafficDestinationDto>>> GetDestinationsByApplication(string appName, [FromQuery] double hours = 24)
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
@@ -211,7 +211,7 @@ public class TrafficController(AppDbContext db) : ControllerBase
     }
 
     [HttpGet("applications/clients/{*appName}")]
-    public async Task<ActionResult<IReadOnlyList<TrafficByClientDto>>> GetClientsByApplication(string appName, [FromQuery] int hours = 24)
+    public async Task<ActionResult<IReadOnlyList<TrafficByClientDto>>> GetClientsByApplication(string appName, [FromQuery] double hours = 24)
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
@@ -255,7 +255,7 @@ public class TrafficController(AppDbContext db) : ControllerBase
     }
 
     [HttpGet("clients/{clientId:long}/applications")]
-    public async Task<ActionResult<ClientTrafficSummaryDto>> GetApplicationsByClient(long clientId, [FromQuery] int hours = 24)
+    public async Task<ActionResult<ClientTrafficSummaryDto>> GetApplicationsByClient(long clientId, [FromQuery] double hours = 24)
     {
         var client = await db.Clients.FindAsync(clientId);
         if (client == null) return NotFound();
@@ -337,7 +337,7 @@ public class TrafficController(AppDbContext db) : ControllerBase
     }
 
     [HttpGet("geo/{countryCode}")]
-    public async Task<ActionResult<GeoCountryDetailDto>> GetGeoCountryDetail(string countryCode, [FromQuery] int hours = 24)
+    public async Task<ActionResult<GeoCountryDetailDto>> GetGeoCountryDetail(string countryCode, [FromQuery] double hours = 24)
     {
         if (countryCode.Length != 2) return BadRequest();
         countryCode = countryCode.ToUpperInvariant();
@@ -401,7 +401,7 @@ public class TrafficController(AppDbContext db) : ControllerBase
     }
 
     [HttpGet("geo")]
-    public async Task<ActionResult<IReadOnlyList<GeoTrafficCountryDto>>> GetGeoTraffic([FromQuery] int hours = 24)
+    public async Task<ActionResult<IReadOnlyList<GeoTrafficCountryDto>>> GetGeoTraffic([FromQuery] double hours = 24)
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 

@@ -14,9 +14,7 @@ public class SettingsController(AppDbContext db) : ControllerBase
     public async Task<ActionResult<AppSettingsDto>> GetSettings()
     {
         var settings = await db.AppSettings.ToDictionaryAsync(s => s.Key, s => s.Value);
-        return Ok(new AppSettingsDto(
-            DnsEnrichment: settings.GetValueOrDefault("traffic.dnsEnrichment", "true") == "true"
-        ));
+        return Ok(BuildDto(settings));
     }
 
     [HttpPut]
@@ -24,10 +22,70 @@ public class SettingsController(AppDbContext db) : ControllerBase
     {
         if (dto.DnsEnrichment.HasValue)
             await UpsertAsync("traffic.dnsEnrichment", dto.DnsEnrichment.Value ? "true" : "false");
+        if (dto.RetentionDeviceMetricsDays.HasValue)
+            await UpsertAsync("retention.deviceMetrics.days", ClampDays(dto.RetentionDeviceMetricsDays.Value));
+        if (dto.RetentionLatencyDays.HasValue)
+            await UpsertAsync("retention.latency.days", ClampDays(dto.RetentionLatencyDays.Value));
+        if (dto.RetentionTrafficDays.HasValue)
+            await UpsertAsync("retention.traffic.days", ClampDays(dto.RetentionTrafficDays.Value));
+        if (dto.RetentionGeoTrafficDays.HasValue)
+            await UpsertAsync("retention.geoTraffic.days", ClampDays(dto.RetentionGeoTrafficDays.Value));
+        if (dto.RetentionArpEntriesDays.HasValue)
+            await UpsertAsync("retention.arpEntries.days", ClampDays(dto.RetentionArpEntriesDays.Value));
 
         await db.SaveChangesAsync();
-        return await GetSettings();
+        var settings = await db.AppSettings.ToDictionaryAsync(s => s.Key, s => s.Value);
+        return Ok(BuildDto(settings));
     }
+
+    [HttpPost("purge")]
+    public async Task<ActionResult<DataPurgeResultDto>> PurgeNow()
+    {
+        var settings = await db.AppSettings.ToDictionaryAsync(s => s.Key, s => s.Value);
+        static int ParseDays(Dictionary<string, string> s, string key, int def) => int.TryParse(s.GetValueOrDefault(key), out var v) ? v : def;
+
+        var now = DateTime.UtcNow;
+        var metricsCutoff = now.AddDays(-ParseDays(settings, "retention.deviceMetrics.days", 30));
+        var latencyCutoff = now.AddDays(-ParseDays(settings, "retention.latency.days", 30));
+        var trafficCutoff = now.AddDays(-ParseDays(settings, "retention.traffic.days", 30));
+        var geoCutoff = now.AddDays(-ParseDays(settings, "retention.geoTraffic.days", 90));
+        var arpCutoff = now.AddDays(-ParseDays(settings, "retention.arpEntries.days", 7));
+
+        var m = await db.DeviceMetrics.Where(x => x.Timestamp < metricsCutoff).ExecuteDeleteAsync();
+        var l = await db.LatencyMeasurements.Where(x => x.Timestamp < latencyCutoff).ExecuteDeleteAsync();
+        var t = await db.TrafficEntries.Where(x => x.Timestamp < trafficCutoff).ExecuteDeleteAsync();
+        var g = await db.GeoTrafficSummaries.Where(x => x.BucketTime < geoCutoff).ExecuteDeleteAsync();
+        var a = await db.ArpEntries.Where(x => x.LastSeenAt < arpCutoff).ExecuteDeleteAsync();
+
+        return Ok(new DataPurgeResultDto(m, l, t, g, a));
+    }
+
+    [HttpPost("purge/all")]
+    public async Task<ActionResult<DataPurgeResultDto>> PurgeAll()
+    {
+        var m = await db.DeviceMetrics.ExecuteDeleteAsync();
+        var l = await db.LatencyMeasurements.ExecuteDeleteAsync();
+        var t = await db.TrafficEntries.ExecuteDeleteAsync();
+        var g = await db.GeoTrafficSummaries.ExecuteDeleteAsync();
+        var a = await db.ArpEntries.ExecuteDeleteAsync();
+
+        return Ok(new DataPurgeResultDto(m, l, t, g, a));
+    }
+
+    private static AppSettingsDto BuildDto(Dictionary<string, string> settings)
+    {
+        int GetDays(string key, int def) => int.TryParse(settings.GetValueOrDefault(key), out var v) ? v : def;
+        return new AppSettingsDto(
+            DnsEnrichment: settings.GetValueOrDefault("traffic.dnsEnrichment", "true") == "true",
+            RetentionDeviceMetricsDays: GetDays("retention.deviceMetrics.days", 30),
+            RetentionLatencyDays: GetDays("retention.latency.days", 30),
+            RetentionTrafficDays: GetDays("retention.traffic.days", 30),
+            RetentionGeoTrafficDays: GetDays("retention.geoTraffic.days", 90),
+            RetentionArpEntriesDays: GetDays("retention.arpEntries.days", 7)
+        );
+    }
+
+    private static string ClampDays(int days) => Math.Clamp(days, 1, 3650).ToString();
 
     private async Task UpsertAsync(string key, string value)
     {
