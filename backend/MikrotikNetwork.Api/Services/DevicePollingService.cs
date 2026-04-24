@@ -588,8 +588,12 @@ public class DevicePollingService(
                 long.TryParse(replBytesStr ?? "0", out var replBytes);
                 long.TryParse(origFtStr ?? "0", out var origFtBytes);
                 long.TryParse(replFtStr ?? "0", out var replFtBytes);
-                var totalTx = origBytes + origFtBytes;
-                var totalRx = replBytes + replFtBytes;
+
+                // RouterOS v7: orig-bytes / repl-bytes already include fast-tracked bytes;
+                // the fasttrack fields show what portion was fast-tracked, NOT additional bytes.
+                // Only sum them if a firmware variant reports them separately (ft > bytes).
+                var totalTx = origFtBytes <= origBytes ? origBytes : origBytes + origFtBytes;
+                var totalRx = replFtBytes <= replBytes ? replBytes : replBytes + replFtBytes;
 
                 // Port comes as a separate field in RouterOS API
                 int? dstPort = int.TryParse(dstPortStr, out var dp) ? dp : null;

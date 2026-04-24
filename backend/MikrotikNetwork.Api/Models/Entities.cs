@@ -26,7 +26,7 @@ public class Device
     [Required, MaxLength(100)]
     public string Name { get; set; } = string.Empty;
 
-    [Required, MaxLength(45)]
+    [Required, MaxLength(255)]
     public string Host { get; set; } = string.Empty;
 
     public int Port { get; set; } = 8728;
@@ -34,7 +34,7 @@ public class Device
     [Required, MaxLength(100)]
     public string Username { get; set; } = string.Empty;
 
-    [Required, MaxLength(500)]
+    [Required, MaxLength(2000)]
     public string EncryptedPassword { get; set; } = string.Empty;
 
     public DeviceType DeviceType { get; set; }
