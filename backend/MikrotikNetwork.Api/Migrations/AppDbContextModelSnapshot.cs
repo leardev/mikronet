@@ -70,8 +70,8 @@ namespace MikrotikNetwork.Api.Migrations
                         .HasColumnType("character varying(45)");
 
                     b.Property<string>("Ipv6Address")
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)");
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
 
                     b.Property<bool>("IsComplete")
                         .HasColumnType("boolean");
@@ -124,8 +124,8 @@ namespace MikrotikNetwork.Api.Migrations
                         .HasColumnType("character varying(45)");
 
                     b.Property<string>("Ipv6Address")
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)");
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
 
                     b.Property<bool?>("IsWired")
                         .HasColumnType("boolean");
