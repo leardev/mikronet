@@ -133,8 +133,8 @@ public class ArpEntry
     [Required, MaxLength(17)]
     public string MacAddress { get; set; } = string.Empty;
 
-    /// <summary>Non-link-local IPv6 address from ND table, if available.</summary>
-    [MaxLength(45)]
+    /// <summary>Comma-separated non-link-local IPv6 addresses from ND table (stable + privacy).</summary>
+    [MaxLength(500)]
     public string? Ipv6Address { get; set; }
 
     [MaxLength(50)]
@@ -245,8 +245,8 @@ public class Client
     [MaxLength(45)]
     public string? IpAddress { get; set; }
 
-    /// <summary>Non-link-local IPv6 address, if the client is reachable via IPv6.</summary>
-    [MaxLength(45)]
+    /// <summary>Comma-separated non-link-local IPv6 addresses (stable + privacy extensions).</summary>
+    [MaxLength(500)]
     public string? Ipv6Address { get; set; }
 
     [MaxLength(200)]

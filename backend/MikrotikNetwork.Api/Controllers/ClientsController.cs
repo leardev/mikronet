@@ -31,6 +31,7 @@ public class ClientsController(AppDbContext db) : ControllerBase
             var term = search.Trim().ToLower();
             query = query.Where(c =>
                 (c.IpAddress != null && c.IpAddress.ToLower().Contains(term)) ||
+                (c.Ipv6Address != null && c.Ipv6Address.ToLower().Contains(term)) ||
                 c.MacAddress.ToLower().Contains(term) ||
                 (c.Hostname != null && c.Hostname.ToLower().Contains(term)) ||
                 (c.DisplayName != null && c.DisplayName.ToLower().Contains(term)) ||
@@ -40,7 +41,7 @@ public class ClientsController(AppDbContext db) : ControllerBase
         var clients = await query
             .OrderByDescending(c => c.LastSeenAt)
             .Select(c => new ClientDto(
-                c.Id, c.MacAddress, c.IpAddress, c.Hostname, c.DisplayName,
+                c.Id, c.MacAddress, c.IpAddress, c.Ipv6Address, c.Hostname, c.DisplayName,
                 c.Icon, c.MacVendor, c.Source, c.Interface,
                 c.IsWired, c.WifiTechnology, c.WifiChannel, c.LinkSpeedMbps,
                 c.Rssi, c.Signal, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,
@@ -58,7 +59,7 @@ public class ClientsController(AppDbContext db) : ControllerBase
         if (c is null) return NotFound();
 
         return Ok(new ClientDto(
-            c.Id, c.MacAddress, c.IpAddress, c.Hostname, c.DisplayName,
+            c.Id, c.MacAddress, c.IpAddress, c.Ipv6Address, c.Hostname, c.DisplayName,
             c.Icon, c.MacVendor, c.Source, c.Interface,
             c.IsWired, c.WifiTechnology, c.WifiChannel, c.LinkSpeedMbps,
             c.Rssi, c.Signal, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,
@@ -83,7 +84,7 @@ public class ClientsController(AppDbContext db) : ControllerBase
         await db.SaveChangesAsync();
 
         return Ok(new ClientDto(
-            c.Id, c.MacAddress, c.IpAddress, c.Hostname, c.DisplayName,
+            c.Id, c.MacAddress, c.IpAddress, c.Ipv6Address, c.Hostname, c.DisplayName,
             c.Icon, c.MacVendor, c.Source, c.Interface,
             c.IsWired, c.WifiTechnology, c.WifiChannel, c.LinkSpeedMbps,
             c.Rssi, c.Signal, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,

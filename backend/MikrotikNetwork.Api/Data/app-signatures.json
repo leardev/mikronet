@@ -18,6 +18,7 @@
         "instagram.com": "Instagram",
         "whatsapp.com": "WhatsApp",
         "whatsapp.net": "WhatsApp",
+        "messenger.com": "Messenger",
         "twitter.com": "X / Twitter",
         "x.com": "X / Twitter",
         "tiktok.com": "TikTok",
@@ -306,6 +307,14 @@
         "Apple TV+": [
             "tv.apple.com"
         ],
+        "WhatsApp": [
+            "whatsapp.com",
+            "whatsapp.net"
+        ],
+        "Messenger": [
+            "messenger.com",
+            "m.me"
+        ],
         "Facebook": [
             "facebook.com",
             "fbcdn.net",
@@ -317,10 +326,6 @@
         "Instagram": [
             "instagram.com",
             "cdninstagram.com"
-        ],
-        "WhatsApp": [
-            "whatsapp.com",
-            "whatsapp.net"
         ],
         "X / Twitter": [
             "twitter.com",
@@ -630,6 +635,173 @@
             "sstatic.net"
         ]
     },
+    "hostnameKeywords": {
+        "_comment": "ASN-scoped hostname keyword rules. If a resolved hostname contains the keyword AND the AS domain matches one of the listed asDomains, classify as the given app. Checked before domainPatterns. Solves parent-company hosting (e.g. whatsapp-*.facebook.com → WhatsApp).",
+        "rules": [
+            {
+                "keyword": "whatsapp",
+                "app": "WhatsApp",
+                "asDomains": [
+                    "facebook.com",
+                    "meta.com",
+                    "whatsapp.com",
+                    "whatsapp.net"
+                ]
+            },
+            {
+                "keyword": "instagram",
+                "app": "Instagram",
+                "asDomains": [
+                    "facebook.com",
+                    "meta.com",
+                    "instagram.com"
+                ]
+            },
+            {
+                "keyword": "messenger",
+                "app": "Messenger",
+                "asDomains": [
+                    "facebook.com",
+                    "meta.com"
+                ]
+            },
+            {
+                "keyword": "threads",
+                "app": "Threads",
+                "asDomains": [
+                    "facebook.com",
+                    "meta.com",
+                    "threads.net"
+                ]
+            },
+            {
+                "keyword": "oculus",
+                "app": "Meta Quest",
+                "asDomains": [
+                    "facebook.com",
+                    "meta.com"
+                ]
+            },
+            {
+                "keyword": "youtube",
+                "app": "YouTube",
+                "asDomains": [
+                    "google.com",
+                    "youtube.com"
+                ]
+            },
+            {
+                "keyword": "gmail",
+                "app": "Gmail",
+                "asDomains": [
+                    "google.com"
+                ]
+            },
+            {
+                "keyword": "drive",
+                "app": "Google Drive",
+                "asDomains": [
+                    "google.com"
+                ]
+            },
+            {
+                "keyword": "meet",
+                "app": "Google Meet",
+                "asDomains": [
+                    "google.com"
+                ]
+            },
+            {
+                "keyword": "play",
+                "app": "Google Play",
+                "asDomains": [
+                    "google.com"
+                ]
+            },
+            {
+                "keyword": "maps",
+                "app": "Google Maps",
+                "asDomains": [
+                    "google.com"
+                ]
+            },
+            {
+                "keyword": "gemini",
+                "app": "Google Gemini",
+                "asDomains": [
+                    "google.com"
+                ]
+            },
+            {
+                "keyword": "copilot",
+                "app": "Microsoft Copilot",
+                "asDomains": [
+                    "microsoft.com",
+                    "azure.com"
+                ]
+            },
+            {
+                "keyword": "teams",
+                "app": "Microsoft Teams",
+                "asDomains": [
+                    "microsoft.com",
+                    "azure.com"
+                ]
+            },
+            {
+                "keyword": "outlook",
+                "app": "Outlook",
+                "asDomains": [
+                    "microsoft.com",
+                    "azure.com"
+                ]
+            },
+            {
+                "keyword": "onedrive",
+                "app": "OneDrive / SharePoint",
+                "asDomains": [
+                    "microsoft.com",
+                    "azure.com"
+                ]
+            },
+            {
+                "keyword": "sharepoint",
+                "app": "OneDrive / SharePoint",
+                "asDomains": [
+                    "microsoft.com",
+                    "azure.com"
+                ]
+            },
+            {
+                "keyword": "xbox",
+                "app": "Xbox Live",
+                "asDomains": [
+                    "microsoft.com",
+                    "azure.com"
+                ]
+            },
+            {
+                "keyword": "bing",
+                "app": "Bing",
+                "asDomains": [
+                    "microsoft.com",
+                    "azure.com"
+                ]
+            },
+            {
+                "keyword": "spotify",
+                "app": "Spotify",
+                "asDomains": [
+                    "fastly.com",
+                    "cloudflare.com",
+                    "cloudflare.net",
+                    "akamai.com",
+                    "akamaized.net",
+                    "spotify.com"
+                ]
+            }
+        ]
+    },
     "refinableTags": {
         "_comment": "Application labels that can be further refined by domain patterns. If traffic is classified as one of these, domainPatterns will attempt to re-classify it to a more specific service.",
         "tags": [
@@ -637,6 +809,7 @@
             "HTTP",
             "HTTPS (Alt)",
             "QUIC / HTTP3",
+            "XMPP / Game Chat",
             "Cloudflare",
             "Akamai CDN",
             "Fastly CDN",
@@ -669,6 +842,8 @@
         "Facebook / Meta": "facebook.com",
         "Instagram": "instagram.com",
         "WhatsApp": "whatsapp.com",
+        "Messenger": "messenger.com",
+        "Meta Quest": "meta.com",
         "X / Twitter": "x.com",
         "TikTok": "tiktok.com",
         "Snapchat": "snapchat.com",
@@ -925,6 +1100,9 @@
         "compal": "compal.com",
         "wistron": "wistron.com",
         "murata": "murata.com",
+        "ingenico": "ingenico.com",
+        "elitegroup": "ecs.com.tw",
+        "avm": "avm.com",
         "azurewave": "azurewave.com",
         "arcadyan": "arcadyan.com",
         "humax": "humaxdigital.com",
@@ -1119,8 +1297,8 @@
         "terramaster": "terra-master.com",
         "asustor": "asustor.com",
         "plex": "plex.tv",
-        "avm": "avm.de",
-        "fritz": "avm.de",
+        "avm": "avm.com",
+        "fritz": "avm.com",
         "htc": "htc.com",
         "blackberry": "blackberry.com",
         "research in motion": "blackberry.com",

@@ -28,6 +28,9 @@ builder.Services.AddHostedService<MmdbUpdateService>();
 // Controllers
 builder.Services.AddControllers();
 
+// OpenAPI / Swagger
+builder.Services.AddOpenApi();
+
 // CORS — allow frontend dev server
 builder.Services.AddCors(options =>
 {
@@ -60,6 +63,10 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseCors();
+
+// OpenAPI endpoint (always available — useful for debugging and agent context)
+app.MapOpenApi();
+
 app.UseHttpsRedirection();
 app.MapControllers();
 

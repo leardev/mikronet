@@ -1,9 +1,9 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api, type TrafficByApplicationDto, type TrafficDestinationDto } from '../api';
+import { api, type TrafficDestinationDto } from '../api';
 import { Card, EmptyState } from '../components/ui';
 import { formatBytes } from '../utils';
-import { Activity, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Globe, Users } from 'lucide-react';
+import { Activity, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Globe, Users, Search } from 'lucide-react';
 import { AppIcon, getAppColor, FaviconImg } from '../components/AppIcons';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { useResizableColumns } from '../hooks/useResizableColumns';
@@ -12,7 +12,7 @@ import styles from './TrafficPage.module.css';
 type SortKey = 'application' | 'txBytes' | 'rxBytes' | 'totalBytes' | 'percentage';
 type SortDir = 'asc' | 'desc';
 
-function getSortValue(a: TrafficByApplicationDto, key: SortKey): string | number {
+function getSortValue(a: { application: string; txBytes: number; rxBytes: number; totalBytes: number; percentage: number }, key: SortKey): string | number {
   switch (key) {
     case 'application': return a.application.toLowerCase();
     case 'txBytes': return a.txBytes;
@@ -27,6 +27,16 @@ export function TrafficPage() {
   const [sortKey, setSortKey] = useState<SortKey>('totalBytes');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [selectedApp, setSelectedApp] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  // Debounce search input (400ms)
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 400);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const isSearchMode = debouncedSearch.length >= 2;
 
   const { data, isLoading } = useQuery({
     queryKey: ['traffic'],
@@ -34,19 +44,42 @@ export function TrafficPage() {
     refetchInterval: 5_000,
   });
 
+  const { data: searchData, isFetching: isSearching } = useQuery({
+    queryKey: ['traffic-search', debouncedSearch],
+    queryFn: () => api.searchTraffic(debouncedSearch, 24),
+    enabled: isSearchMode,
+  });
+
   const { data: appClients } = useQuery({
     queryKey: ['traffic-app-clients', selectedApp],
     queryFn: () => api.getTrafficAppClients(selectedApp!, 24),
-    enabled: !!selectedApp,
+    enabled: !!selectedApp && !isSearchMode,
   });
 
   const { data: appDestinations } = useQuery({
     queryKey: ['traffic-app-destinations', selectedApp],
     queryFn: () => api.getTrafficAppDestinations(selectedApp!, 24),
-    enabled: !!selectedApp,
+    enabled: !!selectedApp && !isSearchMode,
   });
 
+  // In search mode, get destinations/clients from the search response directly
+  const searchSelectedApp = useMemo(() => {
+    if (!isSearchMode || !searchData || !selectedApp) return null;
+    return searchData.applications.find(a => a.application === selectedApp) ?? null;
+  }, [isSearchMode, searchData, selectedApp]);
+
   const sorted = useMemo(() => {
+    if (isSearchMode) {
+      if (!searchData) return [];
+      return [...searchData.applications].sort((a, b) => {
+        const av = getSortValue(a, sortKey);
+        const bv = getSortValue(b, sortKey);
+        let cmp = 0;
+        if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
+        else cmp = String(av).localeCompare(String(bv));
+        return sortDir === 'asc' ? cmp : -cmp;
+      });
+    }
     if (!data) return [];
     return [...data.applications].sort((a, b) => {
       const av = getSortValue(a, sortKey);
@@ -56,7 +89,7 @@ export function TrafficPage() {
       else cmp = String(av).localeCompare(String(bv));
       return sortDir === 'asc' ? cmp : -cmp;
     });
-  }, [data, sortKey, sortDir]);
+  }, [data, searchData, isSearchMode, sortKey, sortDir]);
 
   function toggleSort(key: SortKey) {
     if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
@@ -138,6 +171,20 @@ export function TrafficPage() {
           <div className={styles.splitLayout}>
             <div className={styles.splitMain}>
               <Card title="Application Breakdown">
+                <div className={styles.searchWrap}>
+                  <Search size={14} className={styles.searchIcon} />
+                  <input
+                    type="text"
+                    className={styles.searchInput}
+                    placeholder="Search by app, domain, IP, ASN, or client…"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                  {search && (
+                    <button className={styles.searchClear} onClick={() => setSearch('')}>✕</button>
+                  )}
+                  {isSearching && <span className={styles.searchSpinner} />}
+                </div>
                 <div className={styles.tableWrap}>
                   <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
                     <colgroup>
@@ -186,33 +233,63 @@ export function TrafficPage() {
 
                   <div className={styles.sideSection}>
                     <div className={styles.sideSectionTitle}><Globe size={13} /> Destinations</div>
-                    {!appDestinations || appDestinations.length === 0 ? (
-                      <div className={styles.emptyDetail}>No destination data yet.</div>
+                    {isSearchMode ? (
+                      !searchSelectedApp?.destinations.length ? (
+                        <div className={styles.emptyDetail}>No destination data.</div>
+                      ) : (
+                        <div className={styles.detailList}>
+                          {searchSelectedApp.destinations.map((d, i) => (
+                            <DestinationRow key={i} dest={d} />
+                          ))}
+                        </div>
+                      )
                     ) : (
-                      <div className={styles.detailList}>
-                        {appDestinations.map((d, i) => (
-                          <DestinationRow key={i} dest={d} />
-                        ))}
-                      </div>
+                      !appDestinations || appDestinations.length === 0 ? (
+                        <div className={styles.emptyDetail}>No destination data yet.</div>
+                      ) : (
+                        <div className={styles.detailList}>
+                          {appDestinations.map((d, i) => (
+                            <DestinationRow key={i} dest={d} />
+                          ))}
+                        </div>
+                      )
                     )}
                   </div>
 
                   <div className={styles.sideSection}>
                     <div className={styles.sideSectionTitle}><Users size={13} /> Clients</div>
-                    {!appClients || appClients.length === 0 ? (
-                      <div className={styles.emptyDetail}>No client data available.</div>
-                    ) : (
-                      <div className={styles.detailList}>
-                        {appClients.map((c) => (
-                          <div key={c.sourceIp} className={styles.detailItem}>
-                            <div className={styles.detailName}>{c.hostname || c.sourceIp}</div>
-                            <div className={styles.detailStats}>
-                              <span className={styles.download}><ArrowDown size={10} />{formatBytes(c.rxBytes)}</span>
-                              <span className={styles.upload}><ArrowUp size={10} />{formatBytes(c.txBytes)}</span>
+                    {isSearchMode ? (
+                      !searchSelectedApp?.clients.length ? (
+                        <div className={styles.emptyDetail}>No client data.</div>
+                      ) : (
+                        <div className={styles.detailList}>
+                          {searchSelectedApp.clients.map((c) => (
+                            <div key={c.sourceIp} className={styles.detailItem}>
+                              <div className={styles.detailName}>{c.hostname || c.sourceIp}</div>
+                              <div className={styles.detailStats}>
+                                <span className={styles.download}><ArrowDown size={10} />{formatBytes(c.rxBytes)}</span>
+                                <span className={styles.upload}><ArrowUp size={10} />{formatBytes(c.txBytes)}</span>
+                              </div>
                             </div>
-                          </div>
-                        ))}
-                      </div>
+                          ))}
+                        </div>
+                      )
+                    ) : (
+                      !appClients || appClients.length === 0 ? (
+                        <div className={styles.emptyDetail}>No client data available.</div>
+                      ) : (
+                        <div className={styles.detailList}>
+                          {appClients.map((c) => (
+                            <div key={c.sourceIp} className={styles.detailItem}>
+                              <div className={styles.detailName}>{c.hostname || c.sourceIp}</div>
+                              <div className={styles.detailStats}>
+                                <span className={styles.download}><ArrowDown size={10} />{formatBytes(c.rxBytes)}</span>
+                                <span className={styles.upload}><ArrowUp size={10} />{formatBytes(c.txBytes)}</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )
                     )}
                   </div>
                 </Card>

@@ -75,7 +75,7 @@ export function VendorIcon({ vendor, size = 14 }: { vendor: string | null; size?
   if (errored) return <VendorPlaceholder vendor={vendor} size={size} />;
   return (
     <img
-      src={`/api/v1/icons/resolve/${encodeURIComponent(vendor)}`}
+      src={`/api/v1/icons/resolve/${encodeURIComponent(vendor).replace(/%2F/gi, '/')}`}
       alt=""
       width={size}
       height={size}
@@ -207,7 +207,7 @@ function ResolveIcon({ name, size = 16, fallback }: { name: string; size?: numbe
   if (errored) return <>{fallback}</>;
   return (
     <img
-      src={`/api/v1/icons/resolve/${encodeURIComponent(name)}`}
+      src={`/api/v1/icons/resolve/${encodeURIComponent(name).replace(/%2F/gi, '/')}`}
       alt=""
       width={size}
       height={size}

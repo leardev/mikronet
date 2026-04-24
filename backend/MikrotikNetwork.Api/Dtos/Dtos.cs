@@ -144,6 +144,22 @@ public record ClientTrafficSummaryDto(
 
 // === Geo Traffic DTOs ===
 
+public record TrafficSearchAppDto(
+    string Application,
+    long TxBytes,
+    long RxBytes,
+    long TotalBytes,
+    double Percentage,
+    IReadOnlyList<TrafficDestinationDto> Destinations,
+    IReadOnlyList<TrafficByClientDto> Clients
+);
+
+public record TrafficSearchResultDto(
+    IReadOnlyList<TrafficSearchAppDto> Applications
+);
+
+// === Geo Traffic DTOs (continued) ===
+
 public record GeoTrafficCountryDto(
     string CountryCode,
     string? CountryName,
@@ -199,6 +215,7 @@ public record ClientDto(
     long Id,
     string MacAddress,
     string? IpAddress,
+    string? Ipv6Address,
     string? Hostname,
     string? DisplayName,
     string Icon,

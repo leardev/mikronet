@@ -71,7 +71,119 @@ public class TrafficController(AppDbContext db) : ControllerBase
         return Ok(new TrafficSummaryDto(totalTx, totalRx, apps));
     }
 
-    [HttpGet("applications/{appName}/destinations")]
+    [HttpGet("search")]
+    public async Task<ActionResult<TrafficSearchResultDto>> SearchTraffic([FromQuery] string q, [FromQuery] int hours = 24)
+    {
+        if (string.IsNullOrWhiteSpace(q) || q.Length < 2)
+            return Ok(new TrafficSearchResultDto([]));
+
+        var since = DateTime.UtcNow.AddHours(-hours);
+        var term = q.Trim().ToLower();
+
+        // Search across applications, domains, IPs, ASNs
+        var matchingEntries = db.TrafficEntries
+            .Where(t => t.Timestamp >= since && (
+                (t.Application != null && t.Application.ToLower().Contains(term)) ||
+                (t.DestinationDomain != null && t.DestinationDomain.ToLower().Contains(term)) ||
+                (t.DestinationIp != null && t.DestinationIp.ToLower().Contains(term)) ||
+                (t.DestinationAsn != null && t.DestinationAsn.ToLower().Contains(term)) ||
+                (t.SourceIp != null && t.SourceIp.ToLower().Contains(term))
+            ));
+
+        // Group by application to show which services matched
+        var byApp = await matchingEntries
+            .GroupBy(t => t.Application)
+            .Select(g => new
+            {
+                Application = g.Key,
+                TxBytes = g.Sum(t => t.TxBytes),
+                RxBytes = g.Sum(t => t.RxBytes)
+            })
+            .OrderByDescending(g => g.TxBytes + g.RxBytes)
+            .Take(20)
+            .ToListAsync();
+
+        var grandTotal = byApp.Sum(a => a.TxBytes + a.RxBytes);
+
+        // Get clients per matched application
+        var appNames = byApp.Select(a => a.Application).ToList();
+        var clientData = await matchingEntries
+            .Where(t => t.SourceIp != null)
+            .GroupBy(t => new { t.Application, t.SourceIp })
+            .Select(g => new
+            {
+                Application = g.Key.Application,
+                SourceIp = g.Key.SourceIp!,
+                TxBytes = g.Sum(t => t.TxBytes),
+                RxBytes = g.Sum(t => t.RxBytes)
+            })
+            .ToListAsync();
+
+        // Resolve client hostnames
+        var allIps = clientData.Select(c => c.SourceIp).Distinct().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var clientLookup = await db.Clients
+            .Where(c => c.IpAddress != null || c.Ipv6Address != null)
+            .Select(c => new { c.IpAddress, c.Ipv6Address, Name = c.DisplayName ?? c.Hostname })
+            .ToListAsync();
+        var ipToName = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in clientLookup)
+        {
+            if (c.IpAddress != null && allIps.Contains(c.IpAddress))
+                ipToName.TryAdd(c.IpAddress, c.Name);
+            if (c.Ipv6Address != null)
+                foreach (var ip6 in c.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    if (allIps.Contains(ip6))
+                        ipToName.TryAdd(ip6, c.Name);
+        }
+
+        var clientsByApp = clientData
+            .GroupBy(c => c.Application)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderByDescending(c => c.TxBytes + c.RxBytes)
+                    .Take(10)
+                    .Select(c => new TrafficByClientDto(c.SourceIp, ipToName.GetValueOrDefault(c.SourceIp), c.TxBytes, c.RxBytes))
+                    .ToList() as IReadOnlyList<TrafficByClientDto>
+            );
+
+        // Top destinations per matched application
+        var destData = await matchingEntries
+            .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn })
+            .Select(g => new
+            {
+                Application = g.Key.Application,
+                Domain = g.Key.DestinationDomain,
+                Ip = g.Key.DestinationIp,
+                Asn = g.Key.DestinationAsn,
+                TxBytes = g.Sum(t => t.TxBytes),
+                RxBytes = g.Sum(t => t.RxBytes)
+            })
+            .ToListAsync();
+
+        var destsByApp = destData
+            .GroupBy(d => d.Application)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderByDescending(d => d.TxBytes + d.RxBytes)
+                    .Take(5)
+                    .Select(d => new TrafficDestinationDto(d.Domain, d.Ip, d.Asn, d.TxBytes, d.RxBytes, d.TxBytes + d.RxBytes))
+                    .ToList() as IReadOnlyList<TrafficDestinationDto>
+            );
+
+        var results = byApp.Select(a => new TrafficSearchAppDto(
+            a.Application,
+            a.TxBytes,
+            a.RxBytes,
+            a.TxBytes + a.RxBytes,
+            grandTotal > 0 ? Math.Round((double)(a.TxBytes + a.RxBytes) / grandTotal * 100, 1) : 0,
+            destsByApp.GetValueOrDefault(a.Application) ?? [],
+            clientsByApp.GetValueOrDefault(a.Application) ?? []
+        )).ToList();
+
+        return Ok(new TrafficSearchResultDto(results));
+    }
+
+    [HttpGet("applications/destinations/{*appName}")]
     public async Task<ActionResult<IReadOnlyList<TrafficDestinationDto>>> GetDestinationsByApplication(string appName, [FromQuery] int hours = 24)
     {
         var since = DateTime.UtcNow.AddHours(-hours);
@@ -98,7 +210,7 @@ public class TrafficController(AppDbContext db) : ControllerBase
         return Ok(result);
     }
 
-    [HttpGet("applications/{appName}/clients")]
+    [HttpGet("applications/clients/{*appName}")]
     public async Task<ActionResult<IReadOnlyList<TrafficByClientDto>>> GetClientsByApplication(string appName, [FromQuery] int hours = 24)
     {
         var since = DateTime.UtcNow.AddHours(-hours);
@@ -115,11 +227,22 @@ public class TrafficController(AppDbContext db) : ControllerBase
             .OrderByDescending(g => g.TxBytes + g.RxBytes)
             .ToListAsync();
 
-        // Resolve hostnames from Client table
-        var ips = grouped.Select(g => g.SourceIp).ToList();
-        var clients = await db.Clients
-            .Where(c => c.IpAddress != null && ips.Contains(c.IpAddress))
-            .ToDictionaryAsync(c => c.IpAddress!, c => c.DisplayName ?? c.Hostname);
+        // Resolve hostnames from Client table (IPv4 + all IPv6 addresses including privacy extensions)
+        var ips = grouped.Select(g => g.SourceIp).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var allClients = await db.Clients
+            .Where(c => c.IpAddress != null || c.Ipv6Address != null)
+            .Select(c => new { c.IpAddress, c.Ipv6Address, Name = c.DisplayName ?? c.Hostname })
+            .ToListAsync();
+        var clients = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in allClients)
+        {
+            if (c.IpAddress != null && ips.Contains(c.IpAddress))
+                clients.TryAdd(c.IpAddress, c.Name);
+            if (c.Ipv6Address != null)
+                foreach (var ip6 in c.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    if (ips.Contains(ip6))
+                        clients.TryAdd(ip6, c.Name);
+        }
 
         var result = grouped.Select(g => new TrafficByClientDto(
             g.SourceIp,
@@ -146,7 +269,7 @@ public class TrafficController(AppDbContext db) : ControllerBase
             clientIps.Add(client.Ipv6Address);
 
         var grouped = await db.TrafficEntries
-            .Where(t => t.Timestamp >= since && clientIps.Contains(t.SourceIp))
+            .Where(t => t.Timestamp >= since && t.SourceIp != null && clientIps.Contains(t.SourceIp))
             .GroupBy(t => t.Application)
             .Select(g => new
             {
@@ -164,7 +287,7 @@ public class TrafficController(AppDbContext db) : ControllerBase
         // Fetch top destinations per application for this client
         var appNames = grouped.Select(g => g.Application).ToList();
         var destQuery = await db.TrafficEntries
-            .Where(t => t.Timestamp >= since && clientIps.Contains(t.SourceIp) && appNames.Contains(t.Application))
+            .Where(t => t.Timestamp >= since && t.SourceIp != null && clientIps.Contains(t.SourceIp) && appNames.Contains(t.Application))
             .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn })
             .Select(g => new
             {

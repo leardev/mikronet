@@ -120,7 +120,7 @@ export function ClientsPage() {
     else { setSortKey(key); setSortDir('asc'); }
   }
 
-  const { widths: colWidths, startResize, activeCol } = useResizableColumns('clients-cols', [240, 150, 130, 150, 100, 100, 100, 100]);
+  const { widths: colWidths, startResize, activeCol } = useResizableColumns('clients-cols', [200, 120, 110, 130, 90, 90, 90, 90]);
 
   function SortHeader({ label, sortId, align, colIndex }: { label: string; sortId: SortKey; align?: 'right'; colIndex: number }) {
     const active = sortKey === sortId;
@@ -284,6 +284,15 @@ function ClientDetailPanel({ client, onClose, onSaved }: { client: ClientDto; on
             <span className={styles.detailGridLabel}>IP Address</span>
             <span className={`${styles.detailGridValue} mono`}>{client.ipAddress ?? '—'}</span>
           </div>
+          {client.ipv6Address && (() => {
+            const addrs = client.ipv6Address!.split(',');
+            return addrs.map((addr, i) => (
+              <div key={i} className={styles.detailGridItem}>
+                <span className={styles.detailGridLabel}>{i === 0 ? `IPv6 Address${addrs.length > 1 ? 'es' : ''}` : ''}</span>
+                <span className={`${styles.detailGridValue} mono`}>{addr}</span>
+              </div>
+            ));
+          })()}
           <div className={styles.detailGridItem}>
             <span className={styles.detailGridLabel}>Vendor</span>
             <span className={styles.detailGridValue}>
@@ -497,7 +506,13 @@ function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: 
         )}
         {connectionLabel}
       </td>
-      <td className={`${styles.ipCell} mono`}>{c.ipAddress ?? '—'}</td>
+      <td className={`${styles.ipCell} mono`}>
+        <span>{c.ipAddress ?? '—'}</span>
+        {c.ipv6Address && (() => {
+          const addrs = c.ipv6Address!.split(',');
+          return <span className={styles.ipv6Badge} title={addrs.join('\n')}>+{addrs.length} IP</span>;
+        })()}
+      </td>
       <td className={`${styles.bandwidthCell} mono`}>
         {(c.txRate + c.rxRate) > 0 ? formatBitsPerSec(c.txRate + c.rxRate) : '0 bps'}
       </td>

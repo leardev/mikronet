@@ -129,6 +129,9 @@ public partial class IconsController : ControllerBase
     // ----------------------------------------------------------------
     //  Favicon fetching (shared by both endpoints)
     // ----------------------------------------------------------------
+    private static byte[]? _defaultGlobeData;
+    private static bool _defaultGlobeLoaded;
+
     private async Task<CachedIcon?> FetchFavicon(string domain)
     {
         var cacheKey = $"favicon:{domain}";
@@ -139,6 +142,21 @@ public partial class IconsController : ControllerBase
         try
         {
             var client = _httpClientFactory.CreateClient("FaviconProxy");
+
+            // Lazy-load the default globe icon on first call (for default detection)
+            if (!_defaultGlobeLoaded)
+            {
+                try
+                {
+                    var globeResp = await client.GetAsync(
+                        "https://www.google.com/s2/favicons?domain=this-domain-does-not-exist.invalid&sz=32");
+                    if (globeResp.IsSuccessStatusCode)
+                        _defaultGlobeData = await globeResp.Content.ReadAsByteArrayAsync();
+                }
+                catch { /* skip default detection if fetch fails */ }
+                _defaultGlobeLoaded = true;
+            }
+
             var url = $"https://www.google.com/s2/favicons?domain={Uri.EscapeDataString(domain)}&sz=32";
             var response = await client.GetAsync(url);
 
@@ -163,13 +181,11 @@ public partial class IconsController : ControllerBase
 
     /// <summary>
     /// Detect Google's default "globe" favicon (returned for unknown domains).
-    /// These are small (~200-400 byte) PNGs that all look the same.
+    /// Compares bytes against the actual default globe fetched on first use.
     /// </summary>
     private static bool IsDefaultFavicon(byte[] data)
     {
-        // Google returns a tiny default globe icon for unknown domains.
-        // Real favicons are typically larger than 300 bytes for 32px.
-        return data.Length < 300;
+        return _defaultGlobeData != null && data.AsSpan().SequenceEqual(_defaultGlobeData);
     }
 
     private sealed record CachedIcon(byte[] Data, string ContentType);

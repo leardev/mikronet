@@ -15,6 +15,7 @@ public static class ApplicationClassifier
     private static List<KeyValuePair<string, string>> _asNameKeywords = [];
     private static List<(string App, string[] Fragments)> _domainPatterns = [];
     private static HashSet<string> _refinableTags = new(StringComparer.OrdinalIgnoreCase);
+    private static List<(string Keyword, string App, HashSet<string> AsDomains)> _hostnameKeywords = [];
 
     /// <summary>
     /// Load application signatures from the JSON mapping file.
@@ -81,8 +82,26 @@ public static class ApplicationClassifier
             _refinableTags = set;
         }
 
+        // Hostname keywords — ASN-scoped keyword rules
+        if (root.TryGetProperty("hostnameKeywords", out var hkSection) &&
+            hkSection.TryGetProperty("rules", out var hkRules))
+        {
+            var list = new List<(string Keyword, string App, HashSet<string> AsDomains)>();
+            foreach (var rule in hkRules.EnumerateArray())
+            {
+                var keyword = rule.GetProperty("keyword").GetString()!.ToLowerInvariant();
+                var app = rule.GetProperty("app").GetString()!;
+                var domains = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var d in rule.GetProperty("asDomains").EnumerateArray())
+                    domains.Add(d.GetString()!);
+                list.Add((keyword, app, domains));
+            }
+            _hostnameKeywords = list;
+        }
+
         Console.WriteLine($"[ApplicationClassifier] Loaded {_asDomains.Count} AS domains, " +
-                          $"{_asNameKeywords.Count} AS name keywords, {_domainPatterns.Count} domain patterns");
+                          $"{_asNameKeywords.Count} AS name keywords, {_domainPatterns.Count} domain patterns, " +
+                          $"{_hostnameKeywords.Count} hostname keyword rules");
     }
 
     /// <summary>
@@ -152,7 +171,7 @@ public static class ApplicationClassifier
             // DNS
             53 => "DNS",
             853 => "DNS over TLS",
-            5353 => "mDNS",
+            5353 or 5354 => "mDNS",
             5355 => "LLMNR",
 
             // Remote Access
@@ -241,6 +260,7 @@ public static class ApplicationClassifier
             546 or 547 => "DHCPv6",
             179 => "BGP",
             520 or 521 => "RIP",
+            >= 33434 and <= 33534 when proto == "UDP" => "Traceroute",
 
             // Container / Orchestration
             2375 or 2376 => "Docker",
@@ -288,8 +308,8 @@ public static class ApplicationClassifier
     /// </summary>
     public static string RefineByAsn(string current, string? asName, string? asDomain)
     {
-        // Only refine generic web traffic
-        if (current is not ("HTTPS" or "HTTP" or "HTTPS (Alt)" or "QUIC / HTTP3")) return current;
+        // Only refine generic or ambiguous classifications
+        if (!_refinableTags.Contains(current)) return current;
 
         // Try AS domain exact match first (most precise)
         if (asDomain != null && _asDomains.TryGetValue(asDomain, out var byDomain))
@@ -312,8 +332,9 @@ public static class ApplicationClassifier
     /// <summary>
     /// Further refine using the resolved destination domain / reverse DNS hostname.
     /// Call after RefineByAsn — catches cases where ASN is a CDN but domain reveals the service.
+    /// Also applies ASN-scoped hostname keyword rules first (e.g. whatsapp-*.facebook.com → WhatsApp).
     /// </summary>
-    public static string RefineByDomain(string current, string? dstDomain)
+    public static string RefineByDomain(string current, string? dstDomain, string? asDomain = null)
     {
         if (dstDomain == null) return current;
 
@@ -322,15 +343,40 @@ public static class ApplicationClassifier
 
         var d = dstDomain.ToLowerInvariant();
 
+        // ASN-scoped hostname keyword check — highest priority
+        if (asDomain != null)
+        {
+            foreach (var (keyword, app, asDomains) in _hostnameKeywords)
+            {
+                if (d.Contains(keyword) && asDomains.Contains(asDomain))
+                    return app;
+            }
+        }
+
         foreach (var (app, fragments) in _domainPatterns)
         {
             foreach (var fragment in fragments)
             {
-                if (d.Contains(fragment))
+                if (MatchesDomain(d, fragment))
                     return app;
             }
         }
 
         return current;
+    }
+
+    /// <summary>
+    /// Domain suffix match: returns true if <paramref name="hostname"/> equals <paramref name="pattern"/>
+    /// or ends with "." + <paramref name="pattern"/>.
+    /// E.g. pattern "t.co" matches "t.co" and "foo.t.co" but NOT "reddit.com" or "googleusercontent.com".
+    /// </summary>
+    private static bool MatchesDomain(string hostname, string pattern)
+    {
+        if (hostname.Length == pattern.Length)
+            return hostname.Equals(pattern, StringComparison.Ordinal);
+        if (hostname.Length > pattern.Length)
+            return hostname[hostname.Length - pattern.Length - 1] == '.' &&
+                   hostname.EndsWith(pattern, StringComparison.Ordinal);
+        return false;
     }
 }

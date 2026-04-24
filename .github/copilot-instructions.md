@@ -108,6 +108,25 @@ This application recreates the **Ubiquiti UniFi Network Server** experience for 
 - Pagination for list endpoints
 - DTOs separate from domain models
 - API versioning from the start
+- **OpenAPI spec** is served at `/openapi/v1.json` — always check this first to understand existing endpoints
+- When adding new API endpoints, ensure they appear in the OpenAPI spec (controllers with `[ApiController]` are auto-documented)
+
+## IPv4 and IPv6
+
+- **All network features must support both IPv4 and IPv6** from day one
+- RouterOS API queries: always fetch both `/ip/...` and `/ipv6/...` variants (with graceful fallback if IPv6 is disabled)
+- IP parsing: use `IPAddress.TryParse()` which handles both families
+- Database columns for IPs: use `MaxLength(45)` to accommodate IPv6
+- GeoIP lookups: the MMDB database supports both IPv4 and IPv6
+- Client pages: display both IPv4 and IPv6 addresses when available
+
+## Traffic Classification Debugging
+
+- **Before modifying traffic classification rules**, always query the API first to understand the current state:
+  - `GET /api/v1/traffic/applications?hours=N` — see all classified applications
+  - `GET /api/v1/traffic/applications/destinations/{appName}?hours=N` — see destinations for a specific app
+  - Query the database directly for `TrafficEntries` to see raw DestinationIp, DestinationDomain, DestinationAsn, Port
+- This provides justification for changes and helps identify the root cause (port vs ASN vs domain mismatch)
 
 ## Security Considerations
 

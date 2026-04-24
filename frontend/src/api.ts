@@ -184,6 +184,20 @@ export interface GeoCountryDetailDto {
   topDestinations: TrafficDestinationDto[];
 }
 
+export interface TrafficSearchAppDto {
+  application: string;
+  txBytes: number;
+  rxBytes: number;
+  totalBytes: number;
+  percentage: number;
+  destinations: TrafficDestinationDto[];
+  clients: TrafficByClientDto[];
+}
+
+export interface TrafficSearchResultDto {
+  applications: TrafficSearchAppDto[];
+}
+
 export interface ArpEntryDto {
   id: number;
   deviceId: string;
@@ -200,6 +214,7 @@ export interface ClientDto {
   id: number;
   macAddress: string;
   ipAddress: string | null;
+  ipv6Address: string | null;
   hostname: string | null;
   displayName: string | null;
   icon: string;
@@ -341,13 +356,18 @@ export const api = {
     const params = new URLSearchParams();
     if (hours) params.set('hours', String(hours));
     const qs = params.toString();
-    return fetchJson<TrafficByClientDto[]>(`/traffic/applications/${encodeURIComponent(appName)}/clients${qs ? `?${qs}` : ''}`);
+    return fetchJson<TrafficByClientDto[]>(`/traffic/applications/clients/${encodeURIComponent(appName).replace(/%2F/gi, '/')}${qs ? `?${qs}` : ''}`);
   },
   getTrafficAppDestinations: (appName: string, hours?: number) => {
     const params = new URLSearchParams();
     if (hours) params.set('hours', String(hours));
     const qs = params.toString();
-    return fetchJson<TrafficDestinationDto[]>(`/traffic/applications/${encodeURIComponent(appName)}/destinations${qs ? `?${qs}` : ''}`);
+    return fetchJson<TrafficDestinationDto[]>(`/traffic/applications/destinations/${encodeURIComponent(appName).replace(/%2F/gi, '/')}${qs ? `?${qs}` : ''}`);
+  },
+  searchTraffic: (q: string, hours?: number) => {
+    const params = new URLSearchParams({ q });
+    if (hours) params.set('hours', String(hours));
+    return fetchJson<TrafficSearchResultDto>(`/traffic/search?${params.toString()}`);
   },
   getClientTraffic: (clientId: number, hours?: number) => {
     const params = new URLSearchParams();
