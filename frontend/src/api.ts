@@ -146,6 +146,7 @@ export interface ClientTrafficSummaryDto {
   totalTxBytes: number;
   totalRxBytes: number;
   applications: ClientTrafficByAppDto[];
+  topDestinations: TrafficDestinationDto[];
 }
 
 export interface GeoTrafficCountryDto {

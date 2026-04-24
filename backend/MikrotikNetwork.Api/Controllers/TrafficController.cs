@@ -136,12 +136,17 @@ public class TrafficController(AppDbContext db) : ControllerBase
     {
         var client = await db.Clients.FindAsync(clientId);
         if (client == null) return NotFound();
-        if (client.IpAddress == null) return Ok(new ClientTrafficSummaryDto(0, 0, []));
+        if (client.IpAddress == null) return Ok(new ClientTrafficSummaryDto(0, 0, [], []));
 
         var since = DateTime.UtcNow.AddHours(-hours);
 
+        // Collect all IPs for this client (IPv4 + optional IPv6)
+        var clientIps = new List<string> { client.IpAddress };
+        if (!string.IsNullOrEmpty(client.Ipv6Address))
+            clientIps.Add(client.Ipv6Address);
+
         var grouped = await db.TrafficEntries
-            .Where(t => t.Timestamp >= since && t.SourceIp == client.IpAddress)
+            .Where(t => t.Timestamp >= since && clientIps.Contains(t.SourceIp))
             .GroupBy(t => t.Application)
             .Select(g => new
             {
@@ -159,7 +164,7 @@ public class TrafficController(AppDbContext db) : ControllerBase
         // Fetch top destinations per application for this client
         var appNames = grouped.Select(g => g.Application).ToList();
         var destQuery = await db.TrafficEntries
-            .Where(t => t.Timestamp >= since && t.SourceIp == client.IpAddress && appNames.Contains(t.Application))
+            .Where(t => t.Timestamp >= since && clientIps.Contains(t.SourceIp) && appNames.Contains(t.Application))
             .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn })
             .Select(g => new
             {
@@ -191,7 +196,21 @@ public class TrafficController(AppDbContext db) : ControllerBase
             destByApp.GetValueOrDefault(g.Application)
         )).ToList();
 
-        return Ok(new ClientTrafficSummaryDto(totalTx, totalRx, apps));
+        // Flat top destinations across all apps (for the "per IP" view in the detail panel)
+        var topDestinations = destQuery
+            .GroupBy(d => new { d.Domain, d.Ip })
+            .Select(g => new TrafficDestinationDto(
+                g.Key.Domain,
+                g.Key.Ip,
+                g.FirstOrDefault()?.Asn,
+                g.Sum(d => d.TxBytes),
+                g.Sum(d => d.RxBytes),
+                g.Sum(d => d.TxBytes + d.RxBytes)))
+            .OrderByDescending(d => d.TotalBytes)
+            .Take(15)
+            .ToList();
+
+        return Ok(new ClientTrafficSummaryDto(totalTx, totalRx, apps, topDestinations));
     }
 
     [HttpGet("geo")]

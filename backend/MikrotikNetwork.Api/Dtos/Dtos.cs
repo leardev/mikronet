@@ -138,7 +138,8 @@ public record ClientTrafficByAppDto(
 public record ClientTrafficSummaryDto(
     long TotalTxBytes,
     long TotalRxBytes,
-    IReadOnlyList<ClientTrafficByAppDto> Applications
+    IReadOnlyList<ClientTrafficByAppDto> Applications,
+    IReadOnlyList<TrafficDestinationDto> TopDestinations
 );
 
 // === Geo Traffic DTOs ===

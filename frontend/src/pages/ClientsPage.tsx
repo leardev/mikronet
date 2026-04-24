@@ -21,7 +21,7 @@ function displaySource(c: ClientDto): string {
   return c.source;
 }
 
-type SortKey = 'name' | 'ipAddress' | 'vendor' | 'connection' | 'rxRate' | 'txRate' | 'activity';
+type SortKey = 'name' | 'ipAddress' | 'vendor' | 'connection' | 'rxRate' | 'txRate' | 'activity' | 'total';
 type SortDir = 'asc' | 'desc';
 
 /** Last 5 chars of MAC: "bc:22" */
@@ -78,6 +78,7 @@ function getSortValue(c: ClientDto, key: SortKey): string | number {
     case 'rxRate': return c.rxRate;
     case 'txRate': return c.txRate;
     case 'activity': return c.txRate + c.rxRate;
+    case 'total': return c.txBytes + c.rxBytes;
     default: return 0;
   }
 }
@@ -119,7 +120,7 @@ export function ClientsPage() {
     else { setSortKey(key); setSortDir('asc'); }
   }
 
-  const { widths: colWidths, startResize, activeCol } = useResizableColumns('clients-cols', [240, 150, 130, 150, 100, 100, 100]);
+  const { widths: colWidths, startResize, activeCol } = useResizableColumns('clients-cols', [240, 150, 130, 150, 100, 100, 100, 100]);
 
   function SortHeader({ label, sortId, align, colIndex }: { label: string; sortId: SortKey; align?: 'right'; colIndex: number }) {
     const active = sortKey === sortId;
@@ -210,8 +211,9 @@ export function ClientsPage() {
                       <SortHeader label="Connection" sortId="connection" colIndex={2} />
                       <SortHeader label="IP Address" sortId="ipAddress" colIndex={3} />
                       <SortHeader label="Activity" sortId="activity" align="right" colIndex={4} />
-                      <SortHeader label="Download" sortId="rxRate" align="right" colIndex={5} />
-                      <SortHeader label="Upload" sortId="txRate" align="right" colIndex={6} />
+                      <SortHeader label="Total" sortId="total" align="right" colIndex={5} />
+                      <SortHeader label="Download" sortId="rxRate" align="right" colIndex={6} />
+                      <SortHeader label="Upload" sortId="txRate" align="right" colIndex={7} />
                     </tr>
                   </thead>
                   <tbody>
@@ -326,6 +328,22 @@ function ClientDetailPanel({ client, onClose, onSaved }: { client: ClientDto; on
               <span className={styles.upload}><ArrowUp size={10} />{formatBitsPerSec(client.txRate)}</span>
             </span>
           </div>
+          {(client.txBytes + client.rxBytes) > 0 && (
+            <>
+              <div className={styles.detailGridItem}>
+                <span className={styles.detailGridLabel}>Total Downloaded</span>
+                <span className={`${styles.detailGridValue} ${styles.download}`}>
+                  <ArrowDown size={10} />{formatBytes(client.rxBytes)}
+                </span>
+              </div>
+              <div className={styles.detailGridItem}>
+                <span className={styles.detailGridLabel}>Total Uploaded</span>
+                <span className={`${styles.detailGridValue} ${styles.upload}`}>
+                  <ArrowUp size={10} />{formatBytes(client.txBytes)}
+                </span>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -366,7 +384,13 @@ function ClientDetailPanel({ client, onClose, onSaved }: { client: ClientDto; on
 
       {trafficData && trafficData.applications.length > 0 && (
         <div className={styles.detailSection}>
-          <div className={styles.detailSectionTitle}>Traffic (24h)</div>
+          <div className={styles.detailSectionTitle}>
+            Traffic (24h)
+            {' — '}
+            <span className={styles.download}><ArrowDown size={9} />{formatBytes(trafficData.totalRxBytes)}</span>
+            {' '}
+            <span className={styles.upload}><ArrowUp size={9} />{formatBytes(trafficData.totalTxBytes)}</span>
+          </div>
           <div className={styles.detailList}>
             {trafficData.applications.map((a) => (
               <div key={a.application} className={styles.trafficAppBlock}>
@@ -410,6 +434,39 @@ function ClientDetailPanel({ client, onClose, onSaved }: { client: ClientDto; on
           </div>
         </div>
       )}
+
+      {trafficData && trafficData.topDestinations && trafficData.topDestinations.length > 0 && (
+        <div className={styles.detailSection}>
+          <div className={styles.detailSectionTitle}>Top Destinations (24h)</div>
+          <div className={styles.detailList}>
+            {trafficData.topDestinations.map((d, i) => {
+              const domain = d.domain;
+              const faviconDomain = domain ? domain.replace(/^.*?\.(?=[^.]+\.[^.]+$)/, '') : null;
+              return (
+                <div key={i} className={styles.detailItem}>
+                  <div className={styles.detailItemName}>
+                    {faviconDomain && (
+                      <img
+                        className={styles.destFavicon}
+                        src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(faviconDomain)}&sz=16`}
+                        alt=""
+                        width={14}
+                        height={14}
+                      />
+                    )}
+                    <span>{domain || d.ip || 'Unknown'}</span>
+                    {domain && d.ip && <span className={styles.destRowIp} style={{ paddingLeft: 0 }}>{d.ip}</span>}
+                  </div>
+                  <div className={styles.detailItemStats}>
+                    <span className={styles.download}><ArrowDown size={10} />{formatBytes(d.rxBytes)}</span>
+                    <span className={styles.upload}><ArrowUp size={10} />{formatBytes(d.txBytes)}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </Card>
   );
 }
@@ -441,6 +498,9 @@ function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: 
       <td className={`${styles.ipCell} mono`}>{c.ipAddress ?? '—'}</td>
       <td className={`${styles.bandwidthCell} mono`}>
         {(c.txRate + c.rxRate) > 0 ? formatBitsPerSec(c.txRate + c.rxRate) : '0 bps'}
+      </td>
+      <td className={`${styles.bandwidthCell} mono`}>
+        {(c.txBytes + c.rxBytes) > 0 ? formatBytes(c.txBytes + c.rxBytes) : '—'}
       </td>
       <td className={`${styles.bandwidthCell} mono`}>
         <span className={styles.download}>

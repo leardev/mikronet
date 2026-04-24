@@ -281,6 +281,63 @@ public class DevicePollingService(
                 }
             }
 
+            // For RouterOS switches the ARP table only contains the switch's own management IP.
+            // Query the bridge forwarding database to discover all hosts on each port, then
+            // cross-reference with IP addresses already known from other devices (e.g. the router).
+            var bridgeHostnames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (device.DeviceType == DeviceType.RouterOsSwitch)
+            {
+                try
+                {
+                    var bridgeHosts = await client.ExecuteAsync("/interface/bridge/host/print", ct);
+
+                    // Build MAC→{IP,hostname} map from every other device so we can enrich bridge-only entries.
+                    var crossDeviceIps = await db.ArpEntries
+                        .Where(a => a.DeviceId != device.Id && a.IpAddress != "")
+                        .Select(a => new { MacUp = a.MacAddress.ToUpper(), a.IpAddress, a.Ipv6Address, a.Hostname })
+                        .ToListAsync(ct);
+
+                    var knownIpByMac = new Dictionary<string, (string Ip4, string? Ip6, string? Hostname)>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var row in crossDeviceIps)
+                    {
+                        if (!knownIpByMac.ContainsKey(row.MacUp))
+                            knownIpByMac[row.MacUp] = (row.IpAddress, row.Ipv6Address, row.Hostname);
+                    }
+
+                    foreach (var host in bridgeHosts)
+                    {
+                        if (!host.TryGetValue("mac-address", out var mac)) continue;
+                        // Skip the bridge's own MACs and static entries
+                        if (host.TryGetValue("local", out var local) && local == "true") continue;
+                        if (host.TryGetValue("dynamic", out var dyn) && dyn == "false") continue;
+                        // Skip multicast/broadcast (first octet LSB set)
+                        if (mac.Length >= 2 && (Convert.ToByte(mac[..2], 16) & 1) != 0) continue;
+
+                        host.TryGetValue("on-interface", out var bridgePort);
+
+                        if (candidates.TryGetValue(mac, out var existing2) && existing2.Ip4 != null)
+                        {
+                            // Already have this MAC with an IP — just fill in the port if missing
+                            if (existing2.Iface == null && bridgePort != null)
+                                candidates[mac] = (existing2.Ip4, existing2.Ip4Complete, existing2.Ip6, bridgePort);
+                        }
+                        else if (knownIpByMac.TryGetValue(mac.ToUpperInvariant(), out var known))
+                        {
+                            // IP not in this switch's ARP table but known from the router — add it
+                            candidates[mac] = (known.Ip4, true, known.Ip6, bridgePort);
+                            // Pre-populate hostname from the router's ARP entry
+                            if (known.Hostname != null)
+                                bridgeHostnames[mac.ToUpperInvariant()] = known.Hostname;
+                        }
+                        // If IP is completely unknown skip for now (no IP → can't store in ArpEntry)
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.LogDebug(ex, "Device {Name}: bridge host table not available", device.Name);
+                }
+            }
+
             var seenMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var (mac, (ip4, ip4Complete, ip6, iface)) in candidates)
@@ -299,9 +356,12 @@ public class DevicePollingService(
                     entry.Interface = iface;
                     entry.IsComplete = ip4 != null ? ip4Complete : false;
                     entry.LastSeenAt = now;
+                    if (entry.Hostname == null && bridgeHostnames.TryGetValue(macUpper, out var bh))
+                        entry.Hostname = bh;
                 }
                 else
                 {
+                    bridgeHostnames.TryGetValue(macUpper, out var bh2);
                     var newEntry = new ArpEntry
                     {
                         DeviceId = device.Id,
@@ -310,7 +370,8 @@ public class DevicePollingService(
                         MacAddress = mac,
                         Interface = iface,
                         IsComplete = ip4 != null ? ip4Complete : false,
-                        LastSeenAt = now
+                        LastSeenAt = now,
+                        Hostname = bh2,
                     };
                     db.ArpEntries.Add(newEntry);
                     existing[macUpper] = newEntry;
@@ -383,6 +444,29 @@ public class DevicePollingService(
         catch (Exception ex)
         {
             logger.LogDebug(ex, "Failed to poll DNS cache (non-critical)");
+        }
+
+        // Also ingest static DNS entries — these cover hosts with no DHCP lease
+        // (e.g. servers/VMs with static IPs that are manually registered in RouterOS DNS)
+        try
+        {
+            var staticEntries = await client.ExecuteAsync("/ip/dns/static/print", ct);
+            foreach (var entry in staticEntries)
+            {
+                entry.TryGetValue("name", out var name);
+                entry.TryGetValue("address", out var address);
+                entry.TryGetValue("type", out var type);
+
+                if (name == null || address == null) continue;
+                if (type != null && type != "A" && type != "AAAA") continue;
+
+                // Static entries take precedence over cached lookups
+                _dnsReverseMap[address] = name;
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Failed to poll static DNS entries (non-critical)");
         }
     }
 
@@ -647,6 +731,11 @@ public class DevicePollingService(
                 var hostname = arp.Hostname;
                 if (hostname == null && dhcpHostnames.TryGetValue(macUpper, out var dhcpName))
                     hostname = dhcpName;
+                // Fall back to router DNS cache / static entries (covers static-IP hosts like PVE)
+                if (hostname == null && arp.IpAddress != null && _dnsReverseMap.TryGetValue(arp.IpAddress, out var dnsName))
+                    hostname = dnsName;
+                if (hostname == null && arp.Ipv6Address != null && _dnsReverseMap.TryGetValue(arp.Ipv6Address, out var dnsName6))
+                    hostname = dnsName6;
 
                 // Per-client bandwidth: sum IPv4 + IPv6 traffic so nothing is missed
                 perClientBytes.TryGetValue(arp.IpAddress ?? "", out var ipv4Bytes);
