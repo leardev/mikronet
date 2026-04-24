@@ -1,15 +1,16 @@
-using System.IO.Compression;
 using System.Net;
 using MaxMind.Db;
 
 namespace MikrotikNetwork.Api.Services;
 
 /// <summary>
-/// Performs local GeoIP lookups using an IPInfo MMDB (or MaxMind GeoLite2) database.
+/// Performs local GeoIP + ASN lookups using the IPinfo Lite MMDB database.
 /// The MMDB file path is configured via "GeoIp:MmdbPath" setting.
+/// Call <see cref="ReloadDatabase"/> after updating the MMDB file on disk.
 /// </summary>
 public sealed class GeoIpService : IDisposable
 {
+    private readonly Lock _lock = new();
     private Reader? _reader;
     private readonly string? _dbPath;
     private readonly ILogger<GeoIpService> _logger;
@@ -18,7 +19,27 @@ public sealed class GeoIpService : IDisposable
     {
         _logger = logger;
         _dbPath = config["GeoIp:MmdbPath"];
+        TryLoadReader();
+    }
 
+    public bool IsAvailable => _reader != null;
+
+    /// <summary>
+    /// Reloads the MMDB reader from disk. Called by <see cref="MmdbUpdateService"/>
+    /// after a new database file has been downloaded.
+    /// </summary>
+    public void ReloadDatabase()
+    {
+        lock (_lock)
+        {
+            _reader?.Dispose();
+            _reader = null;
+            TryLoadReader();
+        }
+    }
+
+    private void TryLoadReader()
+    {
         if (_dbPath != null && File.Exists(_dbPath))
         {
             try
@@ -33,61 +54,8 @@ public sealed class GeoIpService : IDisposable
         }
         else
         {
-            _logger.LogWarning("GeoIP database not found at '{Path}'. Geo lookups will be unavailable. Download from ipinfo.io or MaxMind.", _dbPath ?? "(not configured)");
+            _logger.LogWarning("GeoIP database not found at '{Path}'. Geo lookups will be unavailable.", _dbPath ?? "(not configured)");
         }
-    }
-
-    public bool IsAvailable => _reader != null;
-
-    /// <summary>
-    /// Downloads the free DB-IP Lite Country MMDB if the file doesn't exist.
-    /// Call before the service is resolved from DI.
-    /// </summary>
-    public static async Task EnsureDatabaseAsync(string dbPath, ILogger logger)
-    {
-        if (File.Exists(dbPath))
-        {
-            logger.LogInformation("GeoIP database already exists at {Path}", dbPath);
-            return;
-        }
-
-        var dir = Path.GetDirectoryName(dbPath);
-        if (dir != null) Directory.CreateDirectory(dir);
-
-        // Try current month first, then previous month
-        var now = DateTime.UtcNow;
-        var months = new[] { now, now.AddMonths(-1) };
-
-        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
-
-        foreach (var month in months)
-        {
-            var url = $"https://download.db-ip.com/free/dbip-country-lite-{month:yyyy-MM}.mmdb.gz";
-            try
-            {
-                logger.LogInformation("Downloading GeoIP database from {Url}...", url);
-                using var response = await http.GetAsync(url);
-                response.EnsureSuccessStatusCode();
-
-                var tempPath = dbPath + ".tmp";
-                await using (var gzStream = await response.Content.ReadAsStreamAsync())
-                await using (var decompressed = new GZipStream(gzStream, CompressionMode.Decompress))
-                await using (var fileStream = File.Create(tempPath))
-                {
-                    await decompressed.CopyToAsync(fileStream);
-                }
-                File.Move(tempPath, dbPath, overwrite: true);
-
-                logger.LogInformation("GeoIP database downloaded to {Path}", dbPath);
-                return;
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Failed to download GeoIP database from {Url}", url);
-            }
-        }
-
-        logger.LogWarning("Could not download GeoIP database. Geo lookups will be unavailable.");
     }
 
     public GeoIpResult? Lookup(string ipString)
@@ -95,48 +63,43 @@ public sealed class GeoIpService : IDisposable
         if (_reader == null) return null;
         if (!IPAddress.TryParse(ipString, out var ip)) return null;
 
-        // Skip private/reserved IPs
         if (IsPrivateIp(ip)) return null;
 
         try
         {
-            var record = _reader.Find<Dictionary<string, object?>>(ip);
+            Reader reader;
+            lock (_lock) { reader = _reader!; }
+            if (reader == null) return null;
+
+            var record = reader.Find<Dictionary<string, object?>>(ip);
             if (record == null) return null;
 
-            // IPInfo format
-            if (record.TryGetValue("country", out var country) && country is string countryStr)
+            // IPinfo Lite MMDB format:
+            // { "country_code": "AU", "country": "Australia", "continent_code": "OC",
+            //   "continent": "Oceania", "asn": "AS13335", "as_name": "Cloudflare, Inc.",
+            //   "as_domain": "cloudflare.com" }
+
+            record.TryGetValue("country_code", out var countryCode);
+            record.TryGetValue("country", out var country);
+            record.TryGetValue("continent_code", out var continentCode);
+            record.TryGetValue("continent", out var continent);
+            record.TryGetValue("asn", out var asn);
+            record.TryGetValue("as_name", out var asName);
+            record.TryGetValue("as_domain", out var asDomain);
+
+            var cc = countryCode as string;
+            if (string.IsNullOrEmpty(cc)) return null;
+
+            return new GeoIpResult
             {
-                record.TryGetValue("country_name", out var countryName);
-                record.TryGetValue("asn", out var asn);
-                record.TryGetValue("as_name", out var asName);
-                // IPInfo may nest: try "as_organization" too
-                record.TryGetValue("as_organization", out var asOrg);
-
-                return new GeoIpResult
-                {
-                    CountryCode = countryStr.Length > 2 ? countryStr[..2] : countryStr,
-                    CountryName = countryName as string,
-                    Asn = asn?.ToString(),
-                    AsOrganization = (asOrg ?? asName) as string
-                };
-            }
-
-            // MaxMind GeoLite2 format
-            if (record.TryGetValue("country", out var countryObj) && countryObj is Dictionary<string, object?> countryDict)
-            {
-                countryDict.TryGetValue("iso_code", out var isoCode);
-                string? name = null;
-                if (countryDict.TryGetValue("names", out var namesObj) && namesObj is Dictionary<string, object?> names)
-                    name = names.GetValueOrDefault("en") as string;
-
-                return new GeoIpResult
-                {
-                    CountryCode = isoCode as string ?? "??",
-                    CountryName = name
-                };
-            }
-
-            return null;
+                CountryCode = cc.Length > 2 ? cc[..2] : cc,
+                CountryName = country as string,
+                ContinentCode = continentCode as string,
+                Continent = continent as string,
+                Asn = asn?.ToString(),
+                AsName = asName as string,
+                AsDomain = asDomain as string
+            };
         }
         catch
         {
@@ -171,6 +134,9 @@ public class GeoIpResult
 {
     public string CountryCode { get; set; } = "??";
     public string? CountryName { get; set; }
+    public string? ContinentCode { get; set; }
+    public string? Continent { get; set; }
     public string? Asn { get; set; }
-    public string? AsOrganization { get; set; }
+    public string? AsName { get; set; }
+    public string? AsDomain { get; set; }
 }
