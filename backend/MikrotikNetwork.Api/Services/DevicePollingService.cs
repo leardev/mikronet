@@ -466,8 +466,8 @@ public class DevicePollingService(
                 if (resolvedIp == null) continue;
                 if (type != null && type != "A" && type != "AAAA") continue;
 
-                // Store IP → domain (most recent wins)
-                _dnsReverseMap[resolvedIp] = name;
+                // Store IP → domain (most recent wins); always lowercase
+                _dnsReverseMap[resolvedIp] = name.ToLowerInvariant();
             }
             logger.LogDebug("DNS cache: {Entries} entries from RouterOS, {Total} total IP→domain mappings (+{New})",
                 entries.Count, _dnsReverseMap.Count, _dnsReverseMap.Count - countBefore);
@@ -495,8 +495,8 @@ public class DevicePollingService(
                 if (resolvedIp == null) continue;
                 if (type != null && type != "A" && type != "AAAA") continue;
 
-                // Static entries take precedence over cached lookups
-                _dnsReverseMap[resolvedIp] = name;
+                // Static entries take precedence over cached lookups; always lowercase
+                _dnsReverseMap[resolvedIp] = name.ToLowerInvariant();
             }
         }
         catch (Exception ex)
@@ -649,8 +649,9 @@ public class DevicePollingService(
                             var hostEntry = await System.Net.Dns.GetHostEntryAsync(dstIp);
                             if (hostEntry.HostName != dstIp)
                             {
-                                _dnsReverseMap[dstIp] = hostEntry.HostName;
-                                dstDomain = hostEntry.HostName;
+                                var resolved = hostEntry.HostName.ToLowerInvariant();
+                                _dnsReverseMap[dstIp] = resolved;
+                                dstDomain = resolved;
                             }
                         }
                         catch { /* PTR lookup failed — no domain */ }
