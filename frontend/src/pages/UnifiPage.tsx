@@ -9,7 +9,6 @@ import styles from './UnifiPage.module.css';
 type SettingsTab = 'traffic' | 'unifi' | 'clients' | 'networks' | 'wifi';
 
 export function UnifiPage() {
-  const queryClient = useQueryClient();
   const [tab, setTab] = useState<SettingsTab>('traffic');
 
   // Config only needed for UniFi tabs — don't block page render

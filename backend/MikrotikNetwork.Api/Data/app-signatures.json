@@ -650,6 +650,13 @@
             "stackoverflow.com",
             "stackexchange.com",
             "sstatic.net"
+        ],
+        "Speedtest.net": [
+            "speedtest.net",
+            "ookla.com",
+            "speedtestcustom.com",
+            "*speedtest.",
+            "*ookla."
         ]
     },
     "hostnameKeywords": {
@@ -874,7 +881,7 @@
             "Google",
             "Apple",
             "Facebook / Meta",
-            "YouTube"
+            "HTTP Proxy"
         ]
     },
     "iconDomains": {
@@ -976,6 +983,7 @@
         "Trello": "trello.com",
         "Asana": "asana.com",
         "Stack Overflow": "stackoverflow.com",
+        "Speedtest.net": "speedtest.net",
         "eBay": "ebay.com",
         "PayPal": "paypal.com",
         "Stripe": "stripe.com",

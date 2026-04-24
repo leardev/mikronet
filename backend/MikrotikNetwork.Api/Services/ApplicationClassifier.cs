@@ -338,12 +338,20 @@ public static class ApplicationClassifier
     }
 
     /// <summary>
-    /// Domain suffix match: returns true if <paramref name="hostname"/> equals <paramref name="pattern"/>
+    /// Domain match: if <paramref name="pattern"/> starts with '*', do a substring/contains match.
+    /// Otherwise do a suffix match — returns true if <paramref name="hostname"/> equals <paramref name="pattern"/>
     /// or ends with "." + <paramref name="pattern"/>.
-    /// E.g. pattern "t.co" matches "t.co" and "foo.t.co" but NOT "reddit.com" or "googleusercontent.com".
+    /// E.g. pattern "t.co" matches "t.co" and "foo.t.co" but NOT "reddit.com".
+    /// E.g. pattern "*speedtest." matches "speedtest.wol.example.de".
     /// </summary>
     private static bool MatchesDomain(string hostname, string pattern)
     {
+        if (pattern.Length > 0 && pattern[0] == '*')
+        {
+            var fragment = pattern.AsSpan(1);
+            return hostname.AsSpan().Contains(fragment, StringComparison.Ordinal);
+        }
+
         if (hostname.Length == pattern.Length)
             return hostname.Equals(pattern, StringComparison.Ordinal);
         if (hostname.Length > pattern.Length)
