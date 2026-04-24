@@ -306,13 +306,20 @@ function DestinationRow({ dest }: { dest: TrafficDestinationDto }) {
   const domain = dest.domain;
   const ip = dest.ip;
   // Extract root domain for favicon (strip subdomains for cleaner lookup)
-  const faviconDomain = domain ? domain.replace(/^.*?\.(?=[^.]+\.[^.]+$)/, '') : null;
+  const faviconDomain = domain ? extractRootDomain(domain) : null;
+  // ASN-derived fallback domain (e.g. "Fastly, Inc." → "fastly.com")
+  const asnDomain = dest.asn ? asnToFaviconDomain(dest.asn) : null;
   return (
     <div className={styles.detailItem}>
       <div className={styles.destInfo}>
         <div className={styles.destDomain}>
-          {faviconDomain && (
-            <FaviconImg domain={faviconDomain} size={16} className={styles.favicon} />
+          {(faviconDomain || asnDomain) && (
+            <FaviconImg
+              domain={(faviconDomain || asnDomain)!}
+              fallbackDomain={faviconDomain && asnDomain && faviconDomain !== asnDomain ? asnDomain : undefined}
+              size={16}
+              className={styles.favicon}
+            />
           )}
           {domain || ip || 'Unknown'}
         </div>
@@ -325,4 +332,33 @@ function DestinationRow({ dest }: { dest: TrafficDestinationDto }) {
       </div>
     </div>
   );
+}
+
+/** Extract root domain for favicon lookup, handling edge cases like one.one.one.one */
+function extractRootDomain(domain: string): string {
+  // Special multi-label TLDs / known domains that shouldn't be stripped
+  const parts = domain.toLowerCase().split('.');
+  // If all parts are the same word (e.g. one.one.one.one), return as-is
+  if (parts.length > 2 && new Set(parts).size === 1) return domain;
+  // Standard: keep last two segments
+  if (parts.length <= 2) return domain;
+  return domain.replace(/^.*?\.(?=[^.]+\.[^.]+$)/, '');
+}
+
+/** Best-effort: extract a plausible .com domain from an ASN org name */
+function asnToFaviconDomain(asn: string): string | null {
+  // Common ASN name patterns: "Google LLC", "Fastly, Inc.", "Amazon.com, Inc.", "Cloudflare, Inc."
+  const cleaned = asn
+    .replace(/,?\s*(Inc\.?|Incorporated|LLC|Ltd\.?|Limited|GmbH|B\.V\.?|Corp\.?|Corporation|Company|Co\.?|S\.A\.?|AG|plc)\s*/gi, '')
+    .replace(/[^a-zA-Z0-9. ]/g, '')
+    .trim();
+  if (!cleaned) return null;
+  // If the name already contains a dot (e.g. "Amazon.com"), use it
+  if (cleaned.includes('.')) {
+    const dotPart = cleaned.split(/\s+/).find(p => p.includes('.'));
+    if (dotPart) return dotPart.toLowerCase();
+  }
+  // Otherwise take the first word and append .com
+  const firstWord = cleaned.split(/\s+/)[0];
+  return firstWord ? `${firstWord.toLowerCase()}.com` : null;
 }

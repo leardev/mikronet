@@ -21,6 +21,7 @@ public class AppDbContext : DbContext
     public DbSet<UnifiClient> UnifiClients => Set<UnifiClient>();
     public DbSet<UnifiNetwork> UnifiNetworks => Set<UnifiNetwork>();
     public DbSet<UnifiWifiBroadcast> UnifiWifiBroadcasts => Set<UnifiWifiBroadcast>();
+    public DbSet<AppSetting> AppSettings => Set<AppSetting>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -126,6 +127,17 @@ public class AppDbContext : DbContext
             e.HasIndex(n => new { n.UnifiConfigId, n.Name }).IsUnique();
             e.HasOne(n => n.UnifiConfig).WithMany().HasForeignKey(n => n.UnifiConfigId).OnDelete(DeleteBehavior.Cascade);
         });
+
+        // AppSetting
+        modelBuilder.Entity<AppSetting>(e =>
+        {
+            e.HasKey(s => s.Key);
+        });
+
+        // Seed default app settings
+        modelBuilder.Entity<AppSetting>().HasData(
+            new AppSetting { Key = "traffic.dnsEnrichment", Value = "true" }
+        );
 
         // Seed default monitored hosts
         modelBuilder.Entity<MonitoredHost>().HasData(

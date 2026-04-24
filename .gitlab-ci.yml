@@ -1,0 +1,24 @@
+stages:
+  - build
+
+build-backend:
+  stage: build
+  image: docker
+  before_script:
+    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin $CI_REGISTRY
+  script:
+    - docker build -t $CI_REGISTRY_IMAGE/backend:latest -f backend/Dockerfile backend/
+    - docker push $CI_REGISTRY_IMAGE/backend:latest
+  only:
+    - main
+
+build-frontend:
+  stage: build
+  image: docker
+  before_script:
+    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin $CI_REGISTRY
+  script:
+    - docker build -t $CI_REGISTRY_IMAGE/frontend:latest -f frontend/Dockerfile frontend/
+    - docker push $CI_REGISTRY_IMAGE/frontend:latest
+  only:
+    - main

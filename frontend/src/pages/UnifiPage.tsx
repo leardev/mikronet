@@ -2,26 +2,31 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto } from '../api';
 import { Card, Button, Input, Select, StatusBadge, EmptyState } from '../components/ui';
-import { RefreshCw, Trash2, Wifi } from 'lucide-react';
+import { RefreshCw, Trash2, Wifi, Activity } from 'lucide-react';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import styles from './UnifiPage.module.css';
 
+type SettingsTab = 'traffic' | 'unifi' | 'clients' | 'networks' | 'wifi';
+
 export function UnifiPage() {
   const queryClient = useQueryClient();
-  const { data: config, isLoading } = useQuery({ queryKey: ['unifi-config'], queryFn: api.getUnifiConfig, refetchInterval: false, staleTime: 60_000 });
-  const { data: clients } = useQuery({ queryKey: ['unifi-clients'], queryFn: api.getUnifiClients, enabled: !!config, refetchInterval: false, staleTime: 60_000 });
-  const { data: networks } = useQuery({ queryKey: ['unifi-networks'], queryFn: api.getUnifiNetworks, enabled: !!config, refetchInterval: false, staleTime: 60_000 });
-  const { data: wifiBroadcasts } = useQuery({ queryKey: ['unifi-wifi'], queryFn: api.getUnifiWifiBroadcasts, enabled: !!config, refetchInterval: false, staleTime: 60_000 });
+  const [tab, setTab] = useState<SettingsTab>('traffic');
 
-  const [tab, setTab] = useState<'settings' | 'clients' | 'networks' | 'wifi'>('settings');
+  // Config only needed for UniFi tabs — don't block page render
+  const needsConfig = tab !== 'traffic';
+  const { data: config, isLoading: configLoading } = useQuery({ queryKey: ['unifi-config'], queryFn: api.getUnifiConfig, enabled: needsConfig, refetchInterval: false, staleTime: 60_000 });
 
-  if (isLoading) return <div className={styles.loading}>Loading...</div>;
+  // Only fetch UniFi sub-data when on those tabs AND config exists
+  const isUnifiTab = tab === 'clients' || tab === 'networks' || tab === 'wifi';
+  const { data: clients } = useQuery({ queryKey: ['unifi-clients'], queryFn: api.getUnifiClients, enabled: !!config && (tab === 'clients' || tab === 'unifi'), refetchInterval: false, staleTime: 60_000 });
+  const { data: networks } = useQuery({ queryKey: ['unifi-networks'], queryFn: api.getUnifiNetworks, enabled: !!config && (tab === 'networks' || tab === 'unifi'), refetchInterval: false, staleTime: 60_000 });
+  const { data: wifiBroadcasts } = useQuery({ queryKey: ['unifi-wifi'], queryFn: api.getUnifiWifiBroadcasts, enabled: !!config && (tab === 'wifi' || tab === 'unifi'), refetchInterval: false, staleTime: 60_000 });
 
   return (
     <div className={styles.page}>
       <div className={styles.header}>
         <h1 className={styles.title}>Settings</h1>
-        {config && (
+        {config && isUnifiTab && (
           <div className={styles.headerActions}>
             <StatusBadge status={config.connectionStatus} />
             <SyncButton />
@@ -30,22 +35,24 @@ export function UnifiPage() {
       </div>
 
       <div className={styles.tabs}>
-        <button className={`${styles.tab} ${tab === 'settings' ? styles.tabActive : ''}`} onClick={() => setTab('settings')}>UniFi Integration</button>
-        <button className={`${styles.tab} ${tab === 'clients' ? styles.tabActive : ''}`} onClick={() => setTab('clients')} disabled={!config}>
+        <button className={`${styles.tab} ${tab === 'traffic' ? styles.tabActive : ''}`} onClick={() => setTab('traffic')}>Traffic</button>
+        <button className={`${styles.tab} ${tab === 'unifi' ? styles.tabActive : ''}`} onClick={() => setTab('unifi')}>UniFi Integration</button>
+        <button className={`${styles.tab} ${tab === 'clients' ? styles.tabActive : ''}`} onClick={() => setTab('clients')} disabled={!config && !configLoading}>
           UniFi Clients{clients ? ` (${clients.length})` : ''}
         </button>
-        <button className={`${styles.tab} ${tab === 'networks' ? styles.tabActive : ''}`} onClick={() => setTab('networks')} disabled={!config}>
+        <button className={`${styles.tab} ${tab === 'networks' ? styles.tabActive : ''}`} onClick={() => setTab('networks')} disabled={!config && !configLoading}>
           UniFi Networks{networks ? ` (${networks.length})` : ''}
         </button>
-        <button className={`${styles.tab} ${tab === 'wifi' ? styles.tabActive : ''}`} onClick={() => setTab('wifi')} disabled={!config}>
+        <button className={`${styles.tab} ${tab === 'wifi' ? styles.tabActive : ''}`} onClick={() => setTab('wifi')} disabled={!config && !configLoading}>
           WiFi{wifiBroadcasts ? ` (${wifiBroadcasts.length})` : ''}
         </button>
       </div>
 
-      {tab === 'settings' && (config ? <ConfigEditor config={config} /> : <ConfigSetup />)}
-      {tab === 'clients' && <ClientsTab />}
-      {tab === 'networks' && <NetworksTab />}
-      {tab === 'wifi' && <WifiTab />}
+      {tab === 'traffic' && <TrafficSettingsTab />}
+      {tab === 'unifi' && (configLoading ? <div className={styles.loading}>Loading...</div> : config ? <ConfigEditor config={config} /> : <ConfigSetup />)}
+      {tab === 'clients' && (configLoading ? <div className={styles.loading}>Loading...</div> : <ClientsTab />)}
+      {tab === 'networks' && (configLoading ? <div className={styles.loading}>Loading...</div> : <NetworksTab />)}
+      {tab === 'wifi' && (configLoading ? <div className={styles.loading}>Loading...</div> : <WifiTab />)}
     </div>
   );
 }
@@ -68,6 +75,46 @@ function SyncButton() {
       <RefreshCw size={14} className={syncMut.isPending ? styles.spin : ''} />
       {syncMut.isPending ? 'Syncing...' : 'Sync Now'}
     </Button>
+  );
+}
+
+function TrafficSettingsTab() {
+  const queryClient = useQueryClient();
+  const { data: settings } = useQuery({ queryKey: ['app-settings'], queryFn: api.getAppSettings });
+  const updateMut = useMutation({
+    mutationFn: api.updateAppSettings,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['app-settings'] }),
+  });
+
+  return (
+    <Card title="Traffic Classification">
+      <div className={styles.settingsList}>
+        <div className={styles.settingItem}>
+          <div className={styles.settingInfo}>
+            <div className={styles.settingHeader}>
+              <Activity size={15} className={styles.settingIcon} />
+              <span className={styles.settingLabel}>DNS Enrichment</span>
+              <span className={`${styles.settingStatus} ${settings?.dnsEnrichment ? styles.enabled : styles.disabled}`}>
+                {settings?.dnsEnrichment ? 'Active' : 'Disabled'}
+              </span>
+            </div>
+            <p className={styles.settingDesc}>
+              Query the RouterOS DNS cache to resolve destination IPs to domain names. Enables accurate application classification
+              for traffic routed through CDNs (e.g. Spotify via Fastly, YouTube via Google).
+              Requires that clients use the router as their DNS server.
+            </p>
+          </div>
+          <label className={styles.switch}>
+            <input
+              type="checkbox"
+              checked={settings?.dnsEnrichment ?? true}
+              onChange={(e) => updateMut.mutate({ dnsEnrichment: e.target.checked })}
+            />
+            <span className={styles.slider} />
+          </label>
+        </div>
+      </div>
+    </Card>
   );
 }
 

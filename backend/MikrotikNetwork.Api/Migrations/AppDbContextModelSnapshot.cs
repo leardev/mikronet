@@ -22,6 +22,29 @@ namespace MikrotikNetwork.Api.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.AppSetting", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("AppSettings");
+
+                    b.HasData(
+                        new
+                        {
+                            Key = "traffic.dnsEnrichment",
+                            Value = "true"
+                        });
+                });
+
             modelBuilder.Entity("MikrotikNetwork.Api.Models.ArpEntry", b =>
                 {
                     b.Property<long>("Id")

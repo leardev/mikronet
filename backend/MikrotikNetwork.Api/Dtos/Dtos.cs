@@ -1,5 +1,15 @@
 namespace MikrotikNetwork.Api.Dtos;
 
+// === App Settings DTOs ===
+
+public record AppSettingsDto(
+    bool DnsEnrichment
+);
+
+public record AppSettingsUpdateDto(
+    bool? DnsEnrichment
+);
+
 // === Device DTOs ===
 
 public record DeviceCreateDto(

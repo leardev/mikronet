@@ -111,13 +111,6 @@ public static class ApplicationClassifier
     {
         var proto = protocol.ToUpperInvariant();
 
-        // IP-range based classification first (works regardless of port)
-        if (dstIp != null)
-        {
-            var byIp = ClassifyByIp(dstIp);
-            if (byIp != null) return byIp;
-        }
-
         if (dstPort is null or 0)
         {
             // Protocols without ports
@@ -279,27 +272,6 @@ public static class ApplicationClassifier
 
             _ => null
         };
-    }
-
-    private static string? ClassifyByIp(string ip)
-    {
-        if (!IPAddress.TryParse(ip, out var addr)) return null;
-
-        // Known IP ranges (simplified — just check common ranges)
-        var bytes = addr.GetAddressBytes();
-        if (bytes.Length != 4) return null; // IPv6 skip for now
-
-        // Discord voice uses specific ranges
-        // 66.22.196.0/23 — Discord
-        if (bytes[0] == 66 && bytes[1] == 22 && bytes[2] is >= 196 and <= 197) return "Discord";
-        // 162.244.0.0/16 range — Discord media
-        if (bytes[0] == 162 && bytes[1] == 244) return "Discord";
-
-        // Netflix uses AWS + their own ranges (too broad to classify by IP alone)
-        // Spotify
-        if (bytes[0] == 35 && bytes[1] == 186) return "Spotify";
-
-        return null;
     }
 
     /// <summary>

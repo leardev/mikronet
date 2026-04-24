@@ -486,6 +486,23 @@
             "icloud-content.com",
             "icloud.apple.com"
         ],
+        "Apple Mail": [
+            "mail.me.com",
+            "mail.icloud.com"
+        ],
+        "Apple": [
+            "apple.com",
+            "apple-dns.net",
+            "akadns.net",
+            "aaplimg.com",
+            "apple-cloudkit.com",
+            "cdn-apple.com",
+            "mzstatic.com",
+            "apple.news"
+        ],
+        "TeamSpeak": [
+            "teamspeak.com"
+        ],
         "Steam": [
             "steampowered.com",
             "steamcommunity.com",
@@ -799,6 +816,44 @@
                     "akamaized.net",
                     "spotify.com"
                 ]
+            },
+            {
+                "keyword": "teamspeak",
+                "app": "TeamSpeak",
+                "asDomains": [
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "apple",
+                "app": "Apple",
+                "asDomains": [
+                    "akamai.com",
+                    "akamaized.net",
+                    "cloudflare.com",
+                    "cloudflare.net",
+                    "fastly.com"
+                ]
+            },
+            {
+                "keyword": "icloud",
+                "app": "iCloud",
+                "asDomains": [
+                    "akamai.com",
+                    "akamaized.net",
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "mail.me",
+                "app": "Apple Mail",
+                "asDomains": [
+                    "akamai.com",
+                    "akamaized.net",
+                    "apple.com"
+                ]
             }
         ]
     },
@@ -876,6 +931,8 @@
         "Microsoft Copilot": "copilot.microsoft.com",
         "Apple": "apple.com",
         "Apple Updates": "apple.com",
+        "Apple Mail": "apple.com",
+        "Apple TV+": "tv.apple.com",
         "iCloud": "icloud.com",
         "Amazon / AWS": "aws.amazon.com",
         "Amazon": "amazon.com",

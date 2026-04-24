@@ -180,18 +180,20 @@ const APP_COLORS: Record<string, string> = {
 
 /* ------------------------------------------------------------------ */
 /*  FaviconImg — cached <img> with error fallback                     */
+/*  Supports optional fallbackDomain to try before showing Globe      */
 /* ------------------------------------------------------------------ */
-export function FaviconImg({ domain, size = 16, className }: { domain: string; size?: number; className?: string }) {
-  const [errored, setErrored] = useState(false);
-  if (errored) return <Globe size={size} style={{ color: '#9ca3af' }} />;
+export function FaviconImg({ domain, fallbackDomain, size = 16, className }: { domain: string; fallbackDomain?: string; size?: number; className?: string }) {
+  const [level, setLevel] = useState(0); // 0 = primary, 1 = fallback, 2 = globe
+  if (level >= 2 || (level === 1 && !fallbackDomain)) return <Globe size={size} style={{ color: '#9ca3af' }} />;
+  const activeDomain = level === 0 ? domain : fallbackDomain!;
   return (
     <img
-      src={`/api/v1/icons/${encodeURIComponent(domain)}`}
+      src={`/api/v1/icons/${encodeURIComponent(activeDomain)}`}
       alt=""
       width={size}
       height={size}
       loading="lazy"
-      onError={() => setErrored(true)}
+      onError={() => setLevel(l => l + (l === 0 && !fallbackDomain ? 2 : 1))}
       className={className}
       style={{ borderRadius: 3, flexShrink: 0 }}
     />

@@ -131,8 +131,10 @@ public class DevicePollingService(
                     arp.Hostname = hostname;
             }
 
-            // --- DNS cache → reverse IP→domain map ---
-            await PollDnsCacheAsync(client, ct);
+            // --- DNS cache → reverse IP→domain map (if enabled) ---
+            var dnsEnrichment = await db.AppSettings.FindAsync(["traffic.dnsEnrichment"], ct);
+            if (dnsEnrichment == null || dnsEnrichment.Value == "true")
+                await PollDnsCacheAsync(client, ct);
 
             // --- Firewall connections → Traffic + Geo + per-client bandwidth ---
             var (perClientBytes, localSubnets) = await PollConnectionsWithClientBytesAsync(client, db, device, ct);
@@ -447,22 +449,28 @@ public class DevicePollingService(
 
     private async Task PollDnsCacheAsync(RouterOsClient client, CancellationToken ct)
     {
+        var countBefore = _dnsReverseMap.Count;
         try
         {
             var entries = await client.ExecuteAsync("/ip/dns/cache/print", ct);
             foreach (var entry in entries)
             {
                 entry.TryGetValue("name", out var name);
-                entry.TryGetValue("address", out var address);
                 entry.TryGetValue("type", out var type);
+                // RouterOS v7 uses "data" for the resolved IP; v6 used "address"
+                entry.TryGetValue("data", out var data);
+                entry.TryGetValue("address", out var address);
 
-                // Only care about A/AAAA records that resolved to an IP
-                if (name == null || address == null) continue;
+                if (name == null) continue;
+                var resolvedIp = data ?? address;
+                if (resolvedIp == null) continue;
                 if (type != null && type != "A" && type != "AAAA") continue;
 
                 // Store IP → domain (most recent wins)
-                _dnsReverseMap[address] = name;
+                _dnsReverseMap[resolvedIp] = name;
             }
+            logger.LogDebug("DNS cache: {Entries} entries from RouterOS, {Total} total IP→domain mappings (+{New})",
+                entries.Count, _dnsReverseMap.Count, _dnsReverseMap.Count - countBefore);
         }
         catch (Exception ex)
         {
@@ -477,14 +485,18 @@ public class DevicePollingService(
             foreach (var entry in staticEntries)
             {
                 entry.TryGetValue("name", out var name);
-                entry.TryGetValue("address", out var address);
                 entry.TryGetValue("type", out var type);
+                // RouterOS v7 uses "data" for the resolved IP; v6 used "address"
+                entry.TryGetValue("data", out var data);
+                entry.TryGetValue("address", out var address);
 
-                if (name == null || address == null) continue;
+                if (name == null) continue;
+                var resolvedIp = data ?? address;
+                if (resolvedIp == null) continue;
                 if (type != null && type != "A" && type != "AAAA") continue;
 
                 // Static entries take precedence over cached lookups
-                _dnsReverseMap[address] = name;
+                _dnsReverseMap[resolvedIp] = name;
             }
         }
         catch (Exception ex)

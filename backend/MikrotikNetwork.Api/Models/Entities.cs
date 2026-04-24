@@ -461,3 +461,14 @@ public class UnifiWifiBroadcast
 
     public DateTime LastUpdatedAt { get; set; } = DateTime.UtcNow;
 }
+
+// === Application Settings (key-value) ===
+
+public class AppSetting
+{
+    [Key, MaxLength(100)]
+    public string Key { get; set; } = string.Empty;
+
+    [MaxLength(500)]
+    public string Value { get; set; } = string.Empty;
+}

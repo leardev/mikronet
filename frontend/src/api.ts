@@ -198,6 +198,14 @@ export interface TrafficSearchResultDto {
   applications: TrafficSearchAppDto[];
 }
 
+export interface AppSettingsDto {
+  dnsEnrichment: boolean;
+}
+
+export interface AppSettingsUpdateDto {
+  dnsEnrichment?: boolean;
+}
+
 export interface ArpEntryDto {
   id: number;
   deviceId: string;
@@ -390,6 +398,10 @@ export const api = {
   getClient: (id: number) => fetchJson<ClientDto>(`/clients/${id}`),
   updateClient: (id: number, dto: ClientUpdateDto) => putJson<ClientDto>(`/clients/${id}`, dto),
   getClientIcons: () => fetchJson<string[]>('/clients/icons'),
+
+  // === App Settings ===
+  getAppSettings: () => fetchJson<AppSettingsDto>('/settings'),
+  updateAppSettings: (dto: AppSettingsUpdateDto) => putJson<AppSettingsDto>('/settings', dto),
 
   // === UniFi Integration ===
   getUnifiConfig: () => fetchJson<UnifiConfigDto | null>('/unifi/config'),
