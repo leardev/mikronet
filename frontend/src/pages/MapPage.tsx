@@ -3,10 +3,11 @@ import { useQuery } from '@tanstack/react-query';
 import Globe from 'react-globe.gl';
 import { feature } from 'topojson-client';
 import type { Topology } from 'topojson-specification';
-import { api, type GeoTrafficCountryDto } from '../api';
+import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto } from '../api';
 import { Card, EmptyState } from '../components/ui';
+import { AppIcon, FaviconImg } from '../components/AppIcons';
 import { formatBytes } from '../utils';
-import { Globe as GlobeIcon, ChevronUp, ChevronDown } from 'lucide-react';
+import { Globe as GlobeIcon, ChevronUp, ChevronDown, ChevronRight, ArrowDownRight, ArrowUpRight, Zap, MapPin, Activity, Loader2 } from 'lucide-react';
 import { numericToAlpha2 } from '../countryCodeMap';
 import styles from './MapPage.module.css';
 
@@ -31,6 +32,57 @@ function getGeoSortValue(g: GeoTrafficCountryDto, key: GeoSortKey): string | num
   }
 }
 
+/** Country centroids (lat, lng) for arc endpoints and ring placement. */
+const COUNTRY_CENTROIDS: Record<string, [number, number]> = {
+  AF: [33, 65], AL: [41, 20], DZ: [28, 3], AO: [-12.5, 18.5], AR: [-34, -64], AM: [40, 45], AU: [-25, 134],
+  AT: [47.5, 13.5], AZ: [40.5, 47.5], BS: [24.25, -76], BH: [26, 50.5], BD: [24, 90], BY: [53, 28],
+  BE: [50.8, 4], BT: [27.5, 90.5], BO: [-17, -65], BA: [44, 17.8], BW: [-22, 24], BR: [-10, -55],
+  BN: [4.5, 114.7], BG: [43, 25], MM: [22, 98], KH: [13, 105], CM: [6, 12], CA: [60, -96], CL: [-30, -71],
+  CN: [35, 105], CO: [4, -72], CD: [-3, 24], CG: [-1, 15.5], CR: [10, -84], HR: [45.2, 15.5], CU: [22, -79.5],
+  CY: [35, 33], CZ: [49.8, 15.5], DK: [56, 10], DO: [19, -70.7], EC: [-2, -77.5], EG: [27, 30], SV: [13.8, -88.9],
+  EE: [59, 26], ET: [8, 38], FI: [64, 26], FR: [46, 2], GA: [-1, 11.8], GE: [42, 43.5], DE: [51, 9],
+  GH: [7.9, -1.2], GR: [39, 22], GT: [15.5, -90.3], GN: [11, -12], GY: [5, -59], HT: [19, -72.3],
+  HN: [15, -86.5], HK: [22.3, 114.2], HU: [47, 20], IS: [65, -18], IN: [22, 79], ID: [-5, 120],
+  IR: [32, 53], IQ: [33, 44], IE: [53.4, -8], IL: [31.5, 34.8], IT: [42.8, 12.8], JM: [18.2, -77.5],
+  JP: [36, 138], JO: [31.3, 36.8], KZ: [48, 68], KE: [-1, 38], KP: [40, 127], KR: [37, 127.5],
+  KW: [29.5, 47.8], KG: [41.5, 75], LA: [18, 105], LV: [57, 25], LB: [33.8, 35.8], LY: [25, 17],
+  LT: [56, 24], LU: [49.8, 6.2], MG: [-20, 47], MY: [2.5, 112.5], ML: [17, -4], MT: [35.9, 14.4],
+  MX: [23, -102], MD: [47, 28.8], MN: [46, 105], ME: [42.8, 19.3], MA: [32, -5], MZ: [-18.3, 35],
+  NA: [-22, 17], NP: [28, 84], NL: [52.5, 5.8], NZ: [-42, 174], NI: [13, -85], NE: [16, 8], NG: [10, 8],
+  NO: [62, 10], OM: [21, 57], PK: [30, 70], PA: [9, -80], PG: [-6, 147], PY: [-23, -58], PE: [-10, -76],
+  PH: [12, 122], PL: [52, 20], PT: [39.5, -8], QA: [25.5, 51.3], RO: [46, 25], RU: [60, 100], RW: [-2, 30],
+  SA: [24, 45], SN: [14, -14.5], RS: [44, 21], SG: [1.35, 103.8], SK: [48.7, 19.7], SI: [46.1, 14.8],
+  SO: [6, 48], ZA: [-29, 24], SS: [7.5, 30], ES: [40, -4], LK: [7, 81], SD: [16, 30], SR: [4, -56],
+  SE: [62, 15], CH: [47, 8.2], SY: [35, 38], TW: [24, 121], TJ: [39, 71], TZ: [-6, 35], TH: [15, 100],
+  TN: [34, 9], TR: [39, 35], TM: [40, 60], UG: [1, 32], UA: [49, 32], AE: [24, 54], GB: [54, -2],
+  US: [39, -98], UY: [-33, -56], UZ: [41.5, 65], VE: [8, -66], VN: [16, 108], YE: [15.5, 48], ZM: [-15, 28],
+  ZW: [-20, 30],
+};
+
+// Home location — default to central Europe; could be made configurable
+const HOME_LAT = 50;
+const HOME_LNG = 10;
+
+interface ArcDatum {
+  startLat: number;
+  startLng: number;
+  endLat: number;
+  endLng: number;
+  color: [string, string];
+  stroke: number;
+  dashAnimateTime: number;
+  label: string;
+}
+
+interface RingDatum {
+  lat: number;
+  lng: number;
+  maxR: number;
+  propagationSpeed: number;
+  repeatPeriod: number;
+  color: string;
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type GlobeFeature = any;
 
@@ -39,6 +91,7 @@ export function MapPage() {
   const containerRef = useRef<HTMLDivElement>(null);
   const [globeWidth, setGlobeWidth] = useState(800);
   const [countries, setCountries] = useState<GlobeFeature[]>([]);
+  const [selectedCountry, setSelectedCountry] = useState<string | null>(null);
 
   const [sortKey, setSortKey] = useState<GeoSortKey>('total');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
@@ -94,6 +147,58 @@ export function MapPage() {
     return { trafficMap: tMap, dataMap: dMap, maxConns: max };
   }, [geoData]);
 
+  // Summary stats
+  const summary = useMemo(() => {
+    if (!geoData || geoData.length === 0) return null;
+    const totalCountries = geoData.length;
+    const totalConns = geoData.reduce((s, g) => s + g.connectionCount, 0);
+    const totalRx = geoData.reduce((s, g) => s + g.rxBytes, 0);
+    const totalTx = geoData.reduce((s, g) => s + g.txBytes, 0);
+    return { totalCountries, totalConns, totalRx, totalTx, totalBytes: totalRx + totalTx };
+  }, [geoData]);
+
+  // Animated arcs from home to each country with traffic
+  const arcsData = useMemo<ArcDatum[]>(() => {
+    if (!geoData) return [];
+    const maxB = Math.max(...geoData.map(g => g.txBytes + g.rxBytes), 1);
+    return geoData
+      .filter(g => COUNTRY_CENTROIDS[g.countryCode])
+      .map(g => {
+        const [lat, lng] = COUNTRY_CENTROIDS[g.countryCode];
+        const t = Math.log(1 + g.txBytes + g.rxBytes) / Math.log(1 + maxB);
+        return {
+          startLat: HOME_LAT,
+          startLng: HOME_LNG,
+          endLat: lat,
+          endLng: lng,
+          color: ['rgba(0,111,255,0.6)', 'rgba(77,166,255,0.3)'] as [string, string],
+          stroke: 0.4 + t * 1.6,
+          // Faster animation for higher traffic
+          dashAnimateTime: 4000 - t * 3000,
+          label: g.countryName ?? g.countryCode,
+        };
+      });
+  }, [geoData]);
+
+  // Pulsing rings on countries with traffic
+  const ringsData = useMemo<RingDatum[]>(() => {
+    if (!geoData) return [];
+    return geoData
+      .filter(g => COUNTRY_CENTROIDS[g.countryCode])
+      .map(g => {
+        const [lat, lng] = COUNTRY_CENTROIDS[g.countryCode];
+        const t = Math.log(1 + g.connectionCount) / Math.log(1 + maxConns);
+        return {
+          lat,
+          lng,
+          maxR: 1.5 + t * 3,
+          propagationSpeed: 1 + t * 2,
+          repeatPeriod: 1200 - t * 600,
+          color: `rgba(0,111,255,${0.3 + t * 0.4})`,
+        };
+      });
+  }, [geoData, maxConns]);
+
   // Polygon color — blue intensity by connection count
   const capColor = useCallback((feat: GlobeFeature) => {
     const a2 = feat.properties?.alpha2 as string | undefined;
@@ -101,7 +206,6 @@ export function MapPage() {
     const c = trafficMap.get(a2);
     if (!c) return '#1a1d21';
     const t = Math.log(1 + c) / Math.log(1 + maxConns);
-    // Dark navy (#143c6e) → bright blue (#4da6ff)
     const r = Math.round(20 + t * (77 - 20));
     const g = Math.round(60 + t * (166 - 60));
     const b = Math.round(110 + t * (255 - 110));
@@ -115,11 +219,17 @@ export function MapPage() {
     const d = a2 ? dataMap.get(a2) : null;
     const wrap = 'padding:8px 12px;background:#1c1e21;border:1px solid #2e3035;border-radius:6px;font-family:Inter,sans-serif;font-size:12px;color:#f0f1f2;line-height:1.7;min-width:160px';
     if (!d) return `<div style="${wrap}">${name}</div>`;
+    const total = d.txBytes + d.rxBytes;
+    const rxPct = total > 0 ? ((d.rxBytes / total) * 100).toFixed(1) : '0';
+    const txPct = total > 0 ? ((d.txBytes / total) * 100).toFixed(1) : '0';
     return `<div style="${wrap}">` +
-      `<div style="font-weight:600;font-size:13px;margin-bottom:2px">${d.countryName ?? name}</div>` +
+      `<div style="font-weight:600;font-size:13px;margin-bottom:4px">${d.countryName ?? name}</div>` +
       `<div style="color:#9ea3ad">Connections: <span style="color:#f0f1f2">${d.connectionCount.toLocaleString()}</span></div>` +
-      `<div style="color:#9ea3ad">Download: <span style="color:#a78bfa">${formatBytes(d.rxBytes)}</span></div>` +
-      `<div style="color:#9ea3ad">Upload: <span style="color:#4da6ff">${formatBytes(d.txBytes)}</span></div>` +
+      `<div style="color:#9ea3ad">Total: <span style="color:#f0f1f2">${formatBytes(total)}</span></div>` +
+      `<div style="display:flex;gap:4px;margin:4px 0 2px;height:4px;border-radius:2px;overflow:hidden">` +
+      `<div style="width:${rxPct}%;background:#a78bfa;border-radius:2px"></div>` +
+      `<div style="width:${txPct}%;background:#4da6ff;border-radius:2px"></div></div>` +
+      `<div style="color:#9ea3ad">↓ <span style="color:#a78bfa">${formatBytes(d.rxBytes)}</span> &nbsp; ↑ <span style="color:#4da6ff">${formatBytes(d.txBytes)}</span></div>` +
       `</div>`;
   }, [dataMap]);
 
@@ -176,12 +286,53 @@ export function MapPage() {
         </Card>
       ) : (
         <>
+          {/* Summary stats */}
+          {summary && (
+            <div className={styles.statsRow}>
+              <div className={styles.statCard}>
+                <div className={styles.statIcon}><MapPin size={16} /></div>
+                <div>
+                  <div className={styles.statValue}>{summary.totalCountries}</div>
+                  <div className={styles.statLabel}>Countries</div>
+                </div>
+              </div>
+              <div className={styles.statCard}>
+                <div className={styles.statIcon}><Zap size={16} /></div>
+                <div>
+                  <div className={styles.statValue}>{summary.totalConns.toLocaleString()}</div>
+                  <div className={styles.statLabel}>Connections</div>
+                </div>
+              </div>
+              <div className={styles.statCard}>
+                <div className={styles.statIcon}><ArrowDownRight size={16} /></div>
+                <div>
+                  <div className={styles.statValue}>{formatBytes(summary.totalRx)}</div>
+                  <div className={styles.statLabel}>Download</div>
+                </div>
+              </div>
+              <div className={styles.statCard}>
+                <div className={styles.statIcon}><ArrowUpRight size={16} /></div>
+                <div>
+                  <div className={styles.statValue}>{formatBytes(summary.totalTx)}</div>
+                  <div className={styles.statLabel}>Upload</div>
+                </div>
+              </div>
+              <div className={styles.statCard}>
+                <div className={styles.statIcon}><Activity size={16} /></div>
+                <div>
+                  <div className={styles.statValue}>{formatBytes(summary.totalBytes)}</div>
+                  <div className={styles.statLabel}>Total Traffic</div>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className={styles.globeWrapper}>
             <div ref={containerRef} className={styles.globeContainer}>
               <Globe
                 ref={globeRef}
                 width={globeWidth}
-                height={500}
+                height={560}
                 backgroundColor="rgba(0,0,0,0)"
                 globeImageUrl="//unpkg.com/three-globe/example/img/earth-night.jpg"
                 showAtmosphere={true}
@@ -194,7 +345,30 @@ export function MapPage() {
                 polygonLabel={labelFn}
                 polygonAltitude={altFn}
                 polygonsTransitionDuration={300}
+                arcsData={arcsData}
+                arcStartLat={(d: object) => (d as ArcDatum).startLat}
+                arcStartLng={(d: object) => (d as ArcDatum).startLng}
+                arcEndLat={(d: object) => (d as ArcDatum).endLat}
+                arcEndLng={(d: object) => (d as ArcDatum).endLng}
+                arcColor={(d: object) => (d as ArcDatum).color}
+                arcStroke={(d: object) => (d as ArcDatum).stroke}
+                arcDashLength={0.6}
+                arcDashGap={0.3}
+                arcDashAnimateTime={(d: object) => (d as ArcDatum).dashAnimateTime}
+                arcAltitudeAutoScale={0.4}
+                ringsData={ringsData}
+                ringLat={(d: object) => (d as RingDatum).lat}
+                ringLng={(d: object) => (d as RingDatum).lng}
+                ringColor={() => (t: number) => `rgba(0,111,255,${1 - t})`}
+                ringMaxRadius={(d: object) => (d as RingDatum).maxR}
+                ringPropagationSpeed={(d: object) => (d as RingDatum).propagationSpeed}
+                ringRepeatPeriod={(d: object) => (d as RingDatum).repeatPeriod}
               />
+            </div>
+            {/* Home marker indicator */}
+            <div className={styles.homeIndicator}>
+              <span className={styles.homeDot} />
+              <span>Your Network</span>
             </div>
             <div className={styles.legend}>
               <span>Fewer</span>
@@ -207,51 +381,275 @@ export function MapPage() {
             <div className={styles.tableWrap}>
               <table className={styles.table}>
                 <colgroup>
+                  <col style={{ width: '28px' }} />
                   <col />
-                  <col style={{ width: '16%' }} />
-                  <col style={{ width: '16%' }} />
                   <col style={{ width: '14%' }} />
-                  <col style={{ width: '20%' }} />
+                  <col style={{ width: '14%' }} />
+                  <col style={{ width: '11%' }} />
+                  <col style={{ width: '11%' }} />
+                  <col style={{ width: '18%' }} />
                 </colgroup>
                 <thead>
                   <tr>
+                    <th />
                     <SortHeader label="Country" sortId="country" />
                     <SortHeader label="Download" sortId="rxBytes" align="right" />
                     <SortHeader label="Upload" sortId="txBytes" align="right" />
                     <SortHeader label="Connections" sortId="connectionCount" align="right" />
+                    <th className={styles.thRight}>
+                      <span className={styles.thContent}>Ratio</span>
+                    </th>
                     <SortHeader label="Total" sortId="total" align="right" />
                   </tr>
                 </thead>
                 <tbody>
-                  {sorted.map((g) => (
-                    <tr key={g.countryCode}>
-                      <td className={styles.country}>
-                        <span className={styles.flag}>{countryFlag(g.countryCode)}</span>
-                        <span className={styles.countryCode}>{g.countryCode}</span>
-                        {g.countryName ?? g.countryCode}
-                      </td>
-                      <td className={styles.thRight}>{formatBytes(g.rxBytes)}</td>
-                      <td className={styles.thRight}>{formatBytes(g.txBytes)}</td>
-                      <td className={styles.thRight}>{g.connectionCount.toLocaleString()}</td>
-                      <td className={`${styles.totalCell} ${styles.thRight}`}>
-                        <span className={styles.totalCellInner}>
-                          <span className={styles.barWrap}>
-                            <span
-                              className={styles.bar}
-                              style={{ width: `${((g.txBytes + g.rxBytes) / maxBytes) * 100}%` }}
-                            />
-                          </span>
-                          {formatBytes(g.txBytes + g.rxBytes)}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  {sorted.map((g) => {
+                    const total = g.txBytes + g.rxBytes;
+                    const rxPct = total > 0 ? (g.rxBytes / total) * 100 : 50;
+                    const pctOfTotal = summary ? ((total / summary.totalBytes) * 100).toFixed(1) : '0';
+                    const isExpanded = selectedCountry === g.countryCode;
+                    return (
+                      <CountryRow
+                        key={g.countryCode}
+                        g={g}
+                        total={total}
+                        rxPct={rxPct}
+                        pctOfTotal={pctOfTotal}
+                        maxBytes={maxBytes}
+                        isExpanded={isExpanded}
+                        onToggle={() => setSelectedCountry(isExpanded ? null : g.countryCode)}
+                        totalBytes={summary?.totalBytes ?? 1}
+                      />
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           </Card>
         </>
       )}
+    </div>
+  );
+}
+
+/** Expandable country row with inline detail fetched on expand */
+function CountryRow({
+  g, total, rxPct, pctOfTotal, maxBytes, isExpanded, onToggle, totalBytes,
+}: {
+  g: GeoTrafficCountryDto;
+  total: number;
+  rxPct: number;
+  pctOfTotal: string;
+  maxBytes: number;
+  isExpanded: boolean;
+  onToggle: () => void;
+  totalBytes: number;
+}) {
+  const { data: detail, isLoading: detailLoading } = useQuery({
+    queryKey: ['geo-country-detail', g.countryCode],
+    queryFn: () => api.getGeoCountryDetail(g.countryCode, 24),
+    enabled: isExpanded,
+    staleTime: 30_000,
+  });
+
+  return (
+    <>
+      <tr
+        className={isExpanded ? styles.rowSelected : undefined}
+        onClick={onToggle}
+      >
+        <td className={styles.expandCell}>
+          <ChevronRight size={14} className={`${styles.expandIcon} ${isExpanded ? styles.expandIconOpen : ''}`} />
+        </td>
+        <td className={styles.country}>
+          <span className={styles.flag}>{countryFlag(g.countryCode)}</span>
+          <span className={styles.countryCode}>{g.countryCode}</span>
+          <span className={styles.countryName}>{g.countryName ?? g.countryCode}</span>
+          <span className={styles.pctBadge}>{pctOfTotal}%</span>
+        </td>
+        <td className={styles.thRight}>
+          <span className={styles.dlValue}>{formatBytes(g.rxBytes)}</span>
+        </td>
+        <td className={styles.thRight}>
+          <span className={styles.ulValue}>{formatBytes(g.txBytes)}</span>
+        </td>
+        <td className={styles.thRight}>{g.connectionCount.toLocaleString()}</td>
+        <td className={styles.thRight}>
+          <span className={styles.ratioBar}>
+            <span className={styles.ratioRx} style={{ width: `${rxPct}%` }} />
+            <span className={styles.ratioTx} style={{ width: `${100 - rxPct}%` }} />
+          </span>
+        </td>
+        <td className={`${styles.totalCell} ${styles.thRight}`}>
+          <span className={styles.totalCellInner}>
+            <span className={styles.barWrap}>
+              <span className={styles.bar} style={{ width: `${(total / maxBytes) * 100}%` }} />
+            </span>
+            {formatBytes(total)}
+          </span>
+        </td>
+      </tr>
+      {isExpanded && (
+        <tr className={styles.detailRow}>
+          <td colSpan={7} className={styles.detailCell}>
+            {detailLoading ? (
+              <div className={styles.detailLoading}><Loader2 size={16} className={styles.spinner} /> Loading details…</div>
+            ) : detail ? (
+              <CountryDetail detail={detail} totalBytes={totalBytes} />
+            ) : null}
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+/** Inline detail panel showing services, protocols, destinations */
+function CountryDetail({ detail, totalBytes }: { detail: GeoCountryDetailDto; totalBytes: number }) {
+  const total = detail.txBytes + detail.rxBytes;
+  const rxPctFull = total > 0 ? ((detail.rxBytes / total) * 100).toFixed(1) : '0';
+  const txPctFull = total > 0 ? ((detail.txBytes / total) * 100).toFixed(1) : '0';
+  const maxAppBytes = detail.topApplications.length > 0
+    ? Math.max(...detail.topApplications.map(a => a.totalBytes), 1)
+    : 1;
+
+  return (
+    <div className={styles.detailContent}>
+      {/* Top summary row */}
+      <div className={styles.detailSummary}>
+        <div className={styles.detailStat}>
+          <div className={styles.detailLabel}>Total Traffic</div>
+          <div className={styles.detailValue}>{formatBytes(total)}</div>
+        </div>
+        <div className={styles.detailStat}>
+          <div className={styles.detailLabel}>Download</div>
+          <div className={`${styles.detailValue} ${styles.dlValue}`}>
+            <ArrowDownRight size={14} /> {formatBytes(detail.rxBytes)}
+          </div>
+        </div>
+        <div className={styles.detailStat}>
+          <div className={styles.detailLabel}>Upload</div>
+          <div className={`${styles.detailValue} ${styles.ulValue}`}>
+            <ArrowUpRight size={14} /> {formatBytes(detail.txBytes)}
+          </div>
+        </div>
+        <div className={styles.detailStat}>
+          <div className={styles.detailLabel}>Connections</div>
+          <div className={styles.detailValue}>{detail.connectionCount.toLocaleString()}</div>
+        </div>
+        <div className={styles.detailStat}>
+          <div className={styles.detailLabel}>Share of Total</div>
+          <div className={styles.detailValue}>{totalBytes > 0 ? ((total / totalBytes) * 100).toFixed(1) : '0'}%</div>
+        </div>
+      </div>
+
+      {/* Traffic direction bar */}
+      <div className={styles.detailBarSection}>
+        <div className={styles.detailBarTrack}>
+          <div className={styles.detailBarRx} style={{ width: `${rxPctFull}%` }} />
+        </div>
+        <div className={styles.detailBarLabels}>
+          <span className={styles.dlValue}>↓ {rxPctFull}% Download</span>
+          <span className={styles.ulValue}>↑ {txPctFull}% Upload</span>
+        </div>
+      </div>
+
+      {/* Three columns: Services, Protocols, Destinations */}
+      <div className={styles.detailColumns}>
+        {/* Services / Applications */}
+        <div className={styles.detailColumn}>
+          <div className={styles.detailColTitle}>Top Services</div>
+          {detail.topApplications.length === 0 ? (
+            <div className={styles.detailEmpty}>No data</div>
+          ) : (
+            <div className={styles.detailList}>
+              {detail.topApplications.map((app) => (
+                <div key={app.application} className={styles.detailListItem}>
+                  <div className={styles.detailItemHeader}>
+                    <span className={styles.detailItemName}>
+                      <AppIcon name={app.application} size={14} />
+                      {app.application}
+                    </span>
+                    <span className={styles.detailItemBytes}>{formatBytes(app.totalBytes)}</span>
+                  </div>
+                  <div className={styles.detailItemBar}>
+                    <div className={styles.detailItemBarFill} style={{ width: `${(app.totalBytes / maxAppBytes) * 100}%` }} />
+                  </div>
+                  <div className={styles.detailItemMeta}>
+                    <span className={styles.dlValue}>↓ {formatBytes(app.rxBytes)}</span>
+                    <span className={styles.ulValue}>↑ {formatBytes(app.txBytes)}</span>
+                    <span className={styles.detailItemPct}>{app.percentage}%</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Protocols */}
+        <div className={styles.detailColumn}>
+          <div className={styles.detailColTitle}>Protocols</div>
+          {detail.topProtocols.length === 0 ? (
+            <div className={styles.detailEmpty}>No data</div>
+          ) : (
+            <div className={styles.detailList}>
+              {detail.topProtocols.map((p, i) => (
+                <div key={`${p.protocol}-${p.port}-${i}`} className={styles.detailListItem}>
+                  <div className={styles.detailItemHeader}>
+                    <span className={styles.detailItemName}>
+                      <span className={styles.protoBadge}>{p.protocol}</span>
+                      {p.port != null && <span className={styles.portNum}>:{p.port}</span>}
+                    </span>
+                    <span className={styles.detailItemBytes}>{formatBytes(p.totalBytes)}</span>
+                  </div>
+                  <div className={styles.detailItemMeta}>
+                    <span className={styles.dlValue}>↓ {formatBytes(p.rxBytes)}</span>
+                    <span className={styles.ulValue}>↑ {formatBytes(p.txBytes)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Top Destinations */}
+        <div className={styles.detailColumn}>
+          <div className={styles.detailColTitle}>Top Destinations</div>
+          {detail.topDestinations.length === 0 ? (
+            <div className={styles.detailEmpty}>No data</div>
+          ) : (
+            <div className={styles.detailList}>
+              {detail.topDestinations.map((d, i) => (
+                <div key={`${d.domain ?? d.ip}-${i}`} className={styles.detailListItem}>
+                  <div className={styles.detailItemHeader}>
+                    <span className={styles.detailItemName}>
+                      {d.domain ? (
+                        <>
+                          <FaviconImg domain={d.domain} size={14} />
+                          <span className={styles.destDomain}>{d.domain}</span>
+                        </>
+                      ) : (
+                        <span className={styles.destIp}>{d.ip}</span>
+                      )}
+                    </span>
+                    <span className={styles.detailItemBytes}>{formatBytes(d.totalBytes)}</span>
+                  </div>
+                  {d.domain && d.ip && (
+                    <div className={styles.destIpSub}>{d.ip}</div>
+                  )}
+                  {d.asn && (
+                    <div className={styles.destAsn}>{d.asn}</div>
+                  )}
+                  <div className={styles.detailItemMeta}>
+                    <span className={styles.dlValue}>↓ {formatBytes(d.rxBytes)}</span>
+                    <span className={styles.ulValue}>↑ {formatBytes(d.txBytes)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

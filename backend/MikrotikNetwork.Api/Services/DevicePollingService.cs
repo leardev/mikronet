@@ -577,7 +577,7 @@ public class DevicePollingService(
                 var app = ApplicationClassifier.Classify(protocol, dstPort, dstIp);
                 var geo = geoIp.Lookup(dstIp);
                 if (geo != null)
-                    app = ApplicationClassifier.RefineByAsn(app, geo.AsName);
+                    app = ApplicationClassifier.RefineByAsn(app, geo.AsName, geo.AsDomain);
 
                 // Resolve destination domain from DNS cache, or try reverse DNS
                 if (!_dnsReverseMap.TryGetValue(dstIp, out var dstDomain))
@@ -598,6 +598,10 @@ public class DevicePollingService(
                         catch { /* PTR lookup failed — no domain */ }
                     }
                 }
+
+                // Further refine using resolved domain name (catches CDN-hosted services)
+                app = ApplicationClassifier.RefineByDomain(app, dstDomain);
+
                 var dstAsn = geo?.AsName;
 
                 // Aggregate DELTA traffic by app + source IP + destination domain

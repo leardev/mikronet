@@ -14,9 +14,12 @@ builder.Services.AddHttpClient("UnifiApi")
     {
         ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
     });
+builder.Services.AddHttpClient("FaviconProxy");
+builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<UnifiApiService>();
 builder.Services.AddSingleton<GeoIpService>();
 builder.Services.AddSingleton<MacVendorService>();
+builder.Services.AddSingleton<IconService>();
 
 // Background services
 builder.Services.AddHostedService<DevicePollingService>();
@@ -37,6 +40,16 @@ builder.Services.AddCors(options =>
 });
 
 var app = builder.Build();
+
+// Load application signature mappings for traffic classification
+var signaturesPath = Path.Combine(AppContext.BaseDirectory, "Data", "app-signatures.json");
+if (!File.Exists(signaturesPath))
+    signaturesPath = Path.Combine(Directory.GetCurrentDirectory(), "Data", "app-signatures.json");
+ApplicationClassifier.LoadSignatures(signaturesPath);
+
+// Load icon domain mappings
+var iconService = app.Services.GetRequiredService<IconService>();
+iconService.LoadMappings(signaturesPath);
 
 // Auto-migrate in development
 if (app.Environment.IsDevelopment())

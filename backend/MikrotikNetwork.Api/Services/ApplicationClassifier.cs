@@ -1,13 +1,90 @@
 using System.Net;
+using System.Text.Json;
 
 namespace MikrotikNetwork.Api.Services;
 
 /// <summary>
 /// Classifies network traffic into application categories based on
 /// destination port, protocol, and known IP ranges / SNI patterns.
+/// Mappings for ASN and domain classification are loaded from Data/app-signatures.json.
 /// </summary>
 public static class ApplicationClassifier
 {
+    // --- Loaded from app-signatures.json at startup ---
+    private static Dictionary<string, string> _asDomains = new(StringComparer.OrdinalIgnoreCase);
+    private static List<KeyValuePair<string, string>> _asNameKeywords = [];
+    private static List<(string App, string[] Fragments)> _domainPatterns = [];
+    private static HashSet<string> _refinableTags = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Load application signatures from the JSON mapping file.
+    /// Call once at application startup.
+    /// </summary>
+    public static void LoadSignatures(string jsonPath)
+    {
+        if (!File.Exists(jsonPath))
+        {
+            Console.WriteLine($"[ApplicationClassifier] Signatures file not found: {jsonPath}");
+            return;
+        }
+
+        var json = File.ReadAllText(jsonPath);
+        using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip });
+        var root = doc.RootElement;
+
+        // AS domain → app (exact match)
+        if (root.TryGetProperty("asDomains", out var asDomains))
+        {
+            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var prop in asDomains.EnumerateObject())
+            {
+                if (prop.Name.StartsWith("_")) continue; // skip comments
+                dict[prop.Name] = prop.Value.GetString()!;
+            }
+            _asDomains = dict;
+        }
+
+        // AS name keywords → app (substring match, order preserved)
+        if (root.TryGetProperty("asNameKeywords", out var asNameKw))
+        {
+            var list = new List<KeyValuePair<string, string>>();
+            foreach (var prop in asNameKw.EnumerateObject())
+            {
+                if (prop.Name.StartsWith("_")) continue;
+                list.Add(new(prop.Name.ToUpperInvariant(), prop.Value.GetString()!));
+            }
+            _asNameKeywords = list;
+        }
+
+        // Domain patterns → app (substring match on resolved hostname)
+        if (root.TryGetProperty("domainPatterns", out var domainPats))
+        {
+            var list = new List<(string App, string[] Fragments)>();
+            foreach (var prop in domainPats.EnumerateObject())
+            {
+                if (prop.Name.StartsWith("_")) continue;
+                var fragments = prop.Value.EnumerateArray()
+                    .Select(e => e.GetString()!.ToLowerInvariant())
+                    .ToArray();
+                list.Add((prop.Name, fragments));
+            }
+            _domainPatterns = list;
+        }
+
+        // Refinable tags — classifications that domainPatterns can override
+        if (root.TryGetProperty("refinableTags", out var refinable) &&
+            refinable.TryGetProperty("tags", out var tags))
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var t in tags.EnumerateArray())
+                set.Add(t.GetString()!);
+            _refinableTags = set;
+        }
+
+        Console.WriteLine($"[ApplicationClassifier] Loaded {_asDomains.Count} AS domains, " +
+                          $"{_asNameKeywords.Count} AS name keywords, {_domainPatterns.Count} domain patterns");
+    }
+
     /// <summary>
     /// Classify a connection into a human-readable application name.
     /// </summary>
@@ -205,39 +282,53 @@ public static class ApplicationClassifier
     }
 
     /// <summary>
-    /// Refine application name when we know the destination IP resolves to a known service.
-    /// Call this with the geo/ASN info if available.
+    /// Refine application name using ASN data (as_name + as_domain from IPinfo Lite).
+    /// Only refines generic HTTPS/HTTP/QUIC traffic into specific services.
     /// </summary>
-    public static string RefineByAsn(string current, string? asOrg)
+    public static string RefineByAsn(string current, string? asName, string? asDomain)
     {
-        if (asOrg == null) return current;
+        // Only refine generic web traffic
+        if (current is not ("HTTPS" or "HTTP" or "HTTPS (Alt)" or "QUIC / HTTP3")) return current;
 
-        // Only refine generic HTTPS/HTTP
-        if (current is not ("HTTPS" or "HTTP" or "HTTPS (Alt)")) return current;
+        // Try AS domain exact match first (most precise)
+        if (asDomain != null && _asDomains.TryGetValue(asDomain, out var byDomain))
+            return byDomain;
 
-        var org = asOrg.ToUpperInvariant();
+        // Fall back to AS name substring match
+        if (asName != null)
+        {
+            var org = asName.ToUpperInvariant();
+            foreach (var (keyword, app) in _asNameKeywords)
+            {
+                if (org.Contains(keyword))
+                    return app;
+            }
+        }
 
-        if (org.Contains("NETFLIX")) return "Netflix";
-        if (org.Contains("GOOGLE") || org.Contains("YOUTUBE")) return "YouTube / Google";
-        if (org.Contains("FACEBOOK") || org.Contains("META")) return "Facebook / Meta";
-        if (org.Contains("AMAZON") || org.Contains("AWS") || org.Contains("CLOUDFRONT")) return "Amazon / AWS";
-        if (org.Contains("MICROSOFT") || org.Contains("AZURE")) return "Microsoft / Azure";
-        if (org.Contains("APPLE")) return "Apple";
-        if (org.Contains("CLOUDFLARE")) return "Cloudflare";
-        if (org.Contains("AKAMAI")) return "Akamai CDN";
-        if (org.Contains("FASTLY")) return "Fastly CDN";
-        if (org.Contains("TWITCH")) return "Twitch";
-        if (org.Contains("DISCORD")) return "Discord";
-        if (org.Contains("VALVE") || org.Contains("STEAM")) return "Steam";
-        if (org.Contains("BLIZZARD") || org.Contains("ACTIVISION")) return "Battle.net";
-        if (org.Contains("RIOT")) return "Riot Games";
-        if (org.Contains("EPIC GAMES")) return "Epic Games";
-        if (org.Contains("SPOTIFY")) return "Spotify";
-        if (org.Contains("TWITTER") || org.Contains("X CORP")) return "X / Twitter";
-        if (org.Contains("TELEGRAM")) return "Telegram";
-        if (org.Contains("WHATSAPP")) return "WhatsApp";
-        if (org.Contains("ZOOM")) return "Zoom";
-        if (org.Contains("DROPBOX")) return "Dropbox";
+        return current;
+    }
+
+    /// <summary>
+    /// Further refine using the resolved destination domain / reverse DNS hostname.
+    /// Call after RefineByAsn — catches cases where ASN is a CDN but domain reveals the service.
+    /// </summary>
+    public static string RefineByDomain(string current, string? dstDomain)
+    {
+        if (dstDomain == null) return current;
+
+        // Only refine if current classification is in the refinable set
+        if (!_refinableTags.Contains(current)) return current;
+
+        var d = dstDomain.ToLowerInvariant();
+
+        foreach (var (app, fragments) in _domainPatterns)
+        {
+            foreach (var fragment in fragments)
+            {
+                if (d.Contains(fragment))
+                    return app;
+            }
+        }
 
         return current;
     }

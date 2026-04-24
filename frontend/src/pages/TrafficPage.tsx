@@ -4,7 +4,7 @@ import { api, type TrafficByApplicationDto, type TrafficDestinationDto } from '.
 import { Card, EmptyState } from '../components/ui';
 import { formatBytes } from '../utils';
 import { Activity, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Globe, Users } from 'lucide-react';
-import { AppIcon, getAppColor } from '../components/AppIcons';
+import { AppIcon, getAppColor, FaviconImg } from '../components/AppIcons';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import styles from './TrafficPage.module.css';
@@ -235,13 +235,7 @@ function DestinationRow({ dest }: { dest: TrafficDestinationDto }) {
       <div className={styles.destInfo}>
         <div className={styles.destDomain}>
           {faviconDomain && (
-            <img
-              className={styles.favicon}
-              src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(faviconDomain)}&sz=16`}
-              alt=""
-              width={16}
-              height={16}
-            />
+            <FaviconImg domain={faviconDomain} size={16} className={styles.favicon} />
           )}
           {domain || ip || 'Unknown'}
         </div>

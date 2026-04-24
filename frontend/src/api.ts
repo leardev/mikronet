@@ -157,6 +157,33 @@ export interface GeoTrafficCountryDto {
   connectionCount: number;
 }
 
+export interface GeoCountryApplicationDto {
+  application: string;
+  txBytes: number;
+  rxBytes: number;
+  totalBytes: number;
+  percentage: number;
+}
+
+export interface GeoCountryProtocolDto {
+  protocol: string;
+  port: number | null;
+  txBytes: number;
+  rxBytes: number;
+  totalBytes: number;
+}
+
+export interface GeoCountryDetailDto {
+  countryCode: string;
+  countryName: string | null;
+  txBytes: number;
+  rxBytes: number;
+  connectionCount: number;
+  topApplications: GeoCountryApplicationDto[];
+  topProtocols: GeoCountryProtocolDto[];
+  topDestinations: TrafficDestinationDto[];
+}
+
 export interface ArpEntryDto {
   id: number;
   deviceId: string;
@@ -330,6 +357,8 @@ export const api = {
   },
   getGeoTraffic: (hours?: number) =>
     fetchJson<GeoTrafficCountryDto[]>(`/traffic/geo${hours ? `?hours=${hours}` : ''}`),
+  getGeoCountryDetail: (countryCode: string, hours?: number) =>
+    fetchJson<GeoCountryDetailDto>(`/traffic/geo/${encodeURIComponent(countryCode)}${hours ? `?hours=${hours}` : ''}`),
 
   getClients: (search?: string, source?: string) => {
     const params = new URLSearchParams();

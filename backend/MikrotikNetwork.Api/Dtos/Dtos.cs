@@ -152,6 +152,33 @@ public record GeoTrafficCountryDto(
     long ConnectionCount
 );
 
+public record GeoCountryApplicationDto(
+    string Application,
+    long TxBytes,
+    long RxBytes,
+    long TotalBytes,
+    double Percentage
+);
+
+public record GeoCountryProtocolDto(
+    string Protocol,
+    int? Port,
+    long TxBytes,
+    long RxBytes,
+    long TotalBytes
+);
+
+public record GeoCountryDetailDto(
+    string CountryCode,
+    string? CountryName,
+    long TxBytes,
+    long RxBytes,
+    long ConnectionCount,
+    IReadOnlyList<GeoCountryApplicationDto> TopApplications,
+    IReadOnlyList<GeoCountryProtocolDto> TopProtocols,
+    IReadOnlyList<TrafficDestinationDto> TopDestinations
+);
+
 // === ARP / Clients DTOs ===
 
 public record ArpEntryDto(

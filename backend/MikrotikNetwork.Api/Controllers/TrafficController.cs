@@ -213,6 +213,70 @@ public class TrafficController(AppDbContext db) : ControllerBase
         return Ok(new ClientTrafficSummaryDto(totalTx, totalRx, apps, topDestinations));
     }
 
+    [HttpGet("geo/{countryCode}")]
+    public async Task<ActionResult<GeoCountryDetailDto>> GetGeoCountryDetail(string countryCode, [FromQuery] int hours = 24)
+    {
+        if (countryCode.Length != 2) return BadRequest();
+        countryCode = countryCode.ToUpperInvariant();
+        var since = DateTime.UtcNow.AddHours(-hours);
+
+        var entries = db.TrafficEntries.Where(t => t.Timestamp >= since && t.DestinationCountry == countryCode);
+
+        // Aggregate summary
+        var totalTx = await entries.SumAsync(t => t.TxBytes);
+        var totalRx = await entries.SumAsync(t => t.RxBytes);
+        var connCount = await entries.LongCountAsync();
+        var grandTotal = totalTx + totalRx;
+
+        // Country name from GeoTrafficSummaries
+        var countryName = await db.GeoTrafficSummaries
+            .Where(g => g.CountryCode == countryCode && g.CountryName != null)
+            .Select(g => g.CountryName)
+            .FirstOrDefaultAsync();
+
+        // Top applications
+        var topApps = await entries
+            .GroupBy(t => t.Application)
+            .Select(g => new { App = g.Key, Tx = g.Sum(t => t.TxBytes), Rx = g.Sum(t => t.RxBytes) })
+            .OrderByDescending(g => g.Tx + g.Rx)
+            .Take(10)
+            .ToListAsync();
+
+        var appDtos = topApps.Select(a => new GeoCountryApplicationDto(
+            a.App, a.Tx, a.Rx, a.Tx + a.Rx,
+            grandTotal > 0 ? Math.Round((double)(a.Tx + a.Rx) / grandTotal * 100, 1) : 0
+        )).ToList();
+
+        // Top protocols (protocol + port)
+        var topProtos = await entries
+            .GroupBy(t => new { t.Protocol, t.Port })
+            .Select(g => new { g.Key.Protocol, g.Key.Port, Tx = g.Sum(t => t.TxBytes), Rx = g.Sum(t => t.RxBytes) })
+            .OrderByDescending(g => g.Tx + g.Rx)
+            .Take(10)
+            .ToListAsync();
+
+        var protoDtos = topProtos.Select(p => new GeoCountryProtocolDto(
+            p.Protocol, p.Port, p.Tx, p.Rx, p.Tx + p.Rx
+        )).ToList();
+
+        // Top destinations (domain/IP)
+        var topDests = await entries
+            .GroupBy(t => new { t.DestinationDomain, t.DestinationIp, t.DestinationAsn })
+            .Select(g => new { g.Key.DestinationDomain, g.Key.DestinationIp, g.Key.DestinationAsn, Tx = g.Sum(t => t.TxBytes), Rx = g.Sum(t => t.RxBytes) })
+            .OrderByDescending(g => g.Tx + g.Rx)
+            .Take(10)
+            .ToListAsync();
+
+        var destDtos = topDests.Select(d => new TrafficDestinationDto(
+            d.DestinationDomain, d.DestinationIp, d.DestinationAsn, d.Tx, d.Rx, d.Tx + d.Rx
+        )).ToList();
+
+        return Ok(new GeoCountryDetailDto(
+            countryCode, countryName, totalTx, totalRx, connCount,
+            appDtos, protoDtos, destDtos
+        ));
+    }
+
     [HttpGet("geo")]
     public async Task<ActionResult<IReadOnlyList<GeoTrafficCountryDto>>> GetGeoTraffic([FromQuery] int hours = 24)
     {

@@ -5,7 +5,7 @@ import { Card, EmptyState, Button, SourceBadge } from '../components/ui';
 import { DeviceIcon, ALL_ICONS, guessIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec } from '../utils';
 import { Users, Search, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Cable, Wifi, X } from 'lucide-react';
-import { AppIcon } from '../components/AppIcons';
+import { AppIcon, FaviconImg, VendorIcon } from '../components/AppIcons';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import styles from './ClientsPage.module.css';
 
@@ -286,7 +286,14 @@ function ClientDetailPanel({ client, onClose, onSaved }: { client: ClientDto; on
           </div>
           <div className={styles.detailGridItem}>
             <span className={styles.detailGridLabel}>Vendor</span>
-            <span className={styles.detailGridValue}>{client.macVendor ?? '—'}</span>
+            <span className={styles.detailGridValue}>
+              {client.macVendor ? (
+                <span className={styles.vendorInner}>
+                  <VendorIcon vendor={client.macVendor} size={14} />
+                  {client.macVendor}
+                </span>
+              ) : '—'}
+            </span>
           </div>
           <div className={styles.detailGridItem}>
             <span className={styles.detailGridLabel}>Source</span>
@@ -413,13 +420,7 @@ function ClientDetailPanel({ client, onClose, onSaved }: { client: ClientDto; on
                         <div key={i} className={styles.destRow}>
                           <div className={styles.destRowInfo}>
                             {faviconDomain && (
-                              <img
-                                className={styles.destFavicon}
-                                src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(faviconDomain)}&sz=16`}
-                                alt=""
-                                width={14}
-                                height={14}
-                              />
+                              <FaviconImg domain={faviconDomain} size={14} />
                             )}
                             <span className={styles.destRowDomain}>{domain || d.ip || 'Unknown'}</span>
                           </div>
@@ -446,13 +447,7 @@ function ClientDetailPanel({ client, onClose, onSaved }: { client: ClientDto; on
                 <div key={i} className={styles.detailItem}>
                   <div className={styles.detailItemName}>
                     {faviconDomain && (
-                      <img
-                        className={styles.destFavicon}
-                        src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(faviconDomain)}&sz=16`}
-                        alt=""
-                        width={14}
-                        height={14}
-                      />
+                      <FaviconImg domain={faviconDomain} size={14} />
                     )}
                     <span>{domain || d.ip || 'Unknown'}</span>
                     {domain && d.ip && <span className={styles.destRowIp} style={{ paddingLeft: 0 }}>{d.ip}</span>}
@@ -486,7 +481,14 @@ function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: 
         {' '}
         <span className={styles.macSuffix}>{suffix}</span>
       </td>
-      <td className={styles.vendorCell}>{c.macVendor ?? '—'}</td>
+      <td className={styles.vendorCell}>
+        {c.macVendor ? (
+          <span className={styles.vendorInner}>
+            <VendorIcon vendor={c.macVendor} size={14} />
+            {c.macVendor}
+          </span>
+        ) : '—'}
+      </td>
       <td className={styles.connectionCell}>
         {c.isWired !== null && (
           <span className={styles.connectionIcon}>
