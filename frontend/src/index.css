@@ -68,3 +68,24 @@ body {
 
 a { color: var(--text-link); text-decoration: none; }
 a:hover { text-decoration: underline; }
+
+/* ── Column resize handle ────────────────────────────────────────────────── */
+/* Add position:relative to any <th> so the handle can be absolutely placed. */
+.col-resizer {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: col-resize;
+  user-select: none;
+  z-index: 2;
+  border-right: 2px solid transparent;
+  transition: border-color 100ms;
+}
+.col-resizer:hover,
+.col-resizer-active {
+  border-right-color: var(--color-primary);
+}
+/* Prevent text selection while dragging anywhere on the page */
+body.col-resizing * { user-select: none !important; cursor: col-resize !important; }

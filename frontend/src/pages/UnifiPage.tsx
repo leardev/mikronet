@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto } from '../api';
 import { Card, Button, Input, Select, StatusBadge, EmptyState } from '../components/ui';
 import { RefreshCw, Trash2, Wifi } from 'lucide-react';
+import { useResizableColumns } from '../hooks/useResizableColumns';
 import styles from './UnifiPage.module.css';
 
 export function UnifiPage() {
@@ -197,30 +198,36 @@ function ConfigEditor({ config }: { config: NonNullable<Awaited<ReturnType<typeo
 
 function ClientsTab() {
   const { data: clients, isLoading } = useQuery({ queryKey: ['unifi-clients'], queryFn: api.getUnifiClients });
+  const { widths: colWidths, startResize, activeCol } = useResizableColumns('unifi-clients-cols', [200, 130, 140, 100, 180]);
 
   if (isLoading) return <div className={styles.loading}>Loading...</div>;
   if (!clients || clients.length === 0) {
     return <Card><EmptyState icon={<Wifi size={24} />} title="No UniFi clients" description="Run a sync to fetch clients from the UniFi controller." /></Card>;
   }
 
+  function ColHeader({ label, colIndex }: { label: string; colIndex: number }) {
+    return (
+      <th>
+        {label}
+        <span className={`col-resizer${activeCol === colIndex ? ' col-resizer-active' : ''}`} onMouseDown={e => startResize(colIndex, e)} />
+      </th>
+    );
+  }
+
   return (
     <Card title="Connected Clients">
       <div className={styles.tableWrap}>
-        <table className={styles.table}>
+        <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
           <colgroup>
-            <col />
-            <col style={{ width: '16%' }} />
-            <col style={{ width: '16%' }} />
-            <col style={{ width: '12%' }} />
-            <col style={{ width: '20%' }} />
+            {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
           </colgroup>
           <thead>
             <tr>
-              <th>Name</th>
-              <th>IP</th>
-              <th>MAC</th>
-              <th>Type</th>
-              <th>Connected At</th>
+              <ColHeader label="Name" colIndex={0} />
+              <ColHeader label="IP" colIndex={1} />
+              <ColHeader label="MAC" colIndex={2} />
+              <ColHeader label="Type" colIndex={3} />
+              <ColHeader label="Connected At" colIndex={4} />
             </tr>
           </thead>
           <tbody>
@@ -242,30 +249,36 @@ function ClientsTab() {
 
 function NetworksTab() {
   const { data: networks, isLoading } = useQuery({ queryKey: ['unifi-networks'], queryFn: api.getUnifiNetworks });
+  const { widths: colWidths, startResize, activeCol } = useResizableColumns('unifi-networks-cols', [200, 120, 160, 100, 100]);
 
   if (isLoading) return <div className={styles.loading}>Loading...</div>;
   if (!networks || networks.length === 0) {
     return <Card><EmptyState icon={<Wifi size={24} />} title="No UniFi networks" description="Run a sync to fetch networks from the UniFi controller." /></Card>;
   }
 
+  function ColHeader({ label, colIndex }: { label: string; colIndex: number }) {
+    return (
+      <th>
+        {label}
+        <span className={`col-resizer${activeCol === colIndex ? ' col-resizer-active' : ''}`} onMouseDown={e => startResize(colIndex, e)} />
+      </th>
+    );
+  }
+
   return (
     <Card title="Networks">
       <div className={styles.tableWrap}>
-        <table className={styles.table}>
+        <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
           <colgroup>
-            <col />
-            <col style={{ width: '15%' }} />
-            <col style={{ width: '18%' }} />
-            <col style={{ width: '12%' }} />
-            <col style={{ width: '12%' }} />
+            {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
           </colgroup>
           <thead>
             <tr>
-              <th>Name</th>
-              <th>VLAN</th>
-              <th>Management</th>
-              <th>Enabled</th>
-              <th>Default</th>
+              <ColHeader label="Name" colIndex={0} />
+              <ColHeader label="VLAN" colIndex={1} />
+              <ColHeader label="Management" colIndex={2} />
+              <ColHeader label="Enabled" colIndex={3} />
+              <ColHeader label="Default" colIndex={4} />
             </tr>
           </thead>
           <tbody>
@@ -304,34 +317,38 @@ function formatSecurity(type: string | null): string {
 
 function WifiTab() {
   const { data: broadcasts, isLoading } = useQuery({ queryKey: ['unifi-wifi'], queryFn: api.getUnifiWifiBroadcasts });
+  const { widths: colWidths, startResize, activeCol } = useResizableColumns('unifi-wifi-cols', [180, 110, 130, 150, 90, 90, 100]);
 
   if (isLoading) return <div className={styles.loading}>Loading...</div>;
   if (!broadcasts || broadcasts.length === 0) {
     return <Card><EmptyState icon={<Wifi size={24} />} title="No WiFi broadcasts" description="Run a sync to fetch WiFi broadcast information from the UniFi controller." /></Card>;
   }
 
+  function ColHeader({ label, colIndex }: { label: string; colIndex: number }) {
+    return (
+      <th>
+        {label}
+        <span className={`col-resizer${activeCol === colIndex ? ' col-resizer-active' : ''}`} onMouseDown={e => startResize(colIndex, e)} />
+      </th>
+    );
+  }
+
   return (
     <Card title="WiFi Broadcasts">
       <div className={styles.tableWrap}>
-        <table className={styles.table}>
+        <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
           <colgroup>
-            <col />
-            <col style={{ width: '13%' }} />
-            <col style={{ width: '15%' }} />
-            <col style={{ width: '18%' }} />
-            <col style={{ width: '10%' }} />
-            <col style={{ width: '10%' }} />
-            <col style={{ width: '10%' }} />
+            {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
           </colgroup>
           <thead>
             <tr>
-              <th>SSID</th>
-              <th>Type</th>
-              <th>Security</th>
-              <th>Bands</th>
-              <th>Enabled</th>
-              <th>Hidden</th>
-              <th>Isolation</th>
+              <ColHeader label="SSID" colIndex={0} />
+              <ColHeader label="Type" colIndex={1} />
+              <ColHeader label="Security" colIndex={2} />
+              <ColHeader label="Bands" colIndex={3} />
+              <ColHeader label="Enabled" colIndex={4} />
+              <ColHeader label="Hidden" colIndex={5} />
+              <ColHeader label="Isolation" colIndex={6} />
             </tr>
           </thead>
           <tbody>

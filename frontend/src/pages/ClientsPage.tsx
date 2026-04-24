@@ -6,6 +6,7 @@ import { DeviceIcon, ALL_ICONS, guessIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec } from '../utils';
 import { Users, Search, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Cable, Wifi, X } from 'lucide-react';
 import { AppIcon } from '../components/AppIcons';
+import { useResizableColumns } from '../hooks/useResizableColumns';
 import styles from './ClientsPage.module.css';
 
 /** Get the effective icon: use user-set icon, or auto-guess from hostname/vendor. */
@@ -118,7 +119,9 @@ export function ClientsPage() {
     else { setSortKey(key); setSortDir('asc'); }
   }
 
-  function SortHeader({ label, sortId, align }: { label: string; sortId: SortKey; align?: 'right' }) {
+  const { widths: colWidths, startResize, activeCol } = useResizableColumns('clients-cols', [240, 150, 130, 150, 100, 100, 100]);
+
+  function SortHeader({ label, sortId, align, colIndex }: { label: string; sortId: SortKey; align?: 'right'; colIndex: number }) {
     const active = sortKey === sortId;
     return (
       <th
@@ -129,6 +132,10 @@ export function ClientsPage() {
           {label}
           {active && (sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
         </span>
+        <span
+          className={`col-resizer${activeCol === colIndex ? ' col-resizer-active' : ''}`}
+          onMouseDown={e => startResize(colIndex, e)}
+        />
       </th>
     );
   }
@@ -192,25 +199,19 @@ export function ClientsPage() {
               <EmptyState icon={<Users size={24} />} title="No clients" description="Clients will appear once devices are connected and polled." />
             ) : (
               <div className={styles.tableWrap}>
-                <table className={styles.table}>
+                <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
                   <colgroup>
-                    <col style={{ width: '22%' }} />
-                    <col style={{ width: '14%' }} />
-                    <col style={{ width: '12%' }} />
-                    <col style={{ width: '14%' }} />
-                    <col style={{ width: '9%' }} />
-                    <col style={{ width: '9%' }} />
-                    <col style={{ width: '9%' }} />
+                    {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
                   </colgroup>
                   <thead>
                     <tr>
-                      <SortHeader label="Name" sortId="name" />
-                      <SortHeader label="Vendor" sortId="vendor" />
-                      <SortHeader label="Connection" sortId="connection" />
-                      <SortHeader label="IP Address" sortId="ipAddress" />
-                      <SortHeader label="Activity" sortId="activity" align="right" />
-                      <SortHeader label="Download" sortId="rxRate" align="right" />
-                      <SortHeader label="Upload" sortId="txRate" align="right" />
+                      <SortHeader label="Name" sortId="name" colIndex={0} />
+                      <SortHeader label="Vendor" sortId="vendor" colIndex={1} />
+                      <SortHeader label="Connection" sortId="connection" colIndex={2} />
+                      <SortHeader label="IP Address" sortId="ipAddress" colIndex={3} />
+                      <SortHeader label="Activity" sortId="activity" align="right" colIndex={4} />
+                      <SortHeader label="Download" sortId="rxRate" align="right" colIndex={5} />
+                      <SortHeader label="Upload" sortId="txRate" align="right" colIndex={6} />
                     </tr>
                   </thead>
                   <tbody>

@@ -39,6 +39,7 @@
   height: 36px; font-size: 11px; font-weight: 500; text-transform: uppercase;
   letter-spacing: 0.06em; color: var(--text-tertiary); text-align: left; padding: 0 16px;
   border-bottom: 1px solid var(--border-default); white-space: nowrap;
+  position: relative;
 }
 .table tbody td {
   height: 40px; padding: 0 16px; font-size: 14px; color: var(--text-primary);
@@ -115,7 +116,13 @@
 /* Split layout: table + side panel */
 .splitLayout { display: flex; gap: 16px; align-items: flex-start; }
 .splitMain { flex: 1; min-width: 0; }
-.splitSide { width: 360px; flex-shrink: 0; position: sticky; top: 16px; }
+.splitSide {
+  width: 360px; flex-shrink: 0;
+  position: sticky; top: 16px;
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
 
 /* Close button */
 .closeBtn {
@@ -138,9 +145,9 @@
 .detailGrid {
   display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px;
 }
-.detailGridItem { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
+.detailGridItem { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; min-width: 0; overflow: hidden; }
 .detailGridLabel { font-size: 10px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-tertiary); }
-.detailGridValue { font-size: 13px; color: var(--text-primary); }
+.detailGridValue { font-size: 13px; color: var(--text-primary); word-break: break-word; overflow-wrap: anywhere; min-width: 0; }
 
 /* Detail sections */
 .detailSection {
