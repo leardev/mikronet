@@ -154,7 +154,7 @@ function LatencyCard({ target }: { target: DashboardLatencyDto }) {
               <Tooltip
                 contentStyle={{ background: '#1c1e21', border: '1px solid #2e3035', borderRadius: 6, fontSize: 12, color: '#f0f1f2', padding: '4px 8px' }}
                 labelStyle={{ display: 'none' }}
-                formatter={(value: number | string) => [`${Number(value).toFixed(1)} ms`, 'Latency']}
+                formatter={(value) => [`${Number(value).toFixed(1)} ms`, 'Latency']}
                 isAnimationActive={false}
               />
               <Line type="monotone" dataKey="ms" stroke={color} strokeWidth={1.5} dot={false} activeDot={{ r: 3, fill: color }} isAnimationActive={false} />

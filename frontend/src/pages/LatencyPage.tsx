@@ -55,7 +55,7 @@ function LatencyCard({ host, color }: { host: { id: string; label: string; host:
               <YAxis stroke="#6b7280" fontSize={10} unit=" ms" width={45} />
               <Tooltip
                 contentStyle={{ background: '#1c1e21', border: '1px solid #2e3035', borderRadius: 6, fontSize: 12 }}
-                formatter={(value: number | string) => [`${value} ms`, 'Latency']}
+                formatter={(value) => [`${value} ms`, 'Latency']}
               />
               <Line type="monotone" dataKey="ms" stroke={color} strokeWidth={1.5} dot={false} />
             </LineChart>

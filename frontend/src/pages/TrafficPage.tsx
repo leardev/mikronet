@@ -155,7 +155,7 @@ export function TrafficPage() {
                     contentStyle={{ background: '#1c1e21', border: '1px solid #2e3035', borderRadius: 6, fontSize: 12, color: '#e5e7eb' }}
                     labelStyle={{ color: '#9ca3af' }}
                     itemStyle={{ color: '#e5e7eb' }}
-                    formatter={(value: number | string) => formatBytes(Number(value))}
+                    formatter={(value) => formatBytes(Number(value))}
                     cursor={{ fill: 'rgba(255,255,255,0.04)' }}
                   />
                   <Bar dataKey="total" radius={[0, 4, 4, 0]}>
