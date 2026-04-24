@@ -1157,14 +1157,17 @@ public class DevicePollingService(
         var hosts = await db.MonitoredHosts.Where(h => h.Enabled).ToListAsync(ct);
         if (hosts.Count == 0) return;
 
-        var tasks = hosts.Select(h => PingHostAsync(db, h, ct));
-        await Task.WhenAll(tasks);
+        // Run pings concurrently but keep db access single-threaded
+        var results = await Task.WhenAll(hosts.Select(h => PingHostAsync(h, ct)));
+        foreach (var measurement in results)
+            db.LatencyMeasurements.Add(measurement);
 
         await db.SaveChangesAsync(ct);
     }
 
-    private async Task PingHostAsync(AppDbContext db, MonitoredHost host, CancellationToken ct)
+    private async Task<LatencyMeasurement> PingHostAsync(MonitoredHost host, CancellationToken ct)
     {
+        var timestamp = DateTime.UtcNow;
         try
         {
             using var ping = new System.Net.NetworkInformation.Ping();
@@ -1178,62 +1181,31 @@ public class DevicePollingService(
                     if (addresses.Length > 0)
                         target = addresses[0].ToString();
                     else
-                    {
-                        db.LatencyMeasurements.Add(new LatencyMeasurement
-                        {
-                            MonitoredHostId = host.Id,
-                            LatencyMs = null,
-                            IsTimeout = true,
-                            Timestamp = DateTime.UtcNow
-                        });
-                        return;
-                    }
+                        return new LatencyMeasurement { MonitoredHostId = host.Id, IsTimeout = true, Timestamp = timestamp };
                 }
                 catch
                 {
-                    db.LatencyMeasurements.Add(new LatencyMeasurement
-                    {
-                        MonitoredHostId = host.Id,
-                        LatencyMs = null,
-                        IsTimeout = true,
-                        Timestamp = DateTime.UtcNow
-                    });
-                    return;
+                    return new LatencyMeasurement { MonitoredHostId = host.Id, IsTimeout = true, Timestamp = timestamp };
                 }
             }
 
             var reply = await ping.SendPingAsync(target, 3000);
             if (reply.Status == System.Net.NetworkInformation.IPStatus.Success)
             {
-                db.LatencyMeasurements.Add(new LatencyMeasurement
+                return new LatencyMeasurement
                 {
                     MonitoredHostId = host.Id,
                     LatencyMs = reply.RoundtripTime,
                     IsTimeout = false,
-                    Timestamp = DateTime.UtcNow
-                });
+                    Timestamp = timestamp
+                };
             }
-            else
-            {
-                db.LatencyMeasurements.Add(new LatencyMeasurement
-                {
-                    MonitoredHostId = host.Id,
-                    LatencyMs = null,
-                    IsTimeout = true,
-                    Timestamp = DateTime.UtcNow
-                });
-            }
+            return new LatencyMeasurement { MonitoredHostId = host.Id, IsTimeout = true, Timestamp = timestamp };
         }
         catch (Exception ex)
         {
             logger.LogDebug(ex, "Ping to {Host} failed", host.Host);
-            db.LatencyMeasurements.Add(new LatencyMeasurement
-            {
-                MonitoredHostId = host.Id,
-                LatencyMs = null,
-                IsTimeout = true,
-                Timestamp = DateTime.UtcNow
-            });
+            return new LatencyMeasurement { MonitoredHostId = host.Id, IsTimeout = true, Timestamp = timestamp };
         }
     }
 
