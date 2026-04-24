@@ -67,6 +67,10 @@ public static class ApplicationClassifier
             8006 => "Proxmox VE",
             8007 => "Proxmox Backup Server",
 
+            // Synology DSM
+            5000 when proto == "TCP" => "Synology DSM",
+            5001 when proto == "TCP" => "Synology DSM (HTTPS)",
+
             // DNS
             53 => "DNS",
             853 => "DNS over TLS",

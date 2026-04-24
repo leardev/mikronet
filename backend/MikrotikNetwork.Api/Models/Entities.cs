@@ -133,6 +133,10 @@ public class ArpEntry
     [Required, MaxLength(17)]
     public string MacAddress { get; set; } = string.Empty;
 
+    /// <summary>Non-link-local IPv6 address from ND table, if available.</summary>
+    [MaxLength(45)]
+    public string? Ipv6Address { get; set; }
+
     [MaxLength(50)]
     public string? Interface { get; set; }
 
@@ -240,6 +244,10 @@ public class Client
 
     [MaxLength(45)]
     public string? IpAddress { get; set; }
+
+    /// <summary>Non-link-local IPv6 address, if the client is reachable via IPv6.</summary>
+    [MaxLength(45)]
+    public string? Ipv6Address { get; set; }
 
     [MaxLength(200)]
     public string? Hostname { get; set; }

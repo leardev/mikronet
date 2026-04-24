@@ -14,7 +14,10 @@ public class DevicePollingService(
     ILogger<DevicePollingService> logger) : BackgroundService
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(60);
+
+    // Track in-flight poll tasks per device — skip cycle if previous is still running
+    private readonly ConcurrentDictionary<Guid, Task> _deviceTasks = new();
 
     // Track previous connection byte totals per device to compute deltas
     private readonly ConcurrentDictionary<string, long> _prevConnectionBytes = new();
@@ -55,11 +58,21 @@ public class DevicePollingService(
 
         var tasks = new List<Task>();
 
-        // Poll Mikrotik devices in parallel
+        // Poll Mikrotik devices in parallel — skip any device whose previous poll is still running
         if (devices.Count > 0)
         {
             logger.LogDebug("Polling {Count} Mikrotik devices in parallel", devices.Count);
-            tasks.AddRange(devices.Select(device => PollDeviceWithOwnScopeAsync(device.Id, ct)));
+            foreach (var device in devices)
+            {
+                if (_deviceTasks.TryGetValue(device.Id, out var existing) && !existing.IsCompleted)
+                {
+                    logger.LogDebug("Device {Name}: previous poll still running, skipping cycle", device.Name);
+                    continue;
+                }
+                var task = PollDeviceWithOwnScopeAsync(device.Id, ct);
+                _deviceTasks[device.Id] = task;
+                tasks.Add(task);
+            }
         }
 
         // Poll UniFi in parallel alongside Mikrotik devices
@@ -202,30 +215,89 @@ public class DevicePollingService(
         try
         {
             var arpList = await client.ExecuteAsync("/ip/arp/print", ct);
+
+            // IPv6 — try neighbor discovery table; graceful no-op if IPv6 is disabled
+            List<Dictionary<string, string>> ndList = [];
+            try { ndList = await client.ExecuteAsync("/ipv6/neighbor/print", ct); }
+            catch { /* IPv6 not enabled on this device */ }
+
             var now = DateTime.UtcNow;
 
             var existing = await db.ArpEntries
                 .Where(a => a.DeviceId == device.Id)
                 .ToDictionaryAsync(a => a.MacAddress.ToUpperInvariant(), ct);
 
-            var seenMacs = new HashSet<string>();
+            // Best candidate per MAC: (bestIpv4, ipv4Complete, bestIpv6, iface)
+            // Skip link-local (169.254.x.x / fe80::) — self-assigned IPs add noise.
+            // When quality is equal, prefer the IP already stored in DB to prevent oscillation.
+            var candidates = new Dictionary<string, (string? Ip4, bool Ip4Complete, string? Ip6, string? Iface)>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var arp in arpList)
             {
                 if (!arp.TryGetValue("address", out var ip)) continue;
                 if (!arp.TryGetValue("mac-address", out var mac)) continue;
-
-                var macUpper = mac.ToUpperInvariant();
-                seenMacs.Add(macUpper);
+                if (IsLinkLocalIp(ip)) continue;
 
                 arp.TryGetValue("interface", out var iface);
                 var isComplete = !arp.TryGetValue("complete", out var comp) || comp != "false";
 
+                if (!candidates.TryGetValue(mac, out var c))
+                {
+                    candidates[mac] = (ip, isComplete, null, iface);
+                }
+                else if (isComplete && !c.Ip4Complete)
+                {
+                    // Strictly better
+                    candidates[mac] = (ip, true, c.Ip6, iface ?? c.Iface);
+                }
+                else if (isComplete == c.Ip4Complete)
+                {
+                    // Equal quality — prefer DB-stable IP to avoid oscillation
+                    var macUp = mac.ToUpperInvariant();
+                    if (existing.TryGetValue(macUp, out var dbEntry) && dbEntry.IpAddress == ip)
+                        candidates[mac] = (ip, isComplete, c.Ip6, iface ?? c.Iface);
+                }
+            }
+
+            foreach (var nd in ndList)
+            {
+                if (!nd.TryGetValue("address", out var ip)) continue;
+                if (!nd.TryGetValue("mac-address", out var mac)) continue;
+                if (IsLinkLocalIp(ip)) continue; // skip fe80:: link-local
+
+                nd.TryGetValue("interface", out var iface);
+                nd.TryGetValue("status", out var status);
+                // "reachable" is fully resolved; stale/delay/probe are still usable
+                var isGood = status is "reachable" or "stale" or "delay" or "probe" or "noarp";
+
+                if (!candidates.TryGetValue(mac, out var c))
+                {
+                    candidates[mac] = (null, false, ip, iface);
+                }
+                else if (c.Ip6 == null || (isGood && status != "reachable" && status != c.Ip6))
+                {
+                    // Only update the IPv6 slot; don't touch the IPv4 selection
+                    candidates[mac] = (c.Ip4, c.Ip4Complete, ip, c.Iface ?? iface);
+                }
+            }
+
+            var seenMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var (mac, (ip4, ip4Complete, ip6, iface)) in candidates)
+            {
+                // Primary IP: prefer IPv4; fall back to non-link-local IPv6 if that's all we have
+                var primaryIp = ip4 ?? ip6;
+                if (primaryIp == null) continue;
+
+                var macUpper = mac.ToUpperInvariant();
+                seenMacs.Add(macUpper);
+
                 if (existing.TryGetValue(macUpper, out var entry))
                 {
-                    entry.IpAddress = ip;
+                    entry.IpAddress = primaryIp;
+                    entry.Ipv6Address = ip6;
                     entry.Interface = iface;
-                    entry.IsComplete = isComplete;
+                    entry.IsComplete = ip4 != null ? ip4Complete : false;
                     entry.LastSeenAt = now;
                 }
                 else
@@ -233,10 +305,11 @@ public class DevicePollingService(
                     var newEntry = new ArpEntry
                     {
                         DeviceId = device.Id,
-                        IpAddress = ip,
+                        IpAddress = primaryIp,
+                        Ipv6Address = ip6,
                         MacAddress = mac,
                         Interface = iface,
-                        IsComplete = isComplete,
+                        IsComplete = ip4 != null ? ip4Complete : false,
                         LastSeenAt = now
                     };
                     db.ArpEntries.Add(newEntry);
@@ -244,12 +317,16 @@ public class DevicePollingService(
                 }
             }
 
-            // Remove stale entries not seen in this poll
-            var stale = existing.Where(kv => !seenMacs.Contains(kv.Key)).Select(kv => kv.Value).ToList();
-            if (stale.Count > 0)
-                db.ArpEntries.RemoveRange(stale);
+            // Mark stale entries (not seen this poll) as offline rather than deleting them.
+            // This preserves history and lets the UI show them as disconnected.
+            foreach (var kv in existing)
+            {
+                if (!seenMacs.Contains(kv.Key))
+                    kv.Value.IsComplete = false;
+            }
 
-            logger.LogDebug("Device {Name}: {Count} ARP entries", device.Name, seenMacs.Count);
+            logger.LogDebug("Device {Name}: {Count} ARP/ND entries ({V6} with IPv6)",
+                device.Name, seenMacs.Count, candidates.Count(c => c.Value.Ip6 != null));
         }
         catch (Exception ex)
         {
@@ -319,6 +396,15 @@ public class DevicePollingService(
         try
         {
             var connections = await client.ExecuteAsync("/ip/firewall/connection/print", ct);
+
+            // Also collect IPv6 connections; graceful no-op if IPv6 is disabled
+            List<Dictionary<string, string>> connections6 = [];
+            try { connections6 = await client.ExecuteAsync("/ipv6/firewall/connection/print", ct); }
+            catch { /* IPv6 not enabled */ }
+
+            // Merge both tables — processing is identical; addresses are just wider
+            var allConnections = connections.Concat(connections6).ToList();
+
             var now = DateTime.UtcNow;
             var bucketTime = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc);
             var deviceKey = device.Id.ToString();
@@ -329,14 +415,14 @@ public class DevicePollingService(
             var geoAgg = new Dictionary<string, (string? CountryName, long TxBytes, long RxBytes, long Count)>();
 
             // Debug: log first connection's raw fields to diagnose classification
-            if (connections.Count > 0)
+            if (allConnections.Count > 0)
             {
-                var sample = connections[0];
+                var sample = allConnections[0];
                 var keys = string.Join(", ", sample.Select(kv => $"{kv.Key}={kv.Value}"));
                 logger.LogDebug("Connection sample: {Keys}", keys);
             }
 
-            foreach (var conn in connections)
+            foreach (var conn in allConnections)
             {
                 conn.TryGetValue("protocol", out var protocol);
                 conn.TryGetValue("src-address", out var srcAddrRaw);
@@ -461,7 +547,7 @@ public class DevicePollingService(
 
             // Clean up stale connection keys (connections that have closed)
             var activeKeys = new HashSet<string>();
-            foreach (var conn in connections)
+            foreach (var conn in allConnections)
             {
                 conn.TryGetValue("protocol", out var p);
                 conn.TryGetValue("src-address", out var s);
@@ -526,8 +612,8 @@ public class DevicePollingService(
                 }
             }
 
-            logger.LogDebug("Device {Name}: {Conn} connections → {Apps} apps, {Countries} countries, {Clients} client IPs",
-                device.Name, connections.Count, trafficAgg.Count, geoAgg.Count, perClientBytes.Count);
+            logger.LogDebug("Device {Name}: {Conn} connections (IPv4+IPv6) → {Apps} apps, {Countries} countries, {Clients} client IPs",
+                device.Name, allConnections.Count, trafficAgg.Count, geoAgg.Count, perClientBytes.Count);
         }
         catch (Exception ex)
         {
@@ -562,13 +648,17 @@ public class DevicePollingService(
                 if (hostname == null && dhcpHostnames.TryGetValue(macUpper, out var dhcpName))
                     hostname = dhcpName;
 
-                // Per-client bandwidth from connections
-                perClientBytes.TryGetValue(arp.IpAddress, out var clientBytes);
+                // Per-client bandwidth: sum IPv4 + IPv6 traffic so nothing is missed
+                perClientBytes.TryGetValue(arp.IpAddress ?? "", out var ipv4Bytes);
+                var clientBytes = ipv4Bytes;
+                if (arp.Ipv6Address != null && perClientBytes.TryGetValue(arp.Ipv6Address, out var ipv6Bytes))
+                    clientBytes = (clientBytes.TxBytes + ipv6Bytes.TxBytes, clientBytes.RxBytes + ipv6Bytes.RxBytes);
 
                 if (existingClients.TryGetValue(macUpper, out var client))
                 {
                     // Update existing
-                    client.IpAddress = arp.IpAddress;
+                    if (arp.IpAddress != null) client.IpAddress = arp.IpAddress;
+                    client.Ipv6Address = arp.Ipv6Address;
                     if (hostname != null) client.Hostname = hostname;
                     client.Interface = arp.Interface;
                     client.LastSeenAt = now;
@@ -599,6 +689,7 @@ public class DevicePollingService(
                     {
                         MacAddress = arp.MacAddress,
                         IpAddress = arp.IpAddress,
+                        Ipv6Address = arp.Ipv6Address,
                         Hostname = hostname,
                         Interface = arp.Interface,
                         Source = "Mikrotik",
@@ -625,10 +716,33 @@ public class DevicePollingService(
     {
         if (!System.Net.IPAddress.TryParse(ip, out var addr)) return false;
         var bytes = addr.GetAddressBytes();
-        if (bytes.Length != 4) return false;
-        return bytes[0] == 10 ||
-               (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
-               (bytes[0] == 192 && bytes[1] == 168);
+        if (bytes.Length == 4)
+        {
+            return bytes[0] == 10 ||
+                   (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+                   (bytes[0] == 192 && bytes[1] == 168);
+        }
+        if (bytes.Length == 16)
+        {
+            // ::1 loopback
+            if (addr.Equals(System.Net.IPAddress.IPv6Loopback)) return true;
+            // fc00::/7  — ULA (unique local, includes fd00::/8)
+            if ((bytes[0] & 0xFE) == 0xFC) return true;
+            // fe80::/10 — link-local
+            if (bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80) return true;
+        }
+        return false;
+    }
+
+    private static bool IsLinkLocalIp(string ip)
+    {
+        if (!System.Net.IPAddress.TryParse(ip, out var addr)) return false;
+        var bytes = addr.GetAddressBytes();
+        // IPv4 link-local: 169.254.0.0/16
+        if (bytes.Length == 4) return bytes[0] == 169 && bytes[1] == 254;
+        // IPv6 link-local: fe80::/10
+        if (bytes.Length == 16) return bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80;
+        return false;
     }
 
     // ========== UniFi Polling ==========
@@ -931,7 +1045,23 @@ public class DevicePollingService(
 
     private static (string? Ip, int? Port) ParseAddress(string addrRaw)
     {
-        // Format: "1.2.3.4:443" or just "1.2.3.4"
+        // IPv6 with embedded port: "[2001:db8::1]:443"
+        if (addrRaw.StartsWith('['))
+        {
+            var closeBracket = addrRaw.IndexOf(']');
+            if (closeBracket > 0)
+            {
+                var ipv6 = addrRaw[1..closeBracket];
+                var rest = addrRaw[(closeBracket + 1)..];
+                if (rest.StartsWith(':') && int.TryParse(rest[1..], out var p6))
+                    return (ipv6, p6);
+                return (ipv6, null);
+            }
+        }
+        // Plain IPv6 (multiple colons) — port always in a separate field
+        if (addrRaw.Count(c => c == ':') > 1)
+            return (addrRaw, null);
+        // IPv4: "1.2.3.4:443" or just "1.2.3.4"
         var colonIdx = addrRaw.LastIndexOf(':');
         if (colonIdx > 0 && int.TryParse(addrRaw[(colonIdx + 1)..], out var port))
             return (addrRaw[..colonIdx], port);
