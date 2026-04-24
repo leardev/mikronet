@@ -4,6 +4,7 @@ import { api, type DeviceCreateDto, type DeviceDto } from '../api';
 import { Card, Button, StatusBadge, Modal, Input, Select, EmptyState, SourceBadge, formatDeviceType } from '../components/ui';
 import { formatUptime, formatPercent } from '../utils';
 import { Server, Plus, Trash2, Wifi, ChevronUp, ChevronDown } from 'lucide-react';
+import { useResizableColumns } from '../hooks/useResizableColumns';
 import styles from './DevicesPage.module.css';
 
 const DEVICE_TYPES = [
@@ -56,7 +57,9 @@ export function DevicesPage() {
     else { setSortKey(key); setSortDir('asc'); }
   }
 
-  function SortHeader({ label, sortId, align }: { label: string; sortId: DevSortKey; align?: 'right' }) {
+  const { widths: colWidths, startResize, activeCol } = useResizableColumns('devices-cols', [80, 130, 90, 130, 150, 130, 130, 110, 70, 100, 40]);
+
+  function SortHeader({ label, sortId, align, colIndex }: { label: string; sortId: DevSortKey; align?: 'right'; colIndex: number }) {
     const active = sortKey === sortId;
     return (
       <th
@@ -67,6 +70,10 @@ export function DevicesPage() {
           {label}
           {active && (sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
         </span>
+        <span
+          className={`col-resizer${activeCol === colIndex ? ' col-resizer-active' : ''}`}
+          onMouseDown={e => startResize(colIndex, e)}
+        />
       </th>
     );
   }
@@ -104,32 +111,22 @@ export function DevicesPage() {
           <EmptyState icon={<Server size={24} />} title="No devices" description="Add a Mikrotik device or connect a UniFi controller." />
         ) : (
           <div className={styles.tableWrap}>
-            <table className={styles.table}>
+            <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
               <colgroup>
-                <col style={{ width: '7%' }} />
-                <col />
-                <col style={{ width: '8%' }} />
-                <col style={{ width: '12%' }} />
-                <col style={{ width: '14%' }} />
-                <col style={{ width: '12%' }} />
-                <col style={{ width: '12%' }} />
-                <col style={{ width: '10%' }} />
-                <col style={{ width: '6%' }} />
-                <col style={{ width: '8%' }} />
-                <col style={{ width: 40 }} />
+                {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
               </colgroup>
               <thead>
                 <tr>
-                  <SortHeader label="Status" sortId="status" />
-                  <SortHeader label="Name" sortId="name" />
-                  <SortHeader label="Source" sortId="source" />
-                  <SortHeader label="Type" sortId="type" />
-                  <SortHeader label="IP Address" sortId="host" />
-                  <SortHeader label="MAC Address" sortId="mac" />
-                  <SortHeader label="Model" sortId="model" />
-                  <SortHeader label="Firmware" sortId="firmware" />
-                  <SortHeader label="CPU" sortId="cpu" align="right" />
-                  <SortHeader label="Uptime" sortId="uptime" />
+                  <SortHeader label="Status" sortId="status" colIndex={0} />
+                  <SortHeader label="Name" sortId="name" colIndex={1} />
+                  <SortHeader label="Source" sortId="source" colIndex={2} />
+                  <SortHeader label="Type" sortId="type" colIndex={3} />
+                  <SortHeader label="IP Address" sortId="host" colIndex={4} />
+                  <SortHeader label="MAC Address" sortId="mac" colIndex={5} />
+                  <SortHeader label="Model" sortId="model" colIndex={6} />
+                  <SortHeader label="Firmware" sortId="firmware" colIndex={7} />
+                  <SortHeader label="CPU" sortId="cpu" align="right" colIndex={8} />
+                  <SortHeader label="Uptime" sortId="uptime" colIndex={9} />
                   <th></th>
                 </tr>
               </thead>

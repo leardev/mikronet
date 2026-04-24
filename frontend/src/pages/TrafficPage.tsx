@@ -6,6 +6,7 @@ import { formatBytes } from '../utils';
 import { Activity, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Globe, Users } from 'lucide-react';
 import { AppIcon, getAppColor } from '../components/AppIcons';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
+import { useResizableColumns } from '../hooks/useResizableColumns';
 import styles from './TrafficPage.module.css';
 
 type SortKey = 'application' | 'txBytes' | 'rxBytes' | 'totalBytes' | 'percentage';
@@ -62,7 +63,9 @@ export function TrafficPage() {
     else { setSortKey(key); setSortDir(key === 'application' ? 'asc' : 'desc'); }
   }
 
-  function SortHeader({ label, sortId, align }: { label: string; sortId: SortKey; align?: 'right' }) {
+  const { widths: colWidths, startResize, activeCol } = useResizableColumns('traffic-cols', [280, 130, 130, 130, 70]);
+
+  function SortHeader({ label, sortId, align, colIndex }: { label: string; sortId: SortKey; align?: 'right'; colIndex: number }) {
     const active = sortKey === sortId;
     return (
       <th
@@ -73,6 +76,10 @@ export function TrafficPage() {
           {label}
           {active && (sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
         </span>
+        <span
+          className={`col-resizer${activeCol === colIndex ? ' col-resizer-active' : ''}`}
+          onMouseDown={e => startResize(colIndex, e)}
+        />
       </th>
     );
   }
@@ -132,21 +139,17 @@ export function TrafficPage() {
             <div className={styles.splitMain}>
               <Card title="Application Breakdown">
                 <div className={styles.tableWrap}>
-                  <table className={styles.table}>
+                  <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
                     <colgroup>
-                      <col />
-                      <col style={{ width: '16%' }} />
-                      <col style={{ width: '16%' }} />
-                      <col style={{ width: '16%' }} />
-                      <col style={{ width: '8%' }} />
+                      {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
                     </colgroup>
                     <thead>
                       <tr>
-                        <SortHeader label="Application" sortId="application" />
-                        <SortHeader label="Download" sortId="rxBytes" align="right" />
-                        <SortHeader label="Upload" sortId="txBytes" align="right" />
-                        <SortHeader label="Total" sortId="totalBytes" align="right" />
-                        <SortHeader label="%" sortId="percentage" align="right" />
+                        <SortHeader label="Application" sortId="application" colIndex={0} />
+                        <SortHeader label="Download" sortId="rxBytes" align="right" colIndex={1} />
+                        <SortHeader label="Upload" sortId="txBytes" align="right" colIndex={2} />
+                        <SortHeader label="Total" sortId="totalBytes" align="right" colIndex={3} />
+                        <SortHeader label="%" sortId="percentage" align="right" colIndex={4} />
                       </tr>
                     </thead>
                     <tbody>
