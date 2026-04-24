@@ -27,6 +27,9 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=mikroti\
         k_network;Username=postgres;Password=postgres"
+      GeoIp__Token: "${IPINFO_TOKEN}"
+    volumes:
+      - geoip_data:/data/geoip
     depends_on:
       postgres:
         condition: service_healthy
@@ -43,3 +46,4 @@ services:
 
 volumes:
   pgdata:
+  geoip_data:

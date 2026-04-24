@@ -20,6 +20,7 @@ builder.Services.AddSingleton<MacVendorService>();
 
 // Background services
 builder.Services.AddHostedService<DevicePollingService>();
+builder.Services.AddHostedService<MmdbUpdateService>();
 
 // Controllers
 builder.Services.AddControllers();
@@ -48,13 +49,5 @@ if (app.Environment.IsDevelopment())
 app.UseCors();
 app.UseHttpsRedirection();
 app.MapControllers();
-
-// Download GeoIP database if missing (before services that need it start)
-var geoIpPath = app.Configuration["GeoIp:MmdbPath"];
-if (!string.IsNullOrEmpty(geoIpPath))
-{
-    var geoLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("GeoIpDownload");
-    await GeoIpService.EnsureDatabaseAsync(geoIpPath, geoLogger);
-}
 
 app.Run();
