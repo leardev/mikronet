@@ -19,6 +19,9 @@ public class DevicePollingService(
     // Track in-flight poll tasks per device — skip cycle if previous is still running
     private readonly ConcurrentDictionary<Guid, Task> _deviceTasks = new();
 
+    // Track when we last polled each device so we can compute accurate elapsed time for rates
+    private readonly ConcurrentDictionary<Guid, DateTime> _deviceLastPollTime = new();
+
     // Track previous connection byte totals per device to compute deltas
     private readonly ConcurrentDictionary<string, long> _prevConnectionBytes = new();
 
@@ -99,6 +102,12 @@ public class DevicePollingService(
     {
         try
         {
+            var now = DateTime.UtcNow;
+            var elapsedSeconds = _deviceLastPollTime.TryGetValue(device.Id, out var lastPoll)
+                ? Math.Max(1.0, (now - lastPoll).TotalSeconds)
+                : PollInterval.TotalSeconds;
+            _deviceLastPollTime[device.Id] = now;
+
             var password = System.Text.Encoding.UTF8.GetString(
                 Convert.FromBase64String(device.EncryptedPassword));
 
@@ -129,7 +138,7 @@ public class DevicePollingService(
             var perClientBytes = await PollConnectionsWithClientBytesAsync(client, db, device, ct);
 
             // --- Sync unified Client records from ARP + connection data ---
-            await SyncMikrotikClientsAsync(db, device, dhcpHostnames, perClientBytes, ct);
+            await SyncMikrotikClientsAsync(db, device, dhcpHostnames, perClientBytes, elapsedSeconds, ct);
 
             device.Status = DeviceStatus.Online;
             device.LastSeenAt = DateTime.UtcNow;
@@ -594,14 +603,16 @@ public class DevicePollingService(
                     deltaForRx = deltaTx - deltaForTx;
                 }
 
-                // Per-client cumulative bytes (for rate calculation in Client table)
-                if (!perClientBytes.TryGetValue(srcIp, out var existing))
-                    perClientBytes[srcIp] = (totalTx, totalRx);
-                else
-                    perClientBytes[srcIp] = (existing.TxBytes + totalTx, existing.RxBytes + totalRx);
-
                 // Skip if no new bytes (connection was already tracked)
                 if (deltaForTx == 0 && deltaForRx == 0) continue;
+
+                // Accumulate DELTA bytes per client IP for this poll interval.
+                // Using deltas (not cumulative) avoids the startup spike where prev=0 and
+                // cumulative bytes from long-lived connections inflate the rate enormously.
+                if (!perClientBytes.TryGetValue(srcIp, out var existing))
+                    perClientBytes[srcIp] = (deltaForTx, deltaForRx);
+                else
+                    perClientBytes[srcIp] = (existing.TxBytes + deltaForTx, existing.RxBytes + deltaForRx);
 
                 // Classify application
                 var app = ApplicationClassifier.Classify(proto, dstPort, dstIp);
@@ -742,6 +753,7 @@ public class DevicePollingService(
         AppDbContext db, Device device,
         Dictionary<string, string> dhcpHostnames,
         Dictionary<string, (long TxBytes, long RxBytes)> perClientBytes,
+        double elapsedSeconds,
         CancellationToken ct)
     {
         try
@@ -787,17 +799,14 @@ public class DevicePollingService(
                     client.Interface = arp.Interface;
                     client.LastSeenAt = now;
 
-                    // Calculate rate (bytes/sec) from difference since last poll
+                    // Calculate rate (bytes/sec) directly from interval delta bytes.
+                    // perClientBytes now holds delta bytes for this poll, not cumulative sums.
                     if (clientBytes.TxBytes > 0 || clientBytes.RxBytes > 0)
                     {
-                        var prevTx = client.PrevTxBytes;
-                        var prevRx = client.PrevRxBytes;
-                        client.TxRate = clientBytes.TxBytes > prevTx ? (clientBytes.TxBytes - prevTx) / (long)PollInterval.TotalSeconds : 0;
-                        client.RxRate = clientBytes.RxBytes > prevRx ? (clientBytes.RxBytes - prevRx) / (long)PollInterval.TotalSeconds : 0;
-                        client.PrevTxBytes = clientBytes.TxBytes;
-                        client.PrevRxBytes = clientBytes.RxBytes;
-                        client.TxBytes = clientBytes.TxBytes;
-                        client.RxBytes = clientBytes.RxBytes;
+                        client.TxRate = (long)(clientBytes.TxBytes / elapsedSeconds);
+                        client.RxRate = (long)(clientBytes.RxBytes / elapsedSeconds);
+                        client.TxBytes += clientBytes.TxBytes;
+                        client.RxBytes += clientBytes.RxBytes;
                     }
 
                     // Update source
@@ -847,14 +856,11 @@ public class DevicePollingService(
                     if (hostname != null) client.Hostname = hostname;
                     client.LastSeenAt = now;
 
-                    var prevTx = client.PrevTxBytes;
-                    var prevRx = client.PrevRxBytes;
-                    client.TxRate = txBytes > prevTx ? (txBytes - prevTx) / (long)PollInterval.TotalSeconds : 0;
-                    client.RxRate = rxBytes > prevRx ? (rxBytes - prevRx) / (long)PollInterval.TotalSeconds : 0;
-                    client.PrevTxBytes = txBytes;
-                    client.PrevRxBytes = rxBytes;
-                    client.TxBytes = txBytes;
-                    client.RxBytes = rxBytes;
+                    // txBytes/rxBytes are interval deltas — compute rate directly
+                    client.TxRate = (long)(txBytes / elapsedSeconds);
+                    client.RxRate = (long)(rxBytes / elapsedSeconds);
+                    client.TxBytes += txBytes;
+                    client.RxBytes += rxBytes;
 
                     if (client.Source == "UniFi") client.Source = "Multiple";
                     else if (client.Source != "Multiple") client.Source = "Mikrotik";
@@ -869,10 +875,8 @@ public class DevicePollingService(
                         Source = "Mikrotik",
                         TxBytes = txBytes,
                         RxBytes = rxBytes,
-                        PrevTxBytes = txBytes,
-                        PrevRxBytes = rxBytes,
-                        TxRate = 0,
-                        RxRate = 0,
+                        TxRate = (long)(txBytes / elapsedSeconds),
+                        RxRate = (long)(rxBytes / elapsedSeconds),
                         FirstSeenAt = now,
                         LastSeenAt = now
                     };
