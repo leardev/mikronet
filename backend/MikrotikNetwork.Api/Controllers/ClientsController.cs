@@ -94,4 +94,12 @@ public class ClientsController(AppDbContext db) : ControllerBase
 
     [HttpGet("icons")]
     public ActionResult<string[]> GetIcons() => Ok(AvailableIcons);
+
+    /// <summary>Delete all clients, allowing them to be re-discovered from scratch.</summary>
+    [HttpDelete]
+    public async Task<ActionResult<object>> ResetAll()
+    {
+        var count = await db.Clients.ExecuteDeleteAsync();
+        return Ok(new { deleted = count });
+    }
 }

@@ -416,6 +416,7 @@ export const api = {
   getClient: (id: number) => fetchJson<ClientDto>(`/clients/${id}`),
   updateClient: (id: number, dto: ClientUpdateDto) => putJson<ClientDto>(`/clients/${id}`, dto),
   getClientIcons: () => fetchJson<string[]>('/clients/icons'),
+  resetClients: () => deleteReq('/clients'),
 
   // === App Settings ===
   getAppSettings: () => fetchJson<AppSettingsDto>('/settings'),

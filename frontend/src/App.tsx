@@ -6,7 +6,7 @@ import { DevicesPage } from './pages/DevicesPage';
 import { ClientsPage } from './pages/ClientsPage';
 import { TrafficPage } from './pages/TrafficPage';
 import { MapPage } from './pages/MapPage';
-import { UnifiPage } from './pages/UnifiPage';
+import { SettingsPage } from './pages/SettingsPage';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 3_000 } },
@@ -23,7 +23,7 @@ export default function App() {
             <Route path="clients" element={<ClientsPage />} />
             <Route path="traffic" element={<TrafficPage />} />
             <Route path="map" element={<MapPage />} />
-            <Route path="settings" element={<UnifiPage />} />
+            <Route path="settings" element={<SettingsPage />} />
           </Route>
         </Routes>
       </BrowserRouter>

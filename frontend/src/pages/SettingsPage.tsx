@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPurgeResultDto } from '../api';
+
 import { Card, Button, Input, Select, StatusBadge, EmptyState } from '../components/ui';
-import { RefreshCw, Trash2, Wifi, Activity, Database, AlertTriangle } from 'lucide-react';
+import { RefreshCw, Trash2, Wifi, Activity, Database, AlertTriangle, RotateCcw, Users } from 'lucide-react';
 import { useResizableColumns } from '../hooks/useResizableColumns';
-import styles from './UnifiPage.module.css';
+import styles from './SettingsPage.module.css';
 
 type SettingsTab = 'traffic' | 'retention' | 'unifi' | 'clients' | 'networks' | 'wifi';
 
-export function UnifiPage() {
+export function SettingsPage() {
   const [tab, setTab] = useState<SettingsTab>('traffic');
 
   // Config only needed for UniFi tabs — don't block page render
@@ -132,6 +133,15 @@ function DataRetentionTab() {
   const { data: settings } = useQuery({ queryKey: ['app-settings'], queryFn: api.getAppSettings });
   const [purgeResult, setPurgeResult] = useState<DataPurgeResultDto | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmResetClients, setConfirmResetClients] = useState(false);
+
+  const resetClientsMut = useMutation({
+    mutationFn: () => api.resetClients(),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['clients'] });
+      setConfirmResetClients(false);
+    },
+  });
 
   const updateMut = useMutation({
     mutationFn: api.updateAppSettings,
@@ -230,6 +240,31 @@ function DataRetentionTab() {
                   {purgeAllMut.isPending ? 'Deleting...' : 'Confirm Reset'}
                 </Button>
                 <Button variant="secondary" onClick={() => setConfirmReset(false)}>Cancel</Button>
+              </div>
+            )}
+          </div>
+
+          <div className={styles.purgeDivider} />
+
+          <div className={styles.purgeRow}>
+            <div className={styles.purgeInfo}>
+              <span className={styles.settingLabel}>Reset Client List</span>
+              <p className={styles.settingDesc}>
+                Delete all discovered clients. They will be re-discovered automatically on the next poll cycle. Use this to clear stale or external entries.
+              </p>
+            </div>
+            {!confirmResetClients ? (
+              <Button variant="secondary" onClick={() => setConfirmResetClients(true)}>
+                <RotateCcw size={14} />
+                Reset Clients
+              </Button>
+            ) : (
+              <div className={styles.confirmGroup}>
+                <Button variant="danger" onClick={() => resetClientsMut.mutate()} disabled={resetClientsMut.isPending}>
+                  <Users size={14} />
+                  {resetClientsMut.isPending ? 'Resetting...' : 'Confirm Reset'}
+                </Button>
+                <Button variant="secondary" onClick={() => setConfirmResetClients(false)}>Cancel</Button>
               </div>
             )}
           </div>
