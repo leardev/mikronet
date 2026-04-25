@@ -140,10 +140,10 @@ public class DevicePollingService(
                 await PollDnsCacheAsync(client, ct);
 
             // --- Firewall connections → Traffic + Geo + per-client bandwidth ---
-            var (perClientBytes, localSubnets) = await PollConnectionsWithClientBytesAsync(client, db, device, lanInterfaces, ct);
+            var (perClientBytes, localSubnets, routerOwnBytes) = await PollConnectionsWithClientBytesAsync(client, db, device, lanInterfaces, ct);
 
             // --- Sync unified Client records from ARP + connection data ---
-            await SyncMikrotikClientsAsync(db, device, dhcpHostnames, perClientBytes, localSubnets, elapsedSeconds, ct);
+            await SyncMikrotikClientsAsync(db, device, dhcpHostnames, perClientBytes, localSubnets, routerOwnBytes, elapsedSeconds, ct);
 
             device.Status = DeviceStatus.Online;
             device.LastSeenAt = DateTime.UtcNow;
@@ -514,7 +514,7 @@ public class DevicePollingService(
 
     // ========== Connection Tracking → Traffic + Geo + Per-Client Bytes ==========
 
-    private async Task<(Dictionary<string, (long TxBytes, long RxBytes)>, List<(byte[] Network, int Prefix)>)> PollConnectionsWithClientBytesAsync(
+    private async Task<(Dictionary<string, (long TxBytes, long RxBytes)>, List<(byte[] Network, int Prefix)>, (long TxBytes, long RxBytes))> PollConnectionsWithClientBytesAsync(
         RouterOsClient client, AppDbContext db, Device device, HashSet<string> lanInterfaces, CancellationToken ct)
     {
         var perClientBytes = new Dictionary<string, (long TxBytes, long RxBytes)>(StringComparer.OrdinalIgnoreCase);
@@ -536,6 +536,10 @@ public class DevicePollingService(
             // without picking up ISP/carrier/VPN-side addresses.
             localSubnets = await FetchLocalSubnetsAsync(client, lanInterfaces, ct);
             logger.LogDebug("Device {Name}: fetched {Count} local subnets (LAN only)", device.Name, localSubnets.Count);
+
+            // Collect the router's own interface IPs so we can exclude router-originated
+            // traffic (VPN tunnels, DNS, NTP, etc.) from the client list.
+            var routerOwnIps = await FetchRouterOwnIpsAsync(client, ct);
 
             var now = DateTime.UtcNow;
             var bucketTime = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc);
@@ -633,6 +637,15 @@ public class DevicePollingService(
 
                 // Skip if no new bytes (connection was already tracked)
                 if (deltaForTx == 0 && deltaForRx == 0) continue;
+
+                // Router's own IPs: track bytes for the device client entry but skip
+                // traffic/geo aggregation to avoid double-counting NATted connections.
+                if (routerOwnIps.Contains(srcIp))
+                {
+                    routerTxBytes += deltaForTx;
+                    routerRxBytes += deltaForRx;
+                    continue;
+                }
 
                 // Accumulate DELTA bytes per client IP for this poll interval.
                 // Using deltas (not cumulative) avoids the startup spike where prev=0 and
@@ -769,15 +782,15 @@ public class DevicePollingService(
                 }
             }
 
-            logger.LogDebug("Device {Name}: {Conn} connections (IPv4+IPv6) → {Apps} apps, {Countries} countries, {Clients} client IPs (skipped: {NoProto} no-proto, {NotLocal} src-not-local)",
-                device.Name, allConnections.Count, trafficAgg.Count, geoAgg.Count, perClientBytes.Count, skippedNoProto, skippedSrcNotLocal);
+            logger.LogDebug("Device {Name}: {Conn} connections (IPv4+IPv6) → {Apps} apps, {Countries} countries, {Clients} client IPs, router own={RouterTx}/{RouterRx} (skipped: {NoProto} no-proto, {NotLocal} src-not-local)",
+                device.Name, allConnections.Count, trafficAgg.Count, geoAgg.Count, perClientBytes.Count, routerTxBytes, routerRxBytes, skippedNoProto, skippedSrcNotLocal);
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to fetch connection tracking from {Name}", device.Name);
         }
 
-        return (perClientBytes, localSubnets);
+        return (perClientBytes, localSubnets, (routerTxBytes, routerRxBytes));
     }
 
     // ========== Sync Mikrotik Clients → unified Client table ==========
@@ -787,6 +800,7 @@ public class DevicePollingService(
         Dictionary<string, string> dhcpHostnames,
         Dictionary<string, (long TxBytes, long RxBytes)> perClientBytes,
         List<(byte[] Network, int Prefix)> localSubnets,
+        (long TxBytes, long RxBytes) routerOwnBytes,
         double elapsedSeconds,
         CancellationToken ct)
     {
@@ -939,6 +953,44 @@ public class DevicePollingService(
                     existingClients[macUpper] = newClient;
                 }
             }
+
+            // --- Router's own traffic: show as a client entry using the device's MAC and name ---
+            if (routerOwnBytes.TxBytes > 0 || routerOwnBytes.RxBytes > 0)
+            {
+                var routerMac = (device.MacAddress ?? $"02:FF:{device.Id.ToString()[..2]}:{device.Id.ToString()[2..4]}:{device.Id.ToString()[4..6]}:{device.Id.ToString()[6..8]}").ToUpperInvariant();
+                if (existingClients.TryGetValue(routerMac, out var routerClient))
+                {
+                    routerClient.Hostname = device.Name;
+                    routerClient.TxRate = (long)(routerOwnBytes.TxBytes / elapsedSeconds);
+                    routerClient.RxRate = (long)(routerOwnBytes.RxBytes / elapsedSeconds);
+                    routerClient.TxBytes += routerOwnBytes.TxBytes;
+                    routerClient.RxBytes += routerOwnBytes.RxBytes;
+                    routerClient.LastSeenAt = now;
+                    routerClient.Icon ??= "router";
+                    if (routerClient.Source == "UniFi") routerClient.Source = "Multiple";
+                    else if (routerClient.Source != "Multiple") routerClient.Source = "Mikrotik";
+                }
+                else
+                {
+                    var newRouterClient = new Client
+                    {
+                        MacAddress = device.MacAddress ?? routerMac,
+                        Hostname = device.Name,
+                        Icon = "router",
+                        Source = "Mikrotik",
+                        MacVendor = macVendor.Lookup(device.MacAddress ?? ""),
+                        TxBytes = routerOwnBytes.TxBytes,
+                        RxBytes = routerOwnBytes.RxBytes,
+                        TxRate = (long)(routerOwnBytes.TxBytes / elapsedSeconds),
+                        RxRate = (long)(routerOwnBytes.RxBytes / elapsedSeconds),
+                        IsWired = true,
+                        FirstSeenAt = now,
+                        LastSeenAt = now
+                    };
+                    db.Clients.Add(newRouterClient);
+                    existingClients[routerMac] = newRouterClient;
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -1031,6 +1083,39 @@ public class DevicePollingService(
 
         logger.LogDebug("LAN interfaces (from type fallback): {Interfaces}", string.Join(", ", lanIfaces));
         return lanIfaces;
+    }
+
+    /// <summary>Collects all IP addresses assigned to the router's own interfaces.</summary>
+    private static async Task<HashSet<string>> FetchRouterOwnIpsAsync(RouterOsClient client, CancellationToken ct)
+    {
+        var ownIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var addresses = await client.ExecuteAsync("/ip/address/print", ct);
+            foreach (var addr in addresses)
+            {
+                if (!addr.TryGetValue("address", out var cidr)) continue;
+                var slash = cidr.IndexOf('/');
+                var ip = slash > 0 ? cidr[..slash] : cidr;
+                ownIps.Add(ip);
+            }
+        }
+        catch { }
+
+        try
+        {
+            var addresses6 = await client.ExecuteAsync("/ipv6/address/print", ct);
+            foreach (var addr in addresses6)
+            {
+                if (!addr.TryGetValue("address", out var cidr)) continue;
+                var slash = cidr.IndexOf('/');
+                var ip = slash > 0 ? cidr[..slash] : cidr;
+                ownIps.Add(ip);
+            }
+        }
+        catch { }
+
+        return ownIps;
     }
 
     private static void ParseAndAddSubnet(Dictionary<string, string> addr, List<(byte[], int)> result)
