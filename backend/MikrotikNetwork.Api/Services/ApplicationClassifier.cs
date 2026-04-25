@@ -270,8 +270,29 @@ public static class ApplicationClassifier
             8291 => "Winbox",
             8728 or 8729 => "RouterOS API",
 
+            // Home Automation
+            8123 => "Home Assistant",
+            21064 => "HomeKit Bridge",
+
             _ => null
         };
+    }
+
+    /// <summary>
+    /// Returns true if the classification can be further refined by ASN/domain data.
+    /// Includes explicit refinable tags and fallback port labels like "TCP/40800".
+    /// </summary>
+    private static bool IsRefinable(string classification)
+    {
+        if (_refinableTags.Contains(classification)) return true;
+        // Unrecognized port classifications (e.g. "TCP/40800", "UDP/5101") are always refinable
+        if (classification.Length > 4 &&
+            (classification.StartsWith("TCP/", StringComparison.Ordinal) ||
+             classification.StartsWith("UDP/", StringComparison.Ordinal)))
+        {
+            return int.TryParse(classification.AsSpan(4), out _);
+        }
+        return false;
     }
 
     /// <summary>
@@ -281,7 +302,7 @@ public static class ApplicationClassifier
     public static string RefineByAsn(string current, string? asName, string? asDomain)
     {
         // Only refine generic or ambiguous classifications
-        if (!_refinableTags.Contains(current)) return current;
+        if (!IsRefinable(current)) return current;
 
         // Try AS domain exact match first (most precise)
         if (asDomain != null && _asDomains.TryGetValue(asDomain, out var byDomain))
@@ -311,7 +332,7 @@ public static class ApplicationClassifier
         if (dstDomain == null) return current;
 
         // Only refine if current classification is in the refinable set
-        if (!_refinableTags.Contains(current)) return current;
+        if (!IsRefinable(current)) return current;
 
         var d = dstDomain.ToLowerInvariant();
 

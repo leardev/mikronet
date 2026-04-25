@@ -157,7 +157,13 @@
         "crates.io": "crates.io",
         "maven.org": "Maven Central",
         "stackoverflow.com": "Stack Overflow",
-        "stackexchange.com": "Stack Exchange"
+        "stackexchange.com": "Stack Exchange",
+        "ui.com": "UniFi",
+        "ubnt.com": "UniFi",
+        "flightradar24.com": "Flightradar24",
+        "automattic.com": "Automattic / WordPress",
+        "mozilla.org": "Mozilla / Firefox",
+        "mozilla.com": "Mozilla / Firefox"
     },
     "asNameKeywords": {
         "_comment": "Substring match (case-insensitive) on IPinfo Lite 'as_name' field → application name. Checked in order; first match wins.",
@@ -428,7 +434,8 @@
         ],
         "Google Play": [
             "play.google.com",
-            "play-lh.googleusercontent.com"
+            "play-lh.googleusercontent.com",
+            "play.googleapis.com"
         ],
         "Google Search": [
             "www.google.com",
@@ -474,7 +481,8 @@
             "delivery.mp.microsoft.com"
         ],
         "Microsoft Copilot": [
-            "copilot.microsoft.com"
+            "copilot.microsoft.com",
+            "copilot-proxy.githubusercontent.com"
         ],
         "Dropbox": [
             "dropbox.com",
@@ -590,9 +598,6 @@
         "DeepSeek": [
             "deepseek.com"
         ],
-        "Microsoft Copilot": [
-            "copilot.microsoft.com"
-        ],
         "Google Gemini": [
             "gemini.google.com"
         ],
@@ -658,6 +663,38 @@
             "speedtestcustom.com",
             "*speedtest.",
             "*ookla."
+        ],
+        "Flightradar24": [
+            "flightradar24.com",
+            "fr24.io"
+        ],
+        "UniFi": [
+            "unifi.ui.com",
+            "ui.com",
+            "ubnt.com"
+        ],
+        "Ubiquiti Cloud": [
+            "trace.svc.ui.com",
+            "svc.ui.com"
+        ],
+        "Home Assistant": [
+            "home-assistant.io",
+            "nabucasa.com"
+        ],
+        "Gravatar": [
+            "gravatar.com"
+        ],
+        "Mozilla / Firefox": [
+            "mozilla.org",
+            "mozilla.com",
+            "mozilla.net",
+            "firefox.com"
+        ],
+        "Automattic / WordPress": [
+            "wordpress.com",
+            "wordpress.org",
+            "wp.com",
+            "automattic.com"
         ]
     },
     "hostnameKeywords": {
@@ -862,6 +899,71 @@
                     "akamaized.net",
                     "apple.com"
                 ]
+            },
+            {
+                "keyword": "twimg",
+                "app": "X / Twitter",
+                "asDomains": [
+                    "cloudflare.com",
+                    "cloudflare.net",
+                    "fastly.com"
+                ]
+            },
+            {
+                "keyword": "twitter",
+                "app": "X / Twitter",
+                "asDomains": [
+                    "cloudflare.com",
+                    "cloudflare.net",
+                    "fastly.com"
+                ]
+            },
+            {
+                "keyword": "x.com",
+                "app": "X / Twitter",
+                "asDomains": [
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "mozilla",
+                "app": "Mozilla / Firefox",
+                "asDomains": [
+                    "fastly.com",
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "gitlab",
+                "app": "GitLab",
+                "asDomains": [
+                    "hetzner.com",
+                    "hetzner.de",
+                    "amazonaws.com",
+                    "amazon.com",
+                    "digitalocean.com",
+                    "ovh.com",
+                    "ovhcloud.com"
+                ]
+            },
+            {
+                "keyword": "unifi",
+                "app": "UniFi",
+                "asDomains": [
+                    "amazonaws.com",
+                    "amazon.com",
+                    "ui.com"
+                ]
+            },
+            {
+                "keyword": "fr24",
+                "app": "Flightradar24",
+                "asDomains": [
+                    "amazonaws.com",
+                    "amazon.com"
+                ]
             }
         ]
     },
@@ -872,17 +974,26 @@
             "HTTP",
             "HTTPS (Alt)",
             "QUIC / HTTP3",
+            "HTTP Proxy",
+            "IMAP",
+            "SMTP",
             "XMPP / Game Chat",
-            "Cloudflare",
-            "Akamai CDN",
-            "Fastly CDN",
             "Amazon / AWS",
             "Google Cloud",
             "Microsoft / Azure",
+            "Cloudflare",
+            "Akamai CDN",
+            "Fastly CDN",
             "Google",
             "Apple",
             "Facebook / Meta",
-            "HTTP Proxy"
+            "Hetzner",
+            "OVHcloud",
+            "DigitalOcean",
+            "Linode / Akamai",
+            "Oracle Cloud",
+            "Alibaba Cloud",
+            "Tencent Cloud"
         ]
     },
     "iconDomains": {
@@ -1033,7 +1144,15 @@
         "Proxmox VE": "proxmox.com",
         "Proxmox Backup Server": "proxmox.com",
         "Synology DSM": "synology.com",
-        "Synology DSM (HTTPS)": "synology.com"
+        "Synology DSM (HTTPS)": "synology.com",
+        "Flightradar24": "flightradar24.com",
+        "UniFi": "ui.com",
+        "Ubiquiti Cloud": "ui.com",
+        "Home Assistant": "home-assistant.io",
+        "HomeKit Bridge": "home-assistant.io",
+        "Mozilla / Firefox": "mozilla.org",
+        "Automattic / WordPress": "wordpress.com",
+        "Gravatar": "gravatar.com"
     },
     "vendorDomains": {
         "_comment": "Keyword (lowercase substring match) → domain for MAC vendor favicon lookup. Checked in order; first match wins.",
