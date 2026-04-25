@@ -279,7 +279,8 @@
             "twitch.tv",
             "twitchcdn.net",
             "jtvnw.net",
-            "twitchsvc.net"
+            "twitchsvc.net",
+            "*twitch.map.fastly.net"
         ],
         "TeamViewer": [
             "teamviewer.com",
@@ -533,7 +534,8 @@
             "steamcommunity.com",
             "steamstatic.com",
             "steamcontent.com",
-            "steamcdn-a.akamaihd.net"
+            "steamcdn-a.akamaihd.net",
+            "*valve.map.fastly.net"
         ],
         "Battle.net": [
             "battle.net",
@@ -712,6 +714,13 @@
             "wordpress.org",
             "wp.com",
             "automattic.com"
+        ],
+        "Microsoft / Azure": [
+            "*microsoft.map.fastly.net"
+        ],
+        "New Relic": [
+            "newrelic.com",
+            "nr-data.net"
         ]
     },
     "hostnameKeywords": {
@@ -980,6 +989,59 @@
                 "asDomains": [
                     "amazonaws.com",
                     "amazon.com"
+                ]
+            },
+            {
+                "keyword": "microsoft",
+                "app": "Microsoft / Azure",
+                "asDomains": [
+                    "fastly.com",
+                    "akamai.com",
+                    "akamaized.net",
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "twitch",
+                "app": "Twitch",
+                "asDomains": [
+                    "fastly.com",
+                    "akamai.com",
+                    "akamaized.net",
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "valve",
+                "app": "Steam",
+                "asDomains": [
+                    "fastly.com",
+                    "akamai.com",
+                    "akamaized.net",
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "steam",
+                "app": "Steam",
+                "asDomains": [
+                    "fastly.com",
+                    "akamai.com",
+                    "akamaized.net",
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "nr-data",
+                "app": "New Relic",
+                "asDomains": [
+                    "fastly.com",
+                    "cloudflare.com",
+                    "cloudflare.net"
                 ]
             }
         ]
