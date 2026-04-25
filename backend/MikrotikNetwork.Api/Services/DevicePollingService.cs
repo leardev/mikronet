@@ -519,6 +519,7 @@ public class DevicePollingService(
     {
         var perClientBytes = new Dictionary<string, (long TxBytes, long RxBytes)>(StringComparer.OrdinalIgnoreCase);
         List<(byte[] Network, int Prefix)> localSubnets = [];
+        long routerTxBytes = 0, routerRxBytes = 0;
 
         try
         {
