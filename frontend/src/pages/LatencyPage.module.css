@@ -38,3 +38,24 @@
 .chart {
     margin-top: 8px;
 }
+
+/* ── Mobile ── */
+@media (max-width: 767px) {
+    .page {
+        gap: 16px;
+    }
+
+    .pageHeader {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+    }
+
+    .grid {
+        grid-template-columns: 1fr;
+    }
+
+    .latencyValue {
+        font-size: 22px;
+    }
+}

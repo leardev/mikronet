@@ -390,7 +390,9 @@ public class DevicePollingService(
                 {
                     entry.IpAddress = primaryIp;
                     entry.Ipv6Address = ip6Csv;
-                    entry.Interface = iface;
+                    // Prefer interface info from routers over switches
+                    if (device.DeviceType == DeviceType.RouterOsRouter || entry.Interface == null)
+                        entry.Interface = iface;
                     entry.IsComplete = ip4 != null ? ip4Complete : false;
                     entry.LastSeenAt = now;
                     if (entry.Hostname == null && bridgeHostnames.TryGetValue(macUpper, out var bh))
@@ -866,7 +868,9 @@ public class DevicePollingService(
                     if (arp.IpAddress != null) client.IpAddress = arp.IpAddress;
                     client.Ipv6Address = arp.Ipv6Address;
                     if (hostname != null) client.Hostname = hostname;
-                    client.Interface = arp.Interface;
+                    // Prefer interface info from routers over switches
+                    if (device.DeviceType == DeviceType.RouterOsRouter || client.Interface == null)
+                        client.Interface = arp.Interface;
                     client.LastSeenAt = now;
 
                     // Calculate rate (bytes/sec) directly from interval delta bytes.

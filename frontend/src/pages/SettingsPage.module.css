@@ -398,3 +398,61 @@
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
+
+/* ── Mobile ── */
+@media (max-width: 767px) {
+  .page {
+    gap: 16px;
+  }
+
+  .header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .tabs {
+    flex-wrap: wrap;
+    gap: 0;
+  }
+
+  .tab {
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
+  .settingItem {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .settingDesc {
+    max-width: 100%;
+  }
+
+  .purgeRow {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .siteRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .formActions {
+    flex-direction: column;
+  }
+
+  .formActions .btn {
+    width: 100%;
+  }
+
+  .confirmGroup {
+    flex-direction: column;
+  }
+
+  .retentionInput {
+    align-self: flex-start;
+  }
+}
