@@ -146,7 +146,7 @@ public class DevicePollingService(
             var (perClientBytes, localSubnets, routerOwnBytes) = await PollConnectionsWithClientBytesAsync(client, db, device, lanInterfaces, routerOwnIps, ct);
 
             // --- Sync unified Client records from ARP + connection data ---
-            await SyncMikrotikClientsAsync(db, device, dhcpHostnames, perClientBytes, localSubnets, routerOwnBytes, elapsedSeconds, ct);
+            await SyncMikrotikClientsAsync(db, device, dhcpHostnames, perClientBytes, localSubnets, routerOwnBytes, routerOwnIps, elapsedSeconds, ct);
 
             device.Status = DeviceStatus.Online;
             device.LastSeenAt = DateTime.UtcNow;
@@ -803,6 +803,7 @@ public class DevicePollingService(
         Dictionary<string, (long TxBytes, long RxBytes)> perClientBytes,
         List<(byte[] Network, int Prefix)> localSubnets,
         (long TxBytes, long RxBytes) routerOwnBytes,
+        HashSet<string> routerOwnIps,
         double elapsedSeconds,
         CancellationToken ct)
     {
@@ -959,10 +960,27 @@ public class DevicePollingService(
             // --- Router's own traffic: show as a client entry using the device's MAC and name ---
             if (routerOwnBytes.TxBytes > 0 || routerOwnBytes.RxBytes > 0)
             {
+                // Separate IPv4 and IPv6 from the router's own IPs
+                string? routerIp4 = null;
+                var routerIp6s = new List<string>();
+                foreach (var ip in routerOwnIps)
+                {
+                    if (System.Net.IPAddress.TryParse(ip, out var addr))
+                    {
+                        if (addr.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                            routerIp4 ??= ip; // first IPv4
+                        else
+                            routerIp6s.Add(ip);
+                    }
+                }
+                var routerIp6Csv = routerIp6s.Count > 0 ? string.Join(",", routerIp6s) : null;
+
                 var routerMac = (device.MacAddress ?? $"02:FF:{device.Id.ToString()[..2]}:{device.Id.ToString()[2..4]}:{device.Id.ToString()[4..6]}:{device.Id.ToString()[6..8]}").ToUpperInvariant();
                 if (existingClients.TryGetValue(routerMac, out var routerClient))
                 {
                     routerClient.Hostname = device.Name;
+                    routerClient.IpAddress = routerIp4;
+                    routerClient.Ipv6Address = routerIp6Csv;
                     routerClient.TxRate = (long)(routerOwnBytes.TxBytes / elapsedSeconds);
                     routerClient.RxRate = (long)(routerOwnBytes.RxBytes / elapsedSeconds);
                     routerClient.TxBytes += routerOwnBytes.TxBytes;
@@ -977,6 +995,8 @@ public class DevicePollingService(
                     var newRouterClient = new Client
                     {
                         MacAddress = device.MacAddress ?? routerMac,
+                        IpAddress = routerIp4,
+                        Ipv6Address = routerIp6Csv,
                         Hostname = device.Name,
                         Icon = "router",
                         Source = "Mikrotik",
