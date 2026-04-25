@@ -280,6 +280,7 @@
             "twitchcdn.net",
             "jtvnw.net",
             "twitchsvc.net",
+            "ttvnw.net",
             "*twitch.map.fastly.net"
         ],
         "TeamViewer": [
@@ -484,7 +485,8 @@
         "Xbox Live": [
             "xbox.com",
             "xboxlive.com",
-            "xboxservices.com"
+            "xboxservices.com",
+            "*xboxlive."
         ],
         "GitHub": [
             "github.com",
@@ -496,7 +498,8 @@
             "windowsupdate.com",
             "update.microsoft.com",
             "wustat.windows.com",
-            "delivery.mp.microsoft.com"
+            "delivery.mp.microsoft.com",
+            "*qwilted-cds.cqloud.com"
         ],
         "Microsoft Copilot": [
             "copilot.microsoft.com",
@@ -716,11 +719,15 @@
             "automattic.com"
         ],
         "Microsoft / Azure": [
-            "*microsoft.map.fastly.net"
+            "*microsoft.map.fastly.net",
+            "*microsoft.cdn.cloudflare.net"
         ],
         "New Relic": [
             "newrelic.com",
             "nr-data.net"
+        ],
+        "Vivaldi": [
+            "vivaldi.com"
         ]
     },
     "hostnameKeywords": {
@@ -865,7 +872,9 @@
                 "app": "Xbox Live",
                 "asDomains": [
                     "microsoft.com",
-                    "azure.com"
+                    "azure.com",
+                    "akamai.com",
+                    "akamaized.net"
                 ]
             },
             {
@@ -945,11 +954,14 @@
                 ]
             },
             {
-                "keyword": "x.com",
-                "app": "X / Twitter",
+                "keyword": "linkedin",
+                "app": "LinkedIn",
                 "asDomains": [
                     "cloudflare.com",
-                    "cloudflare.net"
+                    "cloudflare.net",
+                    "fastly.com",
+                    "akamai.com",
+                    "akamaized.net"
                 ]
             },
             {
@@ -1061,6 +1073,7 @@
             "Google Cloud",
             "Microsoft / Azure",
             "Cloudflare",
+            "Amazon / AWS",
             "Akamai CDN",
             "Fastly CDN",
             "Google",
@@ -1231,7 +1244,8 @@
         "HomeKit Bridge": "home-assistant.io",
         "Mozilla / Firefox": "mozilla.org",
         "Automattic / WordPress": "wordpress.com",
-        "Gravatar": "gravatar.com"
+        "Gravatar": "gravatar.com",
+        "Vivaldi": "vivaldi.com"
     },
     "vendorDomains": {
         "_comment": "Keyword (lowercase substring match) → domain for MAC vendor favicon lookup. Checked in order; first match wins.",
