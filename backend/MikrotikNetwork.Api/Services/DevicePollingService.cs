@@ -117,11 +117,11 @@ public class DevicePollingService(
             // --- System info ---
             await PollSystemInfoAsync(client, device, ct);
 
-            // --- Detect WAN interfaces (default-route gateways) to exclude from client list ---
-            var wanInterfaces = await FetchWanInterfacesAsync(client, ct);
+            // --- Detect LAN interfaces (from interface list or physical types) ---
+            var lanInterfaces = await FetchLanInterfacesAsync(client, ct);
 
             // --- ARP / Clients ---
-            await PollArpEntriesAsync(client, db, device, wanInterfaces, ct);
+            await PollArpEntriesAsync(client, db, device, lanInterfaces, ct);
 
             // --- DHCP leases (enrich hostnames) ---
             var dhcpHostnames = await FetchDhcpHostnamesAsync(client, ct);
@@ -140,7 +140,7 @@ public class DevicePollingService(
                 await PollDnsCacheAsync(client, ct);
 
             // --- Firewall connections → Traffic + Geo + per-client bandwidth ---
-            var (perClientBytes, localSubnets) = await PollConnectionsWithClientBytesAsync(client, db, device, wanInterfaces, ct);
+            var (perClientBytes, localSubnets) = await PollConnectionsWithClientBytesAsync(client, db, device, lanInterfaces, ct);
 
             // --- Sync unified Client records from ARP + connection data ---
             await SyncMikrotikClientsAsync(db, device, dhcpHostnames, perClientBytes, localSubnets, elapsedSeconds, ct);
@@ -224,7 +224,7 @@ public class DevicePollingService(
 
     // ========== ARP Entries ==========
 
-    private async Task PollArpEntriesAsync(RouterOsClient client, AppDbContext db, Device device, HashSet<string> wanInterfaces, CancellationToken ct)
+    private async Task PollArpEntriesAsync(RouterOsClient client, AppDbContext db, Device device, HashSet<string> lanInterfaces, CancellationToken ct)
     {
         try
         {
@@ -238,8 +238,8 @@ public class DevicePollingService(
             var now = DateTime.UtcNow;
 
             // Debug: log raw counts and first entry to diagnose filtering
-            logger.LogDebug("Device {Name}: raw ARP count={Arp}, raw ND count={Nd}, WAN interfaces={Wan}",
-                device.Name, arpList.Count, ndList.Count, string.Join(",", wanInterfaces));
+            logger.LogDebug("Device {Name}: raw ARP count={Arp}, raw ND count={Nd}, LAN interfaces={Lan}",
+                device.Name, arpList.Count, ndList.Count, string.Join(",", lanInterfaces));
             if (arpList.Count > 0)
             {
                 var sample = arpList[0];
@@ -253,7 +253,7 @@ public class DevicePollingService(
 
             // Best candidate per MAC: (bestIpv4, ipv4Complete, bestIpv6, iface)
             // Skip link-local (169.254.x.x / fe80::) — self-assigned IPs add noise.
-            // Skip entries from WAN interfaces — these are ISP/carrier devices, not local clients.
+            // Only include entries from LAN interfaces — skip WAN, VPN, tunnel interfaces.
             // When quality is equal, prefer the IP already stored in DB to prevent oscillation.
             var candidates = new Dictionary<string, (string? Ip4, bool Ip4Complete, HashSet<string> Ip6s, string? Iface)>(StringComparer.OrdinalIgnoreCase);
 
@@ -264,7 +264,7 @@ public class DevicePollingService(
                 if (IsLinkLocalIp(ip)) continue;
 
                 arp.TryGetValue("interface", out var iface);
-                if (iface != null && wanInterfaces.Contains(iface)) continue; // skip WAN-side ARP entries
+                if (lanInterfaces.Count > 0 && (iface == null || !lanInterfaces.Contains(iface))) continue; // only LAN interfaces
 
                 var isComplete = !arp.TryGetValue("complete", out var comp) || comp != "false";
 
@@ -293,7 +293,7 @@ public class DevicePollingService(
                 if (IsLinkLocalIp(ip)) continue; // skip fe80:: link-local
 
                 nd.TryGetValue("interface", out var iface);
-                if (iface != null && wanInterfaces.Contains(iface)) continue; // skip WAN-side ND entries
+                if (lanInterfaces.Count > 0 && (iface == null || !lanInterfaces.Contains(iface))) continue; // only LAN interfaces
 
                 if (!candidates.TryGetValue(mac, out var c))
                 {
@@ -515,7 +515,7 @@ public class DevicePollingService(
     // ========== Connection Tracking → Traffic + Geo + Per-Client Bytes ==========
 
     private async Task<(Dictionary<string, (long TxBytes, long RxBytes)>, List<(byte[] Network, int Prefix)>)> PollConnectionsWithClientBytesAsync(
-        RouterOsClient client, AppDbContext db, Device device, HashSet<string> wanInterfaces, CancellationToken ct)
+        RouterOsClient client, AppDbContext db, Device device, HashSet<string> lanInterfaces, CancellationToken ct)
     {
         var perClientBytes = new Dictionary<string, (long TxBytes, long RxBytes)>(StringComparer.OrdinalIgnoreCase);
         List<(byte[] Network, int Prefix)> localSubnets = [];
@@ -532,10 +532,10 @@ public class DevicePollingService(
             // Merge both tables — processing is identical; addresses are just wider
             var allConnections = connections.Concat(connections6).ToList();
 
-            // Fetch the router's own LAN interface subnets (excluding WAN) so we can
-            // identify local clients without picking up ISP/carrier-side addresses.
-            localSubnets = await FetchLocalSubnetsAsync(client, wanInterfaces, ct);
-            logger.LogDebug("Device {Name}: fetched {Count} local subnets (excl WAN)", device.Name, localSubnets.Count);
+            // Fetch subnets only from LAN interfaces so we can identify local clients
+            // without picking up ISP/carrier/VPN-side addresses.
+            localSubnets = await FetchLocalSubnetsAsync(client, lanInterfaces, ct);
+            logger.LogDebug("Device {Name}: fetched {Count} local subnets (LAN only)", device.Name, localSubnets.Count);
 
             var now = DateTime.UtcNow;
             var bucketTime = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc);
@@ -948,8 +948,8 @@ public class DevicePollingService(
 
     // ========== Network Helpers ==========
 
-    /// <summary>Fetches all LAN interface IP/mask pairs from the router to define "local" subnets, excluding WAN interfaces.</summary>
-    private static async Task<List<(byte[] Network, int Prefix)>> FetchLocalSubnetsAsync(RouterOsClient client, HashSet<string> wanInterfaces, CancellationToken ct)
+    /// <summary>Fetches IP/mask pairs only from LAN interfaces to define "local" subnets.</summary>
+    private static async Task<List<(byte[] Network, int Prefix)>> FetchLocalSubnetsAsync(RouterOsClient client, HashSet<string> lanInterfaces, CancellationToken ct)
     {
         var result = new List<(byte[], int)>();
         // IPv4 addresses
@@ -958,7 +958,7 @@ public class DevicePollingService(
             var addresses = await client.ExecuteAsync("/ip/address/print", ct);
             foreach (var addr in addresses)
             {
-                if (addr.TryGetValue("interface", out var iface) && wanInterfaces.Contains(iface)) continue;
+                if (lanInterfaces.Count > 0 && addr.TryGetValue("interface", out var iface) && !lanInterfaces.Contains(iface)) continue;
                 ParseAndAddSubnet(addr, result);
             }
         }
@@ -970,7 +970,7 @@ public class DevicePollingService(
             var addresses6 = await client.ExecuteAsync("/ipv6/address/print", ct);
             foreach (var addr in addresses6)
             {
-                if (addr.TryGetValue("interface", out var iface) && wanInterfaces.Contains(iface)) continue;
+                if (lanInterfaces.Count > 0 && addr.TryGetValue("interface", out var iface) && !lanInterfaces.Contains(iface)) continue;
                 ParseAndAddSubnet(addr, result);
             }
         }
@@ -979,45 +979,58 @@ public class DevicePollingService(
         return result;
     }
 
-    /// <summary>Detects WAN-facing interfaces by finding the default route gateway interface.</summary>
-    private async Task<HashSet<string>> FetchWanInterfacesAsync(RouterOsClient client, CancellationToken ct)
+    /// <summary>
+    /// Detects LAN interfaces. First checks for an interface list named "LAN" or "lans";
+    /// if none found or empty, falls back to all interfaces with physical/infrastructure types
+    /// (ether, bridge, vlan, bonding) — excluding tunnels, VPN, pppoe, etc.
+    /// </summary>
+    private static readonly HashSet<string> LanInterfaceTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        var wanIfaces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        "ether", "bridge", "vlan", "bonding", "slave"
+    };
+
+    private async Task<HashSet<string>> FetchLanInterfacesAsync(RouterOsClient client, CancellationToken ct)
+    {
+        var lanIfaces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Strategy 1: check for a "LAN" or "lans" interface list
         try
         {
-            var routes = await client.ExecuteAsync("/ip/route/print", ct);
-            foreach (var route in routes)
+            var listMembers = await client.ExecuteAsync("/interface/list/member/print", ct);
+            foreach (var member in listMembers)
             {
-                // Default routes: dst-address=0.0.0.0/0
-                if (!route.TryGetValue("dst-address", out var dst)) continue;
-                if (dst != "0.0.0.0/0") continue;
-                // Skip inactive routes
-                if (route.TryGetValue("active", out var active) && active == "false") continue;
-
-                if (route.TryGetValue("interface", out var iface) && !string.IsNullOrWhiteSpace(iface))
-                    wanIfaces.Add(iface);
+                if (!member.TryGetValue("list", out var list)) continue;
+                if (!string.Equals(list, "LAN", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(list, "lans", StringComparison.OrdinalIgnoreCase)) continue;
+                if (member.TryGetValue("interface", out var iface) && !string.IsNullOrWhiteSpace(iface))
+                    lanIfaces.Add(iface);
             }
         }
-        catch { /* non-critical — fall back to no WAN filtering */ }
+        catch { /* interface lists may not exist */ }
 
-        // Also check IPv6 default route
+        if (lanIfaces.Count > 0)
+        {
+            logger.LogDebug("LAN interfaces (from interface list): {Interfaces}", string.Join(", ", lanIfaces));
+            return lanIfaces;
+        }
+
+        // Strategy 2: fall back to physical/infrastructure interface types
         try
         {
-            var routes6 = await client.ExecuteAsync("/ipv6/route/print", ct);
-            foreach (var route in routes6)
+            var interfaces = await client.ExecuteAsync("/interface/print", ct);
+            foreach (var iface in interfaces)
             {
-                if (!route.TryGetValue("dst-address", out var dst)) continue;
-                if (dst != "::/0") continue;
-                if (route.TryGetValue("active", out var active) && active == "false") continue;
-
-                if (route.TryGetValue("interface", out var iface) && !string.IsNullOrWhiteSpace(iface))
-                    wanIfaces.Add(iface);
+                if (!iface.TryGetValue("name", out var name)) continue;
+                if (!iface.TryGetValue("type", out var type)) continue;
+                if (iface.TryGetValue("disabled", out var disabled) && disabled == "true") continue;
+                if (LanInterfaceTypes.Contains(type))
+                    lanIfaces.Add(name);
             }
         }
-        catch { /* IPv6 not enabled */ }
+        catch { /* non-critical */ }
 
-        logger.LogDebug("Detected WAN interfaces: {Interfaces}", string.Join(", ", wanIfaces));
-        return wanIfaces;
+        logger.LogDebug("LAN interfaces (from type fallback): {Interfaces}", string.Join(", ", lanIfaces));
+        return lanIfaces;
     }
 
     private static void ParseAndAddSubnet(Dictionary<string, string> addr, List<(byte[], int)> result)
