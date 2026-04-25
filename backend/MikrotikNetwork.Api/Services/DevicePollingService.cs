@@ -120,8 +120,11 @@ public class DevicePollingService(
             // --- Detect LAN interfaces (from interface list or physical types) ---
             var lanInterfaces = await FetchLanInterfacesAsync(client, ct);
 
+            // --- Collect the router's own IPs to exclude from client list ---
+            var routerOwnIps = await FetchRouterOwnIpsAsync(client, ct);
+
             // --- ARP / Clients ---
-            await PollArpEntriesAsync(client, db, device, lanInterfaces, ct);
+            await PollArpEntriesAsync(client, db, device, lanInterfaces, routerOwnIps, ct);
 
             // --- DHCP leases (enrich hostnames) ---
             var dhcpHostnames = await FetchDhcpHostnamesAsync(client, ct);
@@ -140,7 +143,7 @@ public class DevicePollingService(
                 await PollDnsCacheAsync(client, ct);
 
             // --- Firewall connections → Traffic + Geo + per-client bandwidth ---
-            var (perClientBytes, localSubnets, routerOwnBytes) = await PollConnectionsWithClientBytesAsync(client, db, device, lanInterfaces, ct);
+            var (perClientBytes, localSubnets, routerOwnBytes) = await PollConnectionsWithClientBytesAsync(client, db, device, lanInterfaces, routerOwnIps, ct);
 
             // --- Sync unified Client records from ARP + connection data ---
             await SyncMikrotikClientsAsync(db, device, dhcpHostnames, perClientBytes, localSubnets, routerOwnBytes, elapsedSeconds, ct);
@@ -224,7 +227,7 @@ public class DevicePollingService(
 
     // ========== ARP Entries ==========
 
-    private async Task PollArpEntriesAsync(RouterOsClient client, AppDbContext db, Device device, HashSet<string> lanInterfaces, CancellationToken ct)
+    private async Task PollArpEntriesAsync(RouterOsClient client, AppDbContext db, Device device, HashSet<string> lanInterfaces, HashSet<string> routerOwnIps, CancellationToken ct)
     {
         try
         {
@@ -262,6 +265,7 @@ public class DevicePollingService(
                 if (!arp.TryGetValue("address", out var ip)) continue;
                 if (!arp.TryGetValue("mac-address", out var mac)) continue;
                 if (IsLinkLocalIp(ip)) continue;
+                if (routerOwnIps.Contains(ip)) continue; // skip the router's own IPs
 
                 arp.TryGetValue("interface", out var iface);
                 if (lanInterfaces.Count > 0 && (iface == null || !lanInterfaces.Contains(iface))) continue; // only LAN interfaces
@@ -291,6 +295,7 @@ public class DevicePollingService(
                 if (!nd.TryGetValue("address", out var ip)) continue;
                 if (!nd.TryGetValue("mac-address", out var mac)) continue;
                 if (IsLinkLocalIp(ip)) continue; // skip fe80:: link-local
+                if (routerOwnIps.Contains(ip)) continue; // skip the router's own IPv6
 
                 nd.TryGetValue("interface", out var iface);
                 if (lanInterfaces.Count > 0 && (iface == null || !lanInterfaces.Contains(iface))) continue; // only LAN interfaces
@@ -515,7 +520,7 @@ public class DevicePollingService(
     // ========== Connection Tracking → Traffic + Geo + Per-Client Bytes ==========
 
     private async Task<(Dictionary<string, (long TxBytes, long RxBytes)>, List<(byte[] Network, int Prefix)>, (long TxBytes, long RxBytes))> PollConnectionsWithClientBytesAsync(
-        RouterOsClient client, AppDbContext db, Device device, HashSet<string> lanInterfaces, CancellationToken ct)
+        RouterOsClient client, AppDbContext db, Device device, HashSet<string> lanInterfaces, HashSet<string> routerOwnIps, CancellationToken ct)
     {
         var perClientBytes = new Dictionary<string, (long TxBytes, long RxBytes)>(StringComparer.OrdinalIgnoreCase);
         List<(byte[] Network, int Prefix)> localSubnets = [];
@@ -537,10 +542,6 @@ public class DevicePollingService(
             // without picking up ISP/carrier/VPN-side addresses.
             localSubnets = await FetchLocalSubnetsAsync(client, lanInterfaces, ct);
             logger.LogDebug("Device {Name}: fetched {Count} local subnets (LAN only)", device.Name, localSubnets.Count);
-
-            // Collect the router's own interface IPs so we can exclude router-originated
-            // traffic (VPN tunnels, DNS, NTP, etc.) from the client list.
-            var routerOwnIps = await FetchRouterOwnIpsAsync(client, ct);
 
             var now = DateTime.UtcNow;
             var bucketTime = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc);
