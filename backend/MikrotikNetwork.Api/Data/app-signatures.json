@@ -163,7 +163,12 @@
         "flightradar24.com": "Flightradar24",
         "automattic.com": "Automattic / WordPress",
         "mozilla.org": "Mozilla / Firefox",
-        "mozilla.com": "Mozilla / Firefox"
+        "mozilla.com": "Mozilla / Firefox",
+        "teamviewer.com": "TeamViewer",
+        "teamviewer.de": "TeamViewer",
+        "anexia.com": "TeamViewer",
+        "anexia-it.com": "TeamViewer",
+        "anydesk.com": "AnyDesk"
     },
     "asNameKeywords": {
         "_comment": "Substring match (case-insensitive) on IPinfo Lite 'as_name' field → application name. Checked in order; first match wins.",
@@ -249,7 +254,10 @@
         "NORDVPN": "NordVPN",
         "EXPRESSVPN": "ExpressVPN",
         "SURFSHARK": "Surfshark",
-        "MULLVAD": "Mullvad VPN"
+        "MULLVAD": "Mullvad VPN",
+        "TEAMVIEWER": "TeamViewer",
+        "ANEXIA": "TeamViewer",
+        "ANYDESK": "AnyDesk"
     },
     "domainPatterns": {
         "_comment": "Substring match (case-insensitive) on resolved DNS hostname / reverse DNS. Grouped by application; each entry lists domain fragments. Checked in order; first match wins.",
@@ -272,6 +280,15 @@
             "twitchcdn.net",
             "jtvnw.net",
             "twitchsvc.net"
+        ],
+        "TeamViewer": [
+            "teamviewer.com",
+            "teamviewer.de",
+            "dyngate.com"
+        ],
+        "AnyDesk": [
+            "anydesk.com",
+            "anydesk.de"
         ],
         "Spotify": [
             "spotify.com",
