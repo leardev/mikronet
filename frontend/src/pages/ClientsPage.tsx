@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type ClientDto, type ClientUpdateDto, type ClientSessionDto } from '../api';
+import { api, type ClientDto, type ClientUpdateDto } from '../api';
 import { Card, EmptyState, Button, SourceBadge, SkeletonTable } from '../components/ui';
 import { DeviceIcon, ALL_ICONS, guessIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec, formatUptime } from '../utils';
