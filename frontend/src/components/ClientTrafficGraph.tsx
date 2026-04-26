@@ -128,8 +128,8 @@ export function ClientTrafficGraph({ clientId }: Props) {
                                 padding: '6px 10px',
                             }}
                             labelStyle={{ color: '#6b7280', fontSize: 10, marginBottom: 2 }}
-                            formatter={(value: number, name: string) => [
-                                formatBitsPerSec(value),
+                            formatter={(value, name) => [
+                                formatBitsPerSec(Number(value)),
                                 name === 'download' ? 'Download' : 'Upload',
                             ]}
                             isAnimationActive={false}
