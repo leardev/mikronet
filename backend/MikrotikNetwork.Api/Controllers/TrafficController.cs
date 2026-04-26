@@ -264,10 +264,10 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
 
         var since = DateTime.UtcNow.AddHours(-hours);
 
-        // Collect all IPs for this client (IPv4 + optional IPv6)
+        // Collect all IPs for this client (IPv4 + all individual IPv6 addresses)
         var clientIps = new List<string> { client.IpAddress };
         if (!string.IsNullOrEmpty(client.Ipv6Address))
-            clientIps.Add(client.Ipv6Address);
+            clientIps.AddRange(client.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
         var grouped = await db.TrafficEntries
             .Where(t => t.Timestamp >= since && t.SourceIp != null && clientIps.Contains(t.SourceIp))
@@ -335,6 +335,54 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             .ToList();
 
         return Ok(new ClientTrafficSummaryDto(totalTx, totalRx, apps, topDestinations));
+    }
+
+    [HttpGet("clients/{clientId:long}/timeseries")]
+    public async Task<ActionResult<IReadOnlyList<TrafficTimePointDto>>> GetClientTimeSeries(long clientId, [FromQuery] double hours = 1)
+    {
+        var client = await db.Clients.FindAsync(clientId);
+        if (client == null) return NotFound();
+        if (client.IpAddress == null) return Ok(Array.Empty<TrafficTimePointDto>());
+
+        var since = DateTime.UtcNow.AddHours(-hours);
+
+        // Collect all IPs for this client (IPv4 + all individual IPv6)
+        var clientIps = new List<string> { client.IpAddress };
+        if (!string.IsNullOrEmpty(client.Ipv6Address))
+            clientIps.AddRange(client.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+        // Determine bucket size based on range
+        var bucketSeconds = hours switch
+        {
+            <= 0.25 => 5,     // 15m → 5s buckets
+            <= 1 => 10,       // 1h → 10s buckets
+            <= 6 => 60,       // 6h → 1m buckets
+            <= 24 => 300,     // 24h → 5m buckets
+            _ => 900          // > 24h → 15m buckets
+        };
+
+        var raw = await db.TrafficEntries
+            .Where(t => t.Timestamp >= since && t.SourceIp != null && clientIps.Contains(t.SourceIp))
+            .Select(t => new { t.Timestamp, t.TxBytes, t.RxBytes })
+            .ToListAsync();
+
+        // Bucket into intervals
+        var buckets = raw
+            .GroupBy(t =>
+            {
+                var epoch = (long)(t.Timestamp - DateTime.UnixEpoch).TotalSeconds;
+                var bucket = epoch - (epoch % bucketSeconds);
+                return DateTime.UnixEpoch.AddSeconds(bucket);
+            })
+            .Select(g => new TrafficTimePointDto(
+                g.Key,
+                g.Sum(t => t.TxBytes) / bucketSeconds,
+                g.Sum(t => t.RxBytes) / bucketSeconds
+            ))
+            .OrderBy(p => p.Timestamp)
+            .ToList();
+
+        return Ok(buckets);
     }
 
     [HttpGet("geo/{countryCode:length(2)}")]

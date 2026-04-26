@@ -8,6 +8,7 @@ import { Users, Search, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Cable, Wifi,
 import { AppIcon, FaviconImg, VendorIcon } from '../components/AppIcons';
 import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange } from '../components/TimeRangeSelector';
 import { useResizableColumns } from '../hooks/useResizableColumns';
+import { ClientTrafficGraph } from '../components/ClientTrafficGraph';
 import styles from './ClientsPage.module.css';
 
 /** Get the effective icon: use user-set icon, or auto-guess from hostname/vendor. */
@@ -381,6 +382,9 @@ function ClientDetailPanel({ client, onClose, onSaved, hours }: { client: Client
               </span>
             </div>
           </div>
+
+          {/* Throughput graph */}
+          <ClientTrafficGraph clientId={client.id} />
 
           <div className={styles.detailSection}>
             <div className={styles.detailGrid}>

@@ -1269,12 +1269,24 @@ public class DevicePollingService(
                 }
                 else if (client.IsConnected && hasOpenSession)
                 {
-                    // Still connected — accumulate session traffic from this poll's delta
+                    // Still connected — accumulate session traffic from this poll's delta (IPv4 + all IPv6)
                     var macUp = client.MacAddress.ToUpperInvariant();
                     if (perClientBytes.TryGetValue(client.IpAddress ?? "", out var delta))
                     {
                         session!.TxBytes += delta.TxBytes;
                         session.RxBytes += delta.RxBytes;
+                    }
+                    // Also accumulate traffic from all IPv6 addresses
+                    if (!string.IsNullOrEmpty(client.Ipv6Address))
+                    {
+                        foreach (var ip6 in client.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            if (perClientBytes.TryGetValue(ip6, out var ipv6Delta))
+                            {
+                                session!.TxBytes += ipv6Delta.TxBytes;
+                                session.RxBytes += ipv6Delta.RxBytes;
+                            }
+                        }
                     }
                     // Also check router's own traffic
                     if (macUp == routerMacForDisconnect)

@@ -157,6 +157,12 @@ public record TrafficByClientDto(
     long RxBytes
 );
 
+public record TrafficTimePointDto(
+    DateTime Timestamp,
+    long TxBytesPerSec,
+    long RxBytesPerSec
+);
+
 public record ClientTrafficByAppDto(
     string Application,
     long TxBytes,

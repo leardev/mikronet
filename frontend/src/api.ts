@@ -289,6 +289,12 @@ export interface ClientSessionDto {
   wifiChannel: number | null;
 }
 
+export interface TrafficTimePointDto {
+  timestamp: string;
+  txBytesPerSec: number;
+  rxBytesPerSec: number;
+}
+
 export interface DeviceCreateDto {
   name: string;
   host: string;
@@ -422,6 +428,12 @@ export const api = {
     if (hours) params.set('hours', String(hours));
     const qs = params.toString();
     return fetchJson<ClientTrafficSummaryDto>(`/traffic/clients/${clientId}/applications${qs ? `?${qs}` : ''}`);
+  },
+  getClientTrafficTimeSeries: (clientId: number, hours?: number) => {
+    const params = new URLSearchParams();
+    if (hours) params.set('hours', String(hours));
+    const qs = params.toString();
+    return fetchJson<TrafficTimePointDto[]>(`/traffic/clients/${clientId}/timeseries${qs ? `?${qs}` : ''}`);
   },
   getGeoTraffic: (hours?: number) =>
     fetchJson<GeoTrafficCountryDto[]>(`/traffic/geo${hours ? `?hours=${hours}` : ''}`),
