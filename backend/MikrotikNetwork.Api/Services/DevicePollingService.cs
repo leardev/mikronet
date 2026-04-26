@@ -1636,6 +1636,16 @@ public class DevicePollingService(
                 }
             }
 
+            // Enrich unified clients with names from UniFi devices (APs, switches, gateways)
+            // These appear in Mikrotik ARP but not in UniFi's client list
+            foreach (var d in apiDevices)
+            {
+                var devMac = (d.MacAddress ?? "").ToUpperInvariant();
+                if (string.IsNullOrWhiteSpace(devMac) || d.Name == null) continue;
+                if (unifiedClients.TryGetValue(devMac, out var devClient) && devClient.Hostname == null)
+                    devClient.Hostname = d.Name;
+            }
+
             // Build the set of MACs that UniFi reports as currently connected
             var currentUnifiMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var c in apiClients)
