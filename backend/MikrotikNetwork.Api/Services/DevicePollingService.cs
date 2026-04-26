@@ -286,6 +286,12 @@ public class DevicePollingService(
                 if (!nd.TryGetValue("mac-address", out var mac)) continue;
                 if (IsLinkLocalIp(ip)) continue; // skip fe80:: link-local
 
+                // Skip unresolved/stale entries — RouterOS ND cache keeps these indefinitely
+                // which causes runaway accumulation of privacy-extension addresses.
+                if (nd.TryGetValue("status", out var ndStatus) &&
+                    (ndStatus == "incomplete" || ndStatus == "failed" || ndStatus == "noarp"))
+                    continue;
+
                 nd.TryGetValue("interface", out var iface);
 
                 if (!candidates.TryGetValue(mac, out var c))
@@ -294,8 +300,9 @@ public class DevicePollingService(
                 }
                 else
                 {
-                    // Add this IPv6 to the set; don't touch the IPv4 selection
-                    c.Ip6s.Add(ip);
+                    // Cap at 10 IPv6 addresses per MAC to bound the stored string length
+                    if (c.Ip6s.Count < 10)
+                        c.Ip6s.Add(ip);
                     if (c.Iface == null && iface != null)
                         candidates[mac] = (c.Ip4, c.Ip4Complete, c.Ip6s, iface);
                 }
