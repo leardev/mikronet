@@ -125,15 +125,18 @@ export function ClientsPage() {
 
   const sorted = useMemo(() => {
     if (!clients) return [];
-    return [...clients].sort((a, b) => {
-      const av = getSortValue(a, sortKey);
-      const bv = getSortValue(b, sortKey);
-      let cmp = 0;
-      if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
-      else cmp = String(av).localeCompare(String(bv));
-      return sortDir === 'asc' ? cmp : -cmp;
-    });
-  }, [clients, sortKey, sortDir]);
+    const cutoff = Date.now() - hours * 3600_000;
+    return [...clients]
+      .filter(c => c.isConnected || new Date(c.lastSeenAt).getTime() >= cutoff)
+      .sort((a, b) => {
+        const av = getSortValue(a, sortKey);
+        const bv = getSortValue(b, sortKey);
+        let cmp = 0;
+        if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
+        else cmp = String(av).localeCompare(String(bv));
+        return sortDir === 'asc' ? cmp : -cmp;
+      });
+  }, [clients, sortKey, sortDir, hours]);
 
   // Always derive selectedClient from fresh query data so the detail panel stays up-to-date
   const selectedClient = useMemo(() => {
