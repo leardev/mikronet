@@ -940,16 +940,22 @@ public class DevicePollingService(
                     // Prefer interface info from routers over switches
                     if (device.DeviceType == DeviceType.RouterOsRouter || client.Interface == null)
                         client.Interface = arp.Interface;
-                    client.LastSeenAt = now;
 
                     // Calculate rate (bytes/sec) directly from interval delta bytes.
-                    // perClientBytes now holds delta bytes for this poll, not cumulative sums.
+                    // Only update LastSeenAt when client has actual traffic so idle clients
+                    // are eventually marked offline (10-minute threshold on the frontend).
                     if (clientBytes.TxBytes > 0 || clientBytes.RxBytes > 0)
                     {
+                        client.LastSeenAt = now;
                         client.TxRate = (long)(clientBytes.TxBytes / elapsedSeconds);
                         client.RxRate = (long)(clientBytes.RxBytes / elapsedSeconds);
                         client.TxBytes += clientBytes.TxBytes;
                         client.RxBytes += clientBytes.RxBytes;
+                    }
+                    else
+                    {
+                        client.TxRate = 0;
+                        client.RxRate = 0;
                     }
 
                     // Update source
@@ -999,13 +1005,20 @@ public class DevicePollingService(
                 {
                     client.IpAddress = ip;
                     if (hostname != null) client.Hostname = hostname;
-                    client.LastSeenAt = now;
 
-                    // txBytes/rxBytes are interval deltas — compute rate directly
-                    client.TxRate = (long)(txBytes / elapsedSeconds);
-                    client.RxRate = (long)(rxBytes / elapsedSeconds);
-                    client.TxBytes += txBytes;
-                    client.RxBytes += rxBytes;
+                    if (txBytes > 0 || rxBytes > 0)
+                    {
+                        client.LastSeenAt = now;
+                        client.TxRate = (long)(txBytes / elapsedSeconds);
+                        client.RxRate = (long)(rxBytes / elapsedSeconds);
+                        client.TxBytes += txBytes;
+                        client.RxBytes += rxBytes;
+                    }
+                    else
+                    {
+                        client.TxRate = 0;
+                        client.RxRate = 0;
+                    }
 
                     if (client.Source == "UniFi") client.Source = "Multiple";
                     else if (client.Source != "Multiple") client.Source = "Mikrotik";
@@ -1084,6 +1097,16 @@ public class DevicePollingService(
                     };
                     db.Clients.Add(newRouterClient);
                     existingClients[routerMac] = newRouterClient;
+                }
+            }
+            else
+            {
+                // No router traffic this poll — zero rates for existing router client
+                var routerMacFallback = (device.MacAddress ?? $"02:FF:{device.Id.ToString()[..2]}:{device.Id.ToString()[2..4]}:{device.Id.ToString()[4..6]}:{device.Id.ToString()[6..8]}").ToUpperInvariant();
+                if (existingClients.TryGetValue(routerMacFallback, out var idleRouter))
+                {
+                    idleRouter.TxRate = 0;
+                    idleRouter.RxRate = 0;
                 }
             }
         }

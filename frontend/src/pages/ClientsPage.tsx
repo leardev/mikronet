@@ -30,9 +30,9 @@ function macSuffix(mac: string): string {
   return mac.length >= 5 ? mac.slice(-5) : mac;
 }
 
-/** Determine if client was seen recently (within 60s) */
+/** Determine if client was seen recently (within 10 minutes) */
 function isOnline(lastSeenAt: string): boolean {
-  return Date.now() - new Date(lastSeenAt).getTime() < 60_000;
+  return Date.now() - new Date(lastSeenAt).getTime() < 600_000;
 }
 
 /** Derive WiFi experience label from signal (dBm) */
