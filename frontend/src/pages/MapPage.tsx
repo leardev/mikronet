@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { feature } from 'topojson-client';
 import type { Topology } from 'topojson-specification';
 import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto, type ActiveGeoCountryDto } from '../api';
-import { Card, EmptyState } from '../components/ui';
+import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
 import { AppIcon, FaviconImg } from '../components/AppIcons';
 import { formatBytes } from '../utils';
 import { Globe as GlobeIcon, ChevronUp, ChevronDown, ChevronRight, ArrowDownRight, ArrowUpRight, Zap, MapPin, Activity, Loader2 } from 'lucide-react';
@@ -384,7 +384,11 @@ export function MapPage() {
       </div>
 
       {isLoading ? (
-        <div className={styles.loading}>Loading...</div>
+        <>
+          <SkeletonStatRow count={5} />
+          <SkeletonChart height={560} />
+          <SkeletonTable cols={7} rows={6} />
+        </>
       ) : !geoData || geoData.length === 0 ? (
         <Card>
           <EmptyState icon={<GlobeIcon size={24} />} title="No geo traffic data" description="Country-level traffic data will appear once traffic analysis is running." />
@@ -565,7 +569,7 @@ function CountryRow({
         <td className={styles.country}>
           <span className={styles.flag}>{countryFlag(g.countryCode)}</span>
           <span className={styles.countryCode}>{g.countryCode}</span>
-          <span className={styles.countryName}>{g.countryName ?? g.countryCode}</span>
+          <span className={styles.countryName} title={g.countryName ?? g.countryCode}>{g.countryName ?? g.countryCode}</span>
           <span className={styles.pctBadge}>{pctOfTotal}%</span>
         </td>
         <td className={styles.thRight}>
@@ -727,19 +731,19 @@ function CountryDetail({ detail, totalBytes }: { detail: GeoCountryDetailDto; to
                       {d.domain ? (
                         <>
                           <FaviconImg domain={d.domain} size={14} />
-                          <span className={styles.destDomain}>{d.domain}</span>
+                          <span className={styles.destDomain} title={d.domain}>{d.domain}</span>
                         </>
                       ) : (
-                        <span className={styles.destIp}>{d.ip}</span>
+                        <span className={styles.destIp} title={d.ip}>{d.ip}</span>
                       )}
                     </span>
                     <span className={styles.detailItemBytes}>{formatBytes(d.totalBytes)}</span>
                   </div>
                   {d.domain && d.ip && (
-                    <div className={styles.destIpSub}>{d.ip}</div>
+                    <div className={styles.destIpSub} title={d.ip}>{d.ip}</div>
                   )}
                   {d.asn && (
-                    <div className={styles.destAsn}>{d.asn}</div>
+                    <div className={styles.destAsn} title={d.asn}>{d.asn}</div>
                   )}
                   <div className={styles.detailItemMeta}>
                     <span className={styles.dlValue}>↓ {formatBytes(d.rxBytes)}</span>

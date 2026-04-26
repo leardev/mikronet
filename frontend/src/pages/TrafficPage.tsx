@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type TrafficDestinationDto } from '../api';
-import { Card, EmptyState } from '../components/ui';
+import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
 import { formatBytes } from '../utils';
 import { Activity, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Globe, Users, Search } from 'lucide-react';
 import { AppIcon, getAppColor, FaviconImg } from '../components/AppIcons';
@@ -134,7 +134,11 @@ export function TrafficPage() {
       </div>
 
       {isLoading ? (
-        <div className={styles.loading}>Loading...</div>
+        <>
+          <SkeletonStatRow count={2} />
+          <Card title="Top Applications"><SkeletonChart height={300} /></Card>
+          <SkeletonTable cols={5} rows={8} />
+        </>
       ) : !data || data.applications.length === 0 ? (
         <Card>
           <EmptyState icon={<Activity size={24} />} title="No traffic data" description="Traffic analysis will appear once devices are reporting." />
@@ -211,7 +215,7 @@ export function TrafficPage() {
                           className={`${styles.clickableRow} ${selectedApp === a.application ? styles.activeRow : ''}`}
                           onClick={() => setSelectedApp(selectedApp === a.application ? null : a.application)}
                         >
-                          <td className={styles.appName}>
+                          <td className={styles.appName} title={a.application}>
                             <AppIcon name={a.application} />
                             <span>{a.application}</span>
                           </td>
@@ -270,7 +274,7 @@ export function TrafficPage() {
                         <div className={styles.detailList}>
                           {searchSelectedApp.clients.map((c) => (
                             <div key={c.sourceIp} className={styles.detailItem}>
-                              <div className={styles.detailName}>{c.hostname || c.sourceIp}</div>
+                              <div className={styles.detailName} title={c.hostname || c.sourceIp}>{c.hostname || c.sourceIp}</div>
                               <div className={styles.detailStats}>
                                 <span className={styles.download}><ArrowDown size={10} />{formatBytes(c.rxBytes)}</span>
                                 <span className={styles.upload}><ArrowUp size={10} />{formatBytes(c.txBytes)}</span>
@@ -286,7 +290,7 @@ export function TrafficPage() {
                         <div className={styles.detailList}>
                           {appClients.map((c) => (
                             <div key={c.sourceIp} className={styles.detailItem}>
-                              <div className={styles.detailName}>{c.hostname || c.sourceIp}</div>
+                              <div className={styles.detailName} title={c.hostname || c.sourceIp}>{c.hostname || c.sourceIp}</div>
                               <div className={styles.detailStats}>
                                 <span className={styles.download}><ArrowDown size={10} />{formatBytes(c.rxBytes)}</span>
                                 <span className={styles.upload}><ArrowUp size={10} />{formatBytes(c.txBytes)}</span>
@@ -317,7 +321,7 @@ function DestinationRow({ dest }: { dest: TrafficDestinationDto }) {
   return (
     <div className={styles.detailItem}>
       <div className={styles.destInfo}>
-        <div className={styles.destDomain}>
+        <div className={styles.destDomain} title={domain || ip || 'Unknown'}>
           {(faviconDomain || asnDomain) && (
             <FaviconImg
               domain={(faviconDomain || asnDomain)!}
@@ -328,8 +332,8 @@ function DestinationRow({ dest }: { dest: TrafficDestinationDto }) {
           )}
           {domain || ip || 'Unknown'}
         </div>
-        {ip && <div className={styles.destIp}>{ip}{domain ? '' : ' (no DNS)'}</div>}
-        {dest.asn && <div className={styles.destAsn}>{dest.asn}</div>}
+        {ip && <div className={styles.destIp} title={ip}>{ip}{domain ? '' : ' (no DNS)'}</div>}
+        {dest.asn && <div className={styles.destAsn} title={dest.asn}>{dest.asn}</div>}
       </div>
       <div className={styles.detailStats}>
         <span className={styles.download}><ArrowDown size={10} />{formatBytes(dest.rxBytes)}</span>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
-import { Card, EmptyState } from '../components/ui';
+import { Card, EmptyState, SkeletonChart } from '../components/ui';
 import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelector';
 import { formatLatency } from '../utils';
 import { Clock } from 'lucide-react';
@@ -22,7 +22,11 @@ export function LatencyPage() {
       </div>
 
       {isLoading ? (
-        <div className={styles.loading}>Loading...</div>
+        <div className={styles.grid}>
+          {Array.from({ length: 4 }, (_, i) => (
+            <Card key={i}><SkeletonChart height={160} /></Card>
+          ))}
+        </div>
       ) : !hosts || hosts.length === 0 ? (
         <Card>
           <EmptyState icon={<Clock size={24} />} title="No monitored hosts" description="Add hosts to monitor latency." />

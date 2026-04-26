@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPurgeResultDto } from '../api';
 
-import { Card, Button, Input, Select, StatusBadge, EmptyState } from '../components/ui';
+import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, SkeletonChart } from '../components/ui';
 import { RefreshCw, Trash2, Wifi, Activity, Database, AlertTriangle, RotateCcw, Users } from 'lucide-react';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import styles from './SettingsPage.module.css';
@@ -51,10 +51,10 @@ export function SettingsPage() {
 
       {tab === 'traffic' && <TrafficSettingsTab />}
       {tab === 'retention' && <DataRetentionTab />}
-      {tab === 'unifi' && (configLoading ? <div className={styles.loading}>Loading...</div> : config ? <ConfigEditor config={config} /> : <ConfigSetup />)}
-      {tab === 'clients' && (configLoading ? <div className={styles.loading}>Loading...</div> : <ClientsTab />)}
-      {tab === 'networks' && (configLoading ? <div className={styles.loading}>Loading...</div> : <NetworksTab />)}
-      {tab === 'wifi' && (configLoading ? <div className={styles.loading}>Loading...</div> : <WifiTab />)}
+      {tab === 'unifi' && (configLoading ? <SkeletonChart height={200} /> : config ? <ConfigEditor config={config} /> : <ConfigSetup />)}
+      {tab === 'clients' && (configLoading ? <SkeletonTable cols={5} rows={6} /> : <ClientsTab />)}
+      {tab === 'networks' && (configLoading ? <SkeletonTable cols={5} rows={6} /> : <NetworksTab />)}
+      {tab === 'wifi' && (configLoading ? <SkeletonTable cols={7} rows={6} /> : <WifiTab />)}
     </div>
   );
 }
@@ -416,7 +416,7 @@ function ClientsTab() {
   const { data: clients, isLoading } = useQuery({ queryKey: ['unifi-clients'], queryFn: api.getUnifiClients });
   const { widths: colWidths, startResize, activeCol } = useResizableColumns('unifi-clients-cols', [200, 130, 140, 100, 180]);
 
-  if (isLoading) return <div className={styles.loading}>Loading...</div>;
+  if (isLoading) return <SkeletonTable cols={5} rows={6} />;
   if (!clients || clients.length === 0) {
     return <Card><EmptyState icon={<Wifi size={24} />} title="No UniFi clients" description="Run a sync to fetch clients from the UniFi controller." /></Card>;
   }
@@ -449,9 +449,9 @@ function ClientsTab() {
           <tbody>
             {clients.map(c => (
               <tr key={c.id}>
-                <td className={styles.name}>{c.name ?? '—'}</td>
-                <td className="mono">{c.ipAddress ?? '—'}</td>
-                <td className="mono">{c.macAddress ?? '—'}</td>
+                <td className={styles.name} title={c.name ?? ''}>{c.name ?? '—'}</td>
+                <td className="mono" title={c.ipAddress ?? ''}>{c.ipAddress ?? '—'}</td>
+                <td className="mono" title={c.macAddress ?? ''}>{c.macAddress ?? '—'}</td>
                 <td>{c.type ?? '—'}</td>
                 <td>{c.connectedAt ? new Date(c.connectedAt).toLocaleString() : '—'}</td>
               </tr>
@@ -467,7 +467,7 @@ function NetworksTab() {
   const { data: networks, isLoading } = useQuery({ queryKey: ['unifi-networks'], queryFn: api.getUnifiNetworks });
   const { widths: colWidths, startResize, activeCol } = useResizableColumns('unifi-networks-cols', [200, 120, 160, 100, 100]);
 
-  if (isLoading) return <div className={styles.loading}>Loading...</div>;
+  if (isLoading) return <SkeletonTable cols={5} rows={6} />;
   if (!networks || networks.length === 0) {
     return <Card><EmptyState icon={<Wifi size={24} />} title="No UniFi networks" description="Run a sync to fetch networks from the UniFi controller." /></Card>;
   }
@@ -500,7 +500,7 @@ function NetworksTab() {
           <tbody>
             {networks.map(n => (
               <tr key={n.id}>
-                <td className={styles.name}>{n.name}</td>
+                <td className={styles.name} title={n.name}>{n.name}</td>
                 <td>{n.vlanId ?? '—'}</td>
                 <td>{n.management ?? '—'}</td>
                 <td>{n.enabled ? 'Yes' : 'No'}</td>
@@ -535,7 +535,7 @@ function WifiTab() {
   const { data: broadcasts, isLoading } = useQuery({ queryKey: ['unifi-wifi'], queryFn: api.getUnifiWifiBroadcasts });
   const { widths: colWidths, startResize, activeCol } = useResizableColumns('unifi-wifi-cols', [180, 110, 130, 150, 90, 90, 100]);
 
-  if (isLoading) return <div className={styles.loading}>Loading...</div>;
+  if (isLoading) return <SkeletonTable cols={7} rows={6} />;
   if (!broadcasts || broadcasts.length === 0) {
     return <Card><EmptyState icon={<Wifi size={24} />} title="No WiFi broadcasts" description="Run a sync to fetch WiFi broadcast information from the UniFi controller." /></Card>;
   }
@@ -570,7 +570,7 @@ function WifiTab() {
           <tbody>
             {broadcasts.map(b => (
               <tr key={b.id}>
-                <td className={styles.name}>{b.name}</td>
+                <td className={styles.name} title={b.name}>{b.name}</td>
                 <td>{b.wifiType ?? '—'}</td>
                 <td>{formatSecurity(b.securityType)}</td>
                 <td>{formatFrequencies(b.broadcastingFrequencies)}</td>

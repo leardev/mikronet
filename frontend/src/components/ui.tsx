@@ -119,7 +119,58 @@ export function Modal({ open, onClose, title, children, footer }: { open: boolea
   );
 }
 
-/* ---- Empty State ---- */
+/* ---- Skeleton Loading ---- */
+export function Skeleton({ width, height = 14, style }: { width?: string | number; height?: string | number; style?: React.CSSProperties }) {
+  return <div className={styles.skeleton} style={{ width, height, ...style }} />;
+}
+
+export function SkeletonRow({ cols = 5 }: { cols?: number }) {
+  return (
+    <tr>
+      {Array.from({ length: cols }, (_, i) => (
+        <td key={i} style={{ padding: '10px 16px' }}>
+          <Skeleton width={i === 0 ? '60%' : `${40 + Math.random() * 30}%`} />
+        </td>
+      ))}
+    </tr>
+  );
+}
+
+export function SkeletonTable({ cols = 5, rows = 6 }: { cols?: number; rows?: number }) {
+  return (
+    <div className={styles.skeletonTable}>
+      <div className={styles.skeletonTableHeader}>
+        {Array.from({ length: cols }, (_, i) => (
+          <Skeleton key={i} width={`${50 + Math.random() * 30}%`} height={10} />
+        ))}
+      </div>
+      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <tbody>
+          {Array.from({ length: rows }, (_, i) => (
+            <SkeletonRow key={i} cols={cols} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function SkeletonStatRow({ count = 4 }: { count?: number }) {
+  return (
+    <div className={styles.skeletonStatRow}>
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className={styles.skeletonStatCard}>
+          <Skeleton width="40%" height={24} />
+          <Skeleton width="60%" height={10} style={{ marginTop: 8 }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function SkeletonChart({ height = 200 }: { height?: number }) {
+  return <Skeleton width="100%" height={height} style={{ borderRadius: 8 }} />;
+}
 export function EmptyState({ icon, title, description }: { icon: ReactNode; title: string; description?: string }) {
   return (
     <div className={styles.emptyState}>

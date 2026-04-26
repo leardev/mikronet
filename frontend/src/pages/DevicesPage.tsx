@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type DeviceCreateDto, type DeviceDto } from '../api';
-import { Card, Button, StatusBadge, Modal, Input, Select, EmptyState, SourceBadge, formatDeviceType } from '../components/ui';
+import { Card, Button, StatusBadge, Modal, Input, Select, EmptyState, SourceBadge, formatDeviceType, SkeletonTable } from '../components/ui';
 import { formatUptime, formatPercent } from '../utils';
 import { Server, Plus, Trash2, Wifi, ChevronUp, ChevronDown } from 'lucide-react';
 import { useResizableColumns } from '../hooks/useResizableColumns';
@@ -106,7 +106,7 @@ export function DevicesPage() {
 
       <Card>
         {isLoading ? (
-          <div className={styles.loading}>Loading...</div>
+          <SkeletonTable cols={9} rows={4} />
         ) : !devices || devices.length === 0 ? (
           <EmptyState icon={<Server size={24} />} title="No devices" description="Add a Mikrotik device or connect a UniFi controller." />
         ) : (
@@ -134,16 +134,16 @@ export function DevicesPage() {
                 {sorted.map((d) => (
                   <tr key={d.id}>
                     <td><StatusBadge status={d.status} /></td>
-                    <td className={styles.name}>
+                    <td className={styles.name} title={d.name}>
                       {d.source === 'UniFi' && <Wifi size={14} className={styles.sourceIcon} />}
                       {d.name}
                     </td>
                     <td><SourceBadge source={d.source} /></td>
-                    <td>{formatDeviceType(d.deviceType)}</td>
-                    <td className="mono">{d.host ? `${d.host}${d.port ? `:${d.port}` : ''}` : '—'}</td>
-                    <td className="mono">{d.macAddress ?? '—'}</td>
-                    <td>{d.model ?? '—'}</td>
-                    <td>{d.firmwareVersion ?? '—'}</td>
+                    <td title={formatDeviceType(d.deviceType)}>{formatDeviceType(d.deviceType)}</td>
+                    <td className="mono" title={d.host ? `${d.host}${d.port ? `:${d.port}` : ''}` : ''}>{d.host ? `${d.host}${d.port ? `:${d.port}` : ''}` : '—'}</td>
+                    <td className="mono" title={d.macAddress ?? ''}>{d.macAddress ?? '—'}</td>
+                    <td title={d.model ?? ''}>{d.model ?? '—'}</td>
+                    <td title={d.firmwareVersion ?? ''}>{d.firmwareVersion ?? '—'}</td>
                     <td className={styles.thRight}>{formatPercent(d.cpuUsage)}</td>
                     <td>{formatUptime(d.uptimeSeconds)}</td>
                     <td>

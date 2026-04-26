@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type DashboardLatencyDto, type DeviceDto } from '../api';
-import { StatCard, Card, StatusBadge, EmptyState, SourceBadge, formatDeviceType } from '../components/ui';
+import { StatCard, Card, StatusBadge, EmptyState, SourceBadge, formatDeviceType, SkeletonStatRow, SkeletonTable, SkeletonChart } from '../components/ui';
 import { formatBitsPerSec, formatUptime, formatLatency } from '../utils';
 import { Server, ArrowDown, ArrowUp, ChevronUp, ChevronDown } from 'lucide-react';
 import { TargetIcon } from '../components/TargetIcons';
@@ -27,7 +27,14 @@ function getDashDevSort(d: DeviceDto, key: DashDevSortKey): string | number {
 export function DashboardPage() {
   const { data, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: api.getDashboard, refetchInterval: 5_000 });
 
-  if (isLoading) return <div className={styles.loading}>Loading...</div>;
+  if (isLoading) return (
+    <div className={styles.page}>
+      <SkeletonStatRow count={6} />
+      <Card title="WAN Information"><SkeletonChart height={80} /></Card>
+      <Card title="Latency"><SkeletonChart height={160} /></Card>
+      <Card title="Devices"><SkeletonTable cols={7} rows={4} /></Card>
+    </div>
+  );
   if (!data) return <EmptyState icon={<Server size={24} />} title="No data" description="Connect a device to get started." />;
 
   return (
@@ -225,11 +232,11 @@ function DeviceTable({ devices }: { devices: DeviceDto[] }) {
           {sorted.map((d, i) => (
             <tr key={d.id !== '00000000-0000-0000-0000-000000000000' ? d.id : `unifi-${i}`}>
               <td><StatusBadge status={d.status} /></td>
-              <td className={styles.deviceName}>{d.name}</td>
+              <td className={styles.deviceName} title={d.name}>{d.name}</td>
               <td><SourceBadge source={d.source} /></td>
-              <td>{formatDeviceType(d.deviceType)}</td>
-              <td className="mono">{d.host}</td>
-              <td>{d.model ?? '—'}</td>
+              <td title={formatDeviceType(d.deviceType)}>{formatDeviceType(d.deviceType)}</td>
+              <td className="mono" title={d.host}>{d.host}</td>
+              <td title={d.model ?? ''}>{d.model ?? '—'}</td>
               <td>{formatUptime(d.uptimeSeconds)}</td>
             </tr>
           ))}

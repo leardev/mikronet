@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type ClientDto, type ClientUpdateDto } from '../api';
-import { Card, EmptyState, Button, SourceBadge } from '../components/ui';
+import { Card, EmptyState, Button, SourceBadge, SkeletonTable } from '../components/ui';
 import { DeviceIcon, ALL_ICONS, guessIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec } from '../utils';
 import { Users, Search, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Cable, Wifi, X } from 'lucide-react';
@@ -198,7 +198,7 @@ export function ClientsPage() {
         <div className={styles.splitMain}>
           <Card>
             {isLoading ? (
-              <div className={styles.loading}>Loading...</div>
+              <SkeletonTable cols={8} rows={10} />
             ) : sorted.length === 0 ? (
               <EmptyState icon={<Users size={24} />} title="No clients" description="Clients will appear once devices are connected and polled." />
             ) : (
@@ -277,7 +277,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours }: { client: Client
         <span className={`${styles.statusDot} ${online ? styles.online : styles.offline}`} />
         <DeviceIcon icon={effectiveIcon(client)} size={24} />
         <div className={styles.detailHeaderInfo}>
-          <span className={styles.detailHeaderName}>{name}</span>
+          <span className={styles.detailHeaderName} title={name}>{name}</span>
           <span className={styles.detailHeaderMac}>{client.macAddress}</span>
         </div>
       </div>
@@ -435,9 +435,9 @@ function ClientDetailPanel({ client, onClose, onSaved, hours }: { client: Client
                             {faviconDomain && (
                               <FaviconImg domain={faviconDomain} size={14} />
                             )}
-                            <span className={styles.destRowDomain}>{domain || d.ip || 'Unknown'}</span>
+                            <span className={styles.destRowDomain} title={domain || d.ip || 'Unknown'}>{domain || d.ip || 'Unknown'}</span>
                           </div>
-                          {d.ip && <div className={styles.destRowIp}>{d.ip}</div>}
+                          {d.ip && <div className={styles.destRowIp} title={d.ip}>{d.ip}</div>}
                         </div>
                       );
                     })}
@@ -490,11 +490,11 @@ function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: 
       <td className={styles.nameCell}>
         <span className={`${styles.statusDot} ${styles.nameDot} ${online ? styles.online : styles.offline}`} />
         <DeviceIcon icon={effectiveIcon(c)} size={16} className={styles.nameIcon} />
-        <span className={styles.clientName}>{name}</span>
+        <span className={styles.clientName} title={name}>{name}</span>
         {' '}
         <span className={styles.macSuffix}>{suffix}</span>
       </td>
-      <td className={styles.vendorCell}>
+      <td className={styles.vendorCell} title={c.macVendor ?? ''}>
         {c.macVendor ? (
           <span className={styles.vendorInner}>
             <VendorIcon vendor={c.macVendor} size={14} />
