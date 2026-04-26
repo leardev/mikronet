@@ -1342,10 +1342,15 @@ public class DevicePollingService(
     }
 
     /// <summary>
-    /// Detects LAN interfaces. First checks for an interface list named "LAN" or "lans";
+    /// Detects LAN interfaces. First checks for an interface list matching a known LAN list name;
     /// if none found or empty, falls back to all interfaces with physical/infrastructure types
     /// (ether, bridge, vlan, bonding) — excluding tunnels, VPN, pppoe, etc.
     /// </summary>
+    private static readonly HashSet<string> KnownLanListNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "lan", "lans", "vlan", "vlans"
+    };
+
     private static readonly HashSet<string> LanInterfaceTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         "ether", "bridge", "vlan", "bonding", "slave"
@@ -1355,15 +1360,14 @@ public class DevicePollingService(
     {
         var lanIfaces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // Strategy 1: check for a "LAN" or "lans" interface list
+        // Strategy 1: check for known LAN interface list names
         try
         {
             var listMembers = await client.ExecuteAsync("/interface/list/member/print", ct);
             foreach (var member in listMembers)
             {
                 if (!member.TryGetValue("list", out var list)) continue;
-                if (!string.Equals(list, "LAN", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(list, "lans", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!KnownLanListNames.Contains(list)) continue;
                 if (member.TryGetValue("interface", out var iface) && !string.IsNullOrWhiteSpace(iface))
                     lanIfaces.Add(iface);
             }
