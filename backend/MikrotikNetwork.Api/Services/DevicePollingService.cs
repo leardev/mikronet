@@ -1601,9 +1601,10 @@ public class DevicePollingService(
                 {
                     // Update existing
                     if (c.IpAddress != null) unified.IpAddress = c.IpAddress;
-                    // Only set hostname from UniFi if the client doesn't already have one
-                    // (Mikrotik DHCP hostnames are more reliable and consistent)
-                    if (unified.Hostname == null && c.Name != null) unified.Hostname = c.Name;
+                    // Set hostname from UniFi if the client doesn't already have one,
+                    // or if this is a pure-UniFi client (Mikrotik DHCP names take priority for shared clients)
+                    if (c.Name != null && (unified.Hostname == null || unified.Source == "UniFi"))
+                        unified.Hostname = c.Name;
                     unified.IsWired = isWired;
                     unified.IsConnected = true;
                     unified.LastSeenAt = now;
