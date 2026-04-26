@@ -738,6 +738,75 @@ public class DevicePollingService(
                     _prevConnectionBytes.TryRemove(key, out _);
             }
 
+            // --- Second-pass reclassification ---
+            // After processing all connections, _dnsReverseMap is more complete
+            // (PTR lookups from this cycle and DNS cache entries updated by other connections).
+            // Two cases are handled:
+            //   1) Entries still in "refinable" categories where domain is now available
+            //   2) Entries where the DNS map now shows a DIFFERENT domain than what was used
+            //      (shared CDN IPs: same IP served different domains across connections)
+            var reclassified = new Dictionary<(string App, string SrcIp, string? Domain),
+                (string Protocol, int Port, string? DstIp, string? DstDomain, string? DstAsn, long TxBytes, long RxBytes)>();
+            var keysToRemove = new List<(string App, string SrcIp, string? Domain)>();
+
+            foreach (var (key, data) in trafficAgg)
+            {
+                var (app, srcIp, domain) = key;
+                string? newDomain = null;
+
+                // Check if the DNS map now has a (possibly different) domain for this IP
+                if (data.DstIp != null && _dnsReverseMap.TryGetValue(data.DstIp, out var latestDomain))
+                    newDomain = latestDomain;
+
+                // Use original domain if DNS map hasn't changed
+                newDomain ??= domain;
+
+                if (newDomain == null) continue; // no domain at all → can't refine
+
+                var geo = data.DstIp != null ? geoIp.Lookup(data.DstIp) : null;
+
+                // If the domain changed (shared IP overwrite), reclassify from scratch
+                if (newDomain != domain && domain != null)
+                {
+                    var freshApp = ApplicationClassifier.Classify(data.Protocol, data.Port, data.DstIp);
+                    if (geo != null)
+                        freshApp = ApplicationClassifier.RefineByAsn(freshApp, geo.AsName, geo.AsDomain);
+                    freshApp = ApplicationClassifier.RefineByDomain(freshApp, newDomain, geo?.AsDomain);
+
+                    if (freshApp != app || newDomain != domain)
+                    {
+                        keysToRemove.Add(key);
+                        var newKey = (freshApp, srcIp, newDomain);
+                        var newData = (data.Protocol, data.Port, data.DstIp, newDomain, data.DstAsn, data.TxBytes, data.RxBytes);
+                        if (reclassified.TryGetValue(newKey, out var ex))
+                            reclassified[newKey] = (ex.Protocol, ex.Port, ex.DstIp, ex.DstDomain, ex.DstAsn ?? newData.DstAsn,
+                                ex.TxBytes + newData.TxBytes, ex.RxBytes + newData.RxBytes);
+                        else
+                            reclassified[newKey] = newData;
+                    }
+                    continue;
+                }
+
+                // Otherwise try to refine entries still in refinable categories
+                var refined = ApplicationClassifier.RefineByDomain(app, newDomain, geo?.AsDomain);
+                if (refined == app && newDomain == domain) continue; // no change
+
+                keysToRemove.Add(key);
+                var rKey = (refined, srcIp, newDomain);
+                var rData = (data.Protocol, data.Port, data.DstIp, newDomain, data.DstAsn, data.TxBytes, data.RxBytes);
+                if (reclassified.TryGetValue(rKey, out var existing))
+                    reclassified[rKey] = (existing.Protocol, existing.Port, existing.DstIp, existing.DstDomain,
+                        existing.DstAsn ?? rData.DstAsn, existing.TxBytes + rData.TxBytes, existing.RxBytes + rData.RxBytes);
+                else
+                    reclassified[rKey] = rData;
+            }
+
+            foreach (var key in keysToRemove) trafficAgg.Remove(key);
+            foreach (var (key, data) in reclassified) trafficAgg[key] = data;
+
+            if (keysToRemove.Count > 0)
+                logger.LogDebug("Second-pass reclassification: {Count} entries refined", keysToRemove.Count);
+
             // Save delta traffic entries (only non-zero)
             foreach (var ((app, sourceIp, _), data) in trafficAgg)
             {
