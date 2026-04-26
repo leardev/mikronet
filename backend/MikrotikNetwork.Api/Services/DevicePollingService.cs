@@ -36,6 +36,55 @@ public class DevicePollingService(
     private volatile IReadOnlyList<ActiveGeoCountryDto> _activeGeoCountries = [];
     public IReadOnlyList<ActiveGeoCountryDto> ActiveGeoCountries => _activeGeoCountries;
 
+    // Set of MAC addresses reported as connected by the UniFi API (shared between polls)
+    private volatile HashSet<string> _unifiConnectedMacs = new(StringComparer.OrdinalIgnoreCase);
+
+    // Persistent RouterOS connections per device (keyed by device ID)
+    private readonly ConcurrentDictionary<Guid, RouterOsClient> _persistentClients = new();
+
+    /// <summary>Get or create a persistent RouterOS connection for a device. Reconnects on failure.</summary>
+    private async Task<RouterOsClient> GetOrConnectAsync(Device device, string password, CancellationToken ct)
+    {
+        if (_persistentClients.TryGetValue(device.Id, out var existing))
+        {
+            try
+            {
+                // Health check: run a lightweight command
+                await existing.ExecuteAsync("/system/identity/print", ct);
+                return existing;
+            }
+            catch
+            {
+                // Connection is stale — dispose and reconnect
+                try { existing.Dispose(); } catch { /* ignore */ }
+                _persistentClients.TryRemove(device.Id, out _);
+            }
+        }
+
+        var client = await RouterOsClient.ConnectAsync(device.Host, device.Port, ConnectTimeout, ct);
+        await client.LoginAsync(device.Username, password, ct);
+        _persistentClients[device.Id] = client;
+        return client;
+    }
+
+    private void DisposeDeviceConnection(Guid deviceId)
+    {
+        if (_persistentClients.TryRemove(deviceId, out var client))
+        {
+            try { client.Dispose(); } catch { /* ignore */ }
+        }
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await base.StopAsync(cancellationToken);
+        foreach (var kvp in _persistentClients)
+        {
+            try { kvp.Value.Dispose(); } catch { /* ignore */ }
+        }
+        _persistentClients.Clear();
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
@@ -116,8 +165,7 @@ public class DevicePollingService(
             var password = System.Text.Encoding.UTF8.GetString(
                 Convert.FromBase64String(device.EncryptedPassword));
 
-            using var client = await RouterOsClient.ConnectAsync(device.Host, device.Port, ConnectTimeout, ct);
-            await client.LoginAsync(device.Username, password, ct);
+            var client = await GetOrConnectAsync(device, password, ct);
 
             // --- System info ---
             await PollSystemInfoAsync(client, device, ct);
@@ -159,16 +207,19 @@ public class DevicePollingService(
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
+            DisposeDeviceConnection(device.Id);
             device.Status = DeviceStatus.Offline;
             logger.LogDebug("Device {Name} timed out", device.Name);
         }
         catch (SocketException)
         {
+            DisposeDeviceConnection(device.Id);
             device.Status = DeviceStatus.Offline;
             logger.LogDebug("Device {Name} is offline (socket error)", device.Name);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            DisposeDeviceConnection(device.Id);
             device.Status = DeviceStatus.Error;
             logger.LogWarning(ex, "Error polling device {Name}", device.Name);
         }
@@ -784,9 +835,9 @@ public class DevicePollingService(
             //   1) Entries still in "refinable" categories where domain is now available
             //   2) Entries where the DNS map now shows a DIFFERENT domain than what was used
             //      (shared CDN IPs: same IP served different domains across connections)
-            var reclassified = new Dictionary<(string App, string SrcIp, string? Domain),
+            var reclassified = new Dictionary<(string App, string? SrcIp, string? Domain),
                 (string Protocol, int Port, string? DstIp, string? DstDomain, string? DstAsn, long TxBytes, long RxBytes)>();
-            var keysToRemove = new List<(string App, string SrcIp, string? Domain)>();
+            var keysToRemove = new List<(string App, string? SrcIp, string? Domain)>();
 
             foreach (var (key, data) in trafficAgg)
             {
@@ -923,6 +974,13 @@ public class DevicePollingService(
                 .Where(a => a.DeviceId == device.Id)
                 .ToListAsync(ct);
 
+            // Build a set of MAC addresses currently in ARP to determine connected status
+            // Only include entries with complete ARP resolution — "failed"/"incomplete" entries
+            // (IsComplete=false) should NOT count as connected.
+            var arpMacs = new HashSet<string>(
+                arpEntries.Where(a => a.IsComplete).Select(a => a.MacAddress.ToUpperInvariant()),
+                StringComparer.OrdinalIgnoreCase);
+
             // Load existing clients by MAC
             var existingClients = await db.Clients.ToDictionaryAsync(c => c.MacAddress.ToUpperInvariant(), ct);
             var now = DateTime.UtcNow;
@@ -980,12 +1038,13 @@ public class DevicePollingService(
                     if (device.DeviceType == DeviceType.RouterOsRouter || client.Interface == null)
                         client.Interface = arp.Interface;
 
+                    // Client is in ARP table → connected
+                    client.IsConnected = true;
+                    client.LastSeenAt = now;
+
                     // Calculate rate (bytes/sec) directly from interval delta bytes.
-                    // Only update LastSeenAt when client has actual traffic so idle clients
-                    // are eventually marked offline (10-minute threshold on the frontend).
                     if (clientBytes.TxBytes > 0 || clientBytes.RxBytes > 0)
                     {
-                        client.LastSeenAt = now;
                         client.TxRate = (long)(clientBytes.TxBytes / elapsedSeconds);
                         client.RxRate = (long)(clientBytes.RxBytes / elapsedSeconds);
                         client.TxBytes += clientBytes.TxBytes;
@@ -1015,6 +1074,7 @@ public class DevicePollingService(
                         Interface = arp.Interface,
                         Source = "Mikrotik",
                         MacVendor = macVendor.Lookup(arp.MacAddress),
+                        IsConnected = true,
                         TxBytes = clientBytes.TxBytes,
                         RxBytes = clientBytes.RxBytes,
                         PrevTxBytes = clientBytes.TxBytes,
@@ -1045,9 +1105,11 @@ public class DevicePollingService(
                     client.IpAddress = ip;
                     if (hostname != null) client.Hostname = hostname;
 
+                    client.IsConnected = true;
+                    client.LastSeenAt = now;
+
                     if (txBytes > 0 || rxBytes > 0)
                     {
-                        client.LastSeenAt = now;
                         client.TxRate = (long)(txBytes / elapsedSeconds);
                         client.RxRate = (long)(rxBytes / elapsedSeconds);
                         client.TxBytes += txBytes;
@@ -1070,6 +1132,7 @@ public class DevicePollingService(
                         IpAddress = ip,
                         Hostname = hostname,
                         Source = "Mikrotik",
+                        IsConnected = true,
                         TxBytes = txBytes,
                         RxBytes = rxBytes,
                         TxRate = (long)(txBytes / elapsedSeconds),
@@ -1110,6 +1173,7 @@ public class DevicePollingService(
                     routerClient.RxRate = (long)(routerOwnBytes.RxBytes / elapsedSeconds);
                     routerClient.TxBytes += routerOwnBytes.TxBytes;
                     routerClient.RxBytes += routerOwnBytes.RxBytes;
+                    routerClient.IsConnected = true; // Router is always connected if we can poll it
                     routerClient.LastSeenAt = now;
                     routerClient.Icon ??= "router";
                     if (routerClient.Source == "UniFi") routerClient.Source = "Multiple";
@@ -1125,6 +1189,7 @@ public class DevicePollingService(
                         Hostname = device.Name,
                         Icon = "router",
                         Source = "Mikrotik",
+                        IsConnected = true, // Router is always connected if we can poll it
                         MacVendor = macVendor.Lookup(device.MacAddress ?? ""),
                         TxBytes = routerOwnBytes.TxBytes,
                         RxBytes = routerOwnBytes.RxBytes,
@@ -1140,12 +1205,88 @@ public class DevicePollingService(
             }
             else
             {
-                // No router traffic this poll — zero rates for existing router client
+                // No router traffic this poll — zero rates but still connected
                 var routerMacFallback = (device.MacAddress ?? $"02:FF:{device.Id.ToString()[..2]}:{device.Id.ToString()[2..4]}:{device.Id.ToString()[4..6]}:{device.Id.ToString()[6..8]}").ToUpperInvariant();
                 if (existingClients.TryGetValue(routerMacFallback, out var idleRouter))
                 {
                     idleRouter.TxRate = 0;
                     idleRouter.RxRate = 0;
+                    idleRouter.IsConnected = true; // Router is always connected if we can poll it
+                    idleRouter.LastSeenAt = now;
+                }
+            }
+
+            // --- Mark Mikrotik-sourced clients NOT in ARP as disconnected and zero their rates ---
+            // Also include the router's own MAC and any synthetic IPs that were handled above.
+            var handledMacs = new HashSet<string>(arpMacs, StringComparer.OrdinalIgnoreCase);
+            // Add synthetic MACs from connection-tracking fallback
+            foreach (var (ip, _) in perClientBytes)
+                if (!arpKnownIps.Contains(ip) && IsInLocalSubnet(ip, localSubnets))
+                    handledMacs.Add(SyntheticMacFromIp(ip).ToUpperInvariant());
+            // Add the router's own MAC
+            var routerMacForDisconnect = (device.MacAddress ?? $"02:FF:{device.Id.ToString()[..2]}:{device.Id.ToString()[2..4]}:{device.Id.ToString()[4..6]}:{device.Id.ToString()[6..8]}").ToUpperInvariant();
+            handledMacs.Add(routerMacForDisconnect);
+
+            foreach (var (mac, existingClient) in existingClients)
+            {
+                if (handledMacs.Contains(mac)) continue; // already processed above
+                if (existingClient.Source != "Mikrotik" && existingClient.Source != "Multiple") continue; // don't touch pure-UniFi clients
+
+                // For "Multiple" source clients, check if UniFi still reports them connected
+                if (existingClient.Source == "Multiple" && _unifiConnectedMacs.Contains(mac))
+                    continue; // UniFi still sees this client — keep it connected
+
+                // Client was NOT in the current ARP table (and not in UniFi if Multiple) → mark disconnected, zero rates
+                existingClient.IsConnected = false;
+                existingClient.TxRate = 0;
+                existingClient.RxRate = 0;
+            }
+
+            // --- Track connect/disconnect sessions ---
+            // Load open sessions (DisconnectedAt == null) for all clients in one query
+            var openSessions = await db.ClientSessions
+                .Where(s => s.DisconnectedAt == null)
+                .ToDictionaryAsync(s => s.ClientId, ct);
+
+            foreach (var (_, client) in existingClients)
+            {
+                if (client.Id == 0) continue; // newly added, not yet saved — session will start next poll
+
+                var hasOpenSession = openSessions.TryGetValue(client.Id, out var session);
+
+                if (client.IsConnected && !hasOpenSession)
+                {
+                    // Transition: disconnected → connected — open a new session
+                    db.ClientSessions.Add(new ClientSession
+                    {
+                        ClientId = client.Id,
+                        ConnectedAt = now,
+                        IpAddress = client.IpAddress,
+                        Interface = client.Interface,
+                        Signal = client.Signal,
+                        WifiChannel = client.WifiChannel
+                    });
+                }
+                else if (client.IsConnected && hasOpenSession)
+                {
+                    // Still connected — accumulate session traffic from this poll's delta
+                    var macUp = client.MacAddress.ToUpperInvariant();
+                    if (perClientBytes.TryGetValue(client.IpAddress ?? "", out var delta))
+                    {
+                        session!.TxBytes += delta.TxBytes;
+                        session.RxBytes += delta.RxBytes;
+                    }
+                    // Also check router's own traffic
+                    if (macUp == routerMacForDisconnect)
+                    {
+                        session!.TxBytes += routerOwnBytes.TxBytes;
+                        session.RxBytes += routerOwnBytes.RxBytes;
+                    }
+                }
+                else if (!client.IsConnected && hasOpenSession)
+                {
+                    // Transition: connected → disconnected — close the session
+                    session!.DisconnectedAt = now;
                 }
             }
         }
@@ -1460,8 +1601,11 @@ public class DevicePollingService(
                 {
                     // Update existing
                     if (c.IpAddress != null) unified.IpAddress = c.IpAddress;
-                    if (c.Name != null) unified.Hostname = c.Name;
+                    // Only set hostname from UniFi if the client doesn't already have one
+                    // (Mikrotik DHCP hostnames are more reliable and consistent)
+                    if (unified.Hostname == null && c.Name != null) unified.Hostname = c.Name;
                     unified.IsWired = isWired;
+                    unified.IsConnected = true;
                     unified.LastSeenAt = now;
 
                     if (unified.Source == "Mikrotik") unified.Source = "Multiple";
@@ -1480,6 +1624,7 @@ public class DevicePollingService(
                         Hostname = c.Name,
                         Source = "UniFi",
                         IsWired = isWired,
+                        IsConnected = true,
                         MacVendor = macVendor.Lookup(mac),
                         FirstSeenAt = now,
                         LastSeenAt = now
@@ -1488,6 +1633,25 @@ public class DevicePollingService(
                     db.Clients.Add(newClient);
                     unifiedClients[macUpper] = newClient;
                 }
+            }
+
+            // Build the set of MACs that UniFi reports as currently connected
+            var currentUnifiMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var c in apiClients)
+            {
+                var mac = (c.MacAddress ?? c.Id ?? "").ToUpperInvariant();
+                if (!string.IsNullOrWhiteSpace(mac)) currentUnifiMacs.Add(mac);
+            }
+            _unifiConnectedMacs = currentUnifiMacs;
+
+            // Mark pure-UniFi clients NOT in the current API response as disconnected
+            foreach (var (mac, unified) in unifiedClients)
+            {
+                if (currentUnifiMacs.Contains(mac)) continue; // still connected per UniFi
+                if (unified.Source != "UniFi") continue; // only touch pure-UniFi clients here
+                unified.IsConnected = false;
+                unified.TxRate = 0;
+                unified.RxRate = 0;
             }
 
             // Fetch networks

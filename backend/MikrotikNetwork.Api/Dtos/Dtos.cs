@@ -8,7 +8,8 @@ public record AppSettingsDto(
     int RetentionLatencyDays,
     int RetentionTrafficDays,
     int RetentionGeoTrafficDays,
-    int RetentionArpEntriesDays
+    int RetentionArpEntriesDays,
+    int RetentionClientSessionsDays
 );
 
 public record AppSettingsUpdateDto(
@@ -17,7 +18,8 @@ public record AppSettingsUpdateDto(
     int? RetentionLatencyDays,
     int? RetentionTrafficDays,
     int? RetentionGeoTrafficDays,
-    int? RetentionArpEntriesDays
+    int? RetentionArpEntriesDays,
+    int? RetentionClientSessionsDays
 );
 
 public record DataPurgeResultDto(
@@ -25,7 +27,8 @@ public record DataPurgeResultDto(
     int LatencyDeleted,
     int TrafficDeleted,
     int GeoTrafficDeleted,
-    int ArpEntriesDeleted
+    int ArpEntriesDeleted,
+    int ClientSessionsDeleted
 );
 
 // === Device DTOs ===
@@ -266,6 +269,7 @@ public record ClientDto(
     int? LinkSpeedMbps,
     int? Rssi,
     int? Signal,
+    bool IsConnected,
     long TxRate,
     long RxRate,
     long TxBytes,
@@ -278,6 +282,19 @@ public record ClientDto(
 public record ClientUpdateDto(
     string? DisplayName,
     string? Icon
+);
+
+public record ClientSessionDto(
+    long Id,
+    long ClientId,
+    DateTime ConnectedAt,
+    DateTime? DisconnectedAt,
+    long TxBytes,
+    long RxBytes,
+    string? IpAddress,
+    string? Interface,
+    int? Signal,
+    int? WifiChannel
 );
 
 // === Monitored Host Create ===

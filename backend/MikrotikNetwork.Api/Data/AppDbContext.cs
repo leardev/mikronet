@@ -16,6 +16,7 @@ public class AppDbContext : DbContext
     public DbSet<GeoTrafficSummary> GeoTrafficSummaries => Set<GeoTrafficSummary>();
     public DbSet<WanInfo> WanInfos => Set<WanInfo>();
     public DbSet<Client> Clients => Set<Client>();
+    public DbSet<ClientSession> ClientSessions => Set<ClientSession>();
     public DbSet<UnifiConfig> UnifiConfigs => Set<UnifiConfig>();
     public DbSet<UnifiDevice> UnifiDevices => Set<UnifiDevice>();
     public DbSet<UnifiClient> UnifiClients => Set<UnifiClient>();
@@ -96,6 +97,14 @@ public class AppDbContext : DbContext
             e.HasKey(c => c.Id);
             e.HasIndex(c => c.MacAddress).IsUnique();
             e.HasIndex(c => c.IpAddress);
+        });
+
+        // ClientSession (connect/disconnect events)
+        modelBuilder.Entity<ClientSession>(e =>
+        {
+            e.HasKey(s => s.Id);
+            e.HasIndex(s => new { s.ClientId, s.ConnectedAt });
+            e.HasOne(s => s.Client).WithMany().HasForeignKey(s => s.ClientId).OnDelete(DeleteBehavior.Cascade);
         });
 
         // UnifiConfig

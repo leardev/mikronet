@@ -126,6 +126,7 @@ const RETENTION_FIELDS = [
   { key: 'retentionTrafficDays' as const, label: 'Traffic Entries', desc: 'Per-connection traffic records with application classification.', icon: Database },
   { key: 'retentionGeoTrafficDays' as const, label: 'Geo Traffic Summaries', desc: 'Aggregated traffic volume per country over time.', icon: Database },
   { key: 'retentionArpEntriesDays' as const, label: 'ARP Entries', desc: 'ARP table snapshots from routers (stale client records).', icon: Database },
+  { key: 'retentionClientSessionsDays' as const, label: 'Client Sessions', desc: 'Connection history logs showing when clients connected and disconnected.', icon: Activity },
 ] as const;
 
 function DataRetentionTab() {

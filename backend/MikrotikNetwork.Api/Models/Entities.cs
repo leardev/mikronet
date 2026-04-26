@@ -284,6 +284,9 @@ public class Client
 
     public int? Signal { get; set; }
 
+    /// <summary>Whether the client is currently present in the ARP/ND table (i.e. actively connected to the network).</summary>
+    public bool IsConnected { get; set; }
+
     /// <summary>Live TX rate in bytes/sec (updated each poll)</summary>
     public long TxRate { get; set; }
 
@@ -308,6 +311,40 @@ public class Client
 
     public DateTime LastSeenAt { get; set; } = DateTime.UtcNow;
 }
+
+/// <summary>Tracks individual connect/disconnect sessions for a client.</summary>
+public class ClientSession
+{
+    public long Id { get; set; }
+
+    public long ClientId { get; set; }
+    public Client Client { get; set; } = null!;
+
+    public DateTime ConnectedAt { get; set; } = DateTime.UtcNow;
+
+    public DateTime? DisconnectedAt { get; set; }
+
+    /// <summary>Traffic transmitted during this session (bytes).</summary>
+    public long TxBytes { get; set; }
+
+    /// <summary>Traffic received during this session (bytes).</summary>
+    public long RxBytes { get; set; }
+
+    /// <summary>IP address at connection time.</summary>
+    [MaxLength(45)]
+    public string? IpAddress { get; set; }
+
+    /// <summary>Interface or AP the client was connected to.</summary>
+    [MaxLength(100)]
+    public string? Interface { get; set; }
+
+    /// <summary>Signal strength (dBm) at connection time, if wireless.</summary>
+    public int? Signal { get; set; }
+
+    /// <summary>WiFi channel at connection time.</summary>
+    public int? WifiChannel { get; set; }
+}
+
 // === UniFi Network Application Integration ===
 
 public class UnifiConfig

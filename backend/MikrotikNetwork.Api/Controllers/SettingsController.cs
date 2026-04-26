@@ -32,6 +32,8 @@ public class SettingsController(AppDbContext db) : ControllerBase
             await UpsertAsync("retention.geoTraffic.days", ClampDays(dto.RetentionGeoTrafficDays.Value));
         if (dto.RetentionArpEntriesDays.HasValue)
             await UpsertAsync("retention.arpEntries.days", ClampDays(dto.RetentionArpEntriesDays.Value));
+        if (dto.RetentionClientSessionsDays.HasValue)
+            await UpsertAsync("retention.clientSessions.days", ClampDays(dto.RetentionClientSessionsDays.Value));
 
         await db.SaveChangesAsync();
         var settings = await db.AppSettings.ToDictionaryAsync(s => s.Key, s => s.Value);
@@ -50,14 +52,16 @@ public class SettingsController(AppDbContext db) : ControllerBase
         var trafficCutoff = now.AddDays(-ParseDays(settings, "retention.traffic.days", 30));
         var geoCutoff = now.AddDays(-ParseDays(settings, "retention.geoTraffic.days", 90));
         var arpCutoff = now.AddDays(-ParseDays(settings, "retention.arpEntries.days", 7));
+        var sessionsCutoff = now.AddDays(-ParseDays(settings, "retention.clientSessions.days", 30));
 
         var m = await db.DeviceMetrics.Where(x => x.Timestamp < metricsCutoff).ExecuteDeleteAsync();
         var l = await db.LatencyMeasurements.Where(x => x.Timestamp < latencyCutoff).ExecuteDeleteAsync();
         var t = await db.TrafficEntries.Where(x => x.Timestamp < trafficCutoff).ExecuteDeleteAsync();
         var g = await db.GeoTrafficSummaries.Where(x => x.BucketTime < geoCutoff).ExecuteDeleteAsync();
         var a = await db.ArpEntries.Where(x => x.LastSeenAt < arpCutoff).ExecuteDeleteAsync();
+        var cs = await db.ClientSessions.Where(x => x.ConnectedAt < sessionsCutoff).ExecuteDeleteAsync();
 
-        return Ok(new DataPurgeResultDto(m, l, t, g, a));
+        return Ok(new DataPurgeResultDto(m, l, t, g, a, cs));
     }
 
     [HttpPost("purge/all")]
@@ -68,8 +72,9 @@ public class SettingsController(AppDbContext db) : ControllerBase
         var t = await db.TrafficEntries.ExecuteDeleteAsync();
         var g = await db.GeoTrafficSummaries.ExecuteDeleteAsync();
         var a = await db.ArpEntries.ExecuteDeleteAsync();
+        var cs = await db.ClientSessions.ExecuteDeleteAsync();
 
-        return Ok(new DataPurgeResultDto(m, l, t, g, a));
+        return Ok(new DataPurgeResultDto(m, l, t, g, a, cs));
     }
 
     private static AppSettingsDto BuildDto(Dictionary<string, string> settings)
@@ -81,7 +86,8 @@ public class SettingsController(AppDbContext db) : ControllerBase
             RetentionLatencyDays: GetDays("retention.latency.days", 30),
             RetentionTrafficDays: GetDays("retention.traffic.days", 30),
             RetentionGeoTrafficDays: GetDays("retention.geoTraffic.days", 90),
-            RetentionArpEntriesDays: GetDays("retention.arpEntries.days", 7)
+            RetentionArpEntriesDays: GetDays("retention.arpEntries.days", 7),
+            RetentionClientSessionsDays: GetDays("retention.clientSessions.days", 30)
         );
     }
 

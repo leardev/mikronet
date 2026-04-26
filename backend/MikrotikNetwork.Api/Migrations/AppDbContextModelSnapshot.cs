@@ -150,6 +150,9 @@ namespace MikrotikNetwork.Api.Migrations
                     b.Property<string>("Ipv6Address")
                         .HasColumnType("text");
 
+                    b.Property<bool>("IsConnected")
+                        .HasColumnType("boolean");
+
                     b.Property<bool?>("IsWired")
                         .HasColumnType("boolean");
 
@@ -215,6 +218,50 @@ namespace MikrotikNetwork.Api.Migrations
                         .IsUnique();
 
                     b.ToTable("Clients");
+                });
+
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.ClientSession", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("ClientId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("ConnectedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("DisconnectedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Interface")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("IpAddress")
+                        .HasMaxLength(45)
+                        .HasColumnType("character varying(45)");
+
+                    b.Property<long>("RxBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("Signal")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("TxBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("WifiChannel")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClientId", "ConnectedAt");
+
+                    b.ToTable("ClientSessions");
                 });
 
             modelBuilder.Entity("MikrotikNetwork.Api.Models.Device", b =>
@@ -828,6 +875,17 @@ namespace MikrotikNetwork.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("Device");
+                });
+
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.ClientSession", b =>
+                {
+                    b.HasOne("MikrotikNetwork.Api.Models.Client", "Client")
+                        .WithMany()
+                        .HasForeignKey("ClientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Client");
                 });
 
             modelBuilder.Entity("MikrotikNetwork.Api.Models.DeviceMetric", b =>

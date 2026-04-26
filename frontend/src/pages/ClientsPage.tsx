@@ -1,10 +1,10 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type ClientDto, type ClientUpdateDto } from '../api';
+import { api, type ClientDto, type ClientUpdateDto, type ClientSessionDto } from '../api';
 import { Card, EmptyState, Button, SourceBadge, SkeletonTable } from '../components/ui';
 import { DeviceIcon, ALL_ICONS, guessIcon } from '../components/DeviceIcon';
-import { formatBytes, formatBitsPerSec } from '../utils';
-import { Users, Search, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Cable, Wifi, X } from 'lucide-react';
+import { formatBytes, formatBitsPerSec, formatUptime } from '../utils';
+import { Users, Search, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Cable, Wifi, X, Clock, Activity, Globe, History } from 'lucide-react';
 import { AppIcon, FaviconImg, VendorIcon } from '../components/AppIcons';
 import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange } from '../components/TimeRangeSelector';
 import { useResizableColumns } from '../hooks/useResizableColumns';
@@ -30,9 +30,33 @@ function macSuffix(mac: string): string {
   return mac.length >= 5 ? mac.slice(-5) : mac;
 }
 
-/** Determine if client was seen recently (within 10 minutes) */
-function isOnline(lastSeenAt: string): boolean {
-  return Date.now() - new Date(lastSeenAt).getTime() < 600_000;
+type DetailTab = 'overview' | 'traffic' | 'destinations' | 'sessions';
+
+/** Format a duration from firstSeen to lastSeen as a human-readable string */
+function formatConnectionDuration(firstSeen: string, lastSeen: string): string {
+  const ms = new Date(lastSeen).getTime() - new Date(firstSeen).getTime();
+  if (ms < 0) return '—';
+  const seconds = Math.floor(ms / 1000);
+  const d = Math.floor(seconds / 86400);
+  const h = Math.floor((seconds % 86400) / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
+/** Format a timestamp as relative time ago */
+function timeAgo(dateStr: string): string {
+  const ms = Date.now() - new Date(dateStr).getTime();
+  if (ms < 0) return 'just now';
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ${minutes % 60}m ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ${hours % 24}h ago`;
 }
 
 /** Derive WiFi experience label from signal (dBm) */
@@ -178,6 +202,10 @@ export function ClientsPage() {
             <span className={styles.statLabel}>Total</span>
           </div>
           <div className={styles.statItem}>
+            <span className={`${styles.statValue} ${styles.onlineStat}`}>{sorted.filter(c => c.isConnected).length}</span>
+            <span className={styles.statLabel}>Online</span>
+          </div>
+          <div className={styles.statItem}>
             <span className={styles.statValue}>{sorted.filter(c => c.isWired === true).length}</span>
             <span className={styles.statLabel}>Wired</span>
           </div>
@@ -257,7 +285,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours }: { client: Client
   const name = client.displayName || client.hostname || client.macAddress;
   const [editName, setEditName] = useState(client.displayName ?? '');
   const [editIcon, setEditIcon] = useState(effectiveIcon(client));
-  const online = isOnline(client.lastSeenAt);
+  const [activeTab, setActiveTab] = useState<DetailTab>('overview');
 
   const updateMut = useMutation({
     mutationFn: (dto: ClientUpdateDto) => api.updateClient(client.id, dto),
@@ -269,12 +297,18 @@ function ClientDetailPanel({ client, onClose, onSaved, hours }: { client: Client
     queryFn: () => api.getClientTraffic(client.id, hours),
   });
 
+  const { data: sessions } = useQuery({
+    queryKey: ['client-sessions', client.id],
+    queryFn: () => api.getClientSessions(client.id, 50),
+    refetchInterval: 5000,
+  });
+
   return (
     <Card>
       <button className={styles.closeBtn} onClick={onClose}><X size={16} /></button>
 
       <div className={styles.detailHeader}>
-        <span className={`${styles.statusDot} ${online ? styles.online : styles.offline}`} />
+        <span className={`${styles.statusDot} ${client.isConnected ? styles.online : styles.offline}`} />
         <DeviceIcon icon={effectiveIcon(client)} size={24} />
         <div className={styles.detailHeaderInfo}>
           <span className={styles.detailHeaderName} title={name}>{name}</span>
@@ -282,198 +316,354 @@ function ClientDetailPanel({ client, onClose, onSaved, hours }: { client: Client
         </div>
       </div>
 
-      <div className={styles.detailSection}>
-        <div className={styles.detailGrid}>
-          <div className={styles.detailGridItem}>
-            <span className={styles.detailGridLabel}>IP Address</span>
-            <span className={`${styles.detailGridValue} mono`}>{client.ipAddress ?? '—'}</span>
+      {/* Status badge */}
+      <div className={styles.connectionStatus}>
+        <span className={`${styles.statusBadge} ${client.isConnected ? styles.statusOnline : styles.statusOffline}`}>
+          {client.isConnected ? 'Connected' : 'Disconnected'}
+        </span>
+        <span className={styles.lastSeenText}>
+          {client.isConnected ? 'Active now' : `Last seen ${timeAgo(client.lastSeenAt)}`}
+        </span>
+      </div>
+
+      {/* Tabs */}
+      <div className={styles.detailTabs}>
+        <button
+          className={`${styles.detailTab} ${activeTab === 'overview' ? styles.detailTabActive : ''}`}
+          onClick={() => setActiveTab('overview')}
+        >
+          <Activity size={13} />
+          Overview
+        </button>
+        <button
+          className={`${styles.detailTab} ${activeTab === 'traffic' ? styles.detailTabActive : ''}`}
+          onClick={() => setActiveTab('traffic')}
+        >
+          <Globe size={13} />
+          Traffic
+        </button>
+        <button
+          className={`${styles.detailTab} ${activeTab === 'destinations' ? styles.detailTabActive : ''}`}
+          onClick={() => setActiveTab('destinations')}
+        >
+          <Clock size={13} />
+          Details
+        </button>
+        <button
+          className={`${styles.detailTab} ${activeTab === 'sessions' ? styles.detailTabActive : ''}`}
+          onClick={() => setActiveTab('sessions')}
+        >
+          <History size={13} />
+          Sessions
+        </button>
+      </div>
+
+      {/* Overview Tab */}
+      {activeTab === 'overview' && (
+        <>
+          {/* Live bandwidth */}
+          <div className={styles.detailBandwidth}>
+            <div className={styles.bandwidthItem}>
+              <span className={styles.bandwidthLabel}>Download</span>
+              <span className={`${styles.bandwidthValue} ${styles.download}`}>
+                <ArrowDown size={12} />
+                {formatBitsPerSec(client.rxRate)}
+              </span>
+            </div>
+            <div className={styles.bandwidthItem}>
+              <span className={styles.bandwidthLabel}>Upload</span>
+              <span className={`${styles.bandwidthValue} ${styles.upload}`}>
+                <ArrowUp size={12} />
+                {formatBitsPerSec(client.txRate)}
+              </span>
+            </div>
           </div>
-          {client.ipv6Address && (() => {
-            const addrs = client.ipv6Address!.split(',');
-            return addrs.map((addr, i) => (
-              <div key={i} className={styles.detailGridItem}>
-                <span className={styles.detailGridLabel}>{i === 0 ? `IPv6 Address${addrs.length > 1 ? 'es' : ''}` : ''}</span>
-                <span className={`${styles.detailGridValue} mono`}>{addr}</span>
+
+          <div className={styles.detailSection}>
+            <div className={styles.detailGrid}>
+              <div className={styles.detailGridItem}>
+                <span className={styles.detailGridLabel}>IP Address</span>
+                <span className={`${styles.detailGridValue} mono`}>{client.ipAddress ?? '—'}</span>
               </div>
-            ));
-          })()}
-          <div className={styles.detailGridItem}>
-            <span className={styles.detailGridLabel}>Vendor</span>
-            <span className={styles.detailGridValue}>
-              {client.macVendor ? (
-                <span className={styles.vendorInner}>
-                  <VendorIcon vendor={client.macVendor} size={14} />
-                  {client.macVendor}
+              {client.ipv6Address && (() => {
+                const addrs = client.ipv6Address!.split(',');
+                return addrs.map((addr, i) => (
+                  <div key={i} className={styles.detailGridItem}>
+                    <span className={styles.detailGridLabel}>{i === 0 ? `IPv6 Address${addrs.length > 1 ? 'es' : ''}` : ''}</span>
+                    <span className={`${styles.detailGridValue} mono`}>{addr}</span>
+                  </div>
+                ));
+              })()}
+              <div className={styles.detailGridItem}>
+                <span className={styles.detailGridLabel}>Vendor</span>
+                <span className={styles.detailGridValue}>
+                  {client.macVendor ? (
+                    <span className={styles.vendorInner}>
+                      <VendorIcon vendor={client.macVendor} size={14} />
+                      {client.macVendor}
+                    </span>
+                  ) : '—'}
                 </span>
-              ) : '—'}
-            </span>
-          </div>
-          <div className={styles.detailGridItem}>
-            <span className={styles.detailGridLabel}>Source</span>
-            <SourceBadge source={displaySource(client)} />
-          </div>
-          <div className={styles.detailGridItem}>
-            <span className={styles.detailGridLabel}>Connection</span>
-            <span className={styles.detailGridValue}>{getConnectionLabel(client)}</span>
-          </div>
-          {client.isWired === false && (
-            <>
-              {client.wifiTechnology && (
+              </div>
+              <div className={styles.detailGridItem}>
+                <span className={styles.detailGridLabel}>Source</span>
+                <SourceBadge source={displaySource(client)} />
+              </div>
+              <div className={styles.detailGridItem}>
+                <span className={styles.detailGridLabel}>Connection</span>
+                <span className={styles.detailGridValue}>{getConnectionLabel(client)}</span>
+              </div>
+              {client.isWired === false && (
+                <>
+                  {client.wifiTechnology && (
+                    <div className={styles.detailGridItem}>
+                      <span className={styles.detailGridLabel}>WiFi</span>
+                      <span className={styles.detailGridValue}>{formatWifiTech(client.wifiTechnology)}</span>
+                    </div>
+                  )}
+                  {client.wifiChannel !== null && (
+                    <div className={styles.detailGridItem}>
+                      <span className={styles.detailGridLabel}>Channel</span>
+                      <span className={styles.detailGridValue}>{formatChannel(client.wifiChannel)}</span>
+                    </div>
+                  )}
+                  {client.signal !== null && (
+                    <div className={styles.detailGridItem}>
+                      <span className={styles.detailGridLabel}>Experience</span>
+                      <span className={`${styles.detailGridValue} ${styles.experience} ${styles[`exp${getExperience(client.signal)}`]}`}>
+                        {getExperience(client.signal)}
+                      </span>
+                    </div>
+                  )}
+                </>
+              )}
+              {client.uptimeSeconds != null && client.uptimeSeconds > 0 && (
                 <div className={styles.detailGridItem}>
-                  <span className={styles.detailGridLabel}>WiFi</span>
-                  <span className={styles.detailGridValue}>{formatWifiTech(client.wifiTechnology)}</span>
+                  <span className={styles.detailGridLabel}>Uptime</span>
+                  <span className={styles.detailGridValue}>{formatUptime(client.uptimeSeconds)}</span>
                 </div>
               )}
-              {client.wifiChannel !== null && (
-                <div className={styles.detailGridItem}>
-                  <span className={styles.detailGridLabel}>Channel</span>
-                  <span className={styles.detailGridValue}>{formatChannel(client.wifiChannel)}</span>
-                </div>
-              )}
-              {client.signal !== null && (
-                <div className={styles.detailGridItem}>
-                  <span className={styles.detailGridLabel}>Experience</span>
-                  <span className={`${styles.detailGridValue} ${styles.experience} ${styles[`exp${getExperience(client.signal)}`]}`}>
-                    {getExperience(client.signal)}
+              <div className={styles.detailGridItem}>
+                <span className={styles.detailGridLabel}>First Seen</span>
+                <span className={styles.detailGridValue}>{new Date(client.firstSeenAt).toLocaleString()}</span>
+              </div>
+              <div className={styles.detailGridItem}>
+                <span className={styles.detailGridLabel}>Last Seen</span>
+                <span className={styles.detailGridValue}>{new Date(client.lastSeenAt).toLocaleString()}</span>
+              </div>
+              <div className={styles.detailGridItem}>
+                <span className={styles.detailGridLabel}>Known Duration</span>
+                <span className={styles.detailGridValue}>{formatConnectionDuration(client.firstSeenAt, client.lastSeenAt)}</span>
+              </div>
+            </div>
+          </div>
+
+          {(client.txBytes + client.rxBytes) > 0 && (
+            <div className={styles.detailSection}>
+              <div className={styles.detailSectionTitle}>Total Usage</div>
+              <div className={styles.usageBar}>
+                <div className={styles.usageItem}>
+                  <span className={styles.usageLabel}>Downloaded</span>
+                  <span className={`${styles.usageValue} ${styles.download}`}>
+                    <ArrowDown size={11} />{formatBytes(client.rxBytes)}
                   </span>
                 </div>
-              )}
-            </>
-          )}
-          <div className={styles.detailGridItem}>
-            <span className={styles.detailGridLabel}>Activity</span>
-            <span className={styles.detailGridValue}>
-              <span className={styles.download}><ArrowDown size={10} />{formatBitsPerSec(client.rxRate)}</span>
-              {' '}
-              <span className={styles.upload}><ArrowUp size={10} />{formatBitsPerSec(client.txRate)}</span>
-            </span>
-          </div>
-          {(client.txBytes + client.rxBytes) > 0 && (
-            <>
-              <div className={styles.detailGridItem}>
-                <span className={styles.detailGridLabel}>Total Downloaded</span>
-                <span className={`${styles.detailGridValue} ${styles.download}`}>
-                  <ArrowDown size={10} />{formatBytes(client.rxBytes)}
-                </span>
-              </div>
-              <div className={styles.detailGridItem}>
-                <span className={styles.detailGridLabel}>Total Uploaded</span>
-                <span className={`${styles.detailGridValue} ${styles.upload}`}>
-                  <ArrowUp size={10} />{formatBytes(client.txBytes)}
-                </span>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      <div className={styles.detailSectionEdit}>
-        <div className={styles.editSectionTitle}>Edit</div>
-        <div className={styles.editField}>
-          <label className={styles.editLabel}>Display Name</label>
-          <input
-            className={styles.editInput}
-            value={editName}
-            onChange={(e) => setEditName(e.target.value)}
-            placeholder={client.hostname ?? client.macAddress}
-          />
-        </div>
-        <div className={styles.editField}>
-          <label className={styles.editLabel}>Icon</label>
-          <div className={styles.iconGrid}>
-            {ALL_ICONS.map((ic) => (
-              <button
-                key={ic}
-                type="button"
-                className={`${styles.iconOption} ${editIcon === ic ? styles.iconSelected : ''}`}
-                onClick={() => setEditIcon(ic)}
-                title={ic}
-              >
-                <DeviceIcon icon={ic} size={18} />
-              </button>
-            ))}
-          </div>
-        </div>
-        <Button
-          onClick={() => updateMut.mutate({ displayName: editName || undefined, icon: editIcon })}
-          disabled={updateMut.isPending}
-        >
-          {updateMut.isPending ? 'Saving...' : 'Save'}
-        </Button>
-      </div>
-
-      {trafficData && trafficData.applications.length > 0 && (
-        <div className={styles.detailSection}>
-          <div className={styles.detailSectionTitle}>
-            Traffic ({formatTimeRange(hours)})
-            {' — '}
-            <span className={styles.download}><ArrowDown size={9} />{formatBytes(trafficData.totalRxBytes)}</span>
-            {' '}
-            <span className={styles.upload}><ArrowUp size={9} />{formatBytes(trafficData.totalTxBytes)}</span>
-          </div>
-          <div className={styles.detailList}>
-            {trafficData.applications.map((a) => (
-              <div key={a.application} className={styles.trafficAppBlock}>
-                <div className={styles.detailItem}>
-                  <div className={styles.detailItemName}>
-                    <AppIcon name={a.application} size={14} />
-                    <span>{a.application}</span>
-                  </div>
-                  <div className={styles.detailItemStats}>
-                    <span className={styles.download}><ArrowDown size={10} />{formatBytes(a.rxBytes)}</span>
-                    <span className={styles.upload}><ArrowUp size={10} />{formatBytes(a.txBytes)}</span>
-                  </div>
+                <div className={styles.usageItem}>
+                  <span className={styles.usageLabel}>Uploaded</span>
+                  <span className={`${styles.usageValue} ${styles.upload}`}>
+                    <ArrowUp size={11} />{formatBytes(client.txBytes)}
+                  </span>
                 </div>
-                {a.topDestinations && a.topDestinations.length > 0 && (
-                  <div className={styles.destList}>
-                    {a.topDestinations.map((d, i) => {
-                      const domain = d.domain;
-                      const faviconDomain = domain ? domain.replace(/^.*?\.(?=[^.]+\.[^.]+$)/, '') : null;
-                      return (
-                        <div key={i} className={styles.destRow}>
-                          <div className={styles.destRowInfo}>
-                            {faviconDomain && (
-                              <FaviconImg domain={faviconDomain} size={14} />
-                            )}
-                            <span className={styles.destRowDomain} title={domain || d.ip || 'Unknown'}>{domain || d.ip || 'Unknown'}</span>
-                          </div>
-                          {d.ip && <div className={styles.destRowIp} title={d.ip}>{d.ip}</div>}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                <div className={styles.usageItem}>
+                  <span className={styles.usageLabel}>Total</span>
+                  <span className={styles.usageValue}>{formatBytes(client.txBytes + client.rxBytes)}</span>
+                </div>
               </div>
-            ))}
+            </div>
+          )}
+
+          <div className={styles.detailSectionEdit}>
+            <div className={styles.editSectionTitle}>Edit</div>
+            <div className={styles.editField}>
+              <label className={styles.editLabel}>Display Name</label>
+              <input
+                className={styles.editInput}
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                placeholder={client.hostname ?? client.macAddress}
+              />
+            </div>
+            <div className={styles.editField}>
+              <label className={styles.editLabel}>Icon</label>
+              <div className={styles.iconGrid}>
+                {ALL_ICONS.map((ic) => (
+                  <button
+                    key={ic}
+                    type="button"
+                    className={`${styles.iconOption} ${editIcon === ic ? styles.iconSelected : ''}`}
+                    onClick={() => setEditIcon(ic)}
+                    title={ic}
+                  >
+                    <DeviceIcon icon={ic} size={18} />
+                  </button>
+                ))}
+              </div>
+            </div>
+            <Button
+              onClick={() => updateMut.mutate({ displayName: editName || undefined, icon: editIcon })}
+              disabled={updateMut.isPending}
+            >
+              {updateMut.isPending ? 'Saving...' : 'Save'}
+            </Button>
           </div>
-        </div>
+        </>
       )}
 
-      {trafficData && trafficData.topDestinations && trafficData.topDestinations.length > 0 && (
-        <div className={styles.detailSection}>
-          <div className={styles.detailSectionTitle}>Top Destinations ({formatTimeRange(hours)})</div>
-          <div className={styles.detailList}>
-            {trafficData.topDestinations.map((d, i) => {
-              const domain = d.domain;
-              const faviconDomain = domain ? domain.replace(/^.*?\.(?=[^.]+\.[^.]+$)/, '') : null;
-              return (
-                <div key={i} className={styles.detailItem}>
-                  <div className={styles.detailItemName}>
-                    {faviconDomain && (
-                      <FaviconImg domain={faviconDomain} size={14} />
+      {/* Traffic Tab */}
+      {activeTab === 'traffic' && (
+        <>
+          {trafficData && trafficData.applications.length > 0 ? (
+            <div className={styles.detailSection}>
+              <div className={styles.detailSectionTitle}>
+                Applications ({formatTimeRange(hours)})
+                {' — '}
+                <span className={styles.download}><ArrowDown size={9} />{formatBytes(trafficData.totalRxBytes)}</span>
+                {' '}
+                <span className={styles.upload}><ArrowUp size={9} />{formatBytes(trafficData.totalTxBytes)}</span>
+              </div>
+              <div className={styles.detailList}>
+                {trafficData.applications.map((a) => (
+                  <div key={a.application} className={styles.trafficAppBlock}>
+                    <div className={styles.detailItem}>
+                      <div className={styles.detailItemName}>
+                        <AppIcon name={a.application} size={14} />
+                        <span>{a.application}</span>
+                        <span className={styles.trafficPercent}>{a.percentage.toFixed(1)}%</span>
+                      </div>
+                      <div className={styles.detailItemStats}>
+                        <span className={styles.download}><ArrowDown size={10} />{formatBytes(a.rxBytes)}</span>
+                        <span className={styles.upload}><ArrowUp size={10} />{formatBytes(a.txBytes)}</span>
+                      </div>
+                    </div>
+                    {a.topDestinations && a.topDestinations.length > 0 && (
+                      <div className={styles.destList}>
+                        {a.topDestinations.map((d, i) => {
+                          const domain = d.domain;
+                          const faviconDomain = domain ? domain.replace(/^.*?\.(?=[^.]+\.[^.]+$)/, '') : null;
+                          return (
+                            <div key={i} className={styles.destRow}>
+                              <div className={styles.destRowInfo}>
+                                {faviconDomain && (
+                                  <FaviconImg domain={faviconDomain} size={14} />
+                                )}
+                                <span className={styles.destRowDomain} title={domain || d.ip || 'Unknown'}>{domain || d.ip || 'Unknown'}</span>
+                              </div>
+                              {d.ip && <div className={styles.destRowIp} title={d.ip}>{d.ip}</div>}
+                            </div>
+                          );
+                        })}
+                      </div>
                     )}
-                    <span>{domain || d.ip || 'Unknown'}</span>
-                    {domain && d.ip && <span className={styles.destRowIp} style={{ paddingLeft: 0 }}>{d.ip}</span>}
                   </div>
-                  <div className={styles.detailItemStats}>
-                    <span className={styles.download}><ArrowDown size={10} />{formatBytes(d.rxBytes)}</span>
-                    <span className={styles.upload}><ArrowUp size={10} />{formatBytes(d.txBytes)}</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className={styles.emptyTab}>
+              <Globe size={20} className={styles.emptyTabIcon} />
+              <span>No traffic data for {formatTimeRange(hours)}</span>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Destinations Tab */}
+      {activeTab === 'destinations' && (
+        <>
+          {trafficData && trafficData.topDestinations && trafficData.topDestinations.length > 0 ? (
+            <div className={styles.detailSection}>
+              <div className={styles.detailSectionTitle}>Top Destinations ({formatTimeRange(hours)})</div>
+              <div className={styles.detailList}>
+                {trafficData.topDestinations.map((d, i) => {
+                  const domain = d.domain;
+                  const faviconDomain = domain ? domain.replace(/^.*?\.(?=[^.]+\.[^.]+$)/, '') : null;
+                  return (
+                    <div key={i} className={styles.detailItem}>
+                      <div className={styles.detailItemName}>
+                        {faviconDomain && (
+                          <FaviconImg domain={faviconDomain} size={14} />
+                        )}
+                        <span>{domain || d.ip || 'Unknown'}</span>
+                        {domain && d.ip && <span className={styles.destRowIp} style={{ paddingLeft: 0 }}>{d.ip}</span>}
+                      </div>
+                      <div className={styles.detailItemStats}>
+                        <span className={styles.download}><ArrowDown size={10} />{formatBytes(d.rxBytes)}</span>
+                        <span className={styles.upload}><ArrowUp size={10} />{formatBytes(d.txBytes)}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className={styles.emptyTab}>
+              <Clock size={20} className={styles.emptyTabIcon} />
+              <span>No destination data for {formatTimeRange(hours)}</span>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Sessions Tab */}
+      {activeTab === 'sessions' && (
+        <>
+          {sessions && sessions.length > 0 ? (
+            <div className={styles.detailSection}>
+              <div className={styles.detailSectionTitle}>Connection History</div>
+              <div className={styles.sessionList}>
+                {sessions.map((s) => {
+                  const duration = s.disconnectedAt
+                    ? formatConnectionDuration(s.connectedAt, s.disconnectedAt)
+                    : formatConnectionDuration(s.connectedAt, new Date().toISOString());
+                  const isActive = !s.disconnectedAt;
+                  return (
+                    <div key={s.id} className={styles.sessionItem}>
+                      <div className={styles.sessionHeader}>
+                        <span className={`${styles.sessionDot} ${isActive ? styles.online : styles.offline}`} />
+                        <span className={styles.sessionTime}>
+                          {new Date(s.connectedAt).toLocaleString()}
+                        </span>
+                        <span className={styles.sessionDuration}>{duration}</span>
+                      </div>
+                      <div className={styles.sessionDetails}>
+                        {s.ipAddress && <span className={`${styles.sessionMeta} mono`}>{s.ipAddress}</span>}
+                        {s.interface && <span className={styles.sessionMeta}>{s.interface}</span>}
+                        {s.signal != null && <span className={styles.sessionMeta}>{s.signal} dBm</span>}
+                      </div>
+                      {(s.txBytes > 0 || s.rxBytes > 0) && (
+                        <div className={styles.sessionTraffic}>
+                          <span className={styles.download}><ArrowDown size={10} />{formatBytes(s.rxBytes)}</span>
+                          <span className={styles.upload}><ArrowUp size={10} />{formatBytes(s.txBytes)}</span>
+                          <span className={styles.sessionTotal}>{formatBytes(s.txBytes + s.rxBytes)}</span>
+                        </div>
+                      )}
+                      {s.disconnectedAt && (
+                        <div className={styles.sessionDisconnect}>
+                          Disconnected {new Date(s.disconnectedAt).toLocaleString()}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className={styles.emptyTab}>
+              <History size={20} className={styles.emptyTabIcon} />
+              <span>No session history yet</span>
+            </div>
+          )}
+        </>
       )}
     </Card>
   );
@@ -482,13 +672,12 @@ function ClientDetailPanel({ client, onClose, onSaved, hours }: { client: Client
 function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: boolean; onClick: () => void }) {
   const name = c.displayName || c.hostname || c.macAddress;
   const suffix = macSuffix(c.macAddress);
-  const online = isOnline(c.lastSeenAt);
   const connectionLabel = getConnectionLabel(c);
 
   return (
     <tr className={`${styles.clickableRow} ${active ? styles.activeRow : ''}`} onClick={onClick}>
       <td className={styles.nameCell}>
-        <span className={`${styles.statusDot} ${styles.nameDot} ${online ? styles.online : styles.offline}`} />
+        <span className={`${styles.statusDot} ${styles.nameDot} ${c.isConnected ? styles.online : styles.offline}`} />
         <DeviceIcon icon={effectiveIcon(c)} size={16} className={styles.nameIcon} />
         <span className={styles.clientName} title={name}>{name}</span>
         {' '}

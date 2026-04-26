@@ -44,7 +44,7 @@ public class ClientsController(AppDbContext db) : ControllerBase
                 c.Id, c.MacAddress, c.IpAddress, c.Ipv6Address, c.Hostname, c.DisplayName,
                 c.Icon, c.MacVendor, c.Source, c.Interface,
                 c.IsWired, c.WifiTechnology, c.WifiChannel, c.LinkSpeedMbps,
-                c.Rssi, c.Signal, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,
+                c.Rssi, c.Signal, c.IsConnected, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,
                 c.UptimeSeconds, c.FirstSeenAt, c.LastSeenAt
             ))
             .ToListAsync();
@@ -62,7 +62,7 @@ public class ClientsController(AppDbContext db) : ControllerBase
             c.Id, c.MacAddress, c.IpAddress, c.Ipv6Address, c.Hostname, c.DisplayName,
             c.Icon, c.MacVendor, c.Source, c.Interface,
             c.IsWired, c.WifiTechnology, c.WifiChannel, c.LinkSpeedMbps,
-            c.Rssi, c.Signal, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,
+            c.Rssi, c.Signal, c.IsConnected, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,
             c.UptimeSeconds, c.FirstSeenAt, c.LastSeenAt
         ));
     }
@@ -87,13 +87,33 @@ public class ClientsController(AppDbContext db) : ControllerBase
             c.Id, c.MacAddress, c.IpAddress, c.Ipv6Address, c.Hostname, c.DisplayName,
             c.Icon, c.MacVendor, c.Source, c.Interface,
             c.IsWired, c.WifiTechnology, c.WifiChannel, c.LinkSpeedMbps,
-            c.Rssi, c.Signal, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,
+            c.Rssi, c.Signal, c.IsConnected, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,
             c.UptimeSeconds, c.FirstSeenAt, c.LastSeenAt
         ));
     }
 
     [HttpGet("icons")]
     public ActionResult<string[]> GetIcons() => Ok(AvailableIcons);
+
+    [HttpGet("{id:long}/sessions")]
+    public async Task<ActionResult<IReadOnlyList<ClientSessionDto>>> GetSessions(long id, [FromQuery] int limit = 50)
+    {
+        var client = await db.Clients.FindAsync(id);
+        if (client is null) return NotFound();
+
+        var sessions = await db.ClientSessions
+            .Where(s => s.ClientId == id)
+            .OrderByDescending(s => s.ConnectedAt)
+            .Take(Math.Clamp(limit, 1, 200))
+            .Select(s => new ClientSessionDto(
+                s.Id, s.ClientId, s.ConnectedAt, s.DisconnectedAt,
+                s.TxBytes, s.RxBytes, s.IpAddress, s.Interface,
+                s.Signal, s.WifiChannel
+            ))
+            .ToListAsync();
+
+        return Ok(sessions);
+    }
 
     /// <summary>Delete all clients, allowing them to be re-discovered from scratch.</summary>
     [HttpDelete]

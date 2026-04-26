@@ -206,6 +206,7 @@ export interface AppSettingsDto {
   retentionTrafficDays: number;
   retentionGeoTrafficDays: number;
   retentionArpEntriesDays: number;
+  retentionClientSessionsDays: number;
 }
 
 export interface AppSettingsUpdateDto {
@@ -215,6 +216,7 @@ export interface AppSettingsUpdateDto {
   retentionTrafficDays?: number;
   retentionGeoTrafficDays?: number;
   retentionArpEntriesDays?: number;
+  retentionClientSessionsDays?: number;
 }
 
 export interface DataPurgeResultDto {
@@ -223,6 +225,7 @@ export interface DataPurgeResultDto {
   trafficDeleted: number;
   geoTrafficDeleted: number;
   arpEntriesDeleted: number;
+  clientSessionsDeleted: number;
 }
 
 export interface ActiveGeoCountryDto {
@@ -258,6 +261,7 @@ export interface ClientDto {
   linkSpeedMbps: number | null;
   rssi: number | null;
   signal: number | null;
+  isConnected: boolean;
   txRate: number;
   rxRate: number;
   txBytes: number;
@@ -270,6 +274,19 @@ export interface ClientDto {
 export interface ClientUpdateDto {
   displayName?: string;
   icon?: string;
+}
+
+export interface ClientSessionDto {
+  id: number;
+  clientId: number;
+  connectedAt: string;
+  disconnectedAt: string | null;
+  txBytes: number;
+  rxBytes: number;
+  ipAddress: string | null;
+  interface: string | null;
+  signal: number | null;
+  wifiChannel: number | null;
 }
 
 export interface DeviceCreateDto {
@@ -423,6 +440,8 @@ export const api = {
   getClient: (id: number) => fetchJson<ClientDto>(`/clients/${id}`),
   updateClient: (id: number, dto: ClientUpdateDto) => putJson<ClientDto>(`/clients/${id}`, dto),
   getClientIcons: () => fetchJson<string[]>('/clients/icons'),
+  getClientSessions: (id: number, limit?: number) =>
+    fetchJson<ClientSessionDto[]>(`/clients/${id}/sessions${limit ? `?limit=${limit}` : ''}`),
   resetClients: () => deleteReq('/clients'),
 
   // === App Settings ===
