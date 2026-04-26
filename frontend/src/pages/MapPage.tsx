@@ -4,7 +4,7 @@ import Globe from 'react-globe.gl';
 import * as THREE from 'three';
 import { feature } from 'topojson-client';
 import type { Topology } from 'topojson-specification';
-import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto, type ActiveGeoCountryDto } from '../api';
+import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto } from '../api';
 import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
 import { AppIcon, FaviconImg } from '../components/AppIcons';
 import { formatBytes } from '../utils';
@@ -734,13 +734,13 @@ function CountryDetail({ detail, totalBytes }: { detail: GeoCountryDetailDto; to
                           <span className={styles.destDomain} title={d.domain}>{d.domain}</span>
                         </>
                       ) : (
-                        <span className={styles.destIp} title={d.ip}>{d.ip}</span>
+                        <span className={styles.destIp} title={d.ip ?? undefined}>{d.ip}</span>
                       )}
                     </span>
                     <span className={styles.detailItemBytes}>{formatBytes(d.totalBytes)}</span>
                   </div>
                   {d.domain && d.ip && (
-                    <div className={styles.destIpSub} title={d.ip}>{d.ip}</div>
+                    <div className={styles.destIpSub} title={d.ip ?? undefined}>{d.ip}</div>
                   )}
                   {d.asn && (
                     <div className={styles.destAsn} title={d.asn}>{d.asn}</div>
