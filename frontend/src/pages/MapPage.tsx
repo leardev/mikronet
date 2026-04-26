@@ -1,9 +1,10 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Globe from 'react-globe.gl';
+import * as THREE from 'three';
 import { feature } from 'topojson-client';
 import type { Topology } from 'topojson-specification';
-import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto } from '../api';
+import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto, type ActiveGeoCountryDto } from '../api';
 import { Card, EmptyState } from '../components/ui';
 import { AppIcon, FaviconImg } from '../components/AppIcons';
 import { formatBytes } from '../utils';
@@ -73,15 +74,8 @@ interface ArcDatum {
   stroke: number;
   dashAnimateTime: number;
   label: string;
-}
-
-interface RingDatum {
-  lat: number;
-  lng: number;
-  maxR: number;
-  propagationSpeed: number;
-  repeatPeriod: number;
-  color: string;
+  txBytes: number;
+  rxBytes: number;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -90,7 +84,7 @@ type GlobeFeature = any;
 export function MapPage() {
   const globeRef = useRef<any>(null);    // eslint-disable-line @typescript-eslint/no-explicit-any
   const containerRef = useRef<HTMLDivElement>(null);
-  const [globeWidth, setGlobeWidth] = useState(800);
+  const [globeWidth, setGlobeWidth] = useState(0);
   const [countries, setCountries] = useState<GlobeFeature[]>([]);
   const [selectedCountry, setSelectedCountry] = useState<string | null>(null);
 
@@ -127,13 +121,17 @@ export function MapPage() {
     }
   }, [countries]);
 
-  // Track container width for responsive sizing
-  useEffect(() => {
-    const el = containerRef.current;
+  // Track container width — use callback ref so it works even when the container mounts late (after loading)
+  const containerObsRef = useRef<ResizeObserver | null>(null);
+  const containerRefCb = useCallback((el: HTMLDivElement | null) => {
+    // Cleanup previous observer
+    if (containerObsRef.current) { containerObsRef.current.disconnect(); containerObsRef.current = null; }
+    containerRef.current = el;
     if (!el) return;
+    setGlobeWidth(el.clientWidth);
     const obs = new ResizeObserver(([entry]) => setGlobeWidth(entry.contentRect.width));
     obs.observe(el);
-    return () => obs.disconnect();
+    containerObsRef.current = obs;
   }, []);
 
   // Build lookup maps from traffic data
@@ -159,11 +157,18 @@ export function MapPage() {
     return { totalCountries, totalConns, totalRx, totalTx, totalBytes: totalRx + totalTx };
   }, [geoData]);
 
-  // Animated arcs from home to each country with traffic
+  // Live active connections — drives arcs and dots
+  const { data: activeGeo } = useQuery({
+    queryKey: ['geo-traffic-active'],
+    queryFn: () => api.getActiveGeoTraffic(),
+    refetchInterval: 5_000,
+  });
+
+  // Animated arcs from home to each country with ACTIVE connections
   const arcsData = useMemo<ArcDatum[]>(() => {
-    if (!geoData) return [];
-    const maxB = Math.max(...geoData.map(g => g.txBytes + g.rxBytes), 1);
-    return geoData
+    if (!activeGeo) return [];
+    const maxB = Math.max(...activeGeo.map(g => g.txBytes + g.rxBytes), 1);
+    return activeGeo
       .filter(g => COUNTRY_CENTROIDS[g.countryCode])
       .map(g => {
         const [lat, lng] = COUNTRY_CENTROIDS[g.countryCode];
@@ -173,33 +178,128 @@ export function MapPage() {
           startLng: HOME_LNG,
           endLat: lat,
           endLng: lng,
-          color: ['rgba(0,111,255,0.6)', 'rgba(77,166,255,0.3)'] as [string, string],
-          stroke: 0.4 + t * 1.6,
-          // Faster animation for higher traffic
-          dashAnimateTime: 4000 - t * 3000,
+          color: ['rgba(0,111,255,0.35)', 'rgba(77,166,255,0.15)'] as [string, string],
+          stroke: 0.15 + t * 0.35,
+          dashAnimateTime: 0,
           label: g.countryName ?? g.countryCode,
+          txBytes: g.txBytes,
+          rxBytes: g.rxBytes,
         };
       });
-  }, [geoData]);
+  }, [activeGeo]);
 
-  // Pulsing rings on countries with traffic
-  const ringsData = useMemo<RingDatum[]>(() => {
-    if (!geoData) return [];
-    return geoData
-      .filter(g => COUNTRY_CENTROIDS[g.countryCode])
-      .map(g => {
-        const [lat, lng] = COUNTRY_CENTROIDS[g.countryCode];
-        const t = Math.log(1 + g.connectionCount) / Math.log(1 + maxConns);
-        return {
-          lat,
-          lng,
-          maxR: 1.5 + t * 3,
-          propagationSpeed: 1 + t * 2,
-          repeatPeriod: 1200 - t * 600,
-          color: `rgba(0,111,255,${0.3 + t * 0.4})`,
-        };
-      });
-  }, [geoData, maxConns]);
+  // THREE.js sphere meshes following each arc — exact replica of three-globe's CubicBezierCurve3.
+  // Source confirmed: three-globe builds arcs as cubic Bézier with control points at t=0.25/0.75
+  // on the great-circle interpolation, raised to 1.5× the computed arc altitude.
+  // Two spheres per arc: upload (home→country, blue) and download (country→home, purple).
+  // Period is bandwidth-driven: slowest = 5000ms (refetch interval), fastest ~800ms (at 1Gbit).
+  useEffect(() => {
+    if (!globeRef.current || arcsData.length === 0) return;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const scene = (globeRef.current as any).scene?.() as THREE.Scene | undefined;
+    if (!scene) return;
+
+    const GLOBE_RADIUS = 100;
+    const ARC_ALT_SCALE = 0.4; // must match arcAltitudeAutoScale prop
+    const REFETCH_MS = 5000;   // matches refetchInterval
+    const MIN_PERIOD = 800;    // period at 1Gbit reference
+    // 1Gbit/s reference: bytes-per-refetch-interval at full speed
+    const BYTES_REF = 125_000_000 * (REFETCH_MS / 1000); // ~625 MB
+
+    function bytesToPeriod(bytes: number): number {
+      const t = Math.log(1 + Math.min(bytes, BYTES_REF)) / Math.log(1 + BYTES_REF);
+      return REFETCH_MS - t * (REFETCH_MS - MIN_PERIOD); // 800–5000ms
+    }
+
+    // Exact polar2Cartesian from three-globe/src/utils/coordTranslate.js
+    function p2c(lat: number, lng: number, relAlt = 0): THREE.Vector3 {
+      const phi = (90 - lat) * Math.PI / 180;
+      const theta = (90 - lng) * Math.PI / 180;
+      const r = GLOBE_RADIUS * (1 + relAlt);
+      return new THREE.Vector3(
+        r * Math.sin(phi) * Math.cos(theta),
+        r * Math.cos(phi),
+        r * Math.sin(phi) * Math.sin(theta),
+      );
+    }
+
+    // Haversine angular distance in radians — same as d3.geoDistance
+    function geoDistRad(lat1: number, lng1: number, lat2: number, lng2: number): number {
+      const r = Math.PI / 180;
+      const f1 = lat1 * r, l1 = lng1 * r, f2 = lat2 * r, l2 = lng2 * r;
+      const a = Math.sin((f2 - f1) / 2) ** 2 + Math.cos(f1) * Math.cos(f2) * Math.sin((l2 - l1) / 2) ** 2;
+      return 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    // Great-circle SLERP in the polar2Cartesian coordinate space — matches d3.geoInterpolate
+    function makeGeoInterp(lat1: number, lng1: number, lat2: number, lng2: number) {
+      const u0 = p2c(lat1, lng1).normalize();
+      const u1 = p2c(lat2, lng2).normalize();
+      const q = new THREE.Quaternion().setFromUnitVectors(u0, u1);
+      return (t: number) => {
+        const qt = new THREE.Quaternion().slerpQuaternions(new THREE.Quaternion(), q, t);
+        return u0.clone().applyQuaternion(qt); // unit vector at t
+      };
+    }
+
+    const geometry = new THREE.SphereGeometry(0.6, 10, 10);
+    // Two materials: upload = blue, download = purple
+    const matTx = new THREE.MeshBasicMaterial({ color: 0x4da6ff }); // upload (away)
+    const matRx = new THREE.MeshBasicMaterial({ color: 0xa78bfa }); // download (toward us)
+
+    type SphereEntry = { mesh: THREE.Mesh; curve: THREE.CubicBezierCurve3; period: number; startTime: number; reverse: boolean };
+    const entries: SphereEntry[] = [];
+
+    for (const arc of arcsData) {
+      // altitude = d3.geoDistance / 2 * altAutoScale  (three-globe source, arcs.js)
+      const dist = geoDistRad(arc.startLat, arc.startLng, arc.endLat, arc.endLng);
+      const altitude = dist / 2 * ARC_ALT_SCALE;
+      const cpAlt = 1.5 * altitude; // calcAltCp with startAlt=endAlt=0
+      const interp = makeGeoInterp(arc.startLat, arc.startLng, arc.endLat, arc.endLng);
+
+      // Cubic Bézier matching three-globe's calcCurve exactly
+      const P0 = p2c(arc.startLat, arc.startLng, 0);
+      const P1 = interp(0.25).multiplyScalar(GLOBE_RADIUS * (1 + cpAlt));
+      const P2 = interp(0.75).multiplyScalar(GLOBE_RADIUS * (1 + cpAlt));
+      const P3 = p2c(arc.endLat, arc.endLng, 0);
+      const curve = new THREE.CubicBezierCurve3(P0, P1, P2, P3);
+
+      // Upload dot: home → country (t: 0→1), blue
+      if (arc.txBytes > 0) {
+        const mesh = new THREE.Mesh(geometry, matTx);
+        scene.add(mesh);
+        entries.push({ mesh, curve, period: bytesToPeriod(arc.txBytes), startTime: Date.now(), reverse: false });
+      }
+      // Download dot: country → home (t: 1→0 = curve.getPoint(1-t)), purple
+      if (arc.rxBytes > 0) {
+        const mesh = new THREE.Mesh(geometry, matRx);
+        scene.add(mesh);
+        // Stagger start by half a period so up/down dots don't overlap at endpoints
+        entries.push({ mesh, curve, period: bytesToPeriod(arc.rxBytes), startTime: Date.now() - bytesToPeriod(arc.rxBytes) / 2, reverse: true });
+      }
+    }
+
+    let rafId: number;
+    function animate() {
+      const now = Date.now();
+      for (const e of entries) {
+        const t = ((now - e.startTime) % e.period) / e.period;
+        e.mesh.position.copy(e.curve.getPoint(e.reverse ? 1 - t : t));
+      }
+      rafId = requestAnimationFrame(animate);
+    }
+    animate();
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      for (const e of entries) {
+        scene.remove(e.mesh);
+      }
+      geometry.dispose();
+      matTx.dispose();
+      matRx.dispose();
+    };
+  }, [arcsData]);
 
   // Polygon color — blue intensity by connection count
   const capColor = useCallback((feat: GlobeFeature) => {
@@ -333,8 +433,8 @@ export function MapPage() {
           )}
 
           <div className={styles.globeWrapper}>
-            <div ref={containerRef} className={styles.globeContainer}>
-              <Globe
+            <div ref={containerRefCb} className={styles.globeContainer}>
+              {globeWidth > 0 && <Globe
                 ref={globeRef}
                 width={globeWidth}
                 height={560}
@@ -351,24 +451,18 @@ export function MapPage() {
                 polygonAltitude={altFn}
                 polygonsTransitionDuration={300}
                 arcsData={arcsData}
+                arcsTransitionDuration={0}
                 arcStartLat={(d: object) => (d as ArcDatum).startLat}
                 arcStartLng={(d: object) => (d as ArcDatum).startLng}
                 arcEndLat={(d: object) => (d as ArcDatum).endLat}
                 arcEndLng={(d: object) => (d as ArcDatum).endLng}
                 arcColor={(d: object) => (d as ArcDatum).color}
                 arcStroke={(d: object) => (d as ArcDatum).stroke}
-                arcDashLength={0.6}
-                arcDashGap={0.3}
-                arcDashAnimateTime={(d: object) => (d as ArcDatum).dashAnimateTime}
+                arcDashLength={1}
+                arcDashGap={0}
+                arcDashAnimateTime={0}
                 arcAltitudeAutoScale={0.4}
-                ringsData={ringsData}
-                ringLat={(d: object) => (d as RingDatum).lat}
-                ringLng={(d: object) => (d as RingDatum).lng}
-                ringColor={() => (t: number) => `rgba(0,111,255,${1 - t})`}
-                ringMaxRadius={(d: object) => (d as RingDatum).maxR}
-                ringPropagationSpeed={(d: object) => (d as RingDatum).propagationSpeed}
-                ringRepeatPeriod={(d: object) => (d as RingDatum).repeatPeriod}
-              />
+              />}
             </div>
             {/* Home marker indicator */}
             <div className={styles.homeIndicator}>
@@ -604,8 +698,8 @@ function CountryDetail({ detail, totalBytes }: { detail: GeoCountryDetailDto; to
                 <div key={`${p.protocol}-${p.port}-${i}`} className={styles.detailListItem}>
                   <div className={styles.detailItemHeader}>
                     <span className={styles.detailItemName}>
-                      <span className={styles.protoBadge}>{p.protocol}</span>
-                      {p.port != null && <span className={styles.portNum}>:{p.port}</span>}
+                      {p.name}
+                      {p.port != null && p.port !== 0 && <span className={styles.portNum}> ({p.protocol}:{p.port})</span>}
                     </span>
                     <span className={styles.detailItemBytes}>{formatBytes(p.totalBytes)}</span>
                   </div>

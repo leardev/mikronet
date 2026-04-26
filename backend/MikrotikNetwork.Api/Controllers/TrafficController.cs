@@ -2,12 +2,13 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Dtos;
+using MikrotikNetwork.Api.Services;
 
 namespace MikrotikNetwork.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/[controller]")]
-public class TrafficController(AppDbContext db) : ControllerBase
+public class TrafficController(AppDbContext db, DevicePollingService pollingService) : ControllerBase
 {
     [HttpGet("applications")]
     public async Task<ActionResult<TrafficSummaryDto>> GetByApplication([FromQuery] double hours = 24, [FromQuery] Guid? deviceId = null)
@@ -336,10 +337,9 @@ public class TrafficController(AppDbContext db) : ControllerBase
         return Ok(new ClientTrafficSummaryDto(totalTx, totalRx, apps, topDestinations));
     }
 
-    [HttpGet("geo/{countryCode}")]
+    [HttpGet("geo/{countryCode:length(2)}")]
     public async Task<ActionResult<GeoCountryDetailDto>> GetGeoCountryDetail(string countryCode, [FromQuery] double hours = 24)
     {
-        if (countryCode.Length != 2) return BadRequest();
         countryCode = countryCode.ToUpperInvariant();
         var since = DateTime.UtcNow.AddHours(-hours);
 
@@ -379,7 +379,9 @@ public class TrafficController(AppDbContext db) : ControllerBase
             .ToListAsync();
 
         var protoDtos = topProtos.Select(p => new GeoCountryProtocolDto(
-            p.Protocol, p.Port, p.Tx, p.Rx, p.Tx + p.Rx
+            p.Protocol, p.Port,
+            p.Port is > 0 ? (ApplicationClassifier.ClassifyByPort(p.Protocol, p.Port.Value) ?? $"{p.Protocol}/{p.Port}") : p.Protocol,
+            p.Tx, p.Rx, p.Tx + p.Rx
         )).ToList();
 
         // Top destinations (domain/IP)
@@ -423,5 +425,11 @@ public class TrafficController(AppDbContext db) : ControllerBase
             .ToList();
 
         return Ok(result);
+    }
+
+    [HttpGet("geo/active")]
+    public ActionResult<IReadOnlyList<ActiveGeoCountryDto>> GetActiveGeoTraffic()
+    {
+        return Ok(pollingService.ActiveGeoCountries);
     }
 }

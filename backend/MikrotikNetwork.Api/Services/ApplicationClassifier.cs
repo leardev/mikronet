@@ -149,7 +149,7 @@ public static class ApplicationClassifier
         return "Other";
     }
 
-    private static string? ClassifyByPort(string proto, int port)
+    internal static string? ClassifyByPort(string proto, int port)
     {
         return port switch
         {

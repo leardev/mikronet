@@ -22,7 +22,8 @@ builder.Services.AddSingleton<MacVendorService>();
 builder.Services.AddSingleton<IconService>();
 
 // Background services
-builder.Services.AddHostedService<DevicePollingService>();
+builder.Services.AddSingleton<DevicePollingService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<DevicePollingService>());
 builder.Services.AddHostedService<MmdbUpdateService>();
 builder.Services.AddHostedService<DataRetentionService>();
 

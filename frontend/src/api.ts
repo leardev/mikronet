@@ -168,6 +168,7 @@ export interface GeoCountryApplicationDto {
 export interface GeoCountryProtocolDto {
   protocol: string;
   port: number | null;
+  name: string;
   txBytes: number;
   rxBytes: number;
   totalBytes: number;
@@ -224,11 +225,15 @@ export interface DataPurgeResultDto {
   arpEntriesDeleted: number;
 }
 
+export interface ActiveGeoCountryDto {
+  countryCode: string;
+  countryName: string | null;
+  connectionCount: number;
+  txBytes: number;
+  rxBytes: number;
+}
+
 export interface ArpEntryDto {
-  id: number;
-  deviceId: string;
-  deviceName: string;
-  ipAddress: string;
   macAddress: string;
   interface: string | null;
   hostname: string | null;
@@ -405,6 +410,8 @@ export const api = {
     fetchJson<GeoTrafficCountryDto[]>(`/traffic/geo${hours ? `?hours=${hours}` : ''}`),
   getGeoCountryDetail: (countryCode: string, hours?: number) =>
     fetchJson<GeoCountryDetailDto>(`/traffic/geo/${encodeURIComponent(countryCode)}${hours ? `?hours=${hours}` : ''}`),
+  getActiveGeoTraffic: () =>
+    fetchJson<ActiveGeoCountryDto[]>('/traffic/geo/active'),
 
   getClients: (search?: string, source?: string) => {
     const params = new URLSearchParams();

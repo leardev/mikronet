@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net.Sockets;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
+using MikrotikNetwork.Api.Dtos;
 using MikrotikNetwork.Api.Models;
 
 namespace MikrotikNetwork.Api.Services;
@@ -30,6 +31,10 @@ public class DevicePollingService(
 
     // Cache of IPs we've already attempted PTR lookups for (to avoid repeated failures)
     private readonly ConcurrentDictionary<string, bool> _ptrAttempted = new(StringComparer.OrdinalIgnoreCase);
+
+    // Live active geo traffic snapshot — rebuilt every poll cycle from current connections
+    private volatile IReadOnlyList<ActiveGeoCountryDto> _activeGeoCountries = [];
+    public IReadOnlyList<ActiveGeoCountryDto> ActiveGeoCountries => _activeGeoCountries;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -744,6 +749,33 @@ public class DevicePollingService(
                 if (key.StartsWith(prefix) && !activeKeys.Contains(key))
                     _prevConnectionBytes.TryRemove(key, out _);
             }
+
+            // Build live active-geo snapshot from current open connections
+            var liveGeo = new Dictionary<string, (string? CountryName, long Count, long TxBytes, long RxBytes)>();
+            foreach (var conn in allConnections)
+            {
+                conn.TryGetValue("dst-address", out var da);
+                if (da == null) continue;
+                var dIp = da.Contains(':') ? da[..da.LastIndexOf(':')] : da.Split(':')[0];
+                var g = geoIp.Lookup(dIp);
+                if (g == null || g.CountryCode == "??") continue;
+
+                conn.TryGetValue("orig-bytes", out var ob);
+                conn.TryGetValue("repl-bytes", out var rb);
+                conn.TryGetValue("orig-fasttrack-bytes", out var ofb);
+                conn.TryGetValue("repl-fasttrack-bytes", out var rfb);
+                var tx = (long.TryParse(ob, out var obv) ? obv : 0) + (long.TryParse(ofb, out var ofbv) ? ofbv : 0);
+                var rx = (long.TryParse(rb, out var rbv) ? rbv : 0) + (long.TryParse(rfb, out var rfbv) ? rfbv : 0);
+
+                if (liveGeo.TryGetValue(g.CountryCode, out var e))
+                    liveGeo[g.CountryCode] = (e.CountryName ?? g.CountryName, e.Count + 1, e.TxBytes + tx, e.RxBytes + rx);
+                else
+                    liveGeo[g.CountryCode] = (g.CountryName, 1, tx, rx);
+            }
+            _activeGeoCountries = liveGeo
+                .Select(kv => new ActiveGeoCountryDto(kv.Key, kv.Value.CountryName, kv.Value.Count, kv.Value.TxBytes, kv.Value.RxBytes))
+                .OrderByDescending(c => c.TxBytes + c.RxBytes)
+                .ToList();
 
             // --- Second-pass reclassification ---
             // After processing all connections, _dnsReverseMap is more complete
