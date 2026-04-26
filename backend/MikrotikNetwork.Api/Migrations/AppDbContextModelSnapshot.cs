@@ -42,6 +42,31 @@ namespace MikrotikNetwork.Api.Migrations
                         {
                             Key = "traffic.dnsEnrichment",
                             Value = "true"
+                        },
+                        new
+                        {
+                            Key = "retention.deviceMetrics.days",
+                            Value = "30"
+                        },
+                        new
+                        {
+                            Key = "retention.latency.days",
+                            Value = "30"
+                        },
+                        new
+                        {
+                            Key = "retention.traffic.days",
+                            Value = "14"
+                        },
+                        new
+                        {
+                            Key = "retention.geoTraffic.days",
+                            Value = "30"
+                        },
+                        new
+                        {
+                            Key = "retention.arpEntries.days",
+                            Value = "7"
                         });
                 });
 
@@ -211,8 +236,8 @@ namespace MikrotikNetwork.Api.Migrations
 
                     b.Property<string>("EncryptedPassword")
                         .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)");
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
 
                     b.Property<string>("FirmwareVersion")
                         .HasMaxLength(50)
@@ -220,8 +245,8 @@ namespace MikrotikNetwork.Api.Migrations
 
                     b.Property<string>("Host")
                         .IsRequired()
-                        .HasMaxLength(45)
-                        .HasColumnType("character varying(45)");
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
 
                     b.Property<DateTime?>("LastSeenAt")
                         .HasColumnType("timestamp with time zone");

@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { Card, EmptyState } from '../components/ui';
+import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelector';
 import { formatLatency } from '../utils';
 import { Clock } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
@@ -10,10 +12,14 @@ const COLORS = ['#006fff', '#00b373', '#f5a623', '#f03d3d', '#00b4d8'];
 
 export function LatencyPage() {
   const { data: hosts, isLoading } = useQuery({ queryKey: ['latency-hosts'], queryFn: api.getLatencyHosts, refetchInterval: 5_000 });
+  const [hours, setHours] = useState(DEFAULT_HOURS);
 
   return (
     <div className={styles.page}>
-      <h1 className={styles.title}>Latency Monitor</h1>
+      <div className={styles.pageHeader}>
+        <h1 className={styles.title}>Latency Monitor</h1>
+        <TimeRangeSelector value={hours} onChange={setHours} />
+      </div>
 
       {isLoading ? (
         <div className={styles.loading}>Loading...</div>
@@ -24,7 +30,7 @@ export function LatencyPage() {
       ) : (
         <div className={styles.grid}>
           {hosts.map((h, i) => (
-            <LatencyCard key={h.id} host={h} color={COLORS[i % COLORS.length]} />
+            <LatencyCard key={h.id} host={h} color={COLORS[i % COLORS.length]} hours={hours} />
           ))}
         </div>
       )}
@@ -32,10 +38,10 @@ export function LatencyPage() {
   );
 }
 
-function LatencyCard({ host, color }: { host: { id: string; label: string; host: string; latestLatencyMs: number | null }; color: string }) {
+function LatencyCard({ host, color, hours }: { host: { id: string; label: string; host: string; latestLatencyMs: number | null }; color: string; hours: number }) {
   const { data } = useQuery({
-    queryKey: ['latency-detail', host.id],
-    queryFn: () => api.getLatencyDetail(host.id, 24),
+    queryKey: ['latency-detail', host.id, hours],
+    queryFn: () => api.getLatencyDetail(host.id, hours),
     refetchInterval: 5_000,
   });
 

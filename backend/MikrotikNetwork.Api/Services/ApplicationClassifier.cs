@@ -16,6 +16,7 @@ public static class ApplicationClassifier
     private static List<(string App, string[] Fragments)> _domainPatterns = [];
     private static HashSet<string> _refinableTags = new(StringComparer.OrdinalIgnoreCase);
     private static List<(string Keyword, string App, HashSet<string> AsDomains)> _hostnameKeywords = [];
+    private static string[] _cdnSuffixes = [];
 
     /// <summary>
     /// Load application signatures from the JSON mapping file.
@@ -99,9 +100,18 @@ public static class ApplicationClassifier
             _hostnameKeywords = list;
         }
 
+        // CDN suffixes — for extracting origin domains from CDN wrappers
+        if (root.TryGetProperty("cdnSuffixes", out var cdnSection) &&
+            cdnSection.TryGetProperty("suffixes", out var cdnArr))
+        {
+            _cdnSuffixes = cdnArr.EnumerateArray()
+                .Select(e => e.GetString()!.ToLowerInvariant())
+                .ToArray();
+        }
+
         Console.WriteLine($"[ApplicationClassifier] Loaded {_asDomains.Count} AS domains, " +
                           $"{_asNameKeywords.Count} AS name keywords, {_domainPatterns.Count} domain patterns, " +
-                          $"{_hostnameKeywords.Count} hostname keyword rules");
+                          $"{_hostnameKeywords.Count} hostname keyword rules, {_cdnSuffixes.Length} CDN suffixes");
     }
 
     /// <summary>
@@ -270,8 +280,29 @@ public static class ApplicationClassifier
             8291 => "Winbox",
             8728 or 8729 => "RouterOS API",
 
+            // Home Automation
+            8123 => "Home Assistant",
+            21064 => "HomeKit Bridge",
+
             _ => null
         };
+    }
+
+    /// <summary>
+    /// Returns true if the classification can be further refined by ASN/domain data.
+    /// Includes explicit refinable tags and fallback port labels like "TCP/40800".
+    /// </summary>
+    private static bool IsRefinable(string classification)
+    {
+        if (_refinableTags.Contains(classification)) return true;
+        // Unrecognized port classifications (e.g. "TCP/40800", "UDP/5101") are always refinable
+        if (classification.Length > 4 &&
+            (classification.StartsWith("TCP/", StringComparison.Ordinal) ||
+             classification.StartsWith("UDP/", StringComparison.Ordinal)))
+        {
+            return int.TryParse(classification.AsSpan(4), out _);
+        }
+        return false;
     }
 
     /// <summary>
@@ -281,7 +312,7 @@ public static class ApplicationClassifier
     public static string RefineByAsn(string current, string? asName, string? asDomain)
     {
         // Only refine generic or ambiguous classifications
-        if (!_refinableTags.Contains(current)) return current;
+        if (!IsRefinable(current)) return current;
 
         // Try AS domain exact match first (most precise)
         if (asDomain != null && _asDomains.TryGetValue(asDomain, out var byDomain))
@@ -305,13 +336,15 @@ public static class ApplicationClassifier
     /// Further refine using the resolved destination domain / reverse DNS hostname.
     /// Call after RefineByAsn — catches cases where ASN is a CDN but domain reveals the service.
     /// Also applies ASN-scoped hostname keyword rules first (e.g. whatsapp-*.facebook.com → WhatsApp).
+    /// When the hostname is a CDN wrapper (e.g. video.twimg.com.cdn.cloudflare.net), the embedded
+    /// origin domain is extracted and matched as well.
     /// </summary>
     public static string RefineByDomain(string current, string? dstDomain, string? asDomain = null)
     {
         if (dstDomain == null) return current;
 
         // Only refine if current classification is in the refinable set
-        if (!_refinableTags.Contains(current)) return current;
+        if (!IsRefinable(current)) return current;
 
         var d = dstDomain.ToLowerInvariant();
 
@@ -325,16 +358,67 @@ public static class ApplicationClassifier
             }
         }
 
+        // Try matching the full hostname first
+        var result = MatchDomainPatterns(d);
+        if (result != null) return result;
+
+        // If the hostname is a CDN wrapper, extract the embedded origin domain and try again.
+        // CDN patterns: *.cdn.cloudflare.net, *.map.fastly.net, *.edgekey.net, *.akamaized.net, etc.
+        var origin = ExtractCdnOriginDomain(d);
+        if (origin != null)
+        {
+            // Try hostname keywords with the origin domain too
+            if (asDomain != null)
+            {
+                foreach (var (keyword, app, asDomains) in _hostnameKeywords)
+                {
+                    if (origin.Contains(keyword) && asDomains.Contains(asDomain))
+                        return app;
+                }
+            }
+
+            result = MatchDomainPatterns(origin);
+            if (result != null) return result;
+        }
+
+        return current;
+    }
+
+    /// <summary>
+    /// Try matching a hostname against all loaded domain patterns.
+    /// Returns the matched application name, or null if no match.
+    /// </summary>
+    private static string? MatchDomainPatterns(string hostname)
+    {
         foreach (var (app, fragments) in _domainPatterns)
         {
             foreach (var fragment in fragments)
             {
-                if (MatchesDomain(d, fragment))
+                if (MatchesDomain(hostname, fragment))
                     return app;
             }
         }
+        return null;
+    }
 
-        return current;
+    /// <summary>
+    /// CDN wrappers embed the origin domain before the CDN suffix.
+    /// E.g. "video.twimg.com.cdn.cloudflare.net" → "video.twimg.com"
+    ///      "dualstack.twimg.twitter.map.fastly.net" → "dualstack.twimg.twitter"
+    ///      "res-8.public.onecdn.static.microsoft.cdn.cloudflare.net" → "res-8.public.onecdn.static.microsoft"
+    /// Returns null if the hostname is not a recognized CDN wrapper.
+    /// </summary>
+    private static string? ExtractCdnOriginDomain(string hostname)
+    {
+        foreach (var suffix in _cdnSuffixes)
+        {
+            if (hostname.EndsWith(suffix, StringComparison.Ordinal) && hostname.Length > suffix.Length)
+            {
+                return hostname[..^suffix.Length];
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

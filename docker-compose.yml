@@ -18,7 +18,7 @@ services:
 
   # --- .NET Backend ---
   backend:
-    image: registry.leardev.de/leardev/mikrotik-network-server/backend:latest
+    #image: registry.leardev.de/leardev/mikrotik-network-server/backend:latest
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -36,7 +36,7 @@ services:
 
   # --- React Frontend ---
   frontend:
-    image: registry.leardev.de/leardev/mikrotik-network-server/frontend:latest
+    #image: registry.leardev.de/leardev/mikrotik-network-server/frontend:latest
     build:
       context: ./frontend
       dockerfile: Dockerfile

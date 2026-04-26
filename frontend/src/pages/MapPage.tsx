@@ -8,6 +8,7 @@ import { Card, EmptyState } from '../components/ui';
 import { AppIcon, FaviconImg } from '../components/AppIcons';
 import { formatBytes } from '../utils';
 import { Globe as GlobeIcon, ChevronUp, ChevronDown, ChevronRight, ArrowDownRight, ArrowUpRight, Zap, MapPin, Activity, Loader2 } from 'lucide-react';
+import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelector';
 import { numericToAlpha2 } from '../countryCodeMap';
 import styles from './MapPage.module.css';
 
@@ -95,10 +96,11 @@ export function MapPage() {
 
   const [sortKey, setSortKey] = useState<GeoSortKey>('total');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
+  const [hours, setHours] = useState(DEFAULT_HOURS);
 
   const { data: geoData, isLoading } = useQuery({
-    queryKey: ['geo-traffic'],
-    queryFn: () => api.getGeoTraffic(24),
+    queryKey: ['geo-traffic', hours],
+    queryFn: () => api.getGeoTraffic(hours),
     refetchInterval: 5_000,
   });
 
@@ -276,7 +278,10 @@ export function MapPage() {
 
   return (
     <div className={styles.page}>
-      <h1 className={styles.title}>Traffic Map</h1>
+      <div className={styles.pageHeader}>
+        <h1 className={styles.title}>Traffic Map</h1>
+        <TimeRangeSelector value={hours} onChange={setHours} />
+      </div>
 
       {isLoading ? (
         <div className={styles.loading}>Loading...</div>
@@ -419,6 +424,7 @@ export function MapPage() {
                         isExpanded={isExpanded}
                         onToggle={() => setSelectedCountry(isExpanded ? null : g.countryCode)}
                         totalBytes={summary?.totalBytes ?? 1}
+                        hours={hours}
                       />
                     );
                   })}
@@ -434,7 +440,7 @@ export function MapPage() {
 
 /** Expandable country row with inline detail fetched on expand */
 function CountryRow({
-  g, total, rxPct, pctOfTotal, maxBytes, isExpanded, onToggle, totalBytes,
+  g, total, rxPct, pctOfTotal, maxBytes, isExpanded, onToggle, totalBytes, hours,
 }: {
   g: GeoTrafficCountryDto;
   total: number;
@@ -444,10 +450,11 @@ function CountryRow({
   isExpanded: boolean;
   onToggle: () => void;
   totalBytes: number;
+  hours: number;
 }) {
   const { data: detail, isLoading: detailLoading } = useQuery({
     queryKey: ['geo-country-detail', g.countryCode],
-    queryFn: () => api.getGeoCountryDetail(g.countryCode, 24),
+    queryFn: () => api.getGeoCountryDetail(g.countryCode, hours),
     enabled: isExpanded,
     staleTime: 30_000,
   });

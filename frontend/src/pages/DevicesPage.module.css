@@ -1,45 +1,165 @@
-.page { display: flex; flex-direction: column; gap: 24px; }
-.header { display: flex; align-items: center; justify-content: space-between; }
-.title { font-size: 20px; font-weight: 600; }
-.loading { color: var(--text-secondary); padding: 48px; text-align: center; }
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
 
-.tableWrap { overflow-x: auto; }
-.table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.loading {
+  color: var(--text-secondary);
+  padding: 48px;
+  text-align: center;
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
 .table thead th {
-  height: 36px; font-size: 11px; font-weight: 500; text-transform: uppercase;
-  letter-spacing: 0.06em; color: var(--text-tertiary); text-align: left; padding: 0 16px;
+  height: 36px;
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+  text-align: left;
+  padding: 0 16px;
   border-bottom: 1px solid var(--border-default);
   position: relative;
 }
+
 .table tbody td {
-  height: 40px; padding: 0 16px; font-size: 14px; color: var(--text-primary);
-  border-bottom: 1px solid var(--border-subtle); font-variant-numeric: tabular-nums;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  height: 40px;
+  padding: 0 16px;
+  font-size: 14px;
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border-subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.table tbody tr:last-child td { border-bottom: none; }
-.table tbody tr:hover { background: var(--bg-hover); }
-.name { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.table tbody tr:hover {
+  background: var(--bg-hover);
+}
+
+.name {
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 
 /* Sortable headers */
-.sortable { cursor: pointer; user-select: none; }
-.sortable:hover { color: var(--text-secondary); }
-.thContent { display: inline-flex; align-items: center; gap: 4px; }
-.thRight { text-align: right !important; }
+.sortable {
+  cursor: pointer;
+  user-select: none;
+}
 
-.sourceIcon { color: var(--text-tertiary); flex-shrink: 0; }
+.sortable:hover {
+  color: var(--text-secondary);
+}
+
+.thContent {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.thRight {
+  text-align: right !important;
+}
+
+.sourceIcon {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
 
 .sourceBadge {
-  display: inline-block; font-size: 10px; font-weight: 600; text-transform: uppercase;
-  letter-spacing: 0.04em; padding: 2px 6px; border-radius: 4px;
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 4px;
 }
-.sourceMikrotik { background: rgba(0, 150, 255, 0.12); color: #0096ff; }
-.sourceUnifi { background: rgba(6, 130, 255, 0.12); color: #06c; }
+
+.sourceMikrotik {
+  background: rgba(0, 150, 255, 0.12);
+  color: #0096ff;
+}
+
+.sourceUnifi {
+  background: rgba(6, 130, 255, 0.12);
+  color: #06c;
+}
 
 .iconBtn {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; border-radius: 6px; border: none; cursor: pointer;
-  background: transparent; color: var(--text-secondary); transition: all 120ms;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+  background: transparent;
+  color: var(--text-secondary);
+  transition: all 120ms;
 }
-.iconBtn:hover { background: var(--bg-hover); color: var(--color-error); }
 
-.form { display: flex; flex-direction: column; gap: 12px; }
+.iconBtn:hover {
+  background: var(--bg-hover);
+  color: var(--color-error);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ── Mobile ── */
+@media (max-width: 767px) {
+  .page {
+    gap: 16px;
+  }
+
+  .header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .table {
+    table-layout: auto;
+  }
+
+  .table thead th,
+  .table tbody td {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+}

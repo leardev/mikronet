@@ -24,6 +24,7 @@ builder.Services.AddSingleton<IconService>();
 // Background services
 builder.Services.AddHostedService<DevicePollingService>();
 builder.Services.AddHostedService<MmdbUpdateService>();
+builder.Services.AddHostedService<DataRetentionService>();
 
 // Controllers
 builder.Services.AddControllers();

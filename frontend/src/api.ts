@@ -200,10 +200,28 @@ export interface TrafficSearchResultDto {
 
 export interface AppSettingsDto {
   dnsEnrichment: boolean;
+  retentionDeviceMetricsDays: number;
+  retentionLatencyDays: number;
+  retentionTrafficDays: number;
+  retentionGeoTrafficDays: number;
+  retentionArpEntriesDays: number;
 }
 
 export interface AppSettingsUpdateDto {
   dnsEnrichment?: boolean;
+  retentionDeviceMetricsDays?: number;
+  retentionLatencyDays?: number;
+  retentionTrafficDays?: number;
+  retentionGeoTrafficDays?: number;
+  retentionArpEntriesDays?: number;
+}
+
+export interface DataPurgeResultDto {
+  deviceMetricsDeleted: number;
+  latencyDeleted: number;
+  trafficDeleted: number;
+  geoTrafficDeleted: number;
+  arpEntriesDeleted: number;
 }
 
 export interface ArpEntryDto {
@@ -398,10 +416,13 @@ export const api = {
   getClient: (id: number) => fetchJson<ClientDto>(`/clients/${id}`),
   updateClient: (id: number, dto: ClientUpdateDto) => putJson<ClientDto>(`/clients/${id}`, dto),
   getClientIcons: () => fetchJson<string[]>('/clients/icons'),
+  resetClients: () => deleteReq('/clients'),
 
   // === App Settings ===
   getAppSettings: () => fetchJson<AppSettingsDto>('/settings'),
   updateAppSettings: (dto: AppSettingsUpdateDto) => putJson<AppSettingsDto>('/settings', dto),
+  purgeExpiredData: () => postJson<DataPurgeResultDto>('/settings/purge', {}),
+  purgeAllData: () => postJson<DataPurgeResultDto>('/settings/purge/all', {}),
 
   // === UniFi Integration ===
   getUnifiConfig: () => fetchJson<UnifiConfigDto | null>('/unifi/config'),

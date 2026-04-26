@@ -3,11 +3,29 @@ namespace MikrotikNetwork.Api.Dtos;
 // === App Settings DTOs ===
 
 public record AppSettingsDto(
-    bool DnsEnrichment
+    bool DnsEnrichment,
+    int RetentionDeviceMetricsDays,
+    int RetentionLatencyDays,
+    int RetentionTrafficDays,
+    int RetentionGeoTrafficDays,
+    int RetentionArpEntriesDays
 );
 
 public record AppSettingsUpdateDto(
-    bool? DnsEnrichment
+    bool? DnsEnrichment,
+    int? RetentionDeviceMetricsDays,
+    int? RetentionLatencyDays,
+    int? RetentionTrafficDays,
+    int? RetentionGeoTrafficDays,
+    int? RetentionArpEntriesDays
+);
+
+public record DataPurgeResultDto(
+    int DeviceMetricsDeleted,
+    int LatencyDeleted,
+    int TrafficDeleted,
+    int GeoTrafficDeleted,
+    int ArpEntriesDeleted
 );
 
 // === Device DTOs ===

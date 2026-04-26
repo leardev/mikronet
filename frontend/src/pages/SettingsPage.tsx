@@ -1,18 +1,19 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto } from '../api';
+import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPurgeResultDto } from '../api';
+
 import { Card, Button, Input, Select, StatusBadge, EmptyState } from '../components/ui';
-import { RefreshCw, Trash2, Wifi, Activity } from 'lucide-react';
+import { RefreshCw, Trash2, Wifi, Activity, Database, AlertTriangle, RotateCcw, Users } from 'lucide-react';
 import { useResizableColumns } from '../hooks/useResizableColumns';
-import styles from './UnifiPage.module.css';
+import styles from './SettingsPage.module.css';
 
-type SettingsTab = 'traffic' | 'unifi' | 'clients' | 'networks' | 'wifi';
+type SettingsTab = 'traffic' | 'retention' | 'unifi' | 'clients' | 'networks' | 'wifi';
 
-export function UnifiPage() {
+export function SettingsPage() {
   const [tab, setTab] = useState<SettingsTab>('traffic');
 
   // Config only needed for UniFi tabs — don't block page render
-  const needsConfig = tab !== 'traffic';
+  const needsConfig = tab !== 'traffic' && tab !== 'retention';
   const { data: config, isLoading: configLoading } = useQuery({ queryKey: ['unifi-config'], queryFn: api.getUnifiConfig, enabled: needsConfig, refetchInterval: false, staleTime: 60_000 });
 
   // Only fetch UniFi sub-data when on those tabs AND config exists
@@ -35,6 +36,7 @@ export function UnifiPage() {
 
       <div className={styles.tabs}>
         <button className={`${styles.tab} ${tab === 'traffic' ? styles.tabActive : ''}`} onClick={() => setTab('traffic')}>Traffic</button>
+        <button className={`${styles.tab} ${tab === 'retention' ? styles.tabActive : ''}`} onClick={() => setTab('retention')}>Data Retention</button>
         <button className={`${styles.tab} ${tab === 'unifi' ? styles.tabActive : ''}`} onClick={() => setTab('unifi')}>UniFi Integration</button>
         <button className={`${styles.tab} ${tab === 'clients' ? styles.tabActive : ''}`} onClick={() => setTab('clients')} disabled={!config && !configLoading}>
           UniFi Clients{clients ? ` (${clients.length})` : ''}
@@ -48,6 +50,7 @@ export function UnifiPage() {
       </div>
 
       {tab === 'traffic' && <TrafficSettingsTab />}
+      {tab === 'retention' && <DataRetentionTab />}
       {tab === 'unifi' && (configLoading ? <div className={styles.loading}>Loading...</div> : config ? <ConfigEditor config={config} /> : <ConfigSetup />)}
       {tab === 'clients' && (configLoading ? <div className={styles.loading}>Loading...</div> : <ClientsTab />)}
       {tab === 'networks' && (configLoading ? <div className={styles.loading}>Loading...</div> : <NetworksTab />)}
@@ -114,6 +117,173 @@ function TrafficSettingsTab() {
         </div>
       </div>
     </Card>
+  );
+}
+
+const RETENTION_FIELDS = [
+  { key: 'retentionDeviceMetricsDays' as const, label: 'Device Metrics', desc: 'CPU, memory, and throughput time-series data collected from devices.', icon: Activity },
+  { key: 'retentionLatencyDays' as const, label: 'Latency Measurements', desc: 'Ping results to monitored hosts (Google, Cloudflare, etc.).', icon: Activity },
+  { key: 'retentionTrafficDays' as const, label: 'Traffic Entries', desc: 'Per-connection traffic records with application classification.', icon: Database },
+  { key: 'retentionGeoTrafficDays' as const, label: 'Geo Traffic Summaries', desc: 'Aggregated traffic volume per country over time.', icon: Database },
+  { key: 'retentionArpEntriesDays' as const, label: 'ARP Entries', desc: 'ARP table snapshots from routers (stale client records).', icon: Database },
+] as const;
+
+function DataRetentionTab() {
+  const queryClient = useQueryClient();
+  const { data: settings } = useQuery({ queryKey: ['app-settings'], queryFn: api.getAppSettings });
+  const [purgeResult, setPurgeResult] = useState<DataPurgeResultDto | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmResetClients, setConfirmResetClients] = useState(false);
+
+  const resetClientsMut = useMutation({
+    mutationFn: () => api.resetClients(),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['clients'] });
+      setConfirmResetClients(false);
+    },
+  });
+
+  const updateMut = useMutation({
+    mutationFn: api.updateAppSettings,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['app-settings'] }),
+  });
+
+  const purgeMut = useMutation({
+    mutationFn: api.purgeExpiredData,
+    onSuccess: (data) => setPurgeResult(data),
+  });
+
+  const purgeAllMut = useMutation({
+    mutationFn: api.purgeAllData,
+    onSuccess: (data) => { setPurgeResult(data); setConfirmReset(false); },
+  });
+
+  function handleDaysChange(key: typeof RETENTION_FIELDS[number]['key'], value: string) {
+    const days = parseInt(value, 10);
+    if (!isNaN(days) && days >= 1 && days <= 3650) {
+      updateMut.mutate({ [key]: days });
+    }
+  }
+
+  const totalDeleted = purgeResult
+    ? purgeResult.deviceMetricsDeleted + purgeResult.latencyDeleted + purgeResult.trafficDeleted + purgeResult.geoTrafficDeleted + purgeResult.arpEntriesDeleted
+    : 0;
+
+  return (
+    <>
+      <Card title="Retention Periods">
+        <p className={styles.settingDesc} style={{ padding: '0 0 12px' }}>
+          Configure how long historical data is kept. A background job automatically purges expired records every hour.
+        </p>
+        <div className={styles.settingsList}>
+          {RETENTION_FIELDS.map(({ key, label, desc, icon: Icon }) => (
+            <div key={key} className={styles.settingItem}>
+              <div className={styles.settingInfo}>
+                <div className={styles.settingHeader}>
+                  <Icon size={15} className={styles.settingIcon} />
+                  <span className={styles.settingLabel}>{label}</span>
+                  <span className={`${styles.settingStatus} ${styles.enabled}`}>
+                    {settings?.[key] ?? '—'} days
+                  </span>
+                </div>
+                <p className={styles.settingDesc}>{desc}</p>
+              </div>
+              <div className={styles.retentionInput}>
+                <input
+                  type="number"
+                  min={1}
+                  max={3650}
+                  className={styles.daysInput}
+                  value={settings?.[key] ?? ''}
+                  onChange={(e) => handleDaysChange(key, e.target.value)}
+                />
+                <span className={styles.daysLabel}>days</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card title="Purge Data">
+        <div className={styles.purgeSection}>
+          <div className={styles.purgeRow}>
+            <div className={styles.purgeInfo}>
+              <span className={styles.settingLabel}>Purge Expired Records</span>
+              <p className={styles.settingDesc}>
+                Delete all records older than their configured retention period. This runs automatically every hour.
+              </p>
+            </div>
+            <Button variant="secondary" onClick={() => purgeMut.mutate()} disabled={purgeMut.isPending}>
+              <Database size={14} />
+              {purgeMut.isPending ? 'Purging...' : 'Purge Now'}
+            </Button>
+          </div>
+
+          <div className={styles.purgeDivider} />
+
+          <div className={styles.purgeRow}>
+            <div className={styles.purgeInfo}>
+              <span className={styles.settingLabel}>Reset All Statistics</span>
+              <p className={styles.settingDesc}>
+                Delete <strong>all</strong> device metrics, latency measurements, traffic entries, geo summaries, and ARP entries. This cannot be undone.
+              </p>
+            </div>
+            {!confirmReset ? (
+              <Button variant="danger" onClick={() => setConfirmReset(true)}>
+                <Trash2 size={14} />
+                Reset All Stats
+              </Button>
+            ) : (
+              <div className={styles.confirmGroup}>
+                <Button variant="danger" onClick={() => purgeAllMut.mutate()} disabled={purgeAllMut.isPending}>
+                  <AlertTriangle size={14} />
+                  {purgeAllMut.isPending ? 'Deleting...' : 'Confirm Reset'}
+                </Button>
+                <Button variant="secondary" onClick={() => setConfirmReset(false)}>Cancel</Button>
+              </div>
+            )}
+          </div>
+
+          <div className={styles.purgeDivider} />
+
+          <div className={styles.purgeRow}>
+            <div className={styles.purgeInfo}>
+              <span className={styles.settingLabel}>Reset Client List</span>
+              <p className={styles.settingDesc}>
+                Delete all discovered clients. They will be re-discovered automatically on the next poll cycle. Use this to clear stale or external entries.
+              </p>
+            </div>
+            {!confirmResetClients ? (
+              <Button variant="secondary" onClick={() => setConfirmResetClients(true)}>
+                <RotateCcw size={14} />
+                Reset Clients
+              </Button>
+            ) : (
+              <div className={styles.confirmGroup}>
+                <Button variant="danger" onClick={() => resetClientsMut.mutate()} disabled={resetClientsMut.isPending}>
+                  <Users size={14} />
+                  {resetClientsMut.isPending ? 'Resetting...' : 'Confirm Reset'}
+                </Button>
+                <Button variant="secondary" onClick={() => setConfirmResetClients(false)}>Cancel</Button>
+              </div>
+            )}
+          </div>
+
+          {purgeResult && (
+            <div className={styles.purgeResult}>
+              <span className={styles.purgeResultTitle}>Purge complete — {totalDeleted.toLocaleString()} records deleted</span>
+              <div className={styles.purgeResultGrid}>
+                <span>Device Metrics: {purgeResult.deviceMetricsDeleted.toLocaleString()}</span>
+                <span>Latency: {purgeResult.latencyDeleted.toLocaleString()}</span>
+                <span>Traffic: {purgeResult.trafficDeleted.toLocaleString()}</span>
+                <span>Geo Traffic: {purgeResult.geoTrafficDeleted.toLocaleString()}</span>
+                <span>ARP Entries: {purgeResult.arpEntriesDeleted.toLocaleString()}</span>
+              </div>
+            </div>
+          )}
+        </div>
+      </Card>
+    </>
   );
 }
 

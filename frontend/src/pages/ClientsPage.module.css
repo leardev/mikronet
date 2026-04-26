@@ -267,6 +267,8 @@
 .connectionIcon {
   display: inline-flex;
   color: var(--text-tertiary);
+  margin-right: 4px;
+  vertical-align: middle;
 }
 
 .wifiCell {
@@ -482,6 +484,10 @@
 }
 
 .detailSectionTitle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
   font-size: 11px;
   font-weight: 500;
   text-transform: uppercase;
@@ -665,4 +671,69 @@
   border-color: var(--color-primary);
   background: rgba(0, 111, 255, 0.12);
   color: var(--color-primary);
+}
+
+/* ── Mobile ── */
+@media (max-width: 767px) {
+  .page {
+    gap: 16px;
+  }
+
+  .header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .filters {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+  }
+
+  .searchInput {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .filterSelect {
+    width: 100%;
+  }
+
+  .stats {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .statItem {
+    min-width: 60px;
+  }
+
+  .splitLayout {
+    flex-direction: column;
+  }
+
+  .splitSide {
+    width: 100%;
+    position: static;
+    max-height: none;
+  }
+
+  .table {
+    table-layout: auto;
+  }
+
+  .table thead th,
+  .table tbody td {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .detailGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .iconGrid {
+    grid-template-columns: repeat(6, 1fr);
+  }
 }

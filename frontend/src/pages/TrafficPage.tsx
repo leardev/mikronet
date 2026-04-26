@@ -5,6 +5,7 @@ import { Card, EmptyState } from '../components/ui';
 import { formatBytes } from '../utils';
 import { Activity, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Globe, Users, Search } from 'lucide-react';
 import { AppIcon, getAppColor, FaviconImg } from '../components/AppIcons';
+import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange } from '../components/TimeRangeSelector';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import styles from './TrafficPage.module.css';
@@ -29,6 +30,7 @@ export function TrafficPage() {
   const [selectedApp, setSelectedApp] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [hours, setHours] = useState(DEFAULT_HOURS);
 
   // Debounce search input (400ms)
   useEffect(() => {
@@ -39,26 +41,26 @@ export function TrafficPage() {
   const isSearchMode = debouncedSearch.length >= 2;
 
   const { data, isLoading } = useQuery({
-    queryKey: ['traffic'],
-    queryFn: () => api.getTrafficApplications(24),
+    queryKey: ['traffic', hours],
+    queryFn: () => api.getTrafficApplications(hours),
     refetchInterval: 5_000,
   });
 
   const { data: searchData, isFetching: isSearching } = useQuery({
-    queryKey: ['traffic-search', debouncedSearch],
-    queryFn: () => api.searchTraffic(debouncedSearch, 24),
+    queryKey: ['traffic-search', debouncedSearch, hours],
+    queryFn: () => api.searchTraffic(debouncedSearch, hours),
     enabled: isSearchMode,
   });
 
   const { data: appClients } = useQuery({
-    queryKey: ['traffic-app-clients', selectedApp],
-    queryFn: () => api.getTrafficAppClients(selectedApp!, 24),
+    queryKey: ['traffic-app-clients', selectedApp, hours],
+    queryFn: () => api.getTrafficAppClients(selectedApp!, hours),
     enabled: !!selectedApp && !isSearchMode,
   });
 
   const { data: appDestinations } = useQuery({
-    queryKey: ['traffic-app-destinations', selectedApp],
-    queryFn: () => api.getTrafficAppDestinations(selectedApp!, 24),
+    queryKey: ['traffic-app-destinations', selectedApp, hours],
+    queryFn: () => api.getTrafficAppDestinations(selectedApp!, hours),
     enabled: !!selectedApp && !isSearchMode,
   });
 
@@ -126,7 +128,10 @@ export function TrafficPage() {
 
   return (
     <div className={styles.page}>
-      <h1 className={styles.title}>Traffic by Application</h1>
+      <div className={styles.pageHeader}>
+        <h1 className={styles.title}>Traffic by Application</h1>
+        <TimeRangeSelector value={hours} onChange={setHours} />
+      </div>
 
       {isLoading ? (
         <div className={styles.loading}>Loading...</div>
@@ -145,7 +150,7 @@ export function TrafficPage() {
             </Card>
           </div>
 
-          <Card title="Top Applications (24h)">
+          <Card title={`Top Applications (${formatTimeRange(hours)})`}>
             <div className={styles.chart}>
               <ResponsiveContainer width="100%" height={300}>
                 <BarChart data={chartData} layout="vertical" margin={{ left: 80 }}>

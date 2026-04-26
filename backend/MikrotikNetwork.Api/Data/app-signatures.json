@@ -157,7 +157,18 @@
         "crates.io": "crates.io",
         "maven.org": "Maven Central",
         "stackoverflow.com": "Stack Overflow",
-        "stackexchange.com": "Stack Exchange"
+        "stackexchange.com": "Stack Exchange",
+        "ui.com": "UniFi",
+        "ubnt.com": "UniFi",
+        "flightradar24.com": "Flightradar24",
+        "automattic.com": "Automattic / WordPress",
+        "mozilla.org": "Mozilla / Firefox",
+        "mozilla.com": "Mozilla / Firefox",
+        "teamviewer.com": "TeamViewer",
+        "teamviewer.de": "TeamViewer",
+        "anexia.com": "TeamViewer",
+        "anexia-it.com": "TeamViewer",
+        "anydesk.com": "AnyDesk"
     },
     "asNameKeywords": {
         "_comment": "Substring match (case-insensitive) on IPinfo Lite 'as_name' field → application name. Checked in order; first match wins.",
@@ -243,7 +254,10 @@
         "NORDVPN": "NordVPN",
         "EXPRESSVPN": "ExpressVPN",
         "SURFSHARK": "Surfshark",
-        "MULLVAD": "Mullvad VPN"
+        "MULLVAD": "Mullvad VPN",
+        "TEAMVIEWER": "TeamViewer",
+        "ANEXIA": "TeamViewer",
+        "ANYDESK": "AnyDesk"
     },
     "domainPatterns": {
         "_comment": "Substring match (case-insensitive) on resolved DNS hostname / reverse DNS. Grouped by application; each entry lists domain fragments. Checked in order; first match wins.",
@@ -265,7 +279,18 @@
             "twitch.tv",
             "twitchcdn.net",
             "jtvnw.net",
-            "twitchsvc.net"
+            "twitchsvc.net",
+            "ttvnw.net",
+            "*twitch.map.fastly.net"
+        ],
+        "TeamViewer": [
+            "teamviewer.com",
+            "teamviewer.de",
+            "dyngate.com"
+        ],
+        "AnyDesk": [
+            "anydesk.com",
+            "anydesk.de"
         ],
         "Spotify": [
             "spotify.com",
@@ -315,7 +340,7 @@
             "messenger.com",
             "m.me"
         ],
-        "Facebook": [
+        "Facebook / Meta": [
             "facebook.com",
             "fbcdn.net",
             "fb.com",
@@ -428,7 +453,8 @@
         ],
         "Google Play": [
             "play.google.com",
-            "play-lh.googleusercontent.com"
+            "play-lh.googleusercontent.com",
+            "play.googleapis.com"
         ],
         "Google Search": [
             "www.google.com",
@@ -459,7 +485,8 @@
         "Xbox Live": [
             "xbox.com",
             "xboxlive.com",
-            "xboxservices.com"
+            "xboxservices.com",
+            "*xboxlive."
         ],
         "GitHub": [
             "github.com",
@@ -471,10 +498,12 @@
             "windowsupdate.com",
             "update.microsoft.com",
             "wustat.windows.com",
-            "delivery.mp.microsoft.com"
+            "delivery.mp.microsoft.com",
+            "*qwilted-cds.cqloud.com"
         ],
         "Microsoft Copilot": [
-            "copilot.microsoft.com"
+            "copilot.microsoft.com",
+            "copilot-proxy.githubusercontent.com"
         ],
         "Dropbox": [
             "dropbox.com",
@@ -493,7 +522,6 @@
         "Apple": [
             "apple.com",
             "apple-dns.net",
-            "akadns.net",
             "aaplimg.com",
             "apple-cloudkit.com",
             "cdn-apple.com",
@@ -508,7 +536,8 @@
             "steamcommunity.com",
             "steamstatic.com",
             "steamcontent.com",
-            "steamcdn-a.akamaihd.net"
+            "steamcdn-a.akamaihd.net",
+            "*valve.map.fastly.net"
         ],
         "Battle.net": [
             "battle.net",
@@ -524,7 +553,9 @@
         "Riot Games": [
             "riotgames.com",
             "leagueoflegends.com",
-            "riotcdn.net"
+            "riotcdn.net",
+            "pvp.net",
+            "riotcdn.com"
         ],
         "PlayStation": [
             "playstation.com",
@@ -590,9 +621,6 @@
         "DeepSeek": [
             "deepseek.com"
         ],
-        "Microsoft Copilot": [
-            "copilot.microsoft.com"
-        ],
         "Google Gemini": [
             "gemini.google.com"
         ],
@@ -609,6 +637,7 @@
         ],
         "Akamai CDN": [
             "akamai.com",
+            "akamai.net",
             "akamaized.net",
             "akamaitechnologies.com",
             "akamaihd.net"
@@ -657,6 +686,49 @@
             "speedtestcustom.com",
             "*speedtest.",
             "*ookla."
+        ],
+        "Flightradar24": [
+            "flightradar24.com",
+            "fr24.io"
+        ],
+        "UniFi": [
+            "unifi.ui.com",
+            "ui.com",
+            "ubnt.com"
+        ],
+        "Ubiquiti Cloud": [
+            "trace.svc.ui.com",
+            "svc.ui.com"
+        ],
+        "Home Assistant": [
+            "home-assistant.io",
+            "nabucasa.com"
+        ],
+        "Gravatar": [
+            "gravatar.com"
+        ],
+        "Mozilla / Firefox": [
+            "mozilla.org",
+            "mozilla.com",
+            "mozilla.net",
+            "firefox.com"
+        ],
+        "Automattic / WordPress": [
+            "wordpress.com",
+            "wordpress.org",
+            "wp.com",
+            "automattic.com"
+        ],
+        "Microsoft / Azure": [
+            "*microsoft.map.fastly.net",
+            "*microsoft.cdn.cloudflare.net"
+        ],
+        "New Relic": [
+            "newrelic.com",
+            "nr-data.net"
+        ],
+        "Cloudinary": [
+            "cloudinary.com"
         ]
     },
     "hostnameKeywords": {
@@ -801,7 +873,9 @@
                 "app": "Xbox Live",
                 "asDomains": [
                     "microsoft.com",
-                    "azure.com"
+                    "azure.com",
+                    "akamai.com",
+                    "akamaized.net"
                 ]
             },
             {
@@ -861,6 +935,223 @@
                     "akamaized.net",
                     "apple.com"
                 ]
+            },
+            {
+                "keyword": "twimg",
+                "app": "X / Twitter",
+                "asDomains": [
+                    "cloudflare.com",
+                    "cloudflare.net",
+                    "fastly.com"
+                ]
+            },
+            {
+                "keyword": "twitter",
+                "app": "X / Twitter",
+                "asDomains": [
+                    "cloudflare.com",
+                    "cloudflare.net",
+                    "fastly.com"
+                ]
+            },
+            {
+                "keyword": "linkedin",
+                "app": "LinkedIn",
+                "asDomains": [
+                    "cloudflare.com",
+                    "cloudflare.net",
+                    "fastly.com",
+                    "akamai.com",
+                    "akamaized.net"
+                ]
+            },
+            {
+                "keyword": "mozilla",
+                "app": "Mozilla / Firefox",
+                "asDomains": [
+                    "fastly.com",
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "gitlab",
+                "app": "GitLab",
+                "asDomains": [
+                    "hetzner.com",
+                    "hetzner.de",
+                    "amazonaws.com",
+                    "amazon.com",
+                    "digitalocean.com",
+                    "ovh.com",
+                    "ovhcloud.com"
+                ]
+            },
+            {
+                "keyword": "unifi",
+                "app": "UniFi",
+                "asDomains": [
+                    "amazonaws.com",
+                    "amazon.com",
+                    "ui.com"
+                ]
+            },
+            {
+                "keyword": "fr24",
+                "app": "Flightradar24",
+                "asDomains": [
+                    "amazonaws.com",
+                    "amazon.com"
+                ]
+            },
+            {
+                "keyword": "microsoft",
+                "app": "Microsoft / Azure",
+                "asDomains": [
+                    "fastly.com",
+                    "akamai.com",
+                    "akamaized.net",
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "twitch",
+                "app": "Twitch",
+                "asDomains": [
+                    "fastly.com",
+                    "akamai.com",
+                    "akamaized.net",
+                    "cloudflare.com",
+                    "cloudflare.net",
+                    "amazonaws.com",
+                    "amazon.com"
+                ]
+            },
+            {
+                "keyword": "ttvnw",
+                "app": "Twitch",
+                "asDomains": [
+                    "amazonaws.com",
+                    "amazon.com",
+                    "fastly.com",
+                    "akamai.com"
+                ]
+            },
+            {
+                "keyword": "valve",
+                "app": "Steam",
+                "asDomains": [
+                    "fastly.com",
+                    "akamai.com",
+                    "akamaized.net",
+                    "cloudflare.com",
+                    "cloudflare.net",
+                    "amazonaws.com",
+                    "amazon.com"
+                ]
+            },
+            {
+                "keyword": "steam",
+                "app": "Steam",
+                "asDomains": [
+                    "fastly.com",
+                    "akamai.com",
+                    "akamaized.net",
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "nr-data",
+                "app": "New Relic",
+                "asDomains": [
+                    "fastly.com",
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "qwilted-cds",
+                "app": "Windows Update",
+                "asDomains": [
+                    "fastly.com",
+                    "akamai.com",
+                    "akamaized.net",
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "cqloud",
+                "app": "Windows Update",
+                "asDomains": [
+                    "fastly.com",
+                    "akamai.com",
+                    "akamaized.net",
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "paypal",
+                "app": "PayPal",
+                "asDomains": [
+                    "fastly.com",
+                    "cloudflare.com",
+                    "cloudflare.net",
+                    "akamai.com",
+                    "akamaized.net"
+                ]
+            },
+            {
+                "keyword": "cloudinary",
+                "app": "Cloudinary",
+                "asDomains": [
+                    "fastly.com",
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "riotcdn",
+                "app": "Riot Games",
+                "asDomains": [
+                    "cloudflare.com",
+                    "cloudflare.net",
+                    "fastly.com",
+                    "akamai.com"
+                ]
+            },
+            {
+                "keyword": "pvp.net",
+                "app": "Riot Games",
+                "asDomains": [
+                    "cloudflare.com",
+                    "cloudflare.net",
+                    "fastly.com"
+                ]
+            },
+            {
+                "keyword": "riotgames",
+                "app": "Riot Games",
+                "asDomains": [
+                    "cloudflare.com",
+                    "cloudflare.net",
+                    "fastly.com",
+                    "akamai.com"
+                ]
+            },
+            {
+                "keyword": "epicgames",
+                "app": "Epic Games",
+                "asDomains": [
+                    "cloudflare.com",
+                    "cloudflare.net",
+                    "fastly.com",
+                    "amazonaws.com",
+                    "amazon.com"
+                ]
             }
         ]
     },
@@ -871,17 +1162,47 @@
             "HTTP",
             "HTTPS (Alt)",
             "QUIC / HTTP3",
+            "HTTP Proxy",
+            "IMAP",
+            "SMTP",
             "XMPP / Game Chat",
-            "Cloudflare",
-            "Akamai CDN",
-            "Fastly CDN",
             "Amazon / AWS",
             "Google Cloud",
             "Microsoft / Azure",
+            "Cloudflare",
+            "Amazon / AWS",
+            "Akamai CDN",
+            "Fastly CDN",
             "Google",
             "Apple",
             "Facebook / Meta",
-            "HTTP Proxy"
+            "Hetzner",
+            "OVHcloud",
+            "DigitalOcean",
+            "Linode / Akamai",
+            "Oracle Cloud",
+            "Alibaba Cloud",
+            "Tencent Cloud",
+            "Gcore CDN",
+            "Bunny CDN",
+            "Edgecast CDN",
+            "Limelight CDN",
+            "StackPath CDN"
+        ]
+    },
+    "cdnSuffixes": {
+        "_comment": "CDN hostname suffixes to strip when extracting the origin domain. If a resolved hostname ends with one of these, the suffix is removed to reveal the embedded origin domain (e.g. video.twimg.com.cdn.cloudflare.net → video.twimg.com). Must include the leading dot.",
+        "suffixes": [
+            ".cdn.cloudflare.net",
+            ".map.fastly.net",
+            ".edgekey.net",
+            ".edgesuite.net",
+            ".akamaized.net",
+            ".akamaihd.net",
+            ".azureedge.net",
+            ".cloudfront.net",
+            ".cdn.mozilla.net",
+            ".fastly-edge.com"
         ]
     },
     "iconDomains": {
@@ -1032,7 +1353,16 @@
         "Proxmox VE": "proxmox.com",
         "Proxmox Backup Server": "proxmox.com",
         "Synology DSM": "synology.com",
-        "Synology DSM (HTTPS)": "synology.com"
+        "Synology DSM (HTTPS)": "synology.com",
+        "Flightradar24": "flightradar24.com",
+        "UniFi": "ui.com",
+        "Ubiquiti Cloud": "ui.com",
+        "Home Assistant": "home-assistant.io",
+        "HomeKit Bridge": "home-assistant.io",
+        "Mozilla / Firefox": "mozilla.org",
+        "Automattic / WordPress": "wordpress.com",
+        "Gravatar": "gravatar.com",
+        "Cloudinary": "cloudinary.com"
     },
     "vendorDomains": {
         "_comment": "Keyword (lowercase substring match) → domain for MAC vendor favicon lookup. Checked in order; first match wins.",
