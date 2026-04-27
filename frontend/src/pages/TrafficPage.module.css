@@ -45,7 +45,7 @@
 .bubbleCloud {
   position: relative;
   width: 100%;
-  overflow: visible;
+  overflow: hidden;
 }
 
 .bubble {

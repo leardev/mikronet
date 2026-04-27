@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type TrafficDestinationDto } from '../api';
 import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
@@ -22,8 +22,8 @@ function packBubbles(items: BubbleItem[], width: number, height: number): Placed
   const logMin = Math.log(sorted[sorted.length - 1].total + 1);
   const logRange = logMax - logMin || 1;
 
-  const MIN_R = 32;
-  const MAX_R = 72;
+  const MIN_R = 22;
+  const MAX_R = 68;
   const circles: PlacedBubble[] = sorted.map(item => {
     const t = (Math.log(item.total + 1) - logMin) / logRange;
     return { ...item, r: MIN_R + t * (MAX_R - MIN_R), x: 0, y: 0 };
@@ -31,6 +31,8 @@ function packBubbles(items: BubbleItem[], width: number, height: number): Placed
 
   const cx = width / 2;
   const cy = height / 2;
+  // Stretch spiral horizontally to match container aspect ratio
+  const aspect = width / height;
   circles[0].x = cx;
   circles[0].y = cy;
 
@@ -39,13 +41,13 @@ function packBubbles(items: BubbleItem[], width: number, height: number): Placed
     for (let step = 0; step < 3000; step++) {
       const angle = step * 0.2;
       const dist = 4 + step * 0.45;
-      const tx = cx + Math.cos(angle) * dist;
+      const tx = cx + Math.cos(angle) * dist * aspect;
       const ty = cy + Math.sin(angle) * dist;
       let overlaps = false;
       for (let j = 0; j < i; j++) {
         const dx = tx - circles[j].x;
         const dy = ty - circles[j].y;
-        const minD = circles[i].r + circles[j].r + 6;
+        const minD = circles[i].r + circles[j].r + 4;
         if (dx * dx + dy * dy < minD * minD) { overlaps = true; break; }
       }
       if (!overlaps) {
@@ -72,8 +74,8 @@ function packBubbles(items: BubbleItem[], width: number, height: number): Placed
   }
   const clusterW = maxX - minX;
   const clusterH = maxY - minY;
-  const pad = 12;
-  const scale = Math.min((width - pad * 2) / clusterW, (height - pad * 2) / clusterH, 1);
+  const pad = 16;
+  const scale = Math.min((width - pad * 2) / clusterW, (height - pad * 2) / clusterH, 2.0);
   const offsetX = (width - clusterW * scale) / 2 - minX * scale;
   const offsetY = (height - clusterH * scale) / 2 - minY * scale;
   for (const c of circles) {
@@ -84,7 +86,7 @@ function packBubbles(items: BubbleItem[], width: number, height: number): Placed
   return circles;
 }
 
-const CLOUD_HEIGHT = 400;
+const CLOUD_HEIGHT = 460;
 
 type SortKey = 'application' | 'txBytes' | 'rxBytes' | 'totalBytes' | 'percentage';
 type SortDir = 'asc' | 'desc';
@@ -195,22 +197,24 @@ export function TrafficPage() {
     );
   }
 
-  const cloudRef = useRef<HTMLDivElement>(null);
+  const obsRef = useRef<ResizeObserver | null>(null);
   const [cloudWidth, setCloudWidth] = useState(0);
   const [hoveredBubble, setHoveredBubble] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!cloudRef.current) return;
-    const obs = new ResizeObserver(entries => {
-      for (const e of entries) setCloudWidth(e.contentRect.width);
-    });
-    obs.observe(cloudRef.current);
-    return () => obs.disconnect();
+  const cloudRef = useCallback((node: HTMLDivElement | null) => {
+    if (obsRef.current) { obsRef.current.disconnect(); obsRef.current = null; }
+    if (node) {
+      const obs = new ResizeObserver(entries => {
+        for (const e of entries) setCloudWidth(e.contentRect.width);
+      });
+      obs.observe(node);
+      obsRef.current = obs;
+    }
   }, []);
 
   const bubbles = useMemo(() => {
     if (!data || cloudWidth === 0) return [];
-    const items: BubbleItem[] = data.applications.slice(0, 15).map(a => ({
+    const items: BubbleItem[] = data.applications.slice(0, 30).map(a => ({
       name: a.application,
       rx: a.rxBytes,
       tx: a.txBytes,
@@ -269,8 +273,8 @@ export function TrafficPage() {
                   onMouseLeave={() => setHoveredBubble(null)}
                 >
                   <AppIcon name={b.name} size={Math.max(16, Math.round(b.r * 0.52))} />
-                  {b.r >= 34 && <span className={styles.bubbleName}>{b.name}</span>}
-                  {b.r >= 48 && <span className={styles.bubblePercent}>{b.percentage}%</span>}
+                  {b.r >= 26 && <span className={styles.bubbleName}>{b.name}</span>}
+                  {b.r >= 40 && <span className={styles.bubblePercent}>{b.percentage}%</span>}
                 </div>
               ))}
               {hoveredBubble && (() => {
