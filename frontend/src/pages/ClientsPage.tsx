@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type ClientDto, type ClientUpdateDto } from '../api';
 import { Card, EmptyState, Button, SourceBadge, SkeletonTable } from '../components/ui';
@@ -10,6 +10,19 @@ import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange } from '../components
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { ClientTrafficGraph } from '../components/ClientTrafficGraph';
 import styles from './ClientsPage.module.css';
+
+/** Live-updating relative time — ticks every second for recent, slows for older timestamps */
+function LiveTimeAgo({ dateStr }: { dateStr: string }) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const ms = Date.now() - new Date(dateStr).getTime();
+    // Tick every 1s for <60s, every 10s for <10m, every 30s for <1h, every 60s otherwise
+    const interval = ms < 60_000 ? 1_000 : ms < 600_000 ? 10_000 : ms < 3_600_000 ? 30_000 : 60_000;
+    const id = setInterval(() => setTick(t => t + 1), interval);
+    return () => clearInterval(id);
+  }, [dateStr]);
+  return <>{timeAgo(dateStr)}</>;
+}
 
 /** Get the effective icon: use user-set icon, or auto-guess from hostname/vendor. */
 function effectiveIcon(c: ClientDto): string {
@@ -326,7 +339,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours }: { client: Client
           {client.isConnected ? 'Connected' : 'Disconnected'}
         </span>
         <span className={styles.lastSeenText}>
-          {client.isConnected ? 'Active now' : `Last seen ${timeAgo(client.lastSeenAt)}`}
+          {client.isConnected ? 'Active now' : <>Last seen <LiveTimeAgo dateStr={client.lastSeenAt} /></>}
         </span>
       </div>
 

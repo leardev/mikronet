@@ -993,6 +993,10 @@ public class DevicePollingService(
 
             foreach (var arp in arpEntries)
             {
+                // Skip incomplete/failed ARP entries — these are stale entries for devices
+                // that have disconnected. Only complete entries count as "connected".
+                if (!arp.IsComplete) continue;
+
                 var macUpper = arp.MacAddress.ToUpperInvariant();
                 var hostname = arp.Hostname;
                 if (hostname == null && dhcpHostnames.TryGetValue(macUpper, out var dhcpName))
@@ -1220,7 +1224,10 @@ public class DevicePollingService(
             }
 
             // --- Mark Mikrotik-sourced clients NOT in ARP as disconnected and zero their rates ---
-            // Also include the router's own MAC and any synthetic IPs that were handled above.
+            // IMPORTANT: Only disconnect clients whose MAC has been seen by THIS device's ARP table,
+            // not all clients globally. Otherwise, multi-device setups cause Device B to disconnect
+            // clients that only exist on Device A's network, creating a constant connected/disconnected
+            // flip every poll cycle.
             var handledMacs = new HashSet<string>(arpMacs, StringComparer.OrdinalIgnoreCase);
             // Add synthetic MACs from connection-tracking fallback
             foreach (var (ip, _) in perClientBytes)
@@ -1230,9 +1237,24 @@ public class DevicePollingService(
             var routerMacForDisconnect = (device.MacAddress ?? $"02:FF:{device.Id.ToString()[..2]}:{device.Id.ToString()[2..4]}:{device.Id.ToString()[4..6]}:{device.Id.ToString()[6..8]}").ToUpperInvariant();
             handledMacs.Add(routerMacForDisconnect);
 
+            // Build set of MACs this device has ever reported in ARP (current + historical)
+            var deviceKnownMacs = new HashSet<string>(
+                await db.ArpEntries
+                    .Where(a => a.DeviceId == device.Id)
+                    .Select(a => a.MacAddress.ToUpperInvariant())
+                    .Distinct()
+                    .ToListAsync(ct),
+                StringComparer.OrdinalIgnoreCase);
+            // Also include the router's own MAC and synthetic MACs
+            deviceKnownMacs.Add(routerMacForDisconnect);
+            foreach (var (ip, _) in perClientBytes)
+                if (!arpKnownIps.Contains(ip) && IsInLocalSubnet(ip, localSubnets))
+                    deviceKnownMacs.Add(SyntheticMacFromIp(ip).ToUpperInvariant());
+
             foreach (var (mac, existingClient) in existingClients)
             {
                 if (handledMacs.Contains(mac)) continue; // already processed above
+                if (!deviceKnownMacs.Contains(mac)) continue; // not this device's client — don't touch
                 if (existingClient.Source != "Mikrotik" && existingClient.Source != "Multiple") continue; // don't touch pure-UniFi clients
 
                 // For "Multiple" source clients, check if UniFi still reports them connected
