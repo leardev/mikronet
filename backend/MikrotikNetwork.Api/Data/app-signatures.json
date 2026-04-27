@@ -116,6 +116,10 @@
         "protonmail.com": "Proton Mail",
         "proton.me": "Proton Mail",
         "tutanota.com": "Tutanota",
+        "1und1.de": "1&1 / IONOS",
+        "ionos.com": "1&1 / IONOS",
+        "gmx.net": "GMX",
+        "web.de": "WEB.DE",
         "letsencrypt.org": "Let's Encrypt",
         "quad9.net": "Quad9 DNS",
         "nextdns.io": "NextDNS",
@@ -251,6 +255,9 @@
         "XIAOMI": "Xiaomi",
         "HUAWEI": "Huawei",
         "PROTON": "Proton Mail",
+        "UNITED INTERNET": "1&1 / IONOS",
+        "1&1": "1&1 / IONOS",
+        "IONOS": "1&1 / IONOS",
         "NORDVPN": "NordVPN",
         "EXPRESSVPN": "ExpressVPN",
         "SURFSHARK": "Surfshark",
@@ -646,6 +653,22 @@
         "Proton Mail": [
             "protonmail.com",
             "proton.me"
+        ],
+        "GMX": [
+            "gmx.net",
+            "gmx.de",
+            "gmx.com",
+            "gmx.at",
+            "gmx.ch"
+        ],
+        "WEB.DE": [
+            "web.de"
+        ],
+        "1&1 / IONOS": [
+            "1und1.de",
+            "ionos.de",
+            "ionos.com",
+            "uicdn.net"
         ],
         "NordVPN": [
             "nordvpn.com",
@@ -1347,6 +1370,9 @@
         "SendGrid": "sendgrid.com",
         "Mailchimp": "mailchimp.com",
         "Proton Mail": "proton.me",
+        "GMX": "gmx.net",
+        "WEB.DE": "web.de",
+        "1&1 / IONOS": "ionos.com",
         "Tutanota": "tutanota.com",
         "Samsung": "samsung.com",
         "Xiaomi": "xiaomi.com",

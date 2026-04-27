@@ -41,6 +41,99 @@
   padding: 8px 0;
 }
 
+/* Bubble cloud layout */
+.bubbleCloud {
+  position: relative;
+  width: 100%;
+  overflow: visible;
+}
+
+.bubble {
+  position: absolute;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  border: 1.5px solid transparent;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+  user-select: none;
+  z-index: 1;
+}
+
+.bubble:hover {
+  transform: scale(1.08);
+  z-index: 2;
+}
+
+.bubbleSelected {
+  transform: scale(1.06);
+  z-index: 3;
+}
+
+.bubbleName {
+  font-size: 10px;
+  color: var(--text-secondary);
+  text-align: center;
+  line-height: 1.15;
+  max-width: 85%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bubblePercent {
+  font-size: 9px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Bubble tooltip */
+.bubbleTooltip {
+  position: absolute;
+  z-index: 20;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: var(--text-primary);
+  min-width: 160px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+.bubbleTooltipName {
+  font-weight: 600;
+  font-size: 13px;
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bubbleTooltipDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.bubbleTooltipRow {
+  display: flex;
+  gap: 14px;
+  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bubbleTooltipTotal {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 .tableWrap {
   overflow-x: auto;
 }

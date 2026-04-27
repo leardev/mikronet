@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type TrafficDestinationDto } from '../api';
 import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
@@ -6,9 +6,85 @@ import { formatBytes } from '../utils';
 import { Activity, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Globe, Users, Search } from 'lucide-react';
 import { AppIcon, getAppColor, FaviconImg } from '../components/AppIcons';
 import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange } from '../components/TimeRangeSelector';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import styles from './TrafficPage.module.css';
+
+/* ------------------------------------------------------------------ */
+/*  Packed-bubble cloud layout (no chart library)                      */
+/* ------------------------------------------------------------------ */
+interface BubbleItem { name: string; total: number; rx: number; tx: number; percentage: number; color: string }
+interface PlacedBubble extends BubbleItem { r: number; x: number; y: number }
+
+function packBubbles(items: BubbleItem[], width: number, height: number): PlacedBubble[] {
+  if (items.length === 0 || width === 0) return [];
+  const sorted = [...items].sort((a, b) => b.total - a.total);
+  const logMax = Math.log(sorted[0].total + 1);
+  const logMin = Math.log(sorted[sorted.length - 1].total + 1);
+  const logRange = logMax - logMin || 1;
+
+  const MIN_R = 32;
+  const MAX_R = 72;
+  const circles: PlacedBubble[] = sorted.map(item => {
+    const t = (Math.log(item.total + 1) - logMin) / logRange;
+    return { ...item, r: MIN_R + t * (MAX_R - MIN_R), x: 0, y: 0 };
+  });
+
+  const cx = width / 2;
+  const cy = height / 2;
+  circles[0].x = cx;
+  circles[0].y = cy;
+
+  for (let i = 1; i < circles.length; i++) {
+    let placed = false;
+    for (let step = 0; step < 3000; step++) {
+      const angle = step * 0.2;
+      const dist = 4 + step * 0.45;
+      const tx = cx + Math.cos(angle) * dist;
+      const ty = cy + Math.sin(angle) * dist;
+      let overlaps = false;
+      for (let j = 0; j < i; j++) {
+        const dx = tx - circles[j].x;
+        const dy = ty - circles[j].y;
+        const minD = circles[i].r + circles[j].r + 6;
+        if (dx * dx + dy * dy < minD * minD) { overlaps = true; break; }
+      }
+      if (!overlaps) {
+        circles[i].x = tx;
+        circles[i].y = ty;
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      const angle = (i / circles.length) * Math.PI * 2;
+      circles[i].x = cx + Math.cos(angle) * 200;
+      circles[i].y = cy + Math.sin(angle) * 200;
+    }
+  }
+
+  // Center the whole cluster and scale to fit
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const c of circles) {
+    minX = Math.min(minX, c.x - c.r);
+    maxX = Math.max(maxX, c.x + c.r);
+    minY = Math.min(minY, c.y - c.r);
+    maxY = Math.max(maxY, c.y + c.r);
+  }
+  const clusterW = maxX - minX;
+  const clusterH = maxY - minY;
+  const pad = 12;
+  const scale = Math.min((width - pad * 2) / clusterW, (height - pad * 2) / clusterH, 1);
+  const offsetX = (width - clusterW * scale) / 2 - minX * scale;
+  const offsetY = (height - clusterH * scale) / 2 - minY * scale;
+  for (const c of circles) {
+    c.x = c.x * scale + offsetX;
+    c.y = c.y * scale + offsetY;
+    c.r = c.r * scale;
+  }
+  return circles;
+}
+
+const CLOUD_HEIGHT = 400;
 
 type SortKey = 'application' | 'txBytes' | 'rxBytes' | 'totalBytes' | 'percentage';
 type SortDir = 'asc' | 'desc';
@@ -119,12 +195,31 @@ export function TrafficPage() {
     );
   }
 
-  const chartData = data?.applications.slice(0, 10).map((a) => ({
-    name: a.application,
-    total: a.totalBytes,
-    tx: a.txBytes,
-    rx: a.rxBytes,
-  })) ?? [];
+  const cloudRef = useRef<HTMLDivElement>(null);
+  const [cloudWidth, setCloudWidth] = useState(0);
+  const [hoveredBubble, setHoveredBubble] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!cloudRef.current) return;
+    const obs = new ResizeObserver(entries => {
+      for (const e of entries) setCloudWidth(e.contentRect.width);
+    });
+    obs.observe(cloudRef.current);
+    return () => obs.disconnect();
+  }, []);
+
+  const bubbles = useMemo(() => {
+    if (!data || cloudWidth === 0) return [];
+    const items: BubbleItem[] = data.applications.slice(0, 15).map(a => ({
+      name: a.application,
+      rx: a.rxBytes,
+      tx: a.txBytes,
+      total: a.totalBytes,
+      percentage: a.percentage,
+      color: getAppColor(a.application),
+    }));
+    return packBubbles(items, cloudWidth, CLOUD_HEIGHT);
+  }, [data, cloudWidth]);
 
   return (
     <div className={styles.page}>
@@ -155,25 +250,54 @@ export function TrafficPage() {
           </div>
 
           <Card title={`Top Applications (${formatTimeRange(hours)})`}>
-            <div className={styles.chart}>
-              <ResponsiveContainer width="100%" height={300}>
-                <BarChart data={chartData} layout="vertical" margin={{ left: 80 }}>
-                  <XAxis type="number" tickFormatter={(v: number) => formatBytes(v)} stroke="#6b7280" fontSize={11} />
-                  <YAxis type="category" dataKey="name" stroke="#6b7280" fontSize={12} width={80} />
-                  <Tooltip
-                    contentStyle={{ background: '#1c1e21', border: '1px solid #2e3035', borderRadius: 6, fontSize: 12, color: '#e5e7eb' }}
-                    labelStyle={{ color: '#9ca3af' }}
-                    itemStyle={{ color: '#e5e7eb' }}
-                    formatter={(value) => formatBytes(Number(value))}
-                    cursor={{ fill: 'rgba(255,255,255,0.04)' }}
-                  />
-                  <Bar dataKey="total" radius={[0, 4, 4, 0]}>
-                    {chartData.map((entry) => (
-                      <Cell key={entry.name} fill={getAppColor(entry.name)} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
+            <div ref={cloudRef} className={styles.bubbleCloud} style={{ height: CLOUD_HEIGHT }}>
+              {bubbles.map((b) => (
+                <div
+                  key={b.name}
+                  className={`${styles.bubble} ${selectedApp === b.name ? styles.bubbleSelected : ''}`}
+                  style={{
+                    left: b.x - b.r,
+                    top: b.y - b.r,
+                    width: b.r * 2,
+                    height: b.r * 2,
+                    background: `radial-gradient(circle at 40% 38%, ${b.color}30, ${b.color}0d)`,
+                    borderColor: selectedApp === b.name ? '#f0f1f2' : `${b.color}50`,
+                    boxShadow: selectedApp === b.name ? `0 0 16px ${b.color}50` : 'none',
+                  }}
+                  onClick={() => setSelectedApp(prev => prev === b.name ? null : b.name)}
+                  onMouseEnter={() => setHoveredBubble(b.name)}
+                  onMouseLeave={() => setHoveredBubble(null)}
+                >
+                  <AppIcon name={b.name} size={Math.max(16, Math.round(b.r * 0.52))} />
+                  {b.r >= 34 && <span className={styles.bubbleName}>{b.name}</span>}
+                  {b.r >= 48 && <span className={styles.bubblePercent}>{b.percentage}%</span>}
+                </div>
+              ))}
+              {hoveredBubble && (() => {
+                const b = bubbles.find(b => b.name === hoveredBubble);
+                if (!b) return null;
+                const flipX = b.x + b.r + 180 > cloudWidth;
+                return (
+                  <div
+                    className={styles.bubbleTooltip}
+                    style={{
+                      left: flipX ? b.x - b.r - 12 : b.x + b.r + 12,
+                      top: b.y - 30,
+                      transform: flipX ? 'translateX(-100%)' : undefined,
+                    }}
+                  >
+                    <div className={styles.bubbleTooltipName}>
+                      <span className={styles.bubbleTooltipDot} style={{ background: b.color }} />
+                      {b.name}
+                    </div>
+                    <div className={styles.bubbleTooltipRow}>
+                      <span className={styles.download}><ArrowDown size={10} /> {formatBytes(b.rx)}</span>
+                      <span className={styles.upload}><ArrowUp size={10} /> {formatBytes(b.tx)}</span>
+                    </div>
+                    <div className={styles.bubbleTooltipTotal}>{formatBytes(b.total)} total ({b.percentage}%)</div>
+                  </div>
+                );
+              })()}
             </div>
           </Card>
 
