@@ -183,7 +183,7 @@ public static class ApplicationClassifier
             3389 => "RDP",
             >= 5900 and <= 5909 => "VNC",
 
-            // File Transfer
+            // File Transfer / Storage
             21 or 20 => "FTP",
             69 => "TFTP",
             115 => "SFTP",
@@ -191,6 +191,7 @@ public static class ApplicationClassifier
             2049 => "NFS",
             445 => "SMB / CIFS",
             137 or 138 or 139 => "NetBIOS / SMB",
+            3260 => "iSCSI",
 
             // Email
             25 or 465 or 587 => "Email (SMTP)",

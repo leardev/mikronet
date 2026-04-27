@@ -61,6 +61,29 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     db.Database.Migrate();
+
+    // Reclassify traffic entries that still have raw protocol/port labels (e.g. "TCP/3260")
+    var unresolved = db.TrafficEntries
+        .Where(t => t.Port != null && t.Application == t.Protocol + "/" + t.Port)
+        .ToList();
+    if (unresolved.Count > 0)
+    {
+        var updated = 0;
+        foreach (var entry in unresolved)
+        {
+            var newApp = ApplicationClassifier.Classify(entry.Protocol, entry.Port, entry.DestinationIp);
+            if (newApp != entry.Application)
+            {
+                entry.Application = newApp;
+                updated++;
+            }
+        }
+        if (updated > 0)
+        {
+            db.SaveChanges();
+            Console.WriteLine($"[Startup] Reclassified {updated} traffic entries with updated port mappings");
+        }
+    }
 }
 
 app.UseCors();

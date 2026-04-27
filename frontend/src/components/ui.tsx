@@ -1,5 +1,19 @@
 import type { ReactNode } from 'react';
+import { Router, Network, Wifi } from 'lucide-react';
 import styles from './ui.module.css';
+
+/* ---- Device Type Icon ---- */
+export function DeviceTypeIcon({ deviceType, size = 14, className }: { deviceType: string; size?: number; className?: string }) {
+  // Mikrotik types
+  if (deviceType === 'RouterOsRouter') return <Router size={size} className={className} />;
+  if (deviceType === 'RouterOsSwitch' || deviceType === 'SwitchOsSwitch') return <Network size={size} className={className} />;
+  // UniFi types — deviceType often contains UAP (AP), USW (switch), UGW/UDM (gateway)
+  const dt = deviceType.toUpperCase();
+  if (dt.startsWith('UAP') || dt.includes('AP')) return <Wifi size={size} className={className} />;
+  if (dt.startsWith('USW') || dt.includes('SWITCH')) return <Network size={size} className={className} />;
+  if (dt.startsWith('UGW') || dt.startsWith('UDM') || dt.includes('GATEWAY') || dt.includes('ROUTER')) return <Router size={size} className={className} />;
+  return <Network size={size} className={className} />;
+}
 
 /* ---- Stat Card ---- */
 export function StatCard({ label, value, trend }: { label: string; value: ReactNode; trend?: { direction: 'up' | 'down' | 'neutral'; text: string } }) {
@@ -55,7 +69,7 @@ export function SourceBadge({ source }: { source: string }) {
 export function Card({ title, actions, children }: { title?: string; actions?: ReactNode; children: ReactNode }) {
   return (
     <div className={styles.card}>
-      {title && (
+      {(title || actions) && (
         <div className={styles.cardHeader}>
           <span>{title}</span>
           {actions && <div className={styles.cardActions}>{actions}</div>}

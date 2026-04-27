@@ -132,7 +132,15 @@ public record TrafficByApplicationDto(
     long RxBytes,
     long TotalBytes,
     double Percentage,
-    IReadOnlyList<TrafficDestinationDto>? TopDestinations
+    IReadOnlyList<TrafficDestinationDto>? TopDestinations,
+    IReadOnlyList<TrafficPortBreakdownDto>? PortBreakdown = null
+);
+
+public record TrafficPortBreakdownDto(
+    int Port,
+    long TxBytes,
+    long RxBytes,
+    long TotalBytes
 );
 
 public record TrafficDestinationDto(

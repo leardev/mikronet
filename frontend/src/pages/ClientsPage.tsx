@@ -4,7 +4,7 @@ import { api, type ClientDto, type ClientUpdateDto } from '../api';
 import { Card, EmptyState, Button, SourceBadge, SkeletonTable } from '../components/ui';
 import { DeviceIcon, ALL_ICONS, guessIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec, formatUptime } from '../utils';
-import { Users, Search, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Cable, Wifi, X, Clock, Activity, Globe, History } from 'lucide-react';
+import { Users, Search, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Cable, Wifi, X, Clock, Activity, Globe, History, Maximize2, Minimize2 } from 'lucide-react';
 import { AppIcon, FaviconImg, VendorIcon } from '../components/AppIcons';
 import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange } from '../components/TimeRangeSelector';
 import { useResizableColumns } from '../hooks/useResizableColumns';
@@ -127,6 +127,7 @@ export function ClientsPage() {
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState<string>('');
   const [selectedClientId, setSelectedClientId] = useState<number | null>(null);
+  const [detailExpanded, setDetailExpanded] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [hours, setHours] = useState(DEFAULT_HOURS);
@@ -239,7 +240,7 @@ export function ClientsPage() {
         </div>
       )}
 
-      <div className={styles.splitLayout}>
+      <div className={`${styles.splitLayout} ${detailExpanded ? styles.splitExpanded : ''}`}>
         <div className={styles.splitMain}>
           <Card>
             {isLoading ? (
@@ -285,9 +286,12 @@ export function ClientsPage() {
             <ClientDetailPanel
               client={selectedClient}
               hours={hours}
-              onClose={() => setSelectedClientId(null)}
+              expanded={detailExpanded}
+              onToggleExpand={() => setDetailExpanded(e => !e)}
+              onClose={() => { setSelectedClientId(null); setDetailExpanded(false); }}
               onSaved={() => {
                 setSelectedClientId(null);
+                setDetailExpanded(false);
                 queryClient.invalidateQueries({ queryKey: ['clients'] });
               }}
             />
@@ -298,7 +302,7 @@ export function ClientsPage() {
   );
 }
 
-function ClientDetailPanel({ client, onClose, onSaved, hours }: { client: ClientDto; onClose: () => void; onSaved: () => void; hours: number }) {
+function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggleExpand }: { client: ClientDto; onClose: () => void; onSaved: () => void; hours: number; expanded: boolean; onToggleExpand: () => void }) {
   const name = client.displayName || client.hostname || client.macAddress;
   const [editName, setEditName] = useState(client.displayName ?? '');
   const [editIcon, setEditIcon] = useState(effectiveIcon(client));
@@ -321,8 +325,14 @@ function ClientDetailPanel({ client, onClose, onSaved, hours }: { client: Client
   });
 
   return (
-    <Card>
-      <button className={styles.closeBtn} onClick={onClose}><X size={16} /></button>
+    <Card actions={
+      <div className={styles.panelActions}>
+        <button className={styles.expandBtn} onClick={onToggleExpand} title={expanded ? 'Collapse panel' : 'Expand panel'}>
+          {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+        </button>
+        <button className={styles.closeBtn} onClick={onClose}><X size={16} /></button>
+      </div>
+    }>
 
       <div className={styles.detailHeader}>
         <span className={`${styles.statusDot} ${client.isConnected ? styles.online : styles.offline}`} />
@@ -378,27 +388,6 @@ function ClientDetailPanel({ client, onClose, onSaved, hours }: { client: Client
       {/* Overview Tab */}
       {activeTab === 'overview' && (
         <>
-          {/* Live bandwidth */}
-          <div className={styles.detailBandwidth}>
-            <div className={styles.bandwidthItem}>
-              <span className={styles.bandwidthLabel}>Download</span>
-              <span className={`${styles.bandwidthValue} ${styles.download}`}>
-                <ArrowDown size={12} />
-                {formatBitsPerSec(client.rxRate)}
-              </span>
-            </div>
-            <div className={styles.bandwidthItem}>
-              <span className={styles.bandwidthLabel}>Upload</span>
-              <span className={`${styles.bandwidthValue} ${styles.upload}`}>
-                <ArrowUp size={12} />
-                {formatBitsPerSec(client.txRate)}
-              </span>
-            </div>
-          </div>
-
-          {/* Throughput graph */}
-          <ClientTrafficGraph clientId={client.id} />
-
           <div className={styles.detailSection}>
             <div className={styles.detailGrid}>
               <div className={styles.detailGridItem}>
@@ -478,10 +467,35 @@ function ClientDetailPanel({ client, onClose, onSaved, hours }: { client: Client
             </div>
           </div>
 
+          {/* Live bandwidth */}
+          <div className={styles.detailBandwidth}>
+            <div className={styles.bandwidthItem}>
+              <span className={styles.bandwidthLabel}>Download</span>
+              <span className={`${styles.bandwidthValue} ${styles.download}`}>
+                <ArrowDown size={12} />
+                {formatBitsPerSec(client.rxRate)}
+              </span>
+            </div>
+            <div className={styles.bandwidthItem}>
+              <span className={styles.bandwidthLabel}>Upload</span>
+              <span className={`${styles.bandwidthValue} ${styles.upload}`}>
+                <ArrowUp size={12} />
+                {formatBitsPerSec(client.txRate)}
+              </span>
+            </div>
+          </div>
+
+          {/* Throughput graph */}
+          <ClientTrafficGraph clientId={client.id} />
+
           {(client.txBytes + client.rxBytes) > 0 && (
             <div className={styles.detailSection}>
               <div className={styles.detailSectionTitle}>Total Usage</div>
               <div className={styles.usageBar}>
+                <div className={styles.usageItem}>
+                  <span className={styles.usageLabel}>Total</span>
+                  <span className={styles.usageValue}>{formatBytes(client.txBytes + client.rxBytes)}</span>
+                </div>
                 <div className={styles.usageItem}>
                   <span className={styles.usageLabel}>Downloaded</span>
                   <span className={`${styles.usageValue} ${styles.download}`}>
@@ -493,10 +507,6 @@ function ClientDetailPanel({ client, onClose, onSaved, hours }: { client: Client
                   <span className={`${styles.usageValue} ${styles.upload}`}>
                     <ArrowUp size={11} />{formatBytes(client.txBytes)}
                   </span>
-                </div>
-                <div className={styles.usageItem}>
-                  <span className={styles.usageLabel}>Total</span>
-                  <span className={styles.usageValue}>{formatBytes(client.txBytes + client.rxBytes)}</span>
                 </div>
               </div>
             </div>

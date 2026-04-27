@@ -184,6 +184,18 @@
   gap: 8px;
 }
 
+/* Row chevron (left arrow on app rows) */
+.rowChevron {
+  color: var(--text-tertiary);
+  transition: transform 150ms ease, color 150ms ease;
+  flex-shrink: 0;
+}
+
+.rowChevronActive {
+  transform: rotate(90deg);
+  color: var(--text-secondary);
+}
+
 /* Sortable headers */
 .sortable {
   cursor: pointer;
@@ -233,6 +245,7 @@
   display: flex;
   gap: 16px;
   align-items: flex-start;
+  transition: none;
 }
 
 .splitMain {
@@ -247,6 +260,18 @@
   top: 16px;
   max-height: calc(100vh - 32px);
   overflow-y: auto;
+  transition: width 200ms ease;
+}
+
+/* Expanded: swap sizes — detail takes most of the space */
+.splitExpanded .splitMain {
+  flex: 0 0 360px;
+  min-width: 360px;
+}
+
+.splitExpanded .splitSide {
+  flex: 1;
+  width: auto;
 }
 
 /* Side panel sections */
@@ -364,9 +389,6 @@
 
 /* Close button for drill-down card */
 .closeBtn {
-  position: absolute;
-  top: 12px;
-  right: 16px;
   background: none;
   border: none;
   color: var(--text-tertiary);
@@ -374,6 +396,54 @@
   font-size: 16px;
   padding: 4px 8px;
   border-radius: 4px;
+  line-height: 1;
+}
+
+/* Expand/collapse button */
+.expandBtn {
+  background: none;
+  border: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 4px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+}
+
+.expandBtn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+/* Port breakdown chips */
+.portGrid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.portChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.portChip .portNum {
+  font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', Consolas, monospace);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.portChip .portBytes {
+  color: var(--text-secondary);
 }
 
 .closeBtn:hover {
@@ -428,6 +498,98 @@
   border-radius: 4px;
 }
 
+/* ── Mobile ── */
+@media (max-width: 767px) {
+  .page {
+    gap: 16px;
+  }
+
+  .pageHeader {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .statsRow {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .bigStat {
+    font-size: 20px;
+  }
+
+  /* Bubble cloud — shorter on mobile */
+  .bubbleCloud {
+    height: 280px !important;
+  }
+
+  /* Split layout stacks vertically */
+  .splitLayout {
+    flex-direction: column;
+  }
+
+  .splitSide {
+    width: 100%;
+    position: static;
+    max-height: none;
+    order: -1; /* Show detail panel above table on mobile */
+  }
+
+  .splitExpanded .splitMain {
+    flex: unset;
+    min-width: unset;
+  }
+
+  /* Table: auto layout + scrollable + smaller text */
+  .table {
+    table-layout: auto;
+  }
+
+  .table thead th,
+  .table tbody td {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .tableWrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Hide % column on mobile — save space */
+  .table thead th:nth-child(5),
+  .table tbody td:nth-child(5) {
+    display: none;
+  }
+
+  .portGrid {
+    gap: 4px;
+  }
+
+  .portChip {
+    padding: 3px 8px;
+    font-size: 10px;
+  }
+
+  .detailList {
+    font-size: 12px;
+  }
+
+  .detailItem {
+    padding: 6px 0;
+  }
+
+  .detailName {
+    font-size: 11px;
+  }
+
+  .detailStats {
+    font-size: 11px;
+    gap: 8px;
+  }
+}
+
 .searchClear:hover {
   color: var(--text-primary);
   background: var(--bg-hover);
@@ -478,6 +640,11 @@
 
   .splitLayout {
     flex-direction: column;
+  }
+
+  .splitExpanded .splitMain {
+    flex: unset;
+    min-width: unset;
   }
 
   .splitSide {

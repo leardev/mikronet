@@ -157,6 +157,64 @@
 
 .name {
   font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Sortable headers */
+.sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.sortable:hover {
+  color: var(--text-secondary);
+}
+
+.thContent {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.thRight {
+  text-align: right !important;
+}
+
+/* Device-specific */
+.devicesHeader {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.deviceIcon {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.sourceIcon {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+  background: transparent;
+  color: var(--text-secondary);
+  transition: all 120ms;
+}
+
+.iconBtn:hover {
+  background: var(--bg-hover);
+  color: var(--color-error);
 }
 
 /* Status labels */
@@ -469,5 +527,21 @@
   .table tbody td {
     padding: 0 8px;
     font-size: 12px;
+  }
+
+  /* Devices tab: hide Source(3), Type(4), MAC(6), Model(7), Firmware(8), CPU(9) */
+  .devicesTable thead th:nth-child(3),
+  .devicesTable tbody td:nth-child(3),
+  .devicesTable thead th:nth-child(4),
+  .devicesTable tbody td:nth-child(4),
+  .devicesTable thead th:nth-child(6),
+  .devicesTable tbody td:nth-child(6),
+  .devicesTable thead th:nth-child(7),
+  .devicesTable tbody td:nth-child(7),
+  .devicesTable thead th:nth-child(8),
+  .devicesTable tbody td:nth-child(8),
+  .devicesTable thead th:nth-child(9),
+  .devicesTable tbody td:nth-child(9) {
+    display: none;
   }
 }

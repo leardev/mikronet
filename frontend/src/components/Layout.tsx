@@ -12,11 +12,11 @@ import {
   Menu,
   X,
 } from 'lucide-react';
+import { useIsMobile } from '../hooks/useIsMobile';
 import styles from './Layout.module.css';
 
 const NAV_ITEMS = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/devices', icon: Server, label: 'Devices' },
   { to: '/clients', icon: Users, label: 'Clients' },
   { to: '/traffic', icon: Activity, label: 'Traffic' },
   { to: '/map', icon: Globe, label: 'Map' },
@@ -24,17 +24,6 @@ const NAV_ITEMS = [
 ];
 
 const COLLAPSED_KEY = 'sidebar-collapsed';
-
-function useIsMobile() {
-  const [mobile, setMobile] = useState(window.innerWidth < 768);
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 767px)');
-    const handler = (e: MediaQueryListEvent) => setMobile(e.matches);
-    mq.addEventListener('change', handler);
-    return () => mq.removeEventListener('change', handler);
-  }, []);
-  return mobile;
-}
 
 export function Layout() {
   const location = useLocation();

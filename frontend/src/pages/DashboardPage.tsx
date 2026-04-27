@@ -1,11 +1,12 @@
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type DashboardLatencyDto, type DeviceDto } from '../api';
-import { StatCard, Card, StatusBadge, EmptyState, SourceBadge, formatDeviceType, SkeletonStatRow, SkeletonTable, SkeletonChart } from '../components/ui';
+import { StatCard, Card, StatusBadge, EmptyState, SourceBadge, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonTable, SkeletonChart } from '../components/ui';
 import { formatBitsPerSec, formatUptime, formatLatency } from '../utils';
 import { Server, ArrowDown, ArrowUp, ChevronUp, ChevronDown } from 'lucide-react';
 import { TargetIcon } from '../components/TargetIcons';
 import { LineChart, Line, ResponsiveContainer, YAxis, Tooltip, CartesianGrid } from 'recharts';
+import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelector';
 import styles from './DashboardPage.module.css';
 
 type DashDevSortKey = 'status' | 'name' | 'source' | 'type' | 'host' | 'model' | 'uptime';
@@ -25,6 +26,7 @@ function getDashDevSort(d: DeviceDto, key: DashDevSortKey): string | number {
 }
 
 export function DashboardPage() {
+  const [hours, setHours] = useState(DEFAULT_HOURS);
   const { data, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: api.getDashboard, refetchInterval: 5_000 });
 
   if (isLoading) return (
@@ -80,10 +82,10 @@ export function DashboardPage() {
       )}
 
       {data.latency.length > 0 && (
-        <Card title="Latency">
+        <Card title="Latency" actions={<TimeRangeSelector value={hours} onChange={setHours} />}>
           <div className={styles.latencyGrid}>
             {data.latency.map((l) => (
-              <LatencyCard key={l.id} target={l} />
+              <LatencyCard key={l.id} target={l} hours={hours} />
             ))}
           </div>
         </Card>
@@ -114,12 +116,12 @@ function getLatencyColor(label: string, host: string): string {
   return '#006fff';
 }
 
-function LatencyCard({ target }: { target: DashboardLatencyDto }) {
+function LatencyCard({ target, hours }: { target: DashboardLatencyDto; hours: number }) {
   const color = getLatencyColor(target.label, target.host);
 
   const { data } = useQuery({
-    queryKey: ['latency-detail', target.id],
-    queryFn: () => api.getLatencyDetail(target.id, 1),
+    queryKey: ['latency-detail', target.id, hours],
+    queryFn: () => api.getLatencyDetail(target.id, hours),
     refetchInterval: 5_000,
   });
 
@@ -232,7 +234,7 @@ function DeviceTable({ devices }: { devices: DeviceDto[] }) {
           {sorted.map((d, i) => (
             <tr key={d.id !== '00000000-0000-0000-0000-000000000000' ? d.id : `unifi-${i}`}>
               <td><StatusBadge status={d.status} /></td>
-              <td className={styles.deviceName} title={d.name}>{d.name}</td>
+              <td className={styles.deviceName} title={d.name}><DeviceTypeIcon deviceType={d.deviceType} size={14} className={styles.deviceIcon} />{d.name}</td>
               <td><SourceBadge source={d.source} /></td>
               <td title={formatDeviceType(d.deviceType)}>{formatDeviceType(d.deviceType)}</td>
               <td className="mono" title={d.host}>{d.host}</td>

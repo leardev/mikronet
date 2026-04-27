@@ -169,6 +169,14 @@
 
 .deviceName {
   font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.deviceIcon {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
 }
 
 /* Sortable headers */
@@ -212,8 +220,18 @@
 
   .table thead th,
   .table tbody td {
-    padding: 0 8px;
-    font-size: 12px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+
+  /* Hide Source (col 3), Type (col 4), Model (col 6) on mobile */
+  .table thead th:nth-child(3),
+  .table tbody td:nth-child(3),
+  .table thead th:nth-child(4),
+  .table tbody td:nth-child(4),
+  .table thead th:nth-child(6),
+  .table tbody td:nth-child(6) {
+    display: none;
   }
 
   .tableWrap {

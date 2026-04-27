@@ -111,6 +111,13 @@ export interface TrafficDestinationDto {
   totalBytes: number;
 }
 
+export interface TrafficPortBreakdownDto {
+  port: number;
+  txBytes: number;
+  rxBytes: number;
+  totalBytes: number;
+}
+
 export interface TrafficByApplicationDto {
   application: string;
   txBytes: number;
@@ -118,6 +125,7 @@ export interface TrafficByApplicationDto {
   totalBytes: number;
   percentage: number;
   topDestinations: TrafficDestinationDto[] | null;
+  portBreakdown: TrafficPortBreakdownDto[] | null;
 }
 
 export interface TrafficSummaryDto {

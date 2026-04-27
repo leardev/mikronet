@@ -93,6 +93,8 @@ interface ProtocolIconEntry { icon: ReactNode; color: string }
 const SIZE = 16;
 
 const PROTOCOL_ICONS: Record<string, ProtocolIconEntry> = {
+  'TCP': { icon: <Lock size={SIZE} />, color: '#9ca3af' },
+  'UDP': { icon: <Radio size={SIZE} />, color: '#9ca3af' },
   'HTTPS': { icon: <Lock size={SIZE} />, color: '#00b373' },
   'HTTPS (Alt)': { icon: <Lock size={SIZE} />, color: '#00b373' },
   'HTTP': { icon: <Globe size={SIZE} />, color: '#4da6ff' },
@@ -228,11 +230,7 @@ export function AppIcon({ name, size: iconSize = 16 }: { name: string; size?: nu
   const proto = PROTOCOL_ICONS[name];
   if (proto) return <span style={{ color: proto.color, display: 'inline-flex' }}>{proto.icon}</span>;
 
-  // 2. Generic fallback by prefix
-  if (name.startsWith('TCP/')) return <Lock size={iconSize} style={{ color: '#9ca3af' }} />;
-  if (name.startsWith('UDP/')) return <Radio size={iconSize} style={{ color: '#9ca3af' }} />;
-
-  // 3. Try unified resolve endpoint (iconDomains → vendorDomains → DDG)
+  // 2. Try unified resolve endpoint (iconDomains → vendorDomains → DDG)
   return (
     <ResolveIcon
       name={name}

@@ -1,12 +1,13 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api, type TrafficDestinationDto } from '../api';
+import { api, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
 import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
 import { formatBytes } from '../utils';
-import { Activity, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Globe, Users, Search } from 'lucide-react';
+import { Activity, ArrowDown, ArrowUp, ChevronUp, ChevronDown, ChevronRight, Globe, Users, Search, Maximize2, Minimize2 } from 'lucide-react';
 import { AppIcon, getAppColor, FaviconImg } from '../components/AppIcons';
 import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange } from '../components/TimeRangeSelector';
 import { useResizableColumns } from '../hooks/useResizableColumns';
+import { useIsMobile } from '../hooks/useIsMobile';
 import styles from './TrafficPage.module.css';
 
 /* ------------------------------------------------------------------ */
@@ -87,6 +88,7 @@ function packBubbles(items: BubbleItem[], width: number, height: number): Placed
 }
 
 const CLOUD_HEIGHT = 460;
+const CLOUD_HEIGHT_MOBILE = 280;
 
 type SortKey = 'application' | 'txBytes' | 'rxBytes' | 'totalBytes' | 'percentage';
 type SortDir = 'asc' | 'desc';
@@ -103,9 +105,11 @@ function getSortValue(a: { application: string; txBytes: number; rxBytes: number
 }
 
 export function TrafficPage() {
+  const isMobile = useIsMobile();
   const [sortKey, setSortKey] = useState<SortKey>('totalBytes');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [selectedApp, setSelectedApp] = useState<string | null>(null);
+  const [detailExpanded, setDetailExpanded] = useState(false);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [hours, setHours] = useState(DEFAULT_HOURS);
@@ -171,6 +175,13 @@ export function TrafficPage() {
     });
   }, [data, searchData, isSearchMode, sortKey, sortDir]);
 
+  // Port breakdown for the selected app (from main data, not search)
+  const selectedPortBreakdown = useMemo<TrafficPortBreakdownDto[]>(() => {
+    if (!selectedApp || !data) return [];
+    const app = data.applications.find(a => a.application === selectedApp);
+    return app?.portBreakdown ?? [];
+  }, [selectedApp, data]);
+
   function toggleSort(key: SortKey) {
     if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
     else { setSortKey(key); setSortDir(key === 'application' ? 'asc' : 'desc'); }
@@ -212,6 +223,8 @@ export function TrafficPage() {
     }
   }, []);
 
+  const cloudHeight = isMobile ? CLOUD_HEIGHT_MOBILE : CLOUD_HEIGHT;
+
   const bubbles = useMemo(() => {
     if (!data || cloudWidth === 0) return [];
     const items: BubbleItem[] = data.applications.slice(0, 30).map(a => ({
@@ -222,8 +235,8 @@ export function TrafficPage() {
       percentage: a.percentage,
       color: getAppColor(a.application),
     }));
-    return packBubbles(items, cloudWidth, CLOUD_HEIGHT);
-  }, [data, cloudWidth]);
+    return packBubbles(items, cloudWidth, cloudHeight);
+  }, [data, cloudWidth, cloudHeight]);
 
   return (
     <div className={styles.page}>
@@ -254,7 +267,7 @@ export function TrafficPage() {
           </div>
 
           <Card title={`Top Applications (${formatTimeRange(hours)})`}>
-            <div ref={cloudRef} className={styles.bubbleCloud} style={{ height: CLOUD_HEIGHT }}>
+            <div ref={cloudRef} className={styles.bubbleCloud} style={{ height: cloudHeight }}>
               {bubbles.map((b) => (
                 <div
                   key={b.name}
@@ -305,7 +318,7 @@ export function TrafficPage() {
             </div>
           </Card>
 
-          <div className={styles.splitLayout}>
+          <div className={`${styles.splitLayout} ${detailExpanded ? styles.splitExpanded : ''}`}>
             <div className={styles.splitMain}>
               <Card title="Application Breakdown">
                 <div className={styles.searchWrap}>
@@ -344,6 +357,7 @@ export function TrafficPage() {
                           onClick={() => setSelectedApp(selectedApp === a.application ? null : a.application)}
                         >
                           <td className={styles.appName} title={a.application}>
+                            <ChevronRight size={12} className={`${styles.rowChevron} ${selectedApp === a.application ? styles.rowChevronActive : ''}`} />
                             <AppIcon name={a.application} />
                             <span>{a.application}</span>
                           </td>
@@ -365,8 +379,32 @@ export function TrafficPage() {
 
             {selectedApp && (
               <div className={styles.splitSide}>
-                <Card title={selectedApp}>
-                  <button className={styles.closeBtn} onClick={() => setSelectedApp(null)}>✕</button>
+                <Card title={selectedApp} actions={
+                  <>
+                    <button
+                      className={styles.expandBtn}
+                      onClick={() => setDetailExpanded(e => !e)}
+                      title={detailExpanded ? 'Collapse panel' : 'Expand panel'}
+                    >
+                      {detailExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                    </button>
+                    <button className={styles.closeBtn} onClick={() => { setSelectedApp(null); setDetailExpanded(false); }}>✕</button>
+                  </>
+                }>
+
+                  {selectedPortBreakdown.length > 0 && (
+                    <div className={styles.sideSection}>
+                      <div className={styles.sideSectionTitle}>Ports</div>
+                      <div className={styles.portGrid}>
+                        {selectedPortBreakdown.map(p => (
+                          <div key={p.port} className={styles.portChip}>
+                            <span className={styles.portNum}>:{p.port}</span>
+                            <span className={styles.portBytes}>{formatBytes(p.totalBytes)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div className={styles.sideSection}>
                     <div className={styles.sideSectionTitle}><Globe size={13} /> Destinations</div>

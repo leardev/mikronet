@@ -34,3 +34,16 @@
     background: var(--color-primary);
     color: #fff;
 }
+
+/* ── Mobile ── */
+@media (max-width: 767px) {
+    .selector {
+        flex-wrap: wrap;
+    }
+
+    .option {
+        padding: 0 8px;
+        height: 26px;
+        font-size: 11px;
+    }
+}

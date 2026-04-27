@@ -71,6 +71,11 @@
   gap: 6px;
 }
 
+.deviceIcon {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
 /* Sortable headers */
 .sortable {
   cursor: pointer;
@@ -159,8 +164,25 @@
 
   .table thead th,
   .table tbody td {
-    padding: 0 8px;
-    font-size: 12px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+
+  /* Hide Source (col 3), Type (col 4), MAC (col 6), Model (col 7), Firmware (col 8), CPU (col 9) on mobile */
+  /* Keep: Status, Name, IP, Uptime, Actions */
+  .table thead th:nth-child(3),
+  .table tbody td:nth-child(3),
+  .table thead th:nth-child(4),
+  .table tbody td:nth-child(4),
+  .table thead th:nth-child(6),
+  .table tbody td:nth-child(6),
+  .table thead th:nth-child(7),
+  .table tbody td:nth-child(7),
+  .table thead th:nth-child(8),
+  .table tbody td:nth-child(8),
+  .table thead th:nth-child(9),
+  .table tbody td:nth-child(9) {
+    display: none;
   }
 
   .tableWrap {

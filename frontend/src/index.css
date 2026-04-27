@@ -135,3 +135,21 @@ body.col-resizing * {
   user-select: none !important;
   cursor: col-resize !important;
 }
+
+/* ── Mobile global helpers ─────────────────────────────────────────────── */
+@media (max-width: 767px) {
+  /* Prevent horizontal overflow on mobile */
+  html, body {
+    overflow-x: hidden;
+  }
+
+  /* Disable column resize handles on mobile — touch not suitable */
+  .col-resizer {
+    display: none;
+  }
+
+  /* Ensure monospace text wraps on mobile */
+  .mono {
+    word-break: break-all;
+  }
+}

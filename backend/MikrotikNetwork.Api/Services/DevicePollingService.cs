@@ -180,7 +180,7 @@ public class DevicePollingService(
             var routerOwnIps = await FetchRouterOwnIpsAsync(client, ct);
 
             // --- ARP / Clients ---
-            await PollArpEntriesAsync(client, db, device, lanInterfaces, routerOwnIps, ct);
+            var secondaryIpsByMac = await PollArpEntriesAsync(client, db, device, lanInterfaces, routerOwnIps, ct);
 
             // --- DHCP leases (enrich hostnames) ---
             var dhcpHostnames = await FetchDhcpHostnamesAsync(client, ct);
@@ -202,7 +202,7 @@ public class DevicePollingService(
             var (perClientBytes, localSubnets, routerOwnBytes) = await PollConnectionsWithClientBytesAsync(client, db, device, lanInterfaces, routerOwnIps, ct);
 
             // --- Sync unified Client records from ARP + connection data ---
-            await SyncMikrotikClientsAsync(db, device, dhcpHostnames, perClientBytes, localSubnets, routerOwnBytes, routerOwnIps, elapsedSeconds, ct);
+            await SyncMikrotikClientsAsync(db, device, dhcpHostnames, perClientBytes, localSubnets, routerOwnBytes, routerOwnIps, secondaryIpsByMac, elapsedSeconds, ct);
 
             device.Status = DeviceStatus.Online;
             device.LastSeenAt = DateTime.UtcNow;
@@ -286,8 +286,9 @@ public class DevicePollingService(
 
     // ========== ARP Entries ==========
 
-    private async Task PollArpEntriesAsync(RouterOsClient client, AppDbContext db, Device device, HashSet<string> lanInterfaces, HashSet<string> routerOwnIps, CancellationToken ct)
+    private async Task<Dictionary<string, HashSet<string>>> PollArpEntriesAsync(RouterOsClient client, AppDbContext db, Device device, HashSet<string> lanInterfaces, HashSet<string> routerOwnIps, CancellationToken ct)
     {
+        var secondaryIpsByMac = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         try
         {
             var arpList = await client.ExecuteAsync("/ip/arp/print", ct);
@@ -317,7 +318,7 @@ public class DevicePollingService(
             // Skip link-local (169.254.x.x / fe80::) — self-assigned IPs add noise.
             // Only include entries from LAN interfaces — skip WAN, VPN, tunnel interfaces.
             // When quality is equal, prefer the IP already stored in DB to prevent oscillation.
-            var candidates = new Dictionary<string, (string? Ip4, bool Ip4Complete, HashSet<string> Ip6s, string? Iface)>(StringComparer.OrdinalIgnoreCase);
+            var candidates = new Dictionary<string, (string? Ip4, bool Ip4Complete, HashSet<string> Ip6s, string? Iface, HashSet<string> AllIp4s)>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var arp in arpList)
             {
@@ -333,19 +334,25 @@ public class DevicePollingService(
 
                 if (!candidates.TryGetValue(mac, out var c))
                 {
-                    candidates[mac] = (ip, isComplete, [], iface);
+                    candidates[mac] = (ip, isComplete, [], iface, [ip]);
                 }
-                else if (isComplete && !c.Ip4Complete)
+                else
                 {
-                    // Strictly better
-                    candidates[mac] = (ip, true, c.Ip6s, iface ?? c.Iface);
-                }
-                else if (isComplete == c.Ip4Complete)
-                {
-                    // Equal quality — prefer DB-stable IP to avoid oscillation
-                    var macUp = mac.ToUpperInvariant();
-                    if (existing.TryGetValue(macUp, out var dbEntry) && dbEntry.IpAddress == ip)
-                        candidates[mac] = (ip, isComplete, c.Ip6s, iface ?? c.Iface);
+                    // Always track all IPv4 addresses for this MAC
+                    c.AllIp4s.Add(ip);
+
+                    if (isComplete && !c.Ip4Complete)
+                    {
+                        // Strictly better
+                        candidates[mac] = (ip, true, c.Ip6s, iface ?? c.Iface, c.AllIp4s);
+                    }
+                    else if (isComplete == c.Ip4Complete)
+                    {
+                        // Equal quality — prefer DB-stable IP to avoid oscillation
+                        var macUp = mac.ToUpperInvariant();
+                        if (existing.TryGetValue(macUp, out var dbEntry) && dbEntry.IpAddress == ip)
+                            candidates[mac] = (ip, isComplete, c.Ip6s, iface ?? c.Iface, c.AllIp4s);
+                    }
                 }
             }
 
@@ -367,7 +374,7 @@ public class DevicePollingService(
 
                 if (!candidates.TryGetValue(mac, out var c))
                 {
-                    candidates[mac] = (null, false, [ip], iface);
+                    candidates[mac] = (null, false, [ip], iface, []);
                 }
                 else
                 {
@@ -375,7 +382,7 @@ public class DevicePollingService(
                     if (c.Ip6s.Count < 10)
                         c.Ip6s.Add(ip);
                     if (c.Iface == null && iface != null)
-                        candidates[mac] = (c.Ip4, c.Ip4Complete, c.Ip6s, iface);
+                        candidates[mac] = (c.Ip4, c.Ip4Complete, c.Ip6s, iface, c.AllIp4s);
                 }
             }
 
@@ -417,7 +424,7 @@ public class DevicePollingService(
                         {
                             // Already have this MAC with an IP — just fill in the port if missing
                             if (existing2.Iface == null && bridgePort != null)
-                                candidates[mac] = (existing2.Ip4, existing2.Ip4Complete, existing2.Ip6s, bridgePort);
+                                candidates[mac] = (existing2.Ip4, existing2.Ip4Complete, existing2.Ip6s, bridgePort, existing2.AllIp4s);
                         }
                         else if (knownIpByMac.TryGetValue(mac.ToUpperInvariant(), out var known))
                         {
@@ -426,7 +433,7 @@ public class DevicePollingService(
                             if (known.Ip6 != null)
                                 foreach (var a in known.Ip6.Split(',', StringSplitOptions.RemoveEmptyEntries))
                                     ip6Set.Add(a);
-                            candidates[mac] = (known.Ip4, true, ip6Set, bridgePort);
+                            candidates[mac] = (known.Ip4, true, ip6Set, bridgePort, [known.Ip4]);
                             // Pre-populate hostname from the router's ARP entry
                             if (known.Hostname != null)
                                 bridgeHostnames[mac.ToUpperInvariant()] = known.Hostname;
@@ -442,7 +449,7 @@ public class DevicePollingService(
 
             var seenMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var (mac, (ip4, ip4Complete, ip6s, iface)) in candidates)
+            foreach (var (mac, (ip4, ip4Complete, ip6s, iface, allIp4s)) in candidates)
             {
                 // Primary IP: prefer IPv4; fall back to non-link-local IPv6 if that's all we have
                 var primaryIp = ip4 ?? ip6s.FirstOrDefault();
@@ -451,6 +458,17 @@ public class DevicePollingService(
                 var macUpper = mac.ToUpperInvariant();
                 seenMacs.Add(macUpper);
                 var ip6Csv = ip6s.Count > 0 ? string.Join(",", ip6s) : null;
+
+                // Track secondary IPv4 addresses (all IPs except the primary) for this MAC.
+                // These are used during client sync to attribute connection-tracking traffic
+                // from secondary IPs back to the real ARP client.
+                if (allIp4s.Count > 1)
+                {
+                    var secondary = new HashSet<string>(allIp4s, StringComparer.OrdinalIgnoreCase);
+                    if (primaryIp != null) secondary.Remove(primaryIp);
+                    if (secondary.Count > 0)
+                        secondaryIpsByMac[macUpper] = secondary;
+                }
 
                 if (existing.TryGetValue(macUpper, out var entry))
                 {
@@ -498,6 +516,7 @@ public class DevicePollingService(
         {
             logger.LogWarning(ex, "Failed to fetch ARP table from {Name}", device.Name);
         }
+        return secondaryIpsByMac;
     }
 
     // ========== DHCP Hostnames ==========
@@ -968,6 +987,7 @@ public class DevicePollingService(
         List<(byte[] Network, int Prefix)> localSubnets,
         (long TxBytes, long RxBytes) routerOwnBytes,
         HashSet<string> routerOwnIps,
+        Dictionary<string, HashSet<string>> secondaryIpsByMac,
         double elapsedSeconds,
         CancellationToken ct)
     {
@@ -1015,12 +1035,22 @@ public class DevicePollingService(
                 if (arp.IpAddress != null) arpKnownIps.Add(arp.IpAddress);
                 foreach (var ip6 in arpIp6s) arpKnownIps.Add(ip6);
 
-                // Per-client bandwidth: sum IPv4 + all IPv6 traffic so nothing is missed
+                // Also register secondary IPv4 addresses for this MAC (if any) so they
+                // don't create spurious synthetic clients from connection-tracking fallback.
+                if (secondaryIpsByMac.TryGetValue(macUpper, out var secIps))
+                    foreach (var secIp in secIps)
+                        arpKnownIps.Add(secIp);
+
+                // Per-client bandwidth: sum IPv4 + all IPv6 + secondary IPv4 traffic so nothing is missed
                 perClientBytes.TryGetValue(arp.IpAddress ?? "", out var ipv4Bytes);
                 var clientBytes = ipv4Bytes;
                 foreach (var ip6 in arpIp6s)
                     if (perClientBytes.TryGetValue(ip6, out var ipv6Bytes))
                         clientBytes = (clientBytes.TxBytes + ipv6Bytes.TxBytes, clientBytes.RxBytes + ipv6Bytes.RxBytes);
+                if (secIps != null)
+                    foreach (var secIp in secIps)
+                        if (perClientBytes.TryGetValue(secIp, out var secBytes))
+                            clientBytes = (clientBytes.TxBytes + secBytes.TxBytes, clientBytes.RxBytes + secBytes.RxBytes);
 
                 // If a synthetic client exists for this IP (from connection-tracking fallback),
                 // merge its accumulated bytes into the real ARP client and remove it.
@@ -1032,6 +1062,20 @@ public class DevicePollingService(
                         clientBytes = (clientBytes.TxBytes + synClient.TxBytes, clientBytes.RxBytes + synClient.RxBytes);
                         db.Clients.Remove(synClient);
                         existingClients.Remove(synMac);
+                    }
+                }
+                // Also merge synthetic clients created for secondary IPs
+                if (secIps != null)
+                {
+                    foreach (var secIp in secIps)
+                    {
+                        var synMac2 = SyntheticMacFromIp(secIp).ToUpperInvariant();
+                        if (synMac2 != macUpper && existingClients.TryGetValue(synMac2, out var synClient2))
+                        {
+                            clientBytes = (clientBytes.TxBytes + synClient2.TxBytes, clientBytes.RxBytes + synClient2.RxBytes);
+                            db.Clients.Remove(synClient2);
+                            existingClients.Remove(synMac2);
+                        }
                     }
                 }
 

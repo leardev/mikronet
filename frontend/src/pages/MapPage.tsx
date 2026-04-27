@@ -11,6 +11,7 @@ import { formatBytes } from '../utils';
 import { Globe as GlobeIcon, ChevronUp, ChevronDown, ChevronRight, ArrowDownRight, ArrowUpRight, Zap, MapPin, Activity, Loader2 } from 'lucide-react';
 import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelector';
 import { numericToAlpha2 } from '../countryCodeMap';
+import { useIsMobile } from '../hooks/useIsMobile';
 import styles from './MapPage.module.css';
 
 const TOPO_URL = 'https://unpkg.com/world-atlas@2/countries-110m.json';
@@ -82,6 +83,8 @@ interface ArcDatum {
 type GlobeFeature = any;
 
 export function MapPage() {
+  const isMobile = useIsMobile();
+  const globeHeight = isMobile ? 300 : 560;
   const globeRef = useRef<any>(null);    // eslint-disable-line @typescript-eslint/no-explicit-any
   const containerRef = useRef<HTMLDivElement>(null);
   const [globeWidth, setGlobeWidth] = useState(0);
@@ -386,7 +389,7 @@ export function MapPage() {
       {isLoading ? (
         <>
           <SkeletonStatRow count={5} />
-          <SkeletonChart height={560} />
+          <SkeletonChart height={globeHeight} />
           <SkeletonTable cols={7} rows={6} />
         </>
       ) : !geoData || geoData.length === 0 ? (
@@ -441,7 +444,7 @@ export function MapPage() {
               {globeWidth > 0 && <Globe
                 ref={globeRef}
                 width={globeWidth}
-                height={560}
+                height={globeHeight}
                 backgroundColor="rgba(0,0,0,0)"
                 globeImageUrl="//unpkg.com/three-globe/example/img/earth-night.jpg"
                 showAtmosphere={true}

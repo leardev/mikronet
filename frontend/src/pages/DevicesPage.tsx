@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type DeviceCreateDto, type DeviceDto } from '../api';
-import { Card, Button, StatusBadge, Modal, Input, Select, EmptyState, SourceBadge, formatDeviceType, SkeletonTable } from '../components/ui';
+import { Card, Button, StatusBadge, Modal, Input, Select, EmptyState, SourceBadge, formatDeviceType, DeviceTypeIcon, SkeletonTable } from '../components/ui';
 import { formatUptime, formatPercent } from '../utils';
 import { Server, Plus, Trash2, Wifi, ChevronUp, ChevronDown } from 'lucide-react';
 import { useResizableColumns } from '../hooks/useResizableColumns';
@@ -135,6 +135,7 @@ export function DevicesPage() {
                   <tr key={d.id}>
                     <td><StatusBadge status={d.status} /></td>
                     <td className={styles.name} title={d.name}>
+                      <DeviceTypeIcon deviceType={d.deviceType} size={14} className={styles.deviceIcon} />
                       {d.source === 'UniFi' && <Wifi size={14} className={styles.sourceIcon} />}
                       {d.name}
                     </td>

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Dtos;
+using MikrotikNetwork.Api.Models;
 using MikrotikNetwork.Api.Services;
 
 namespace MikrotikNetwork.Api.Controllers;
@@ -60,16 +61,106 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                     .ToList() as IReadOnlyList<TrafficDestinationDto>
             );
 
-        var apps = grouped.Select(g => new TrafficByApplicationDto(
+        // Merge "TCP/<port>" → "TCP" and "UDP/<port>" → "UDP" with port breakdown
+        var merged = MergeUnclassifiedProtocols(grouped.Select(g => new TrafficByApplicationDto(
             g.Application,
             g.TxBytes,
             g.RxBytes,
             g.TxBytes + g.RxBytes,
-            grandTotal > 0 ? Math.Round((double)(g.TxBytes + g.RxBytes) / grandTotal * 100, 1) : 0,
+            0, // recalculated below
             destByApp.GetValueOrDefault(g.Application)
-        )).ToList();
+        )).ToList(), destByApp);
+
+        // Recalculate percentages after merge
+        var apps = merged.Select(a => a with
+        {
+            Percentage = grandTotal > 0 ? Math.Round((double)a.TotalBytes / grandTotal * 100, 1) : 0
+        }).OrderByDescending(a => a.TotalBytes).ToList();
 
         return Ok(new TrafficSummaryDto(totalTx, totalRx, apps));
+    }
+
+    /// <summary>
+    /// Merges applications like "TCP/40800", "TCP/12345" into a single "TCP" entry, 
+    /// and "UDP/5101" into "UDP", with a PortBreakdown list.
+    /// </summary>
+    private static List<TrafficByApplicationDto> MergeUnclassifiedProtocols(
+        List<TrafficByApplicationDto> apps,
+        Dictionary<string, IReadOnlyList<TrafficDestinationDto>> destByApp)
+    {
+        var result = new List<TrafficByApplicationDto>();
+        // Group entries: "TCP/<port>" → "TCP", "UDP/<port>" → "UDP"
+        var tcpPorts = new List<(int Port, TrafficByApplicationDto App)>();
+        var udpPorts = new List<(int Port, TrafficByApplicationDto App)>();
+        TrafficByApplicationDto? existingTcp = null;
+        TrafficByApplicationDto? existingUdp = null;
+
+        foreach (var app in apps)
+        {
+            if (app.Application.StartsWith("TCP/", StringComparison.Ordinal) &&
+                int.TryParse(app.Application.AsSpan(4), out var tcpPort))
+            {
+                tcpPorts.Add((tcpPort, app));
+            }
+            else if (app.Application.StartsWith("UDP/", StringComparison.Ordinal) &&
+                     int.TryParse(app.Application.AsSpan(4), out var udpPort))
+            {
+                udpPorts.Add((udpPort, app));
+            }
+            else if (app.Application == "TCP")
+            {
+                existingTcp = app;
+            }
+            else if (app.Application == "UDP")
+            {
+                existingUdp = app;
+            }
+            else
+            {
+                result.Add(app);
+            }
+        }
+
+        if (tcpPorts.Count > 0 || existingTcp != null)
+        {
+            var tx = tcpPorts.Sum(p => p.App.TxBytes) + (existingTcp?.TxBytes ?? 0);
+            var rx = tcpPorts.Sum(p => p.App.RxBytes) + (existingTcp?.RxBytes ?? 0);
+            var portBreakdown = tcpPorts
+                .OrderByDescending(p => p.App.TotalBytes)
+                .Select(p => new TrafficPortBreakdownDto(p.Port, p.App.TxBytes, p.App.RxBytes, p.App.TotalBytes))
+                .ToList();
+            // Merge destinations from all TCP/* entries
+            var allDests = tcpPorts
+                .SelectMany(p => destByApp.GetValueOrDefault(p.App.Application) ?? [])
+                .Concat(destByApp.GetValueOrDefault("TCP") ?? [])
+                .GroupBy(d => new { d.Domain, d.Ip, d.Asn })
+                .Select(g => new TrafficDestinationDto(g.Key.Domain, g.Key.Ip, g.Key.Asn, g.Sum(x => x.TxBytes), g.Sum(x => x.RxBytes), g.Sum(x => x.TotalBytes)))
+                .OrderByDescending(d => d.TotalBytes)
+                .Take(5)
+                .ToList();
+            result.Add(new TrafficByApplicationDto("TCP", tx, rx, tx + rx, 0, allDests, portBreakdown));
+        }
+
+        if (udpPorts.Count > 0 || existingUdp != null)
+        {
+            var tx = udpPorts.Sum(p => p.App.TxBytes) + (existingUdp?.TxBytes ?? 0);
+            var rx = udpPorts.Sum(p => p.App.RxBytes) + (existingUdp?.RxBytes ?? 0);
+            var portBreakdown = udpPorts
+                .OrderByDescending(p => p.App.TotalBytes)
+                .Select(p => new TrafficPortBreakdownDto(p.Port, p.App.TxBytes, p.App.RxBytes, p.App.TotalBytes))
+                .ToList();
+            var allDests = udpPorts
+                .SelectMany(p => destByApp.GetValueOrDefault(p.App.Application) ?? [])
+                .Concat(destByApp.GetValueOrDefault("UDP") ?? [])
+                .GroupBy(d => new { d.Domain, d.Ip, d.Asn })
+                .Select(g => new TrafficDestinationDto(g.Key.Domain, g.Key.Ip, g.Key.Asn, g.Sum(x => x.TxBytes), g.Sum(x => x.RxBytes), g.Sum(x => x.TotalBytes)))
+                .OrderByDescending(d => d.TotalBytes)
+                .Take(5)
+                .ToList();
+            result.Add(new TrafficByApplicationDto("UDP", tx, rx, tx + rx, 0, allDests, portBreakdown));
+        }
+
+        return result;
     }
 
     [HttpGet("search")]
@@ -189,8 +280,10 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
-        var grouped = await db.TrafficEntries
-            .Where(t => t.Timestamp >= since && t.Application == appName)
+        var baseQuery = db.TrafficEntries.Where(t => t.Timestamp >= since);
+        baseQuery = FilterByMergedApp(baseQuery, appName);
+
+        var grouped = await baseQuery
             .GroupBy(t => new { t.DestinationDomain, t.DestinationIp, t.DestinationAsn })
             .Select(g => new
             {
@@ -216,8 +309,10 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
-        var grouped = await db.TrafficEntries
-            .Where(t => t.Timestamp >= since && t.Application == appName && t.SourceIp != null)
+        var baseQuery = db.TrafficEntries.Where(t => t.Timestamp >= since && t.SourceIp != null);
+        baseQuery = FilterByMergedApp(baseQuery, appName);
+
+        var grouped = await baseQuery
             .GroupBy(t => t.SourceIp!)
             .Select(g => new
             {
@@ -479,5 +574,16 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     public ActionResult<IReadOnlyList<ActiveGeoCountryDto>> GetActiveGeoTraffic()
     {
         return Ok(pollingService.ActiveGeoCountries);
+    }
+
+    /// <summary>
+    /// Filters traffic entries for a merged application name.
+    /// "TCP" matches "TCP" and all "TCP/{port}" entries; same for "UDP".
+    /// </summary>
+    private static IQueryable<TrafficEntry> FilterByMergedApp(IQueryable<TrafficEntry> query, string appName)
+    {
+        if (appName is "TCP" or "UDP")
+            return query.Where(t => t.Application == appName || t.Application.StartsWith(appName + "/"));
+        return query.Where(t => t.Application == appName);
     }
 }
