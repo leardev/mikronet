@@ -125,9 +125,11 @@ function LatencyCard({ target, hours }: { target: DashboardLatencyDto; hours: nu
     refetchInterval: 5_000,
   });
 
-  const chartData = data?.measurements.map((m) => ({
-    ms: m.latencyMs ?? 0,
-  })) ?? [];
+  const chartData = useMemo(() =>
+    data?.measurements.map((m) => ({
+      ms: m.latencyMs ?? 0,
+    })) ?? []
+  , [data]);
 
   return (
     <div className={styles.latencyItem}>

@@ -42,6 +42,30 @@ public class LatencyController(AppDbContext db) : ControllerBase
             .Select(l => new LatencyDataPointDto(l.Timestamp, l.LatencyMs, l.IsTimeout))
             .ToListAsync();
 
+        // Downsample to ~200 points for chart rendering performance
+        const int maxPoints = 200;
+        if (measurements.Count > maxPoints)
+        {
+            var step = (double)measurements.Count / maxPoints;
+            var downsampled = new List<LatencyDataPointDto>(maxPoints);
+            for (var i = 0; i < maxPoints; i++)
+            {
+                var startIdx = (int)(i * step);
+                var endIdx = (int)((i + 1) * step);
+                if (endIdx > measurements.Count) endIdx = measurements.Count;
+
+                // For each bucket, pick the measurement with the max latency (preserves spikes)
+                var best = measurements[startIdx];
+                for (var j = startIdx + 1; j < endIdx; j++)
+                {
+                    if ((measurements[j].LatencyMs ?? 0) > (best.LatencyMs ?? 0))
+                        best = measurements[j];
+                }
+                downsampled.Add(best);
+            }
+            measurements = downsampled;
+        }
+
         var latest = measurements.LastOrDefault();
         var hostDto = new MonitoredHostDto(host.Id, host.Label, host.Host, host.Enabled, host.SortOrder, latest?.LatencyMs);
 
