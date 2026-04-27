@@ -213,7 +213,6 @@ function DevicesTab() {
                     <td><StatusBadge status={d.status} /></td>
                     <td className={styles.name} title={d.name}>
                       <DeviceTypeIcon deviceType={d.deviceType} size={14} className={styles.deviceIcon} />
-                      {d.source === 'UniFi' && <Wifi size={14} className={styles.sourceIcon} />}
                       {d.name}
                     </td>
                     <td><SourceBadge source={d.source} /></td>
