@@ -113,6 +113,12 @@ public class DevicePollingService(
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var devices = await db.Devices.ToListAsync(ct);
 
+        // Poll UniFi FIRST so _unifiConnectedMacs is populated before device polls
+        // check it. Running in parallel caused a race condition where the Mikrotik poll
+        // would overwrite IsConnected=false while UniFi had already set LastSeenAt=now,
+        // resulting in "Disconnected — Last seen 22s ago" on every cycle.
+        await PollUnifiAsync(ct);
+
         var tasks = new List<Task>();
 
         // Poll Mikrotik devices in parallel — skip any device whose previous poll is still running
@@ -131,9 +137,6 @@ public class DevicePollingService(
                 tasks.Add(task);
             }
         }
-
-        // Poll UniFi in parallel alongside Mikrotik devices
-        tasks.Add(PollUnifiAsync(ct));
 
         // Poll latency targets
         tasks.Add(PollLatencyAsync(ct));
@@ -1618,8 +1621,16 @@ public class DevicePollingService(
                     if (c.Name != null && (unified.Hostname == null || unified.Source == "UniFi"))
                         unified.Hostname = c.Name;
                     unified.IsWired = isWired;
-                    unified.IsConnected = true;
-                    unified.LastSeenAt = now;
+
+                    // Only manage IsConnected / LastSeenAt for pure-UniFi clients.
+                    // For Mikrotik or Multiple-source clients, let the Mikrotik poll
+                    // handle status — otherwise parallel saves cause a race condition
+                    // where LastSeenAt is freshly set but IsConnected is overwritten to false.
+                    if (unified.Source == "UniFi" || unified.Source == null)
+                    {
+                        unified.IsConnected = true;
+                        unified.LastSeenAt = now;
+                    }
 
                     if (unified.Source == "Mikrotik") unified.Source = "Multiple";
                     else if (unified.Source != "Multiple") unified.Source = "UniFi";

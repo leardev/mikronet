@@ -199,7 +199,7 @@ public static class ApplicationClassifier
 
             // VPN
             1194 => "OpenVPN",
-            500 or 4500 => "IPSec VPN",
+            500 or 4500 or 4501 => "IPSec VPN",
             1701 => "L2TP VPN",
             1723 => "PPTP VPN",
             51820 => "WireGuard",
@@ -233,7 +233,6 @@ public static class ApplicationClassifier
             >= 16384 and <= 16487 when proto == "UDP" => "RTP (VoIP)",
 
             // Gaming
-            >= 3478 and <= 3480 => "Battle.net",
             1119 or 1120 => "Battle.net",
             >= 27015 and <= 27030 => "Steam",
             >= 27036 and <= 27037 => "Steam",
@@ -271,10 +270,8 @@ public static class ApplicationClassifier
             2379 or 2380 => "etcd",
             8500 or 8501 => "Consul",
 
-            // Monitoring
-            9090 => "Prometheus",
-            3000 => "Grafana",
-            8086 => "InfluxDB",
+            // Windows Update Delivery Optimization (peer-to-peer)
+            7680 when proto == "TCP" => "Windows Update",
 
             // Mikrotik
             8291 => "Winbox",

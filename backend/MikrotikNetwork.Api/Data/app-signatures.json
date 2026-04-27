@@ -272,6 +272,7 @@
             "youtube.com",
             "ytimg.com",
             "googlevideo.com",
+            "gvt1.com",
             "yt3.ggpht.com",
             "youtu.be"
         ],
@@ -729,6 +730,16 @@
         ],
         "Cloudinary": [
             "cloudinary.com"
+        ],
+        "Easybell VoIP": [
+            "voip.easybell",
+            "easybell.de"
+        ],
+        "Samsung": [
+            "samsung.com",
+            "samsungapps.com",
+            "samsungcloud.com",
+            "samsungdm.com"
         ]
     },
     "hostnameKeywords": {
@@ -794,7 +805,7 @@
                 ]
             },
             {
-                "keyword": "drive",
+                "keyword": "drive.google",
                 "app": "Google Drive",
                 "asDomains": [
                     "google.com"
@@ -1152,6 +1163,22 @@
                     "amazonaws.com",
                     "amazon.com"
                 ]
+            },
+            {
+                "keyword": "samsungapps",
+                "app": "Samsung",
+                "asDomains": [
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
+            },
+            {
+                "keyword": "samsungcloud",
+                "app": "Samsung",
+                "asDomains": [
+                    "cloudflare.com",
+                    "cloudflare.net"
+                ]
             }
         ]
     },
@@ -1187,7 +1214,8 @@
             "Bunny CDN",
             "Edgecast CDN",
             "Limelight CDN",
-            "StackPath CDN"
+            "StackPath CDN",
+            "SIP (VoIP)"
         ]
     },
     "cdnSuffixes": {
@@ -1362,7 +1390,8 @@
         "Mozilla / Firefox": "mozilla.org",
         "Automattic / WordPress": "wordpress.com",
         "Gravatar": "gravatar.com",
-        "Cloudinary": "cloudinary.com"
+        "Cloudinary": "cloudinary.com",
+        "Easybell VoIP": "easybell.de"
     },
     "vendorDomains": {
         "_comment": "Keyword (lowercase substring match) → domain for MAC vendor favicon lookup. Checked in order; first match wins.",
