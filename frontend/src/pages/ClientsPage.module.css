@@ -914,6 +914,8 @@
 
   .table {
     table-layout: auto;
+    width: 100% !important;
+    min-width: 0 !important;
   }
 
   .table thead th,
@@ -922,7 +924,7 @@
     font-size: 11px;
   }
 
-  /* Hide Vendor (col 2), Connection (col 3), Activity (col 5), Total (col 6) on mobile */
+  /* Hide Vendor (col 2), Connection (col 3), Activity (col 5), Total (col 6), Upload (col 8) on mobile */
   .table thead th:nth-child(2),
   .table tbody td:nth-child(2),
   .table thead th:nth-child(3),
@@ -930,12 +932,14 @@
   .table thead th:nth-child(5),
   .table tbody td:nth-child(5),
   .table thead th:nth-child(6),
-  .table tbody td:nth-child(6) {
+  .table tbody td:nth-child(6),
+  .table thead th:nth-child(8),
+  .table tbody td:nth-child(8) {
     display: none;
   }
 
-  .detailGrid {
-    grid-template-columns: 1fr;
+  .table colgroup {
+    display: none;
   }
 
   .iconGrid {
@@ -970,6 +974,10 @@
   .usageBar {
     flex-wrap: wrap;
     gap: 10px;
+  }
+
+  .detailGrid {
+    grid-template-columns: 1fr;
   }
 }
 
