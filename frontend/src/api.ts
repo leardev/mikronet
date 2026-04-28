@@ -106,6 +106,7 @@ export interface TrafficDestinationDto {
   domain: string | null;
   ip: string | null;
   asn: string | null;
+  port: number | null;
   txBytes: number;
   rxBytes: number;
   totalBytes: number;

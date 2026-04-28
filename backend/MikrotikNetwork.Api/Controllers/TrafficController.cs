@@ -39,13 +39,14 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         var appNames = grouped.Select(g => g.Application).ToList();
         var destQuery = await query
             .Where(t => appNames.Contains(t.Application))
-            .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn })
+            .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port })
             .Select(g => new
             {
                 g.Key.Application,
                 Domain = g.Key.DestinationDomain,
                 Ip = g.Key.DestinationIp,
                 Asn = g.Key.DestinationAsn,
+                g.Key.Port,
                 TxBytes = g.Sum(t => t.TxBytes),
                 RxBytes = g.Sum(t => t.RxBytes)
             })
@@ -57,7 +58,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                 g => g.Key,
                 g => g.OrderByDescending(d => d.TxBytes + d.RxBytes)
                     .Take(5)
-                    .Select(d => new TrafficDestinationDto(d.Domain, d.Ip, d.Asn, d.TxBytes, d.RxBytes, d.TxBytes + d.RxBytes))
+                    .Select(d => new TrafficDestinationDto(d.Domain, d.Ip, d.Asn, d.Port, d.TxBytes, d.RxBytes, d.TxBytes + d.RxBytes))
                     .ToList() as IReadOnlyList<TrafficDestinationDto>
             );
 
@@ -134,7 +135,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                 .SelectMany(p => destByApp.GetValueOrDefault(p.App.Application) ?? [])
                 .Concat(destByApp.GetValueOrDefault("TCP") ?? [])
                 .GroupBy(d => new { d.Domain, d.Ip, d.Asn })
-                .Select(g => new TrafficDestinationDto(g.Key.Domain, g.Key.Ip, g.Key.Asn, g.Sum(x => x.TxBytes), g.Sum(x => x.RxBytes), g.Sum(x => x.TotalBytes)))
+                .Select(g => new TrafficDestinationDto(g.Key.Domain, g.Key.Ip, g.Key.Asn, g.First().Port, g.Sum(x => x.TxBytes), g.Sum(x => x.RxBytes), g.Sum(x => x.TotalBytes)))
                 .OrderByDescending(d => d.TotalBytes)
                 .Take(5)
                 .ToList();
@@ -153,7 +154,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                 .SelectMany(p => destByApp.GetValueOrDefault(p.App.Application) ?? [])
                 .Concat(destByApp.GetValueOrDefault("UDP") ?? [])
                 .GroupBy(d => new { d.Domain, d.Ip, d.Asn })
-                .Select(g => new TrafficDestinationDto(g.Key.Domain, g.Key.Ip, g.Key.Asn, g.Sum(x => x.TxBytes), g.Sum(x => x.RxBytes), g.Sum(x => x.TotalBytes)))
+                .Select(g => new TrafficDestinationDto(g.Key.Domain, g.Key.Ip, g.Key.Asn, g.First().Port, g.Sum(x => x.TxBytes), g.Sum(x => x.RxBytes), g.Sum(x => x.TotalBytes)))
                 .OrderByDescending(d => d.TotalBytes)
                 .Take(5)
                 .ToList();
@@ -240,13 +241,14 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
 
         // Top destinations per matched application
         var destData = await matchingEntries
-            .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn })
+            .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port })
             .Select(g => new
             {
                 Application = g.Key.Application,
                 Domain = g.Key.DestinationDomain,
                 Ip = g.Key.DestinationIp,
                 Asn = g.Key.DestinationAsn,
+                Port = g.Key.Port,
                 TxBytes = g.Sum(t => t.TxBytes),
                 RxBytes = g.Sum(t => t.RxBytes)
             })
@@ -258,7 +260,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                 g => g.Key,
                 g => g.OrderByDescending(d => d.TxBytes + d.RxBytes)
                     .Take(5)
-                    .Select(d => new TrafficDestinationDto(d.Domain, d.Ip, d.Asn, d.TxBytes, d.RxBytes, d.TxBytes + d.RxBytes))
+                    .Select(d => new TrafficDestinationDto(d.Domain, d.Ip, d.Asn, d.Port, d.TxBytes, d.RxBytes, d.TxBytes + d.RxBytes))
                     .ToList() as IReadOnlyList<TrafficDestinationDto>
             );
 
@@ -284,12 +286,13 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         baseQuery = FilterByMergedApp(baseQuery, appName);
 
         var grouped = await baseQuery
-            .GroupBy(t => new { t.DestinationDomain, t.DestinationIp, t.DestinationAsn })
+            .GroupBy(t => new { t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port })
             .Select(g => new
             {
                 Domain = g.Key.DestinationDomain,
                 Ip = g.Key.DestinationIp,
                 Asn = g.Key.DestinationAsn,
+                Port = g.Key.Port,
                 TxBytes = g.Sum(t => t.TxBytes),
                 RxBytes = g.Sum(t => t.RxBytes)
             })
@@ -298,7 +301,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             .ToListAsync();
 
         var result = grouped.Select(g => new TrafficDestinationDto(
-            g.Domain, g.Ip, g.Asn, g.TxBytes, g.RxBytes, g.TxBytes + g.RxBytes
+            g.Domain, g.Ip, g.Asn, g.Port, g.TxBytes, g.RxBytes, g.TxBytes + g.RxBytes
         )).ToList();
 
         return Ok(result);
@@ -384,13 +387,14 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         var appNames = grouped.Select(g => g.Application).ToList();
         var destQuery = await db.TrafficEntries
             .Where(t => t.Timestamp >= since && t.SourceIp != null && clientIps.Contains(t.SourceIp) && appNames.Contains(t.Application))
-            .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn })
+            .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port })
             .Select(g => new
             {
                 g.Key.Application,
                 Domain = g.Key.DestinationDomain,
                 Ip = g.Key.DestinationIp,
                 Asn = g.Key.DestinationAsn,
+                Port = g.Key.Port,
                 TxBytes = g.Sum(t => t.TxBytes),
                 RxBytes = g.Sum(t => t.RxBytes)
             })
@@ -402,7 +406,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                 g => g.Key,
                 g => g.OrderByDescending(d => d.TxBytes + d.RxBytes)
                     .Take(5)
-                    .Select(d => new TrafficDestinationDto(d.Domain, d.Ip, d.Asn, d.TxBytes, d.RxBytes, d.TxBytes + d.RxBytes))
+                    .Select(d => new TrafficDestinationDto(d.Domain, d.Ip, d.Asn, d.Port, d.TxBytes, d.RxBytes, d.TxBytes + d.RxBytes))
                     .ToList() as IReadOnlyList<TrafficDestinationDto>
             );
 
@@ -422,6 +426,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                 g.Key.Domain,
                 g.Key.Ip,
                 g.FirstOrDefault()?.Asn,
+                null,
                 g.Sum(d => d.TxBytes),
                 g.Sum(d => d.RxBytes),
                 g.Sum(d => d.TxBytes + d.RxBytes)))
@@ -536,7 +541,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             .ToListAsync();
 
         var destDtos = topDests.Select(d => new TrafficDestinationDto(
-            d.DestinationDomain, d.DestinationIp, d.DestinationAsn, d.Tx, d.Rx, d.Tx + d.Rx
+            d.DestinationDomain, d.DestinationIp, d.DestinationAsn, null, d.Tx, d.Rx, d.Tx + d.Rx
         )).ToList();
 
         return Ok(new GeoCountryDetailDto(

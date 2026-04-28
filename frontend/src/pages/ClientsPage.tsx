@@ -612,21 +612,51 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
         <>
           {trafficData && trafficData.topDestinations && trafficData.topDestinations.length > 0 ? (
             <div className={styles.detailSection}>
-              <div className={styles.detailSectionTitle}>Top Destinations ({formatTimeRange(hours)})</div>
-              <div className={styles.detailList}>
+              <div className={styles.detailSectionTitle}>
+                Top Destinations ({formatTimeRange(hours)})
+                {' — '}
+                <span className={styles.download}><ArrowDown size={9} />{formatBytes(trafficData.totalRxBytes)}</span>
+                {' '}
+                <span className={styles.upload}><ArrowUp size={9} />{formatBytes(trafficData.totalTxBytes)}</span>
+              </div>
+              <div className={styles.destCards}>
                 {trafficData.topDestinations.map((d, i) => {
                   const domain = d.domain;
                   const faviconDomain = domain ? domain.replace(/^.*?\.(?=[^.]+\.[^.]+$)/, '') : null;
+                  const total = d.rxBytes + d.txBytes;
+                  const maxTotal = trafficData.topDestinations[0].rxBytes + trafficData.topDestinations[0].txBytes;
+                  const pct = maxTotal > 0 ? (total / maxTotal) * 100 : 0;
+                  const rxPct = total > 0 ? (d.rxBytes / total) * 100 : 50;
                   return (
-                    <div key={i} className={styles.detailItem}>
-                      <div className={styles.detailItemName}>
+                    <div key={i} className={styles.destCard}>
+                      <div className={styles.destCardHeader}>
+                        <span className={styles.destCardRank}>#{i + 1}</span>
                         {faviconDomain && (
-                          <FaviconImg domain={faviconDomain} size={14} />
+                          <FaviconImg domain={faviconDomain} size={16} />
                         )}
-                        <span>{domain || d.ip || 'Unknown'}</span>
-                        {domain && d.ip && <span className={styles.destRowIp} style={{ paddingLeft: 0 }}>{d.ip}</span>}
+                        <div className={styles.destCardName}>
+                          <span className={styles.destCardDomain} title={domain || d.ip || 'Unknown'}>
+                            {domain || d.ip || 'Unknown'}
+                          </span>
+                          {domain && d.ip && (
+                            <span className={`${styles.destCardIp} mono`}>{d.ip}{d.port ? `:${d.port}` : ''}</span>
+                          )}
+                        </div>
+                        <span className={styles.destCardTotal}>{formatBytes(total)}</span>
                       </div>
-                      <div className={styles.detailItemStats}>
+                      <div className={styles.destCardBar}>
+                        <div className={styles.destCardBarTrack}>
+                          <div
+                            className={styles.destCardBarRx}
+                            style={{ width: `${pct * (rxPct / 100)}%` }}
+                          />
+                          <div
+                            className={styles.destCardBarTx}
+                            style={{ width: `${pct * ((100 - rxPct) / 100)}%` }}
+                          />
+                        </div>
+                      </div>
+                      <div className={styles.destCardStats}>
                         <span className={styles.download}><ArrowDown size={10} />{formatBytes(d.rxBytes)}</span>
                         <span className={styles.upload}><ArrowUp size={10} />{formatBytes(d.txBytes)}</span>
                       </div>

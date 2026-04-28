@@ -220,7 +220,7 @@ public static class ApplicationClassifier
             1883 or 8883 => "MQTT",
 
             // Directory / Auth
-            389 or 636 => "LDAP",
+            389 or 636 or 3268 or 3269 => "LDAP",
             88 => "Kerberos",
             749 => "Kerberos Admin",
 
@@ -229,7 +229,7 @@ public static class ApplicationClassifier
             9100 => "RAW Print",
 
             // Voice / Chat (guarded patterns first)
-            3478 when proto == "UDP" => "STUN / TURN",
+            3478 => "STUN / TURN",
             >= 50000 and <= 50100 when proto == "UDP" => "TeamSpeak (Voice)",
             >= 16384 and <= 16487 when proto == "UDP" => "RTP (VoIP)",
 
