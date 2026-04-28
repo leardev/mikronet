@@ -1,6 +1,6 @@
 {
-    "name": "MikroNET",
-    "short_name": "MikroNET",
+    "name": "MikroNet",
+    "short_name": "MikroNet",
     "description": "Network management dashboard for Mikrotik equipment",
     "start_url": "/",
     "display": "standalone",
