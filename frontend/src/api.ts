@@ -438,6 +438,7 @@ export const api = {
   createDevice: (dto: DeviceCreateDto) => postJson<DeviceDto>('/devices', dto),
   updateDevice: (id: string, dto: Partial<DeviceCreateDto>) => putJson<DeviceDto>(`/devices/${id}`, dto),
   deleteDevice: (id: string) => deleteReq(`/devices/${id}`),
+  getDeviceInterfaceLists: (id: string) => fetchJson<string[]>(`/devices/${id}/interface-lists`),
 
   getLatencyHosts: () => fetchJson<MonitoredHostDto[]>('/latency/hosts'),
   getLatencyDetail: (id: string, hours?: number) =>

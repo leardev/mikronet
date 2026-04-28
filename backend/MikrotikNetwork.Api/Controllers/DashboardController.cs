@@ -38,6 +38,7 @@ public class DashboardController(AppDbContext db) : ControllerBase
             d.Model, d.FirmwareVersion, d.MacAddress, d.SerialNumber,
             d.CpuUsage, d.MemoryUsed, d.MemoryTotal, d.UptimeSeconds,
             d.CreatedAt, d.LastSeenAt,
+            d.LanInterfaceList, d.WanInterfaceList,
             "Mikrotik"
         )).ToList();
 
@@ -49,6 +50,7 @@ public class DashboardController(AppDbContext db) : ControllerBase
             d.Model, d.FirmwareVersion, d.Mac, null,
             null, null, null, d.UptimeSeconds,
             d.LastSeenAt, d.LastSeenAt,
+            null, null,
             "UniFi"
         )).ToList();
 

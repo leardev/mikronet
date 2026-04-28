@@ -154,11 +154,11 @@ body.col-resizing * {
   }
 }
 
-/* ── three-globe tooltip background override ───────────────────────────── */
-/* three-globe injects a .scene-tooltip wrapper with a black background;
-   the label content already carries its own styled background. */
-.scene-tooltip {
+/* ── react-globe.gl / three-globe tooltip background override ──────────── */
+/* The library injects a .float-tooltip-kap wrapper with black background
+   and padding. Strip both — our labelFn content carries its own styling. */
+.float-tooltip-kap {
   background: transparent !important;
+  padding: 0 !important;
   box-shadow: none !important;
-  border: none !important;
 }

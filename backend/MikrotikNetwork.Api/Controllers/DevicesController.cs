@@ -38,6 +38,7 @@ public class DevicesController(AppDbContext db) : ControllerBase
             d.UptimeSeconds,
             d.LastSeenAt,
             d.LastSeenAt,
+            null, null,
             "UniFi"
         ));
 
@@ -98,6 +99,40 @@ public class DevicesController(AppDbContext db) : ControllerBase
 
         await db.SaveChangesAsync();
         return Ok(ToDto(device));
+    }
+
+    /// <summary>
+    /// Connects to the device and returns its interface list names so the UI can offer a picker.
+    /// Returns an empty array if the device is unreachable or has no interface lists configured.
+    /// </summary>
+    [HttpGet("{id:guid}/interface-lists")]
+    public async Task<ActionResult<string[]>> GetInterfaceLists(Guid id, CancellationToken ct)
+    {
+        var device = await db.Devices.FindAsync([id], ct);
+        if (device is null) return NotFound();
+
+        var password = System.Text.Encoding.UTF8.GetString(
+            Convert.FromBase64String(device.EncryptedPassword));
+
+        try
+        {
+            using var client = await MikrotikNetwork.Api.Services.RouterOsClient.ConnectAsync(
+                device.Host, device.Port, TimeSpan.FromSeconds(5), ct);
+            await client.LoginAsync(device.Username, password, ct);
+
+            var rows = await client.ExecuteAsync("/interface/list/print", ct);
+            var names = rows
+                .Select(r => r.TryGetValue("name", out var n) ? n : null)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Order()
+                .ToArray();
+            return Ok(names);
+        }
+        catch
+        {
+            // Device unreachable or not yet online — return empty list gracefully
+            return Ok(Array.Empty<string>());
+        }
     }
 
     [HttpDelete("{id:guid}")]

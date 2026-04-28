@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPurgeResultDto, type DeviceCreateDto, type DeviceDto } from '../api';
 
@@ -326,26 +326,130 @@ function DevicesTab() {
           </div>
           <Input label="Username" value={editForm.username} onChange={(e) => setEditForm({ ...editForm, username: e.target.value })} />
           <Input label="Password" type="password" placeholder="Leave blank to keep current" value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} />
-          <Input
-            label="LAN Interface List"
-            placeholder="LAN,VLANs  (leave blank for auto-detect)"
-            value={editForm.lanInterfaceList}
-            onChange={(e) => setEditForm({ ...editForm, lanInterfaceList: e.target.value })}
-          />
-          <Input
-            label="WAN Interface List"
-            placeholder="WAN  (leave blank for auto-detect)"
-            value={editForm.wanInterfaceList}
-            onChange={(e) => setEditForm({ ...editForm, wanInterfaceList: e.target.value })}
-          />
+          {editDevice && (
+            <InterfaceListPicker
+              deviceId={editDevice.id}
+              label="LAN Interface List"
+              placeholder="auto-detect"
+              hint="Lists to treat as LAN. Leave empty for auto-detect."
+              value={editForm.lanInterfaceList}
+              onChange={(v) => setEditForm({ ...editForm, lanInterfaceList: v })}
+            />
+          )}
+          {editDevice && (
+            <InterfaceListPicker
+              deviceId={editDevice.id}
+              label="WAN Interface List"
+              placeholder="auto-detect"
+              hint="Lists to treat as WAN. Leave empty for auto-detect."
+              value={editForm.wanInterfaceList}
+              onChange={(v) => setEditForm({ ...editForm, wanInterfaceList: v })}
+            />
+          )}
         </div>
       </Modal>
     </>
   );
 }
 
-function TrafficSettingsTab() {
-  const queryClient = useQueryClient();
+/* ────────────────────── Interface List Picker ────────────────────── */
+
+interface InterfaceListPickerProps {
+  deviceId: string;
+  label: string;
+  placeholder: string;
+  hint: string;
+  value: string;
+  onChange: (value: string) => void;
+}
+
+function InterfaceListPicker({ deviceId, label, placeholder, hint, value, onChange }: InterfaceListPickerProps) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  const { data: available = [], isFetching } = useQuery({
+    queryKey: ['device-interface-lists', deviceId],
+    queryFn: () => api.getDeviceInterfaceLists(deviceId),
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const selected = value
+    ? value.split(',').map(s => s.trim()).filter(Boolean)
+    : [];
+
+  function toggle(name: string) {
+    const next = selected.includes(name)
+      ? selected.filter(s => s !== name)
+      : [...selected, name];
+    onChange(next.join(','));
+  }
+
+  // Close on outside click
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node))
+        setOpen(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
+
+  return (
+    <div className={styles.fieldGroup} ref={ref}>
+      <label className={styles.fieldLabel}>{label}</label>
+      <div className={styles.ifacePickerWrap}>
+        {/* Selected tags row */}
+        <div
+          className={`${styles.ifaceTrigger} ${open ? styles.ifaceTriggerOpen : ''}`}
+          onClick={() => setOpen(o => !o)}
+        >
+          {selected.length === 0 ? (
+            <span className={styles.ifacePlaceholder}>{placeholder}</span>
+          ) : (
+            <div className={styles.ifaceTags}>
+              {selected.map(s => (
+                <span key={s} className={styles.ifaceTag}>
+                  {s}
+                  <button
+                    className={styles.ifaceTagRemove}
+                    onClick={e => { e.stopPropagation(); toggle(s); }}
+                  >×</button>
+                </span>
+              ))}
+            </div>
+          )}
+          <span className={styles.ifaceChevron}>{open ? '▲' : '▼'}</span>
+        </div>
+
+        {/* Dropdown */}
+        {open && (
+          <div className={styles.ifaceDropdown}>
+            {isFetching ? (
+              <div className={styles.ifaceLoadingRow}>Loading lists…</div>
+            ) : available.length === 0 ? (
+              <div className={styles.ifaceLoadingRow}>No interface lists found</div>
+            ) : (
+              available.map(name => (
+                <button
+                  key={name}
+                  className={`${styles.ifaceOption} ${selected.includes(name) ? styles.ifaceOptionSelected : ''}`}
+                  onClick={() => toggle(name)}
+                >
+                  <span className={styles.ifaceOptionCheck}>{selected.includes(name) ? '✓' : ''}</span>
+                  {name}
+                </button>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+      <span className={styles.ifaceHint}>{hint}</span>
+    </div>
+  );
+}
+
+function TrafficSettingsTab() {  const queryClient = useQueryClient();
   const { data: settings } = useQuery({ queryKey: ['app-settings'], queryFn: api.getAppSettings });
   const updateMut = useMutation({
     mutationFn: api.updateAppSettings,
