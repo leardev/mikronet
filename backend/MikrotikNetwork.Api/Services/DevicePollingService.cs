@@ -41,8 +41,6 @@ public class DevicePollingService(
 
     // Persistent RouterOS connections per device (keyed by device ID)
     private readonly ConcurrentDictionary<Guid, RouterOsClient> _persistentClients = new();
-    // Persistent SwOS connections per device (keyed by device ID)
-    private readonly ConcurrentDictionary<Guid, SwOsClient> _swosClients = new();
 
     /// <summary>Get or create a persistent RouterOS connection for a device. Reconnects on failure.</summary>
     private async Task<RouterOsClient> GetOrConnectAsync(Device device, string password, CancellationToken ct)
@@ -75,10 +73,6 @@ public class DevicePollingService(
         {
             try { client.Dispose(); } catch { /* ignore */ }
         }
-        if (_swosClients.TryRemove(deviceId, out var swos))
-        {
-            try { swos.Dispose(); } catch { /* ignore */ }
-        }
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)
@@ -89,11 +83,6 @@ public class DevicePollingService(
             try { kvp.Value.Dispose(); } catch { /* ignore */ }
         }
         _persistentClients.Clear();
-        foreach (var kvp in _swosClients)
-        {
-            try { kvp.Value.Dispose(); } catch { /* ignore */ }
-        }
-        _swosClients.Clear();
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -168,13 +157,6 @@ public class DevicePollingService(
 
     private async Task PollDeviceAsync(AppDbContext db, Device device, CancellationToken ct)
     {
-        // Branch by device OS type
-        if (device.DeviceType is DeviceType.SwitchOsSwitch or DeviceType.SwitchOsLite)
-        {
-            await PollSwOsDeviceAsync(db, device, ct);
-            return;
-        }
-
         try
         {
             var now = DateTime.UtcNow;
@@ -243,156 +225,6 @@ public class DevicePollingService(
             DisposeDeviceConnection(device.Id);
             device.Status = DeviceStatus.Error;
             logger.LogWarning(ex, "Error polling device {Name}", device.Name);
-        }
-    }
-
-    // ========== SwOS Device Polling ==========
-
-    private async Task<SwOsClient> GetOrConnectSwOsAsync(Device device, string password, CancellationToken ct)
-    {
-        if (_swosClients.TryGetValue(device.Id, out var existing))
-        {
-            try
-            {
-                if (await existing.IsAliveAsync(ct))
-                    return existing;
-            }
-            catch { /* stale connection */ }
-            try { existing.Dispose(); } catch { }
-            _swosClients.TryRemove(device.Id, out _);
-        }
-
-        var client = new SwOsClient(device.Host, device.Port);
-        await client.LoginAsync(device.Username, password, ct);
-        _swosClients[device.Id] = client;
-        return client;
-    }
-
-    private async Task PollSwOsDeviceAsync(AppDbContext db, Device device, CancellationToken ct)
-    {
-        try
-        {
-            var password = System.Text.Encoding.UTF8.GetString(
-                Convert.FromBase64String(device.EncryptedPassword));
-
-            var client = await GetOrConnectSwOsAsync(device, password, ct);
-
-            // --- System info ---
-            try
-            {
-                var sysInfo = await client.GetSystemInfoAsync(ct);
-
-                if (sysInfo.BoardName != null) device.Model = sysInfo.BoardName;
-                if (sysInfo.FirmwareVersion != null) device.FirmwareVersion = sysInfo.FirmwareVersion;
-                if (sysInfo.MacAddress != null) device.MacAddress = sysInfo.MacAddress;
-                if (sysInfo.UptimeSeconds.HasValue) device.UptimeSeconds = sysInfo.UptimeSeconds.Value;
-                // SwOS doesn't report CPU/memory usage
-            }
-            catch (Exception ex)
-            {
-                logger.LogDebug(ex, "SwOS device {Name}: sys.b not available", device.Name);
-            }
-
-            // --- Forwarding database → ARP-like entries ---
-            try
-            {
-                var fdb = await client.GetFdbAsync(ct);
-                var now = DateTime.UtcNow;
-
-                // Cross-reference MACs with IPs known from routers' ARP tables
-                var knownMacs = await db.ArpEntries
-                    .Where(a => a.DeviceId != device.Id && a.IpAddress != "")
-                    .Select(a => new { MacUp = a.MacAddress.ToUpper(), a.IpAddress, a.Ipv6Address, a.Hostname })
-                    .ToListAsync(ct);
-
-                var knownByMac = new Dictionary<string, (string Ip, string? Ip6, string? Hostname)>(StringComparer.OrdinalIgnoreCase);
-                foreach (var row in knownMacs)
-                    if (!knownByMac.ContainsKey(row.MacUp))
-                        knownByMac[row.MacUp] = (row.IpAddress, row.Ipv6Address, row.Hostname);
-
-                var existing = await db.ArpEntries
-                    .Where(a => a.DeviceId == device.Id)
-                    .ToDictionaryAsync(a => a.MacAddress.ToUpperInvariant(), ct);
-
-                var seenMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-                // Get link status for port names
-                List<SwOsPortLink>? links = null;
-                try { links = await client.GetLinkStatusAsync(ct); }
-                catch { /* not critical */ }
-
-                foreach (var entry in fdb)
-                {
-                    var macUpper = entry.MacAddress.ToUpperInvariant();
-                    seenMacs.Add(macUpper);
-
-                    var portName = links != null && entry.PortIndex < links.Count
-                        ? $"port{entry.PortIndex + 1}"
-                        : $"port{entry.PortIndex + 1}";
-
-                    if (!knownByMac.TryGetValue(macUpper, out var known)) continue; // No IP known
-
-                    if (existing.TryGetValue(macUpper, out var arp))
-                    {
-                        arp.IpAddress = known.Ip;
-                        arp.Ipv6Address = known.Ip6;
-                        arp.Interface = portName;
-                        arp.IsComplete = true;
-                        arp.LastSeenAt = now;
-                        if (known.Hostname != null) arp.Hostname = known.Hostname;
-                    }
-                    else
-                    {
-                        var newArp = new ArpEntry
-                        {
-                            DeviceId = device.Id,
-                            IpAddress = known.Ip,
-                            Ipv6Address = known.Ip6,
-                            MacAddress = entry.MacAddress,
-                            Interface = portName,
-                            IsComplete = true,
-                            LastSeenAt = now,
-                            Hostname = known.Hostname,
-                        };
-                        db.ArpEntries.Add(newArp);
-                        existing[macUpper] = newArp;
-                    }
-                }
-
-                // Mark stale entries
-                foreach (var kv in existing)
-                    if (!seenMacs.Contains(kv.Key))
-                        kv.Value.IsComplete = false;
-
-                logger.LogDebug("SwOS device {Name}: {Count} FDB entries ({Known} with known IPs)",
-                    device.Name, fdb.Count, seenMacs.Count(m => knownByMac.ContainsKey(m)));
-            }
-            catch (Exception ex)
-            {
-                logger.LogDebug(ex, "SwOS device {Name}: fwd.b not available", device.Name);
-            }
-
-            device.Status = DeviceStatus.Online;
-            device.LastSeenAt = DateTime.UtcNow;
-            logger.LogDebug("SwOS device {Name} polled successfully", device.Name);
-        }
-        catch (HttpRequestException)
-        {
-            DisposeDeviceConnection(device.Id);
-            device.Status = DeviceStatus.Offline;
-            logger.LogDebug("SwOS device {Name} is offline (HTTP error)", device.Name);
-        }
-        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
-        {
-            DisposeDeviceConnection(device.Id);
-            device.Status = DeviceStatus.Offline;
-            logger.LogDebug("SwOS device {Name} timed out", device.Name);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            DisposeDeviceConnection(device.Id);
-            device.Status = DeviceStatus.Error;
-            logger.LogWarning(ex, "Error polling SwOS device {Name}", device.Name);
         }
     }
 

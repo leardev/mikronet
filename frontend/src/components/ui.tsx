@@ -6,7 +6,7 @@ import styles from './ui.module.css';
 export function DeviceTypeIcon({ deviceType, size = 14, className }: { deviceType: string; size?: number; className?: string }) {
   // Mikrotik types
   if (deviceType === 'RouterOsRouter') return <Router size={size} className={className} />;
-  if (deviceType === 'RouterOsSwitch' || deviceType === 'SwitchOsSwitch' || deviceType === 'SwitchOsLite') return <Network size={size} className={className} />;
+  if (deviceType === 'RouterOsSwitch') return <Network size={size} className={className} />;
   // UniFi types — deviceType often contains UAP (AP), USW (switch), UGW/UDM (gateway)
   const dt = deviceType.toUpperCase();
   if (dt.startsWith('UAP') || dt.includes('AP')) return <Wifi size={size} className={className} />;
@@ -53,8 +53,6 @@ export function StatusBadge({ status }: { status: string }) {
 const DEVICE_TYPE_LABELS: Record<string, string> = {
   RouterOsRouter: 'RouterOS Router',
   RouterOsSwitch: 'RouterOS Switch',
-  SwitchOsSwitch: 'SwOS Switch',
-  SwitchOsLite: 'SwOS Lite',
 };
 export function formatDeviceType(raw: string): string {
   return DEVICE_TYPE_LABELS[raw] ?? raw;

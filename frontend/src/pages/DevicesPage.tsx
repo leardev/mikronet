@@ -10,7 +10,6 @@ import styles from './DevicesPage.module.css';
 const DEVICE_TYPES = [
   { value: 'RouterOsRouter', label: 'RouterOS Router' },
   { value: 'RouterOsSwitch', label: 'RouterOS Switch' },
-  { value: 'SwitchOsSwitch', label: 'SwitchOS Switch' },
 ];
 
 type DevSortKey = 'status' | 'name' | 'source' | 'type' | 'host' | 'mac' | 'model' | 'firmware' | 'cpu' | 'uptime';

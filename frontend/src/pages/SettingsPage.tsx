@@ -88,8 +88,6 @@ function SyncButton() {
 const DEVICE_TYPES = [
   { value: 'RouterOsRouter', label: 'RouterOS Router' },
   { value: 'RouterOsSwitch', label: 'RouterOS Switch' },
-  { value: 'SwitchOsSwitch', label: 'SwitchOS Switch' },
-  { value: 'SwitchOsLite', label: 'SwOS Lite' },
 ];
 
 type DevSortKey = 'status' | 'name' | 'source' | 'type' | 'host' | 'mac' | 'model' | 'firmware' | 'cpu' | 'uptime';
@@ -255,41 +253,20 @@ function DevicesTab() {
         <div className={styles.form}>
           <Input label="Name" placeholder="Core Router" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           <Input label="Host / IP" placeholder="192.168.88.1" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} />
+          <Input label="API Port" type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} />
           <div className={styles.fieldGroup}>
-            <label className={styles.fieldLabel}>Operating System</label>
+            <label className={styles.fieldLabel}>Mode</label>
             <div className={styles.radioGroup}>
-              <label className={`${styles.radioOption} ${(form.deviceType === 'RouterOsRouter' || form.deviceType === 'RouterOsSwitch') ? styles.radioActive : ''}`}>
-                <input type="radio" name="os" checked={form.deviceType === 'RouterOsRouter' || form.deviceType === 'RouterOsSwitch'} onChange={() => setForm({ ...form, deviceType: 'RouterOsRouter', port: 8728 })} />
-                RouterOS
+              <label className={`${styles.radioOption} ${form.deviceType === 'RouterOsRouter' ? styles.radioActive : ''}`}>
+                <input type="radio" name="rosMode" checked={form.deviceType === 'RouterOsRouter'} onChange={() => setForm({ ...form, deviceType: 'RouterOsRouter', port: 8728 })} />
+                Router
               </label>
-              <label className={`${styles.radioOption} ${form.deviceType === 'SwitchOsSwitch' ? styles.radioActive : ''}`}>
-                <input type="radio" name="os" checked={form.deviceType === 'SwitchOsSwitch'} onChange={() => setForm({ ...form, deviceType: 'SwitchOsSwitch', port: 80 })} />
-                SwOS
-              </label>
-              <label className={`${styles.radioOption} ${form.deviceType === 'SwitchOsLite' ? styles.radioActive : ''}`}>
-                <input type="radio" name="os" checked={form.deviceType === 'SwitchOsLite'} onChange={() => setForm({ ...form, deviceType: 'SwitchOsLite', port: 80 })} />
-                SwOS Lite
+              <label className={`${styles.radioOption} ${form.deviceType === 'RouterOsSwitch' ? styles.radioActive : ''}`}>
+                <input type="radio" name="rosMode" checked={form.deviceType === 'RouterOsSwitch'} onChange={() => setForm({ ...form, deviceType: 'RouterOsSwitch', port: 8728 })} />
+                Switch
               </label>
             </div>
           </div>
-          {(form.deviceType === 'RouterOsRouter' || form.deviceType === 'RouterOsSwitch') && (
-            <>
-              <Input label="API Port" type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} />
-              <div className={styles.fieldGroup}>
-                <label className={styles.fieldLabel}>RouterOS Mode</label>
-                <div className={styles.radioGroup}>
-                  <label className={`${styles.radioOption} ${form.deviceType === 'RouterOsRouter' ? styles.radioActive : ''}`}>
-                    <input type="radio" name="rosMode" checked={form.deviceType === 'RouterOsRouter'} onChange={() => setForm({ ...form, deviceType: 'RouterOsRouter' })} />
-                    Router
-                  </label>
-                  <label className={`${styles.radioOption} ${form.deviceType === 'RouterOsSwitch' ? styles.radioActive : ''}`}>
-                    <input type="radio" name="rosMode" checked={form.deviceType === 'RouterOsSwitch'} onChange={() => setForm({ ...form, deviceType: 'RouterOsSwitch' })} />
-                    Switch
-                  </label>
-                </div>
-              </div>
-            </>
-          )}
           <Input label="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
           <Input label="Password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
         </div>

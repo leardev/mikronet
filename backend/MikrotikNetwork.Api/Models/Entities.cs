@@ -7,8 +7,6 @@ public enum DeviceType
 {
     RouterOsRouter,
     RouterOsSwitch,
-    SwitchOsSwitch,
-    SwitchOsLite
 }
 
 public enum DeviceStatus
