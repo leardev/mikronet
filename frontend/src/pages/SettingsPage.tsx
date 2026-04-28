@@ -85,11 +85,6 @@ function SyncButton() {
 
 /* ────────────────────── Devices Tab ────────────────────── */
 
-const DEVICE_TYPES = [
-  { value: 'RouterOsRouter', label: 'RouterOS Router' },
-  { value: 'RouterOsSwitch', label: 'RouterOS Switch' },
-];
-
 type DevSortKey = 'status' | 'name' | 'source' | 'type' | 'host' | 'mac' | 'model' | 'firmware' | 'cpu' | 'uptime';
 type SortDir = 'asc' | 'desc';
 

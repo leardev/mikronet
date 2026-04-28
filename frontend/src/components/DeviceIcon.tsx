@@ -1,7 +1,7 @@
 import {
   mdiLaptop, mdiMonitor, mdiCellphone, mdiTablet, mdiTelevision, mdiSpeaker,
   mdiCctv, mdiPrinter, mdiControllerClassic, mdiServer, mdiRouterWireless,
-  mdiLanConnect, mdiWifi, mdiChip, mdiThermometer, mdiBellOutline,
+  mdiLanConnect, mdiChip, mdiThermometer, mdiBellOutline,
   mdiLightbulbOnOutline, mdiPowerPlug, mdiWatch, mdiHeadphones, mdiHarddisk,
   mdiHelpCircleOutline, mdiAccessPoint, mdiRobotVacuum,
 } from '@mdi/js';
