@@ -571,6 +571,14 @@
     display: none;
   }
 
+  /* Prevent Application column (col 1) from overflowing on mobile */
+  .table thead th:nth-child(1),
+  .table tbody td:nth-child(1) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 160px;
+  }
+
   .table colgroup {
     display: none;
   }
@@ -674,6 +682,22 @@
   .table tbody td {
     padding: 0 8px;
     font-size: 12px;
+  }
+
+  /* Hide Total (col 4) and % (col 5) */
+  .table thead th:nth-child(4),
+  .table tbody td:nth-child(4),
+  .table thead th:nth-child(5),
+  .table tbody td:nth-child(5) {
+    display: none;
+  }
+
+  /* Prevent Application column (col 1) from overflowing */
+  .table thead th:nth-child(1),
+  .table tbody td:nth-child(1) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 160px;
   }
 
   .table colgroup {

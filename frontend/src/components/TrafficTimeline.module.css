@@ -255,6 +255,12 @@
         flex-direction: column;
     }
 
+    /* Give chartWrap an explicit height so ResponsiveContainer height="100%" resolves correctly */
+    .chartWrap {
+        height: 240px;
+        min-height: 240px;
+    }
+
     .legend {
         width: 100%;
         flex-direction: row;

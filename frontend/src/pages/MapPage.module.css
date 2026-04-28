@@ -652,17 +652,26 @@
     font-size: 11px;
   }
 
-  /* Hide Connections (col 5) and Ratio (col 6) on mobile */
+  /* Hide Connections (col 5), Ratio (col 6), and Total (col 7) on mobile */
   .table thead th:nth-child(5),
   .table tbody td:nth-child(5),
   .table thead th:nth-child(6),
-  .table tbody td:nth-child(6) {
+  .table tbody td:nth-child(6),
+  .table thead th:nth-child(7),
+  .table tbody td:nth-child(7) {
     display: none;
   }
 
+  /* Prevent remaining cols from overflowing */
+  .table thead th:nth-child(3),
+  .table tbody td:nth-child(3),
+  .table thead th:nth-child(4),
+  .table tbody td:nth-child(4) {
+    white-space: nowrap;
+  }
+
   .tableWrap {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
+    overflow-x: hidden;
   }
 
   .country {

@@ -60,7 +60,7 @@ export function Layout() {
       <aside className={sidebarClass}>
         <div className={styles.logo}>
           <Server size={20} />
-          {(!collapsed || isMobile) && <span>MikroNet</span>}
+          {(!collapsed || isMobile) && <span>MikroNET</span>}
         </div>
         <nav className={styles.nav}>
           {(!collapsed || isMobile) && <div className={styles.sectionLabel}>Network</div>}
