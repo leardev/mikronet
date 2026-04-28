@@ -1030,7 +1030,7 @@
   }
 
   .table {
-    table-layout: auto;
+    table-layout: fixed;
     width: 100% !important;
     min-width: 0 !important;
   }
@@ -1041,7 +1041,7 @@
     font-size: 11px;
   }
 
-  /* Hide Vendor (col 2), Connection (col 3), IP (col 4), Activity (col 5), Total (col 6), Upload (col 8) on mobile */
+  /* Hide Vendor (col 2), Connection (col 3), IP (col 4), Activity (col 5), Total (col 6) on mobile; show Download + Upload */
   .table thead th:nth-child(2),
   .table tbody td:nth-child(2),
   .table thead th:nth-child(3),
@@ -1051,18 +1051,27 @@
   .table thead th:nth-child(5),
   .table tbody td:nth-child(5),
   .table thead th:nth-child(6),
-  .table tbody td:nth-child(6),
-  .table thead th:nth-child(8),
-  .table tbody td:nth-child(8) {
+  .table tbody td:nth-child(6) {
     display: none;
   }
 
-  /* Prevent Name column (col 1) from overflowing on mobile */
+  /* Give Download (col 7) and Upload (col 8) fixed widths; Name (col 1) fills the rest */
+  .table thead th:nth-child(7),
+  .table tbody td:nth-child(7) {
+    width: 80px;
+  }
+
+  .table thead th:nth-child(8),
+  .table tbody td:nth-child(8) {
+    width: 80px;
+  }
+
+  /* Name column (col 1): fills remaining width, truncates long text */
   .table thead th:nth-child(1),
   .table tbody td:nth-child(1) {
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 200px;
+    white-space: nowrap;
   }
 
   .table colgroup {
@@ -1074,8 +1083,7 @@
   }
 
   .tableWrap {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
+    overflow-x: hidden;
   }
 
   /* Detail tabs wrap on mobile */

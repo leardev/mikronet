@@ -101,11 +101,22 @@ function formatChannel(ch: number | null): string | null {
   return `${ch} (${band})`;
 }
 
+/** True when any wireless indicator is present; null isWired without WiFi metadata → wired. */
+function isWirelessClient(c: ClientDto): boolean {
+  return c.isWired === false ||
+    (c.isWired !== true && (
+      c.wifiTechnology != null ||
+      c.wifiChannel != null ||
+      c.rssi != null ||
+      c.signal != null
+    ));
+}
+
 function getConnectionLabel(c: ClientDto): string {
   if (c.interface) return c.interface;
-  if (c.isWired === true) return c.linkSpeedMbps ? `${c.linkSpeedMbps} Mbps` : 'Wired';
-  if (c.isWired === false) return 'WiFi';
-  return '—';
+  if (isWirelessClient(c)) return 'WiFi';
+  if (c.linkSpeedMbps) return `${c.linkSpeedMbps} Mbps`;
+  return 'Wired';
 }
 
 /** Convert an IPv4 string to a 32-bit integer for numeric sorting. Returns 0 for null/IPv6. */
@@ -232,11 +243,11 @@ export function ClientsPage() {
             <span className={styles.statLabel}>Online</span>
           </div>
           <div className={styles.statItem}>
-            <span className={styles.statValue}>{sorted.filter(c => c.isWired === true).length}</span>
+            <span className={styles.statValue}>{sorted.filter(c => !isWirelessClient(c)).length}</span>
             <span className={styles.statLabel}>Wired</span>
           </div>
           <div className={styles.statItem}>
-            <span className={styles.statValue}>{sorted.filter(c => c.isWired === false).length}</span>
+            <span className={styles.statValue}>{sorted.filter(isWirelessClient).length}</span>
             <span className={styles.statLabel}>Wireless</span>
           </div>
           <div className={styles.statItem}>
@@ -436,7 +447,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
                 <span className={styles.detailGridLabel}>Connection</span>
                 <span className={styles.detailGridValue}>{getConnectionLabel(client)}</span>
               </div>
-              {client.isWired === false && (
+              {isWirelessClient(client) && (
                 <>
                   {client.wifiTechnology && (
                     <div className={styles.detailGridItem}>
