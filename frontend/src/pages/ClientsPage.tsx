@@ -108,10 +108,18 @@ function getConnectionLabel(c: ClientDto): string {
   return '—';
 }
 
+/** Convert an IPv4 string to a 32-bit integer for numeric sorting. Returns 0 for null/IPv6. */
+function ipToNum(ip: string | null | undefined): number {
+  if (!ip) return 0;
+  const parts = ip.split('.');
+  if (parts.length !== 4) return 0;
+  return parts.reduce((acc, p) => (acc * 256) + (parseInt(p, 10) || 0), 0);
+}
+
 function getSortValue(c: ClientDto, key: SortKey): string | number {
   switch (key) {
     case 'name': return (c.displayName || c.hostname || c.macAddress).toLowerCase();
-    case 'ipAddress': return c.ipAddress ?? '';
+    case 'ipAddress': return ipToNum(c.ipAddress);
     case 'vendor': return (c.macVendor ?? '').toLowerCase();
     case 'connection': return getConnectionLabel(c);
     case 'rxRate': return c.rxRate;
