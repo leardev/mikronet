@@ -439,6 +439,9 @@ export const api = {
   updateDevice: (id: string, dto: Partial<DeviceCreateDto>) => putJson<DeviceDto>(`/devices/${id}`, dto),
   deleteDevice: (id: string) => deleteReq(`/devices/${id}`),
   getDeviceInterfaceLists: (id: string) => fetchJson<string[]>(`/devices/${id}/interface-lists`),
+  probeInterfaceLists: (dto: { host: string; port: number; username: string; password: string }) =>
+    postJson<string[]>('/devices/probe-interface-lists', dto),
+  resetDeviceClients: (id: string) => fetch(`${BASE}/devices/${id}/reset-clients`, { method: 'POST' }).then(r => { if (!r.ok) throw new Error(`API error: ${r.status}`); }),
 
   getLatencyHosts: () => fetchJson<MonitoredHostDto[]>('/latency/hosts'),
   getLatencyDetail: (id: string, hours?: number) =>

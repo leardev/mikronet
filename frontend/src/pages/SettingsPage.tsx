@@ -114,14 +114,28 @@ function DevicesTab() {
   const { data: devices, isLoading } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices, refetchInterval: 5_000 });
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState<DeviceCreateDto>({ name: '', host: '', port: 8728, username: 'admin', password: '', deviceType: 'RouterOsRouter' });
+  // Probe key for add-form pickers — incremented to trigger a fresh fetch when user clicks "Fetch Lists"
+  const [probeKey, setProbeKey] = useState(0);
+  const canProbe = !!(form.host && form.port && form.username && form.password);
+
   const [editDevice, setEditDevice] = useState<DeviceDto | null>(null);
   const [editForm, setEditForm] = useState({ name: '', host: '', port: 8728, deviceType: 'RouterOsRouter', username: '', password: '', lanInterfaceList: '', wanInterfaceList: '' });
+  // Track original interface lists to detect changes and offer client reset
+  const [origLan, setOrigLan] = useState('');
+  const [origWan, setOrigWan] = useState('');
+  const [showResetPrompt, setShowResetPrompt] = useState(false);
+  const [pendingResetId, setPendingResetId] = useState<string | null>(null);
+
   const [sortKey, setSortKey] = useState<DevSortKey>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
 
   function openEdit(d: DeviceDto) {
     setEditDevice(d);
-    setEditForm({ name: d.name, host: d.host, port: d.port, deviceType: d.deviceType, username: d.username, password: '', lanInterfaceList: d.lanInterfaceList ?? '', wanInterfaceList: d.wanInterfaceList ?? '' });
+    const lan = d.lanInterfaceList ?? '';
+    const wan = d.wanInterfaceList ?? '';
+    setEditForm({ name: d.name, host: d.host, port: d.port, deviceType: d.deviceType, username: d.username, password: '', lanInterfaceList: lan, wanInterfaceList: wan });
+    setOrigLan(lan);
+    setOrigWan(wan);
   }
 
   const sorted = useMemo(() => {
@@ -164,7 +178,12 @@ function DevicesTab() {
 
   const createMut = useMutation({
     mutationFn: (dto: DeviceCreateDto) => api.createDevice(dto),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['devices'] }); setShowAdd(false); resetForm(); },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['devices'] });
+      setShowAdd(false);
+      resetForm();
+      setProbeKey(0);
+    },
   });
 
   const updateMut = useMutation({
@@ -174,7 +193,25 @@ function DevicesTab() {
       lanInterfaceList: dto.lanInterfaceList || null,
       wanInterfaceList: dto.wanInterfaceList || null,
     }),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['devices'] }); setEditDevice(null); },
+    onSuccess: (_data, { id, dto }) => {
+      queryClient.invalidateQueries({ queryKey: ['devices'] });
+      setEditDevice(null);
+      // If interface lists changed, ask whether to reset client data
+      const listsChanged = dto.lanInterfaceList !== origLan || dto.wanInterfaceList !== origWan;
+      if (listsChanged) {
+        setPendingResetId(id);
+        setShowResetPrompt(true);
+      }
+    },
+  });
+
+  const resetClientsMut = useMutation({
+    mutationFn: (id: string) => api.resetDeviceClients(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['clients'] });
+      setShowResetPrompt(false);
+      setPendingResetId(null);
+    },
   });
 
   const deleteMut = useMutation({
@@ -261,11 +298,11 @@ function DevicesTab() {
 
       <Modal
         open={showAdd}
-        onClose={() => setShowAdd(false)}
+        onClose={() => { setShowAdd(false); setProbeKey(0); }}
         title="Add Mikrotik Device"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setShowAdd(false)}>Cancel</Button>
+            <Button variant="secondary" onClick={() => { setShowAdd(false); setProbeKey(0); }}>Cancel</Button>
             <Button onClick={handleSubmit} disabled={createMut.isPending}>
               {createMut.isPending ? 'Adding...' : 'Add Device'}
             </Button>
@@ -291,6 +328,38 @@ function DevicesTab() {
           </div>
           <Input label="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
           <Input label="Password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          <div className={styles.probeRow}>
+            <Button
+              variant="secondary"
+              disabled={!canProbe}
+              onClick={() => setProbeKey(k => k + 1)}
+            >
+              Fetch Interface Lists
+            </Button>
+            {!canProbe && <span className={styles.ifaceHint}>Fill Host, Port, Username and Password first</span>}
+          </div>
+          {probeKey > 0 && (
+            <>
+              <InterfaceListPicker
+                queryKey={['probe-iface', form.host, form.port, form.username, probeKey]}
+                queryFn={() => api.probeInterfaceLists({ host: form.host, port: form.port, username: form.username, password: form.password })}
+                label="LAN Interface List"
+                placeholder="auto-detect"
+                hint="Lists to treat as LAN. Leave empty for auto-detect."
+                value={form.lanInterfaceList ?? ''}
+                onChange={(v) => setForm({ ...form, lanInterfaceList: v || null })}
+              />
+              <InterfaceListPicker
+                queryKey={['probe-iface', form.host, form.port, form.username, probeKey]}
+                queryFn={() => api.probeInterfaceLists({ host: form.host, port: form.port, username: form.username, password: form.password })}
+                label="WAN Interface List"
+                placeholder="auto-detect"
+                hint="Lists to treat as WAN. Leave empty for auto-detect."
+                value={form.wanInterfaceList ?? ''}
+                onChange={(v) => setForm({ ...form, wanInterfaceList: v || null })}
+              />
+            </>
+          )}
         </div>
       </Modal>
 
@@ -328,7 +397,8 @@ function DevicesTab() {
           <Input label="Password" type="password" placeholder="Leave blank to keep current" value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} />
           {editDevice && (
             <InterfaceListPicker
-              deviceId={editDevice.id}
+              queryKey={['device-interface-lists', editDevice.id]}
+              queryFn={() => api.getDeviceInterfaceLists(editDevice.id)}
               label="LAN Interface List"
               placeholder="auto-detect"
               hint="Lists to treat as LAN. Leave empty for auto-detect."
@@ -338,7 +408,8 @@ function DevicesTab() {
           )}
           {editDevice && (
             <InterfaceListPicker
-              deviceId={editDevice.id}
+              queryKey={['device-interface-lists', editDevice.id]}
+              queryFn={() => api.getDeviceInterfaceLists(editDevice.id)}
               label="WAN Interface List"
               placeholder="auto-detect"
               hint="Lists to treat as WAN. Leave empty for auto-detect."
@@ -348,6 +419,35 @@ function DevicesTab() {
           )}
         </div>
       </Modal>
+
+      <Modal
+        open={showResetPrompt}
+        onClose={() => { setShowResetPrompt(false); setPendingResetId(null); }}
+        title="Reset Client Data?"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => { setShowResetPrompt(false); setPendingResetId(null); }}>
+              Keep Existing
+            </Button>
+            <Button
+              onClick={() => pendingResetId && resetClientsMut.mutate(pendingResetId)}
+              disabled={resetClientsMut.isPending}
+            >
+              {resetClientsMut.isPending ? 'Resetting...' : 'Reset Clients'}
+            </Button>
+          </>
+        }
+      >
+        <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color: 'var(--text-secondary)' }}>
+          The interface list configuration changed. Resetting will clear all cached ARP entries
+          and client records for this device so the next poll rebuilds them from scratch with
+          the new LAN/WAN boundaries.
+        </p>
+        <p style={{ margin: '8px 0 0', fontSize: 14, lineHeight: 1.6, color: 'var(--text-secondary)' }}>
+          Choose <strong style={{ color: 'var(--text-primary)' }}>Keep Existing</strong> to leave
+          current client history intact, or <strong style={{ color: 'var(--text-primary)' }}>Reset Clients</strong> to start fresh.
+        </p>
+      </Modal>
     </>
   );
 }
@@ -355,7 +455,8 @@ function DevicesTab() {
 /* ────────────────────── Interface List Picker ────────────────────── */
 
 interface InterfaceListPickerProps {
-  deviceId: string;
+  queryKey: unknown[];
+  queryFn: () => Promise<string[]>;
   label: string;
   placeholder: string;
   hint: string;
@@ -363,13 +464,13 @@ interface InterfaceListPickerProps {
   onChange: (value: string) => void;
 }
 
-function InterfaceListPicker({ deviceId, label, placeholder, hint, value, onChange }: InterfaceListPickerProps) {
+function InterfaceListPicker({ queryKey: qk, queryFn, label, placeholder, hint, value, onChange }: InterfaceListPickerProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   const { data: available = [], isFetching } = useQuery({
-    queryKey: ['device-interface-lists', deviceId],
-    queryFn: () => api.getDeviceInterfaceLists(deviceId),
+    queryKey: qk,
+    queryFn,
     staleTime: 30_000,
     retry: false,
   });

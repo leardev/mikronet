@@ -52,6 +52,14 @@ public record DeviceUpdateDto(
     string? WanInterfaceList
 );
 
+/// <summary>Payload for probing RouterOS interface lists before a device is saved.</summary>
+public record ProbeInterfaceListsDto(
+    string Host,
+    int Port,
+    string Username,
+    string Password
+);
+
 public record DeviceDto(
     Guid Id,
     string Name,

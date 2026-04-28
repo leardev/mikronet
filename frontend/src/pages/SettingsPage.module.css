@@ -743,3 +743,9 @@
   font-size: 11px;
   color: var(--text-tertiary);
 }
+
+.probeRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}

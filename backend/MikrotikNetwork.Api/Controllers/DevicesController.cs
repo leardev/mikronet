@@ -135,6 +135,64 @@ public class DevicesController(AppDbContext db) : ControllerBase
         }
     }
 
+    /// <summary>
+    /// Probes a RouterOS device with the supplied credentials (no device record required)
+    /// and returns its interface list names. Used by the Add Device form to pre-populate
+    /// the interface list pickers before the device is saved.
+    /// </summary>
+    [HttpPost("probe-interface-lists")]
+    public async Task<ActionResult<string[]>> ProbeInterfaceLists([FromBody] ProbeInterfaceListsDto dto, CancellationToken ct)
+    {
+        try
+        {
+            using var client = await MikrotikNetwork.Api.Services.RouterOsClient.ConnectAsync(
+                dto.Host, dto.Port, TimeSpan.FromSeconds(5), ct);
+            await client.LoginAsync(dto.Username, dto.Password, ct);
+
+            var rows = await client.ExecuteAsync("/interface/list/print", ct);
+            var names = rows
+                .Select(r => r.TryGetValue("name", out var n) ? n : null)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Order()
+                .ToArray();
+            return Ok(names);
+        }
+        catch
+        {
+            return Ok(Array.Empty<string>());
+        }
+    }
+
+    /// <summary>
+    /// Deletes all ARP entries and clients attributed to this device so a fresh
+    /// poll rebuilds the client list from scratch. Call after changing interface list config.
+    /// </summary>
+    [HttpPost("{id:guid}/reset-clients")]
+    public async Task<IActionResult> ResetClients(Guid id, CancellationToken ct)
+    {
+        var device = await db.Devices.FindAsync([id], ct);
+        if (device is null) return NotFound();
+
+        // Delete all ARP entries for this device — the next poll will rebuild them
+        // with the new LAN/WAN interface list boundaries.
+        await db.ArpEntries.Where(a => a.DeviceId == id).ExecuteDeleteAsync(ct);
+
+        // Clients are network-wide (no DeviceId FK). Mark all Mikrotik-sourced clients
+        // as disconnected and zero their rates so the next poll re-detects them cleanly.
+        var macs = await db.Clients
+            .Where(c => c.Source == "Mikrotik" || c.Source == "Multiple")
+            .ToListAsync(ct);
+        foreach (var c in macs)
+        {
+            c.IsConnected = false;
+            c.TxRate = 0;
+            c.RxRate = 0;
+        }
+        await db.SaveChangesAsync(ct);
+
+        return NoContent();
+    }
+
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(Guid id)
     {

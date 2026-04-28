@@ -472,7 +472,7 @@ public class DevicePollingService(
 
                 if (existing.TryGetValue(macUpper, out var entry))
                 {
-                    entry.IpAddress = primaryIp;
+                    entry.IpAddress = primaryIp ?? string.Empty;
                     entry.Ipv6Address = ip6Csv;
                     // Prefer interface info from routers over switches
                     if (device.DeviceType == DeviceType.RouterOsRouter || entry.Interface == null)
@@ -488,7 +488,7 @@ public class DevicePollingService(
                     var newEntry = new ArpEntry
                     {
                         DeviceId = device.Id,
-                        IpAddress = primaryIp,
+                        IpAddress = primaryIp ?? string.Empty,
                         Ipv6Address = ip6Csv,
                         MacAddress = mac,
                         Interface = iface,
