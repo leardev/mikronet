@@ -3,7 +3,7 @@ import {
   mdiCctv, mdiPrinter, mdiControllerClassic, mdiServer, mdiRouterWireless,
   mdiLanConnect, mdiWifi, mdiChip, mdiThermometer, mdiBellOutline,
   mdiLightbulbOnOutline, mdiPowerPlug, mdiWatch, mdiHeadphones, mdiHarddisk,
-  mdiHelpCircleOutline, mdiAccessPoint,
+  mdiHelpCircleOutline, mdiAccessPoint, mdiRobotVacuum,
 } from '@mdi/js';
 
 const ICON_MAP: Record<string, string> = {
@@ -28,6 +28,7 @@ const ICON_MAP: Record<string, string> = {
   watch: mdiWatch,
   headphones: mdiHeadphones,
   nas: mdiHarddisk,
+  vacuum: mdiRobotVacuum,
   unknown: mdiHelpCircleOutline,
 };
 
@@ -91,7 +92,13 @@ export function guessIcon(hostname: string | null, vendor: string | null): strin
   if (/thermostat|tado|ecobee|honeywell\s?home/i.test(h)) return 'thermostat';
   if (/ring|nest\s?door/i.test(h)) return 'doorbell';
   if (/hue.*bulb|lifx|wiz|nanoleaf|ikea.*tradfri/i.test(h)) return 'light';
-  if (/smart\s?plug|tp-link.*hs|kasa|wemo/i.test(h)) return 'plug';
+  if (/smart\s?plug|tp-link.*hs|kasa|wemo|\bplug\b/i.test(h)) return 'plug';
+
+  // Appliances
+  if (/laundry|dishwasher|washing.?machine|dryer|washer/i.test(h)) return 'iot';
+
+  // Robot vacuums
+  if (/vacuum|roborock|roomba|irobot|dreame|ecovacs|eufy.*rob|narwal/i.test(h)) return 'vacuum';
 
   // Laptops (vendor-based)
   if (/macbook|thinkpad|latitude|elitebook|xps|surface\s?pro|surface\s?laptop|zenbook|spectre/i.test(h))

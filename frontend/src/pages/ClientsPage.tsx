@@ -308,6 +308,12 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
   const [editIcon, setEditIcon] = useState(effectiveIcon(client));
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
 
+  // Reset edit fields when switching to a different client
+  useEffect(() => {
+    setEditName(client.displayName ?? '');
+    setEditIcon(effectiveIcon(client));
+  }, [client.id]);
+
   const updateMut = useMutation({
     mutationFn: (dto: ClientUpdateDto) => api.updateClient(client.id, dto),
     onSuccess: onSaved,
