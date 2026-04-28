@@ -47,7 +47,9 @@ public record DeviceUpdateDto(
     string? Host,
     int? Port,
     string? Username,
-    string? Password
+    string? Password,
+    string? LanInterfaceList,
+    string? WanInterfaceList
 );
 
 public record DeviceDto(
@@ -68,6 +70,8 @@ public record DeviceDto(
     long? UptimeSeconds,
     DateTime CreatedAt,
     DateTime? LastSeenAt,
+    string? LanInterfaceList,
+    string? WanInterfaceList,
     string Source = "Mikrotik"
 );
 

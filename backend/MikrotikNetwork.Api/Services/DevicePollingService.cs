@@ -173,8 +173,8 @@ public class DevicePollingService(
             // --- System info ---
             await PollSystemInfoAsync(client, device, ct);
 
-            // --- Detect LAN interfaces (from interface list or physical types) ---
-            var lanInterfaces = await FetchLanInterfacesAsync(client, ct);
+            // --- Detect LAN interfaces (from per-device config or auto-detection) ---
+            var lanInterfaces = await FetchLanInterfacesAsync(client, device, ct);
 
             // --- Collect the router's own IPs to exclude from client list ---
             var routerOwnIps = await FetchRouterOwnIpsAsync(client, ct);
@@ -612,6 +612,15 @@ public class DevicePollingService(
         var perClientBytes = new Dictionary<string, (long TxBytes, long RxBytes)>(StringComparer.OrdinalIgnoreCase);
         List<(byte[] Network, int Prefix)> localSubnets = [];
         long routerTxBytes = 0, routerRxBytes = 0;
+
+        // Switches don't perform IP routing — their firewall connection table is empty or
+        // reflects only management traffic. Skip connection tracking entirely for switches
+        // so they don't pollute geo/app traffic data or the live map view.
+        if (device.DeviceType == DeviceType.RouterOsSwitch)
+        {
+            localSubnets = await FetchLocalSubnetsAsync(client, lanInterfaces, ct);
+            return (perClientBytes, localSubnets, (routerTxBytes, routerRxBytes));
+        }
 
         try
         {
@@ -1322,9 +1331,11 @@ public class DevicePollingService(
                     continue; // UniFi still sees this client — keep it connected
 
                 // Client was NOT in the current ARP table (and not in UniFi if Multiple).
-                // Apply a 5-minute grace period before marking offline — RouterOS ARP entries
-                // expire (default ~30s–5min) before devices actually disconnect.
-                var offlineGrace = DateTime.UtcNow - TimeSpan.FromMinutes(5);
+                // Apply a 30-minute grace period before marking offline — RouterOS ARP entries
+                // expire when a device is idle, well before it actually disconnects. Devices
+                // such as secondary routers (Fritzbox) and APs that don't forward packets
+                // through this router can disappear from ARP for extended periods while online.
+                var offlineGrace = DateTime.UtcNow - TimeSpan.FromMinutes(30);
                 if (existingClient.LastSeenAt < offlineGrace)
                     existingClient.IsConnected = false;
                 // Always zero rates when not in ARP
@@ -1466,42 +1477,46 @@ public class DevicePollingService(
     }
 
     /// <summary>
-    /// Detects LAN interfaces. First checks for an interface list matching a known LAN list name;
-    /// if none found or empty, falls back to all interfaces with physical/infrastructure types
-    /// (ether, bridge, vlan, bonding) — excluding tunnels, VPN, pppoe, etc.
+    /// Detects LAN interfaces. When the device has <see cref="Device.LanInterfaceList"/> set, those
+    /// comma-separated RouterOS interface list names are used directly. Otherwise falls back to
+    /// all interfaces with physical/infrastructure types (ether, bridge, vlan, bonding, slave)
+    /// — excluding tunnels, VPN, pppoe, etc.
     /// </summary>
-    private static readonly HashSet<string> KnownLanListNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "lan", "lans", "vlan", "vlans"
-    };
-
     private static readonly HashSet<string> LanInterfaceTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         "ether", "bridge", "vlan", "bonding", "slave"
     };
 
-    private async Task<HashSet<string>> FetchLanInterfacesAsync(RouterOsClient client, CancellationToken ct)
+    private async Task<HashSet<string>> FetchLanInterfacesAsync(RouterOsClient client, Device device, CancellationToken ct)
     {
         var lanIfaces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // Strategy 1: check for known LAN interface list names
-        try
+        // Strategy 1: use per-device configured LAN interface list names (takes priority over auto-detect)
+        if (!string.IsNullOrWhiteSpace(device.LanInterfaceList))
         {
-            var listMembers = await client.ExecuteAsync("/interface/list/member/print", ct);
-            foreach (var member in listMembers)
+            var configuredLists = device.LanInterfaceList
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            try
             {
-                if (!member.TryGetValue("list", out var list)) continue;
-                if (!KnownLanListNames.Contains(list)) continue;
-                if (member.TryGetValue("interface", out var iface) && !string.IsNullOrWhiteSpace(iface))
-                    lanIfaces.Add(iface);
+                var listMembers = await client.ExecuteAsync("/interface/list/member/print", ct);
+                foreach (var member in listMembers)
+                {
+                    if (!member.TryGetValue("list", out var list)) continue;
+                    if (!configuredLists.Any(l => string.Equals(l, list, StringComparison.OrdinalIgnoreCase))) continue;
+                    if (member.TryGetValue("interface", out var iface) && !string.IsNullOrWhiteSpace(iface))
+                        lanIfaces.Add(iface);
+                }
             }
-        }
-        catch { /* interface lists may not exist */ }
+            catch { /* interface lists may not exist */ }
 
-        if (lanIfaces.Count > 0)
-        {
-            logger.LogDebug("LAN interfaces (from interface list): {Interfaces}", string.Join(", ", lanIfaces));
-            return lanIfaces;
+            if (lanIfaces.Count > 0)
+            {
+                logger.LogDebug("LAN interfaces (from device config '{Lists}'): {Interfaces}",
+                    device.LanInterfaceList, string.Join(", ", lanIfaces));
+                return lanIfaces;
+            }
+            logger.LogWarning("Device {Name}: configured LAN list '{Lists}' resolved no interfaces — falling back to auto-detect",
+                device.Name, device.LanInterfaceList);
         }
 
         // Strategy 2: fall back to physical/infrastructure interface types
@@ -1519,7 +1534,7 @@ public class DevicePollingService(
         }
         catch { /* non-critical */ }
 
-        logger.LogDebug("LAN interfaces (from type fallback): {Interfaces}", string.Join(", ", lanIfaces));
+        logger.LogDebug("LAN interfaces (auto-detect fallback): {Interfaces}", string.Join(", ", lanIfaces));
         return lanIfaces;
     }
 

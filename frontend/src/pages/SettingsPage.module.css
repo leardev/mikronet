@@ -274,6 +274,12 @@
   color: var(--color-error);
 }
 
+.rowActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
 /* Status labels */
 .enabled {
   color: var(--color-success);

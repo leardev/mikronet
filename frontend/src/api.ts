@@ -50,6 +50,8 @@ export interface DeviceDto {
   uptimeSeconds: number | null;
   createdAt: string;
   lastSeenAt: string | null;
+  lanInterfaceList: string | null;
+  wanInterfaceList: string | null;
   source: string;
 }
 
@@ -345,6 +347,8 @@ export interface DeviceCreateDto {
   username: string;
   password: string;
   deviceType: string;
+  lanInterfaceList?: string | null;
+  wanInterfaceList?: string | null;
 }
 
 // === UniFi Integration Types ===

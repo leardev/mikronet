@@ -16,11 +16,6 @@ import styles from './MapPage.module.css';
 
 const TOPO_URL = 'https://unpkg.com/world-atlas@2/countries-110m.json';
 
-/** Convert ISO 3166-1 alpha-2 code to flag emoji via regional indicator symbols. */
-function countryFlag(code: string): string {
-  return [...code.toUpperCase()].map(c => String.fromCodePoint(0x1F1E6 - 65 + c.charCodeAt(0))).join('');
-}
-
 type GeoSortKey = 'country' | 'txBytes' | 'rxBytes' | 'connectionCount' | 'total';
 type SortDir = 'asc' | 'desc';
 
@@ -570,7 +565,14 @@ function CountryRow({
           <ChevronRight size={14} className={`${styles.expandIcon} ${isExpanded ? styles.expandIconOpen : ''}`} />
         </td>
         <td className={styles.country}>
-          <span className={styles.flag}>{countryFlag(g.countryCode)}</span>
+          <span className={styles.flag}>
+            <img
+              src={`https://flagcdn.com/w20/${g.countryCode.toLowerCase()}.png`}
+              alt={g.countryCode}
+              width={20}
+              height={14}
+            />
+          </span>
           <span className={styles.countryCode}>{g.countryCode}</span>
           <span className={styles.countryName} title={g.countryName ?? g.countryCode}>{g.countryName ?? g.countryCode}</span>
           <span className={styles.pctBadge}>{pctOfTotal}%</span>

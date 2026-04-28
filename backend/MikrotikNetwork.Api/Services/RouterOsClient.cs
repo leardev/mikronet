@@ -64,6 +64,7 @@ public sealed class RouterOsClient : IDisposable
             throw new InvalidOperationException($"Login failed: {msg?[9..] ?? "unknown error"}");
         }
     }
+    
 
     public async Task<List<Dictionary<string, string>>> ExecuteAsync(string command, CancellationToken ct)
     {

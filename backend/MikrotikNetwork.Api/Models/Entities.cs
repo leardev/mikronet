@@ -52,6 +52,16 @@ public class Device
     [MaxLength(50)]
     public string? SerialNumber { get; set; }
 
+    // Comma-separated RouterOS interface list names to treat as LAN (e.g. "LAN,VLANs").
+    // When null/empty the polling service falls back to auto-detection.
+    [MaxLength(500)]
+    public string? LanInterfaceList { get; set; }
+
+    // Comma-separated RouterOS interface list name(s) for the WAN (e.g. "WAN").
+    // Used to exclude WAN-side IPs from local-subnet detection.
+    [MaxLength(500)]
+    public string? WanInterfaceList { get; set; }
+
     public double? CpuUsage { get; set; }
 
     public long? MemoryUsed { get; set; }

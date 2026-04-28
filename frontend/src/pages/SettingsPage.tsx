@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPurgeResultDto, type DeviceCreateDto, type DeviceDto } from '../api';
 
 import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, SkeletonChart, Modal, SourceBadge, formatDeviceType, DeviceTypeIcon } from '../components/ui';
-import { RefreshCw, Trash2, Wifi, Activity, Database, AlertTriangle, RotateCcw, Users, Server, Plus, ChevronUp, ChevronDown } from 'lucide-react';
+import { RefreshCw, Trash2, Wifi, Activity, Database, AlertTriangle, RotateCcw, Users, Server, Plus, ChevronUp, ChevronDown, Pencil } from 'lucide-react';
 import { formatUptime, formatPercent } from '../utils';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import styles from './SettingsPage.module.css';
@@ -114,8 +114,15 @@ function DevicesTab() {
   const { data: devices, isLoading } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices, refetchInterval: 5_000 });
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState<DeviceCreateDto>({ name: '', host: '', port: 8728, username: 'admin', password: '', deviceType: 'RouterOsRouter' });
+  const [editDevice, setEditDevice] = useState<DeviceDto | null>(null);
+  const [editForm, setEditForm] = useState({ name: '', host: '', port: 8728, deviceType: 'RouterOsRouter', username: '', password: '', lanInterfaceList: '', wanInterfaceList: '' });
   const [sortKey, setSortKey] = useState<DevSortKey>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
+
+  function openEdit(d: DeviceDto) {
+    setEditDevice(d);
+    setEditForm({ name: d.name, host: d.host, port: d.port, deviceType: d.deviceType, username: d.username, password: '', lanInterfaceList: d.lanInterfaceList ?? '', wanInterfaceList: d.wanInterfaceList ?? '' });
+  }
 
   const sorted = useMemo(() => {
     if (!devices) return [];
@@ -158,6 +165,16 @@ function DevicesTab() {
   const createMut = useMutation({
     mutationFn: (dto: DeviceCreateDto) => api.createDevice(dto),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['devices'] }); setShowAdd(false); resetForm(); },
+  });
+
+  const updateMut = useMutation({
+    mutationFn: ({ id, dto }: { id: string; dto: typeof editForm }) => api.updateDevice(id, {
+      name: dto.name, host: dto.host, port: dto.port, deviceType: dto.deviceType,
+      username: dto.username, ...(dto.password && { password: dto.password }),
+      lanInterfaceList: dto.lanInterfaceList || null,
+      wanInterfaceList: dto.wanInterfaceList || null,
+    }),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['devices'] }); setEditDevice(null); },
   });
 
   const deleteMut = useMutation({
@@ -224,9 +241,14 @@ function DevicesTab() {
                     <td>{formatUptime(d.uptimeSeconds)}</td>
                     <td>
                       {d.source === 'Mikrotik' && (
-                        <button className={styles.iconBtn} onClick={() => deleteMut.mutate(d.id)} title="Delete">
-                          <Trash2 size={14} />
-                        </button>
+                        <div className={styles.rowActions}>
+                          <button className={styles.iconBtn} onClick={() => openEdit(d)} title="Edit">
+                            <Pencil size={14} />
+                          </button>
+                          <button className={styles.iconBtn} onClick={() => deleteMut.mutate(d.id)} title="Delete">
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -269,6 +291,53 @@ function DevicesTab() {
           </div>
           <Input label="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
           <Input label="Password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+        </div>
+      </Modal>
+
+      <Modal
+        open={editDevice !== null}
+        onClose={() => setEditDevice(null)}
+        title={`Edit Device — ${editDevice?.name ?? ''}`}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setEditDevice(null)}>Cancel</Button>
+            <Button onClick={() => editDevice && updateMut.mutate({ id: editDevice.id, dto: editForm })} disabled={updateMut.isPending}>
+              {updateMut.isPending ? 'Saving...' : 'Save Changes'}
+            </Button>
+          </>
+        }
+      >
+        <div className={styles.form}>
+          <Input label="Name" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
+          <Input label="Host / IP" value={editForm.host} onChange={(e) => setEditForm({ ...editForm, host: e.target.value })} />
+          <Input label="API Port" type="number" value={editForm.port} onChange={(e) => setEditForm({ ...editForm, port: Number(e.target.value) })} />
+          <div className={styles.fieldGroup}>
+            <label className={styles.fieldLabel}>Mode</label>
+            <div className={styles.radioGroup}>
+              <label className={`${styles.radioOption} ${editForm.deviceType === 'RouterOsRouter' ? styles.radioActive : ''}`}>
+                <input type="radio" name="editRosMode" checked={editForm.deviceType === 'RouterOsRouter'} onChange={() => setEditForm({ ...editForm, deviceType: 'RouterOsRouter' })} />
+                Router
+              </label>
+              <label className={`${styles.radioOption} ${editForm.deviceType === 'RouterOsSwitch' ? styles.radioActive : ''}`}>
+                <input type="radio" name="editRosMode" checked={editForm.deviceType === 'RouterOsSwitch'} onChange={() => setEditForm({ ...editForm, deviceType: 'RouterOsSwitch' })} />
+                Switch
+              </label>
+            </div>
+          </div>
+          <Input label="Username" value={editForm.username} onChange={(e) => setEditForm({ ...editForm, username: e.target.value })} />
+          <Input label="Password" type="password" placeholder="Leave blank to keep current" value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} />
+          <Input
+            label="LAN Interface List"
+            placeholder="LAN,VLANs  (leave blank for auto-detect)"
+            value={editForm.lanInterfaceList}
+            onChange={(e) => setEditForm({ ...editForm, lanInterfaceList: e.target.value })}
+          />
+          <Input
+            label="WAN Interface List"
+            placeholder="WAN  (leave blank for auto-detect)"
+            value={editForm.wanInterfaceList}
+            onChange={(e) => setEditForm({ ...editForm, wanInterfaceList: e.target.value })}
+          />
         </div>
       </Modal>
     </>

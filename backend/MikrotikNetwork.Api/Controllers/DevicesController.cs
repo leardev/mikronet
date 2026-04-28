@@ -92,6 +92,9 @@ public class DevicesController(AppDbContext db) : ControllerBase
         if (dto.Password is not null)
             device.EncryptedPassword = Convert.ToBase64String(
                 System.Text.Encoding.UTF8.GetBytes(dto.Password));
+        // These are always set (null means clear the override)
+        device.LanInterfaceList = string.IsNullOrWhiteSpace(dto.LanInterfaceList) ? null : dto.LanInterfaceList.Trim();
+        device.WanInterfaceList = string.IsNullOrWhiteSpace(dto.WanInterfaceList) ? null : dto.WanInterfaceList.Trim();
 
         await db.SaveChangesAsync();
         return Ok(ToDto(device));
@@ -114,6 +117,7 @@ public class DevicesController(AppDbContext db) : ControllerBase
         d.Model, d.FirmwareVersion, d.MacAddress, d.SerialNumber,
         d.CpuUsage, d.MemoryUsed, d.MemoryTotal, d.UptimeSeconds,
         d.CreatedAt, d.LastSeenAt,
+        d.LanInterfaceList, d.WanInterfaceList,
         "Mikrotik"
     );
 

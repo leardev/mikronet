@@ -153,3 +153,12 @@ body.col-resizing * {
     word-break: break-all;
   }
 }
+
+/* ── three-globe tooltip background override ───────────────────────────── */
+/* three-globe injects a .scene-tooltip wrapper with a black background;
+   the label content already carries its own styled background. */
+.scene-tooltip {
+  background: transparent !important;
+  box-shadow: none !important;
+  border: none !important;
+}
