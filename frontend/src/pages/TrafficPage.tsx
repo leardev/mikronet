@@ -498,7 +498,7 @@ function DestinationRow({ dest }: { dest: TrafficDestinationDto }) {
           )}
           {domain || ip || 'Unknown'}
         </div>
-        {ip && <div className={styles.destIp} title={ip}>{ip}{domain ? '' : ' (no DNS)'}</div>}
+        {ip && <div className={styles.destIp} title={ip}>{ip}{dest.port ? `:${dest.port}` : ''}{domain ? '' : ' (no DNS)'}</div>}
         {dest.asn && <div className={styles.destAsn} title={dest.asn}>{dest.asn}</div>}
       </div>
       <div className={styles.detailStats}>

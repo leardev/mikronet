@@ -1008,8 +1008,24 @@ public class DevicePollingService(
             var existingClients = await db.Clients.ToDictionaryAsync(c => c.MacAddress.ToUpperInvariant(), ct);
             var now = DateTime.UtcNow;
 
-            // Track which IPs were serviced via ARP so we can handle the rest from connection data
+            // Track which IPs were serviced via ARP so we can handle the rest from connection data.
+            // Pre-register IPs from ALL ARP entries (including incomplete/stale ones) to prevent
+            // connection-tracking from creating synthetic duplicates for IPs that already have
+            // a real client record. Incomplete entries won't mark the client as connected, but
+            // they DO claim the IP to avoid duplicates.
             var arpKnownIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var arp in arpEntries)
+            {
+                if (arp.IpAddress != null) arpKnownIps.Add(arp.IpAddress);
+                if (arp.Ipv6Address != null)
+                    foreach (var ip6 in arp.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                        arpKnownIps.Add(ip6);
+                // Also register secondary IPs for this MAC to prevent synthetic duplicates
+                var macKey = arp.MacAddress.ToUpperInvariant();
+                if (secondaryIpsByMac.TryGetValue(macKey, out var secIps))
+                    foreach (var secIp in secIps)
+                        arpKnownIps.Add(secIp);
+            }
 
             foreach (var arp in arpEntries)
             {
@@ -1309,6 +1325,40 @@ public class DevicePollingService(
                 existingClient.IsConnected = false;
                 existingClient.TxRate = 0;
                 existingClient.RxRate = 0;
+            }
+
+            // --- Clean up leftover synthetic duplicates ---
+            // If a real ARP client and a synthetic client share the same IP, merge the synthetic
+            // into the real one and remove the synthetic. This cleans up duplicates that were
+            // created before the pre-registration fix above.
+            var clientsByIp = new Dictionary<string, List<Client>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (_, client) in existingClients)
+            {
+                if (client.IpAddress == null) continue;
+                if (!clientsByIp.TryGetValue(client.IpAddress, out var list))
+                {
+                    list = new List<Client>();
+                    clientsByIp[client.IpAddress] = list;
+                }
+                list.Add(client);
+            }
+
+            foreach (var (ip, clients) in clientsByIp)
+            {
+                if (clients.Count < 2) continue;
+                // Prefer the real (non-synthetic) client — synthetic MACs start with "02:00:"
+                var real = clients.FirstOrDefault(c => !c.MacAddress.StartsWith("02:00:", StringComparison.OrdinalIgnoreCase))
+                           ?? clients.OrderByDescending(c => c.LastSeenAt).First();
+                foreach (var dup in clients.Where(c => c != real))
+                {
+                    // Merge accumulated bytes
+                    real.TxBytes += dup.TxBytes;
+                    real.RxBytes += dup.RxBytes;
+                    db.Clients.Remove(dup);
+                    existingClients.Remove(dup.MacAddress.ToUpperInvariant());
+                    logger.LogInformation("Merged duplicate synthetic client {SynMac} into {RealMac} for IP {Ip}",
+                        dup.MacAddress, real.MacAddress, ip);
+                }
             }
 
             // --- Track connect/disconnect sessions ---

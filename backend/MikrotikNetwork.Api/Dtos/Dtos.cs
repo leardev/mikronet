@@ -147,6 +147,7 @@ public record TrafficDestinationDto(
     string? Domain,
     string? Ip,
     string? Asn,
+    int? Port,
     long TxBytes,
     long RxBytes,
     long TotalBytes
