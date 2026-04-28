@@ -581,6 +581,231 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         return Ok(pollingService.ActiveGeoCountries);
     }
 
+    [HttpGet("timeseries")]
+    public async Task<ActionResult<TrafficTimelineDto>> GetTrafficTimeline(
+        [FromQuery] double hours = 24,
+        [FromQuery] int topN = 10,
+        [FromQuery] Guid? deviceId = null)
+    {
+        var since = DateTime.UtcNow.AddHours(-hours);
+
+        var query = db.TrafficEntries.Where(t => t.Timestamp >= since);
+        if (deviceId.HasValue)
+            query = query.Where(t => t.DeviceId == deviceId.Value);
+
+        // Determine bucket size based on range
+        var bucketSeconds = hours switch
+        {
+            <= 0.25 => 10,     // 15m → 10s buckets
+            <= 1 => 30,        // 1h → 30s buckets
+            <= 6 => 120,       // 6h → 2m buckets
+            <= 24 => 300,      // 24h → 5m buckets
+            <= 168 => 1800,    // 7d → 30m buckets
+            _ => 3600          // > 7d → 1h buckets
+        };
+
+        // Find top N applications by total bytes
+        var topApps = await query
+            .GroupBy(t => t.Application)
+            .Select(g => new { App = g.Key, Total = g.Sum(t => t.TxBytes + t.RxBytes) })
+            .OrderByDescending(g => g.Total)
+            .Take(topN)
+            .Select(g => g.App)
+            .ToListAsync();
+
+        // Fetch raw data for bucketing (only top apps + "Other")
+        var raw = await query
+            .Select(t => new { t.Timestamp, t.Application, t.TxBytes, t.RxBytes })
+            .ToListAsync();
+
+        var topAppSet = topApps.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var bucketed = raw
+            .Select(t => new
+            {
+                Bucket = SnapToBucket(t.Timestamp, bucketSeconds),
+                App = topAppSet.Contains(t.Application) ? t.Application : "Other",
+                t.TxBytes,
+                t.RxBytes
+            })
+            .GroupBy(t => new { t.Bucket, t.App })
+            .Select(g => new { g.Key.Bucket, g.Key.App, Tx = g.Sum(x => x.TxBytes), Rx = g.Sum(x => x.RxBytes) })
+            .ToList();
+
+        // Build series names (top apps + Other if exists)
+        var seriesNames = topApps.ToList();
+        if (bucketed.Any(b => b.App == "Other"))
+            seriesNames.Add("Other");
+
+        // Build timeline points
+        var points = bucketed
+            .GroupBy(b => b.Bucket)
+            .OrderBy(g => g.Key)
+            .Select(g => new TrafficTimelinePointDto(
+                g.Key,
+                g.Select(x => new TrafficTimelineSeriesDto(x.App, x.Tx / bucketSeconds, x.Rx / bucketSeconds)).ToList()
+            ))
+            .ToList();
+
+        // Find peak
+        long peakBps = 0;
+        DateTime? peakTime = null;
+        foreach (var pt in points)
+        {
+            var totalBps = pt.Series.Sum(s => s.TxBytes + s.RxBytes);
+            if (totalBps > peakBps)
+            {
+                peakBps = totalBps;
+                peakTime = pt.Timestamp;
+            }
+        }
+
+        return Ok(new TrafficTimelineDto(points, seriesNames, peakBps, peakTime));
+    }
+
+    [HttpGet("timeseries/talkers")]
+    public async Task<ActionResult<TopTalkerTimelineDto>> GetTopTalkersTimeline(
+        [FromQuery] double hours = 24,
+        [FromQuery] int topN = 10,
+        [FromQuery] Guid? deviceId = null)
+    {
+        var since = DateTime.UtcNow.AddHours(-hours);
+
+        var query = db.TrafficEntries.Where(t => t.Timestamp >= since && t.SourceIp != null);
+        if (deviceId.HasValue)
+            query = query.Where(t => t.DeviceId == deviceId.Value);
+
+        var bucketSeconds = hours switch
+        {
+            <= 0.25 => 10,
+            <= 1 => 30,
+            <= 6 => 120,
+            <= 24 => 300,
+            <= 168 => 1800,
+            _ => 3600
+        };
+
+        // Fetch wider set of talkers to catch IPv4+IPv6 from the same client
+        var candidateTalkers = await query
+            .GroupBy(t => t.SourceIp!)
+            .Select(g => new { Ip = g.Key, Total = g.Sum(t => t.TxBytes + t.RxBytes) })
+            .OrderByDescending(g => g.Total)
+            .Take(topN * 3)
+            .ToListAsync();
+
+        var candidateIpSet = candidateTalkers.Select(t => t.Ip).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // Resolve hostnames + icons — build IP → canonical key mapping
+        var allClients = await db.Clients
+            .Where(c => c.IpAddress != null || c.Ipv6Address != null)
+            .Select(c => new { c.IpAddress, c.Ipv6Address, Name = c.DisplayName ?? c.Hostname, c.Icon })
+            .ToListAsync();
+
+        // Map each IP to a canonical key (resolved hostname) so v4+v6 merge
+        var ipToKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var keyToIcon = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in allClients)
+        {
+            var hasName = !string.IsNullOrEmpty(c.Name);
+            if (c.IpAddress != null && candidateIpSet.Contains(c.IpAddress))
+            {
+                if (hasName)
+                {
+                    ipToKey.TryAdd(c.IpAddress, c.Name!);
+                    keyToIcon.TryAdd(c.Name!, c.Icon);
+                }
+                // Also map icon by raw IP so unresolved clients get their icon
+                keyToIcon.TryAdd(c.IpAddress, c.Icon);
+            }
+            if (c.Ipv6Address != null)
+                foreach (var ip6 in c.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    if (candidateIpSet.Contains(ip6))
+                    {
+                        if (hasName)
+                        {
+                            ipToKey.TryAdd(ip6, c.Name!);
+                            keyToIcon.TryAdd(c.Name!, c.Icon);
+                        }
+                        keyToIcon.TryAdd(ip6, c.Icon);
+                    }
+        }
+        // IPs without a resolved name use themselves as the key
+        foreach (var t in candidateTalkers)
+            ipToKey.TryAdd(t.Ip, t.Ip);
+
+        // Merge talkers by canonical key and pick top N
+        var mergedTalkers = candidateTalkers
+            .GroupBy(t => ipToKey[t.Ip], StringComparer.OrdinalIgnoreCase)
+            .Select(g => new
+            {
+                Key = g.Key,
+                // Prefer IPv4 as primary display IP
+                PrimaryIp = g.OrderBy(x => x.Ip.Contains(':') ? 1 : 0).First().Ip,
+                Total = g.Sum(x => x.Total),
+                Ips = g.Select(x => x.Ip).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            })
+            .OrderByDescending(g => g.Total)
+            .Take(topN)
+            .ToList();
+
+        var topKeySet = mergedTalkers.Select(t => t.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var allTopIps = mergedTalkers.SelectMany(t => t.Ips).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // Fetch raw data for bucketing
+        var raw = await query
+            .Select(t => new { t.Timestamp, Ip = t.SourceIp!, t.TxBytes, t.RxBytes })
+            .ToListAsync();
+
+        var bucketed = raw
+            .Select(t => new
+            {
+                Bucket = SnapToBucket(t.Timestamp, bucketSeconds),
+                Key = allTopIps.Contains(t.Ip) ? ipToKey.GetValueOrDefault(t.Ip, t.Ip) : "Other",
+                t.TxBytes,
+                t.RxBytes
+            })
+            .GroupBy(t => new { t.Bucket, t.Key })
+            .Select(g => new { g.Key.Bucket, g.Key.Key, Tx = g.Sum(x => x.TxBytes), Rx = g.Sum(x => x.RxBytes) })
+            .ToList();
+
+        var points = bucketed
+            .GroupBy(b => b.Bucket)
+            .OrderBy(g => g.Key)
+            .Select(g => new TrafficTimelinePointDto(
+                g.Key,
+                g.Select(x => new TrafficTimelineSeriesDto(x.Key, x.Tx / bucketSeconds, x.Rx / bucketSeconds)).ToList()
+            ))
+            .ToList();
+
+        long peakBps = 0;
+        DateTime? peakTime = null;
+        foreach (var pt in points)
+        {
+            var totalBps = pt.Series.Sum(s => s.TxBytes + s.RxBytes);
+            if (totalBps > peakBps)
+            {
+                peakBps = totalBps;
+                peakTime = pt.Timestamp;
+            }
+        }
+
+        var talkerInfos = mergedTalkers.Select(t => new TopTalkerInfoDto(
+            t.PrimaryIp,
+            t.Key == t.PrimaryIp ? null : t.Key,
+            keyToIcon.GetValueOrDefault(t.Key, "unknown"),
+            t.Total
+        )).ToList();
+
+        return Ok(new TopTalkerTimelineDto(points, talkerInfos, peakBps, peakTime));
+    }
+
+    private static DateTime SnapToBucket(DateTime timestamp, int bucketSeconds)
+    {
+        var epoch = (long)(timestamp - DateTime.UnixEpoch).TotalSeconds;
+        var bucket = epoch - (epoch % bucketSeconds);
+        return DateTime.UnixEpoch.AddSeconds(bucket);
+    }
+
     /// <summary>
     /// Filters traffic entries for a merged application name.
     /// "TCP" matches "TCP" and all "TCP/{port}" entries; same for "UDP".

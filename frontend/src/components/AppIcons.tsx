@@ -7,7 +7,7 @@
  * backend/Data/app-signatures.json and are resolved via the unified
  * GET /api/v1/icons/resolve/{name} endpoint.
  */
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Globe, Lock, Shield, Mail, Terminal, MessageCircle,
   Video, Radio, Server, Wifi, MonitorSmartphone, HardDrive,
@@ -240,6 +240,136 @@ export function AppIcon({ name, size: iconSize = 16 }: { name: string; size?: nu
   );
 }
 
+/* ------------------------------------------------------------------ */
+/*  Favicon dominant color extraction                                  */
+/*  Loads favicon into an offscreen canvas, samples pixels, finds the  */
+/*  most frequent saturated color. Cache is global & persistent.       */
+/* ------------------------------------------------------------------ */
+const faviconColorCache = new Map<string, string>();
+const pendingNames = new Set<string>();
+const FALLBACK_COLOR = '#9ca3af';
+
+function extractDominantFromPixels(data: Uint8ClampedArray): string {
+  const counts = new Map<string, { count: number; rSum: number; gSum: number; bSum: number }>();
+
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+    if (a < 128) continue; // skip transparent
+
+    // Skip near-white / near-black
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    const lightness = (max + min) / 2;
+    if (lightness > 235 || lightness < 20) continue;
+
+    // Skip low-saturation (grays)
+    const sat = max === 0 ? 0 : (max - min) / max;
+    if (sat < 0.15) continue;
+
+    // Quantize to reduce noise (8 levels per channel → 512 buckets)
+    const qr = Math.round(r / 32) * 32;
+    const qg = Math.round(g / 32) * 32;
+    const qb = Math.round(b / 32) * 32;
+    const key = `${qr},${qg},${qb}`;
+
+    const entry = counts.get(key);
+    if (entry) {
+      entry.count++;
+      entry.rSum += r;
+      entry.gSum += g;
+      entry.bSum += b;
+    } else {
+      counts.set(key, { count: 1, rSum: r, gSum: g, bSum: b });
+    }
+  }
+
+  if (counts.size === 0) return FALLBACK_COLOR;
+
+  // Find most frequent color bucket
+  let best = { count: 0, rSum: 0, gSum: 0, bSum: 0 };
+  for (const entry of counts.values()) {
+    if (entry.count > best.count) best = entry;
+  }
+
+  // Average actual colors within the winning bucket
+  let r = Math.round(best.rSum / best.count);
+  let g = Math.round(best.gSum / best.count);
+  let b = Math.round(best.bSum / best.count);
+
+  // Ensure minimum brightness for dark-background visibility
+  const brightness = (r * 299 + g * 587 + b * 114) / 1000;
+  if (brightness < 90) {
+    const factor = 90 / Math.max(brightness, 1);
+    r = Math.min(255, Math.round(r * factor));
+    g = Math.min(255, Math.round(g * factor));
+    b = Math.min(255, Math.round(b * factor));
+  }
+
+  return '#' + [r, g, b].map(c => c.toString(16).padStart(2, '0')).join('');
+}
+
+function loadImageAndExtract(url: string): Promise<string> {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        const size = 32;
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) { resolve(FALLBACK_COLOR); return; }
+        ctx.drawImage(img, 0, 0, size, size);
+        const pixels = ctx.getImageData(0, 0, size, size).data;
+        resolve(extractDominantFromPixels(pixels));
+      } catch {
+        resolve(FALLBACK_COLOR);
+      }
+    };
+    img.onerror = () => resolve(FALLBACK_COLOR);
+    img.src = url;
+  });
+}
+
+/**
+ * Hook: triggers favicon color extraction for a list of app names.
+ * Returns a cache version number — include it in useMemo deps so
+ * downstream computations re-run when new colors arrive.
+ */
+export function useFaviconColors(names: string[]): number {
+  const [version, setVersion] = useState(0);
+
+  // Stable key for the names array
+  const key = names.join('\0');
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const toExtract = names.filter(
+      n => !APP_COLORS[n] && !PROTOCOL_ICONS[n] && !faviconColorCache.has(n) && !pendingNames.has(n)
+    );
+    if (toExtract.length === 0) return;
+
+    for (const name of toExtract) pendingNames.add(name);
+
+    Promise.all(
+      toExtract.map(async name => {
+        const url = `/api/v1/icons/resolve/${encodeURIComponent(name).replace(/%2F/gi, '/')}`;
+        const color = await loadImageAndExtract(url);
+        faviconColorCache.set(name, color);
+        pendingNames.delete(name);
+      })
+    ).then(() => {
+      if (!cancelled) setVersion(v => v + 1);
+    });
+
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  return version;
+}
+
 export function getAppColor(name: string): string {
-  return APP_COLORS[name] ?? PROTOCOL_ICONS[name]?.color ?? '#9ca3af';
+  return APP_COLORS[name] ?? PROTOCOL_ICONS[name]?.color ?? faviconColorCache.get(name) ?? FALLBACK_COLOR;
 }

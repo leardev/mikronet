@@ -304,6 +304,40 @@ export interface TrafficTimePointDto {
   rxBytesPerSec: number;
 }
 
+// === Traffic Timeline Types ===
+
+export interface TrafficTimelineSeriesDto {
+  name: string;
+  txBytes: number;
+  rxBytes: number;
+}
+
+export interface TrafficTimelinePointDto {
+  timestamp: string;
+  series: TrafficTimelineSeriesDto[];
+}
+
+export interface TrafficTimelineDto {
+  points: TrafficTimelinePointDto[];
+  seriesNames: string[];
+  peakBytesPerSec: number;
+  peakTime: string | null;
+}
+
+export interface TopTalkerInfoDto {
+  ip: string;
+  hostname: string | null;
+  icon: string;
+  totalBytes: number;
+}
+
+export interface TopTalkerTimelineDto {
+  points: TrafficTimelinePointDto[];
+  talkers: TopTalkerInfoDto[];
+  peakBytesPerSec: number;
+  peakTime: string | null;
+}
+
 export interface DeviceCreateDto {
   name: string;
   host: string;
@@ -450,6 +484,23 @@ export const api = {
     fetchJson<GeoCountryDetailDto>(`/traffic/geo/${encodeURIComponent(countryCode)}${hours ? `?hours=${hours}` : ''}`),
   getActiveGeoTraffic: () =>
     fetchJson<ActiveGeoCountryDto[]>('/traffic/geo/active'),
+
+  getTrafficTimeline: (hours?: number, topN?: number, deviceId?: string) => {
+    const params = new URLSearchParams();
+    if (hours) params.set('hours', String(hours));
+    if (topN) params.set('topN', String(topN));
+    if (deviceId) params.set('deviceId', deviceId);
+    const qs = params.toString();
+    return fetchJson<TrafficTimelineDto>(`/traffic/timeseries${qs ? `?${qs}` : ''}`);
+  },
+  getTopTalkersTimeline: (hours?: number, topN?: number, deviceId?: string) => {
+    const params = new URLSearchParams();
+    if (hours) params.set('hours', String(hours));
+    if (topN) params.set('topN', String(topN));
+    if (deviceId) params.set('deviceId', deviceId);
+    const qs = params.toString();
+    return fetchJson<TopTalkerTimelineDto>(`/traffic/timeseries/talkers${qs ? `?${qs}` : ''}`);
+  },
 
   getClients: (search?: string, source?: string) => {
     const params = new URLSearchParams();

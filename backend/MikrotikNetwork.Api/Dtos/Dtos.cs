@@ -188,6 +188,40 @@ public record ClientTrafficSummaryDto(
     IReadOnlyList<TrafficDestinationDto> TopDestinations
 );
 
+// === Traffic Timeline DTOs ===
+
+public record TrafficTimelinePointDto(
+    DateTime Timestamp,
+    IReadOnlyList<TrafficTimelineSeriesDto> Series
+);
+
+public record TrafficTimelineSeriesDto(
+    string Name,
+    long TxBytes,
+    long RxBytes
+);
+
+public record TrafficTimelineDto(
+    IReadOnlyList<TrafficTimelinePointDto> Points,
+    IReadOnlyList<string> SeriesNames,
+    long PeakBytesPerSec,
+    DateTime? PeakTime
+);
+
+public record TopTalkerTimelineDto(
+    IReadOnlyList<TrafficTimelinePointDto> Points,
+    IReadOnlyList<TopTalkerInfoDto> Talkers,
+    long PeakBytesPerSec,
+    DateTime? PeakTime
+);
+
+public record TopTalkerInfoDto(
+    string Ip,
+    string? Hostname,
+    string Icon,
+    long TotalBytes
+);
+
 // === Geo Traffic DTOs ===
 
 public record TrafficSearchAppDto(

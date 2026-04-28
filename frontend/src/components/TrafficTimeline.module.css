@@ -1,0 +1,279 @@
+.wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+}
+
+/* ── Header: UniFi-style tabs + peak stat ── */
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border-default);
+    margin-bottom: 16px;
+}
+
+/* UniFi tab bar: bottom-border style */
+.tabBar {
+    display: flex;
+    gap: 0;
+    margin-bottom: -1px;
+    /* overlap parent border */
+}
+
+.tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 12px;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
+    transition: color 0.12s, border-color 0.12s;
+    white-space: nowrap;
+}
+
+.tab:hover {
+    color: var(--text-primary);
+}
+
+.tabActive {
+    color: var(--text-primary);
+    border-bottom-color: var(--color-primary);
+}
+
+/* Peak stat — compact inline widget */
+.peakStat {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+}
+
+.peakIcon {
+    color: var(--color-warning);
+}
+
+.peakValue {
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--text-primary);
+}
+
+.peakTime {
+    color: var(--text-tertiary);
+    font-size: 11px;
+}
+
+/* ── Chart area ── */
+.chartArea {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+}
+
+/* Chart + legend side-by-side on desktop */
+.chartLayout {
+    display: flex;
+    gap: 16px;
+    align-items: flex-start;
+}
+
+.chartWrap {
+    flex: 1;
+    min-width: 0;
+}
+
+/* ── Legend: right sidebar on desktop ── */
+.legend {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 200px;
+    flex-shrink: 0;
+    padding-top: 8px;
+}
+
+.legendItem {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    cursor: pointer;
+    padding: 4px 8px;
+    border-radius: 4px;
+    transition: opacity 0.12s, background 0.12s;
+}
+
+.legendItem:hover {
+    background: var(--bg-hover);
+}
+
+.legendItemDimmed {
+    opacity: 0.25;
+}
+
+.legendDot {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    flex-shrink: 0;
+}
+
+.legendIcon {
+    display: inline-flex;
+    flex-shrink: 0;
+}
+
+.legendName {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+}
+
+.legendBytes {
+    font-variant-numeric: tabular-nums;
+    color: var(--text-tertiary);
+    font-size: 10px;
+    flex-shrink: 0;
+    text-align: right;
+}
+
+/* Talker legend — monospace IPs */
+.legendIp {
+    font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', Consolas, monospace);
+    font-size: 10px;
+    color: var(--text-tertiary);
+    flex-shrink: 0;
+}
+
+/* ── Custom tooltip (elevation-2 dropdown) ── */
+.tooltip {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-default);
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 12px;
+    color: var(--text-primary);
+    min-width: 180px;
+    max-width: 280px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    pointer-events: none;
+}
+
+.tooltipTime {
+    font-size: 10px;
+    color: var(--text-tertiary);
+    margin-bottom: 8px;
+    letter-spacing: 0.02em;
+}
+
+.tooltipList {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.tooltipRow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.tooltipDot {
+    width: 6px;
+    height: 6px;
+    border-radius: 1px;
+    flex-shrink: 0;
+}
+
+.tooltipName {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+.tooltipValue {
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    font-size: 11px;
+    color: var(--text-primary);
+    flex-shrink: 0;
+}
+
+.tooltipTotal {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ── No data state ── */
+.noData {
+    height: 200px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-tertiary);
+    font-size: 13px;
+}
+
+/* ── Mobile ── */
+@media (max-width: 767px) {
+    .header {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+    }
+
+    .chartLayout {
+        flex-direction: column;
+    }
+
+    .legend {
+        width: 100%;
+        flex-direction: row;
+        flex-wrap: wrap;
+        gap: 4px;
+        padding-top: 12px;
+    }
+
+    .legendItem {
+        flex: 0 0 auto;
+    }
+
+    .legendBytes {
+        display: none;
+    }
+
+    .legendIcon {
+        display: none;
+    }
+
+    .tooltip {
+        min-width: 140px;
+    }
+}

@@ -4,8 +4,9 @@ import { api, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '.
 import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
 import { formatBytes } from '../utils';
 import { Activity, ArrowDown, ArrowUp, ChevronUp, ChevronDown, ChevronRight, Globe, Users, Search, Maximize2, Minimize2 } from 'lucide-react';
-import { AppIcon, getAppColor, FaviconImg } from '../components/AppIcons';
+import { AppIcon, getAppColor, FaviconImg, useFaviconColors } from '../components/AppIcons';
 import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange } from '../components/TimeRangeSelector';
+import { TrafficTimeline } from '../components/TrafficTimeline';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useIsMobile } from '../hooks/useIsMobile';
 import styles from './TrafficPage.module.css';
@@ -225,6 +226,10 @@ export function TrafficPage() {
 
   const cloudHeight = isMobile ? CLOUD_HEIGHT_MOBILE : CLOUD_HEIGHT;
 
+  // Extract dominant colors from favicons for apps without hardcoded brand colors
+  const appNames = useMemo(() => data?.applications.map(a => a.application) ?? [], [data]);
+  const colorVersion = useFaviconColors(appNames);
+
   const bubbles = useMemo(() => {
     if (!data || cloudWidth === 0) return [];
     const items: BubbleItem[] = data.applications.slice(0, 30).map(a => ({
@@ -236,7 +241,7 @@ export function TrafficPage() {
       color: getAppColor(a.application),
     }));
     return packBubbles(items, cloudWidth, cloudHeight);
-  }, [data, cloudWidth, cloudHeight]);
+  }, [data, cloudWidth, cloudHeight, colorVersion]);
 
   return (
     <div className={styles.page}>
@@ -265,6 +270,10 @@ export function TrafficPage() {
               <div className={`${styles.bigStat} ${styles.upload}`}><ArrowUp size={18} />{formatBytes(data.totalTxBytes)}</div>
             </Card>
           </div>
+
+          <Card title={`Bandwidth Timeline (${formatTimeRange(hours)})`}>
+            <TrafficTimeline hours={hours} />
+          </Card>
 
           <Card title={`Top Applications (${formatTimeRange(hours)})`}>
             <div ref={cloudRef} className={styles.bubbleCloud} style={{ height: cloudHeight }}>

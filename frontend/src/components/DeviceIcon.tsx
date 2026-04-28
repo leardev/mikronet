@@ -76,7 +76,7 @@ export function guessIcon(hostname: string | null, vendor: string | null): strin
   // Servers / VMs / Infrastructure
   if (/proxmox|pve|esxi|vmware|hyperv|qemu|kvm/i.test(h)) return 'server';
   if (/proxmox|super\s?micro|dell.*server|hpe.*proliant/i.test(v)) return 'server';
-  if (/docker|k8s|kubernetes|node-|srv-|server|truenas|freenas|unraid|synology|qnap/i.test(h))
+  if (/docker|k8s|kubernetes|node-|srv-|server|truenas|freenas|unraid|synology|qnap|rack|ha[0-9]|home-?assistant|hass/i.test(h))
     return 'server';
   if (/synology|qnap|netgear.*readynas|buffalo.*nas|western\s?digital.*my\s?cloud/i.test(h))
     return 'nas';
@@ -96,7 +96,7 @@ export function guessIcon(hostname: string | null, vendor: string | null): strin
     return 'laptop';
 
   // Desktops
-  if (/imac|mac\s?mini|mac\s?pro|optiplex|precision|desktop|workstation/i.test(h)) return 'desktop';
+  if (/imac|mac\s?mini|mac\s?pro|optiplex|precision|desktop|workstation|-pc$|_pc$/i.test(h)) return 'desktop';
 
   // Vendor-based phone detection
   if (/apple/i.test(v) && !/(macbook|imac|mac\s?mini|mac\s?pro|apple\s?tv|homepod|airpod)/i.test(h))
