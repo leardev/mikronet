@@ -69,7 +69,21 @@ public sealed class RouterOsClient : IDisposable
     {
         await SendWordAsync(command, ct);
         await SendWordAsync("", ct);
+        return await ReadResponseAsync(ct);
+    }
 
+    /// <summary>Execute a command with additional parameter words, e.g. for /ping address=X count=1.</summary>
+    public async Task<List<Dictionary<string, string>>> ExecuteAsync(string command, IEnumerable<(string Key, string Value)> args, CancellationToken ct)
+    {
+        await SendWordAsync(command, ct);
+        foreach (var (k, v) in args)
+            await SendWordAsync($"={k}={v}", ct);
+        await SendWordAsync("", ct);
+        return await ReadResponseAsync(ct);
+    }
+
+    private async Task<List<Dictionary<string, string>>> ReadResponseAsync(CancellationToken ct)
+    {
         var results = new List<Dictionary<string, string>>();
         var current = new Dictionary<string, string>();
 

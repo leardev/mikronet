@@ -285,7 +285,21 @@
 .ipCell {
   color: var(--text-secondary);
   font-size: 11px;
+  overflow: hidden;
+}
+
+.ipCellContent {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.ipCellText {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
 .ipv6Badge {

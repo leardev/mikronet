@@ -758,11 +758,13 @@ function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: 
         {connectionLabel}
       </td>
       <td className={`${styles.ipCell} mono`}>
-        <span>{c.ipAddress ?? '—'}</span>
-        {c.ipv6Address && (() => {
-          const addrs = c.ipv6Address!.split(',');
-          return <span className={styles.ipv6Badge} title={addrs.join('\n')}>+{addrs.length} IP</span>;
-        })()}
+        <div className={styles.ipCellContent}>
+          <span className={styles.ipCellText}>{c.ipAddress ?? '—'}</span>
+          {c.ipv6Address && (() => {
+            const addrs = c.ipv6Address!.split(',');
+            return <span className={styles.ipv6Badge} title={addrs.join('\n')}>+{addrs.length} IP</span>;
+          })()}
+        </div>
       </td>
       <td className={`${styles.bandwidthCell} mono`}>
         {(c.txRate + c.rxRate) > 0 ? formatBitsPerSec(c.txRate + c.rxRate) : '0 bps'}

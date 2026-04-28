@@ -1321,8 +1321,13 @@ public class DevicePollingService(
                 if (existingClient.Source == "Multiple" && _unifiConnectedMacs.Contains(mac))
                     continue; // UniFi still sees this client — keep it connected
 
-                // Client was NOT in the current ARP table (and not in UniFi if Multiple) → mark disconnected, zero rates
-                existingClient.IsConnected = false;
+                // Client was NOT in the current ARP table (and not in UniFi if Multiple).
+                // Apply a 5-minute grace period before marking offline — RouterOS ARP entries
+                // expire (default ~30s–5min) before devices actually disconnect.
+                var offlineGrace = DateTime.UtcNow - TimeSpan.FromMinutes(5);
+                if (existingClient.LastSeenAt < offlineGrace)
+                    existingClient.IsConnected = false;
+                // Always zero rates when not in ARP
                 existingClient.TxRate = 0;
                 existingClient.RxRate = 0;
             }
