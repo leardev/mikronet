@@ -536,6 +536,10 @@
     order: -1; /* Show detail panel above table on mobile */
   }
 
+  .expandBtn {
+    display: none;
+  }
+
   .splitExpanded .splitMain {
     flex: unset;
     min-width: unset;

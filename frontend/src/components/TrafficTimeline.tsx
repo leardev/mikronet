@@ -254,7 +254,7 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
                         <YAxis
                             type="number"
                             domain={[0, (max: number) => Math.max(max * 1.15, 128)]}
-                            width={52}
+                            width={80}
                             tickFormatter={(v: number) => formatBitsPerSec(v)}
                             stroke="none"
                             fontSize={10}
@@ -404,7 +404,7 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
                         <YAxis
                             type="number"
                             domain={[0, (max: number) => Math.max(max * 1.15, 128)]}
-                            width={52}
+                            width={80}
                             tickFormatter={(v: number) => formatBitsPerSec(v)}
                             stroke="none"
                             fontSize={10}

@@ -68,6 +68,63 @@
   gap: 12px;
 }
 
+.fieldGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fieldLabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.radioGroup {
+  display: flex;
+  gap: 0;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.radioOption {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 12px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+  border-right: 1px solid var(--border-default);
+  user-select: none;
+}
+
+.radioOption:last-child {
+  border-right: none;
+}
+
+.radioOption input[type="radio"] {
+  display: none;
+}
+
+.radioOption:hover {
+  background: var(--bg-hover);
+}
+
+.radioActive {
+  background: var(--accent);
+  color: #fff;
+}
+
+.radioActive:hover {
+  background: var(--accent);
+}
+
 .formActions {
   display: flex;
   justify-content: flex-end;

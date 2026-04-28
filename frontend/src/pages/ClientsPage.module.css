@@ -1011,6 +1011,10 @@
     /* Show detail panel above table on mobile */
   }
 
+  .expandBtn {
+    display: none;
+  }
+
   .table {
     table-layout: auto;
     width: 100% !important;

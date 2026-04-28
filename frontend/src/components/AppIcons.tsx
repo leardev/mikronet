@@ -139,6 +139,7 @@ const PROTOCOL_ICONS: Record<string, ProtocolIconEntry> = {
   'AMQP / RabbitMQ': { icon: <Server size={SIZE} />, color: '#ff6600' },
   'Kafka': { icon: <Server size={SIZE} />, color: '#9ea3ad' },
   'MQTT': { icon: <Wifi size={SIZE} />, color: '#c084fc' },
+  'iSCSI': { icon: <HardDrive size={SIZE} />, color: '#c084fc' },
   'LDAP': { icon: <Shield size={SIZE} />, color: '#9ea3ad' },
   'Kerberos': { icon: <Shield size={SIZE} />, color: '#9ea3ad' },
   'SIP (VoIP)': { icon: <MessageCircle size={SIZE} />, color: '#00b4d8' },
