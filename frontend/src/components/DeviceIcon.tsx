@@ -1,33 +1,34 @@
 import {
-  Laptop, Monitor, Smartphone, Tablet, Tv, Speaker,
-  Camera, Printer, Gamepad2, Server, Router, Network,
-  Wifi, Cpu, Thermometer, Bell, Lightbulb, Plug,
-  Watch, Headphones, HardDrive, HelpCircle,
-} from 'lucide-react';
+  mdiLaptop, mdiMonitor, mdiCellphone, mdiTablet, mdiTelevision, mdiSpeaker,
+  mdiCctv, mdiPrinter, mdiControllerClassic, mdiServer, mdiRouterWireless,
+  mdiLanConnect, mdiWifi, mdiChip, mdiThermometer, mdiBellOutline,
+  mdiLightbulbOnOutline, mdiPowerPlug, mdiWatch, mdiHeadphones, mdiHarddisk,
+  mdiHelpCircleOutline, mdiAccessPoint,
+} from '@mdi/js';
 
-const ICON_MAP: Record<string, React.ComponentType<{ size?: number; className?: string }>> = {
-  laptop: Laptop,
-  desktop: Monitor,
-  phone: Smartphone,
-  tablet: Tablet,
-  tv: Tv,
-  speaker: Speaker,
-  camera: Camera,
-  printer: Printer,
-  console: Gamepad2,
-  server: Server,
-  router: Router,
-  switch: Network,
-  ap: Wifi,
-  iot: Cpu,
-  thermostat: Thermometer,
-  doorbell: Bell,
-  light: Lightbulb,
-  plug: Plug,
-  watch: Watch,
-  headphones: Headphones,
-  nas: HardDrive,
-  unknown: HelpCircle,
+const ICON_MAP: Record<string, string> = {
+  laptop: mdiLaptop,
+  desktop: mdiMonitor,
+  phone: mdiCellphone,
+  tablet: mdiTablet,
+  tv: mdiTelevision,
+  speaker: mdiSpeaker,
+  camera: mdiCctv,
+  printer: mdiPrinter,
+  console: mdiControllerClassic,
+  server: mdiServer,
+  router: mdiRouterWireless,
+  switch: mdiLanConnect,
+  ap: mdiAccessPoint,
+  iot: mdiChip,
+  thermostat: mdiThermometer,
+  doorbell: mdiBellOutline,
+  light: mdiLightbulbOnOutline,
+  plug: mdiPowerPlug,
+  watch: mdiWatch,
+  headphones: mdiHeadphones,
+  nas: mdiHarddisk,
+  unknown: mdiHelpCircleOutline,
 };
 
 export const ALL_ICONS = Object.keys(ICON_MAP);
@@ -58,7 +59,8 @@ export function guessIcon(hostname: string | null, vendor: string | null): strin
   if (/samsung/i.test(v) && /tv/i.test(h)) return 'tv';
 
   // Consoles
-  if (/playstation|ps[45]|xbox|nintendo|switch/i.test(h)) return 'console';
+  if (/playstation|ps[45]|xbox|nintendo/i.test(h)) return 'console';
+  if (/nintendo/i.test(v)) return 'console';
 
   // Cameras
   if (/cam|hikvision|dahua|reolink|unifi.*protect|doorbell/i.test(h)) return 'camera';
@@ -75,7 +77,7 @@ export function guessIcon(hostname: string | null, vendor: string | null): strin
 
   // Servers / VMs / Infrastructure
   if (/proxmox|pve|esxi|vmware|hyperv|qemu|kvm/i.test(h)) return 'server';
-  if (/proxmox|super\s?micro|dell.*server|hpe.*proliant/i.test(v)) return 'server';
+  if (/proxmox|super\s?micro|dell.*server|hpe.*proliant|mellanox/i.test(v)) return 'server';
   if (/docker|k8s|kubernetes|node-|srv-|server|truenas|freenas|unraid|synology|qnap|rack|ha[0-9]|home-?assistant|hass/i.test(h))
     return 'server';
   if (/synology|qnap|netgear.*readynas|buffalo.*nas|western\s?digital.*my\s?cloud/i.test(h))
@@ -116,6 +118,10 @@ export function guessIcon(hostname: string | null, vendor: string | null): strin
 }
 
 export function DeviceIcon({ icon, size = 16, className }: { icon: string; size?: number; className?: string }) {
-  const Icon = ICON_MAP[icon] ?? ICON_MAP.unknown;
-  return <Icon size={size} className={className} />;
+  const path = ICON_MAP[icon] ?? ICON_MAP.unknown;
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} className={className} fill="currentColor" style={{ flexShrink: 0 }}>
+      <path d={path} />
+    </svg>
+  );
 }
