@@ -12,7 +12,6 @@ import {
     YAxis,
     CartesianGrid,
     Tooltip,
-    type TooltipProps,
 } from 'recharts';
 import { TrendingUp, Users, Zap } from 'lucide-react';
 import styles from './TrafficTimeline.module.css';
@@ -44,10 +43,15 @@ function formatPeakTime(iso: string | null): string {
 }
 
 /* ── Custom tooltip matching UniFi elevation-2 dropdown style ── */
-function CustomTooltip(
-    { active, payload, label, colorMap, nameMap }:
-        TooltipProps<number, string> & { colorMap: Record<string, string>; nameMap?: Record<string, string> }
-) {
+interface CustomTooltipProps {
+    active?: boolean;
+    payload?: Array<{ dataKey?: string | number; value?: number; color?: string }>;
+    label?: string;
+    colorMap: Record<string, string>;
+    nameMap?: Record<string, string>;
+}
+
+function CustomTooltip({ active, payload, label, colorMap, nameMap }: CustomTooltipProps) {
     if (!active || !payload || payload.length === 0) return null;
     const sorted = [...payload]
         .filter(p => (p.value ?? 0) > 0)
@@ -220,7 +224,7 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
     return (
         <div className={styles.chartLayout}>
             <div className={styles.chartWrap}>
-                <ResponsiveContainer width="100%" height={240}>
+                <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={chartData} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
                         <defs>
                             {visibleSeries.map(name => (
@@ -312,12 +316,11 @@ interface TalkerChartProps {
 }
 
 function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: TalkerChartProps) {
-    const { chartData, talkerNames, colorMap, nameMap, ipMap, iconMap, totalByKey } = useMemo(() => {
+    const { chartData, talkerNames, colorMap, nameMap, iconMap, totalByKey } = useMemo(() => {
         if (!data || data.points.length === 0)
-            return { chartData: [], talkerNames: [] as string[], colorMap: {} as Record<string, string>, nameMap: {} as Record<string, string>, ipMap: {} as Record<string, string>, iconMap: {} as Record<string, string>, totalByKey: {} as Record<string, number> };
+            return { chartData: [], talkerNames: [] as string[], colorMap: {} as Record<string, string>, nameMap: {} as Record<string, string>, iconMap: {} as Record<string, string>, totalByKey: {} as Record<string, number> };
 
         const nm: Record<string, string> = {};
-        const im: Record<string, string> = {};
         const icm: Record<string, string> = {};
         const allKeys: string[] = [];
         const totals: Record<string, number> = {};
@@ -325,7 +328,6 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
             // Backend now sends canonical key (hostname) as series name
             const key = t.hostname || t.ip;
             nm[key] = t.hostname || t.ip;
-            im[key] = t.ip;
             icm[key] = (!t.icon || t.icon === 'unknown') ? guessIcon(t.hostname, null) : t.icon;
             allKeys.push(key);
             totals[key] = t.totalBytes;
@@ -343,7 +345,6 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
             colors[key] = key === 'Other' ? '#6b7280' : TALKER_COLORS[i % TALKER_COLORS.length];
         });
         nm['Other'] = 'Other';
-        im['Other'] = '';
         icm['Other'] = 'unknown';
         totals['Other'] = 0;
 
@@ -361,7 +362,7 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
             return row;
         });
 
-        return { chartData: rows, talkerNames: names, colorMap: colors, nameMap: nm, ipMap: im, iconMap: icm, totalByKey: totals };
+        return { chartData: rows, talkerNames: names, colorMap: colors, nameMap: nm, iconMap: icm, totalByKey: totals };
     }, [data, hours]);
 
     if (!data || chartData.length < 2) {
@@ -373,7 +374,7 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
     return (
         <div className={styles.chartLayout}>
             <div className={styles.chartWrap}>
-                <ResponsiveContainer width="100%" height={240}>
+                <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={chartData} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
                         <defs>
                             {visibleSeries.map(k => (

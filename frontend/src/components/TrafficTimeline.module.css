@@ -85,12 +85,14 @@
 .chartLayout {
     display: flex;
     gap: 16px;
-    align-items: flex-start;
+    align-items: stretch;
+    min-height: 280px;
 }
 
 .chartWrap {
     flex: 1;
     min-width: 0;
+    min-height: 280px;
 }
 
 /* ── Legend: right sidebar on desktop ── */
