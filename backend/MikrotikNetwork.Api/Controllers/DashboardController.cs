@@ -1,12 +1,15 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Dtos;
+using MikrotikNetwork.Api.Services;
 
 namespace MikrotikNetwork.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/[controller]")]
+[Authorize(Policy = AuthConstants.ViewerPolicy)]
 public class DashboardController(AppDbContext db) : ControllerBase
 {
     [HttpGet]

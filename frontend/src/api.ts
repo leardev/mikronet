@@ -1,7 +1,27 @@
 const BASE = '/api/v1';
 
+/** Returns auth headers if a token is available */
+function authHeaders(): Record<string, string> {
+  // Check for OIDC token in localStorage (oidc-client-ts stores it)
+  // Or check test token
+  const testToken = localStorage.getItem('test_jwt_token');
+  if (testToken) return { Authorization: `Bearer ${testToken}` };
+
+  // Look for oidc-client-ts stored user
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key && key.startsWith('oidc.user:')) {
+      try {
+        const data = JSON.parse(localStorage.getItem(key)!);
+        if (data?.access_token) return { Authorization: `Bearer ${data.access_token}` };
+      } catch { /* ignore */ }
+    }
+  }
+  return {};
+}
+
 async function fetchJson<T>(url: string): Promise<T> {
-  const res = await fetch(`${BASE}${url}`);
+  const res = await fetch(`${BASE}${url}`, { headers: authHeaders() });
   if (!res.ok) throw new Error(`API error: ${res.status}`);
   return res.json();
 }
@@ -9,7 +29,7 @@ async function fetchJson<T>(url: string): Promise<T> {
 async function postJson<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(`${BASE}${url}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`API error: ${res.status}`);
@@ -19,7 +39,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 async function putJson<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(`${BASE}${url}`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`API error: ${res.status}`);
@@ -27,7 +47,7 @@ async function putJson<T>(url: string, body: unknown): Promise<T> {
 }
 
 async function deleteReq(url: string): Promise<void> {
-  const res = await fetch(`${BASE}${url}`, { method: 'DELETE' });
+  const res = await fetch(`${BASE}${url}`, { method: 'DELETE', headers: authHeaders() });
   if (!res.ok) throw new Error(`API error: ${res.status}`);
 }
 
@@ -430,6 +450,41 @@ export interface UnifiWifiBroadcastDto {
   lastUpdatedAt: string;
 }
 
+// === Auth Types ===
+
+export interface AuthStatusDto {
+  authEnabled: boolean;
+  authenticated: boolean;
+  username: string | null;
+  role: string;
+  authority: string | null;
+  clientId: string | null;
+}
+
+export interface OidcFrontendConfigDto {
+  enabled: boolean;
+  authority: string | null;
+  clientId: string | null;
+}
+
+export interface OidcConfigDto {
+  enabled: boolean;
+  authority: string | null;
+  clientId: string | null;
+  adminGroups: string | null;
+  viewerGroups: string | null;
+  groupsClaim: string;
+}
+
+export interface OidcConfigUpdateDto {
+  enabled?: boolean;
+  authority?: string;
+  clientId?: string;
+  adminGroups?: string;
+  viewerGroups?: string;
+  groupsClaim?: string;
+}
+
 // API functions
 export const api = {
   getDashboard: () => fetchJson<DashboardDto>('/dashboard'),
@@ -441,7 +496,7 @@ export const api = {
   getDeviceInterfaceLists: (id: string) => fetchJson<string[]>(`/devices/${id}/interface-lists`),
   probeInterfaceLists: (dto: { host: string; port: number; username: string; password: string }) =>
     postJson<string[]>('/devices/probe-interface-lists', dto),
-  resetDeviceClients: (id: string) => fetch(`${BASE}/devices/${id}/reset-clients`, { method: 'POST' }).then(r => { if (!r.ok) throw new Error(`API error: ${r.status}`); }),
+  resetDeviceClients: (id: string) => fetch(`${BASE}/devices/${id}/reset-clients`, { method: 'POST', headers: authHeaders() }).then(r => { if (!r.ok) throw new Error(`API error: ${r.status}`); }),
 
   getLatencyHosts: () => fetchJson<MonitoredHostDto[]>('/latency/hosts'),
   getLatencyDetail: (id: string, hours?: number) =>
@@ -547,4 +602,10 @@ export const api = {
   getUnifiClients: () => fetchJson<UnifiClientDto[]>('/unifi/clients'),
   getUnifiNetworks: () => fetchJson<UnifiNetworkDto[]>('/unifi/networks'),
   getUnifiWifiBroadcasts: () => fetchJson<UnifiWifiBroadcastDto[]>('/unifi/wifi/broadcasts'),
+
+  // === Auth ===
+  getAuthStatus: () => fetchJson<AuthStatusDto>('/auth/status'),
+  getOidcConfig: () => fetchJson<OidcFrontendConfigDto>('/auth/oidc-config'),
+  getOidcAdminConfig: () => fetchJson<OidcConfigDto>('/auth/oidc-config/admin'),
+  updateOidcConfig: (dto: OidcConfigUpdateDto) => putJson<OidcConfigDto>('/auth/oidc-config', dto),
 };

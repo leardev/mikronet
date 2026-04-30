@@ -1,4 +1,6 @@
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Services;
 
@@ -26,6 +28,19 @@ builder.Services.AddSingleton<DevicePollingService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DevicePollingService>());
 builder.Services.AddHostedService<MmdbUpdateService>();
 builder.Services.AddHostedService<DataRetentionService>();
+
+// Authentication — dynamic JWT Bearer (reads OIDC config from DB)
+builder.Services.AddScoped<DynamicJwtBearerEvents>();
+builder.Services.AddSingleton<IConfigureOptions<JwtBearerOptions>, DynamicJwtBearerOptionsSetup>();
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer();
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy(AuthConstants.AdminPolicy, policy =>
+        policy.RequireRole(AuthConstants.AdminRole));
+    options.AddPolicy(AuthConstants.ViewerPolicy, policy =>
+        policy.RequireRole(AuthConstants.ViewerRole, AuthConstants.AdminRole));
+});
 
 // Controllers
 builder.Services.AddControllers();
@@ -98,6 +113,12 @@ app.UseCors();
 app.MapOpenApi();
 
 app.UseHttpsRedirection();
+
+// Authentication & authorization pipeline
+app.UseAuthentication();
+app.UseMiddleware<BootstrapAuthorizationMiddleware>();
+app.UseAuthorization();
+
 app.MapControllers();
 
 app.Run();

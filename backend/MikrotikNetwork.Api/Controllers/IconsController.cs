@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
 using MikrotikNetwork.Api.Services;
@@ -7,6 +8,7 @@ namespace MikrotikNetwork.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/icons")]
+[Authorize(Policy = AuthConstants.ViewerPolicy)]
 public partial class IconsController : ControllerBase
 {
     private readonly IHttpClientFactory _httpClientFactory;

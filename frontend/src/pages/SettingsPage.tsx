@@ -1,22 +1,23 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPurgeResultDto, type DeviceCreateDto, type DeviceDto } from '../api';
+import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPurgeResultDto, type DeviceCreateDto, type DeviceDto, type OidcConfigUpdateDto } from '../api';
 
 import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, SkeletonChart, Modal, SourceBadge, formatDeviceType, DeviceTypeIcon } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil } from '@mdi/js';
 import { formatUptime, formatPercent } from '../utils';
 import { useResizableColumns } from '../hooks/useResizableColumns';
+import { useAuth } from '../hooks/useAuth';
 import { SortableHeader, ColHeader } from '../components/SortableHeader';
 import styles from './SettingsPage.module.css';
 
-type SettingsTab = 'devices' | 'traffic' | 'retention' | 'unifi' | 'clients' | 'networks' | 'wifi';
+type SettingsTab = 'devices' | 'traffic' | 'retention' | 'auth' | 'unifi' | 'clients' | 'networks' | 'wifi';
 
 export function SettingsPage() {
   const [tab, setTab] = useState<SettingsTab>('devices');
 
   // Config only needed for UniFi tabs — don't block page render
-  const needsConfig = tab !== 'devices' && tab !== 'traffic' && tab !== 'retention';
+  const needsConfig = tab !== 'devices' && tab !== 'traffic' && tab !== 'retention' && tab !== 'auth';
   const { data: config, isLoading: configLoading } = useQuery({ queryKey: ['unifi-config'], queryFn: api.getUnifiConfig, enabled: needsConfig, refetchInterval: false, staleTime: 60_000 });
 
   // Only fetch UniFi sub-data when on those tabs AND config exists
@@ -41,6 +42,7 @@ export function SettingsPage() {
         <button className={`${styles.tab} ${tab === 'devices' ? styles.tabActive : ''}`} onClick={() => setTab('devices')}>Devices</button>
         <button className={`${styles.tab} ${tab === 'traffic' ? styles.tabActive : ''}`} onClick={() => setTab('traffic')}>Traffic</button>
         <button className={`${styles.tab} ${tab === 'retention' ? styles.tabActive : ''}`} onClick={() => setTab('retention')}>Data Retention</button>
+        <button className={`${styles.tab} ${tab === 'auth' ? styles.tabActive : ''}`} onClick={() => setTab('auth')}>Authentication</button>
         <button className={`${styles.tab} ${tab === 'unifi' ? styles.tabActive : ''}`} onClick={() => setTab('unifi')}>UniFi Integration</button>
         <button className={`${styles.tab} ${tab === 'clients' ? styles.tabActive : ''}`} onClick={() => setTab('clients')} disabled={!config && !configLoading}>
           UniFi Clients{clients ? ` (${clients.length})` : ''}
@@ -56,6 +58,7 @@ export function SettingsPage() {
       {tab === 'devices' && <DevicesTab />}
       {tab === 'traffic' && <TrafficSettingsTab />}
       {tab === 'retention' && <DataRetentionTab />}
+      {tab === 'auth' && <AuthenticationTab />}
       {tab === 'unifi' && (configLoading ? <SkeletonChart height={200} /> : config ? <ConfigEditor config={config} /> : <ConfigSetup />)}
       {tab === 'clients' && (configLoading ? <SkeletonTable cols={5} rows={6} /> : <ClientsTab />)}
       {tab === 'networks' && (configLoading ? <SkeletonTable cols={5} rows={6} /> : <NetworksTab />)}
@@ -732,6 +735,139 @@ function DataRetentionTab() {
         </div>
       </Card>
     </>
+  );
+}
+
+/* ────────────────────── Authentication Tab ────────────────────── */
+
+function AuthenticationTab() {
+  const queryClient = useQueryClient();
+  const { reinitialize } = useAuth();
+  const { data: oidcConfig, isLoading } = useQuery({
+    queryKey: ['oidc-admin-config'],
+    queryFn: api.getOidcAdminConfig,
+    staleTime: 60_000,
+  });
+
+  const [hasChanges, setHasChanges] = useState(false);
+  const [formDraft, setFormDraft] = useState<OidcConfigUpdateDto>({});
+
+  const baseForm = useMemo<OidcConfigUpdateDto>(() => {
+    if (!oidcConfig) return {};
+    return {
+      enabled: oidcConfig.enabled,
+      authority: oidcConfig.authority ?? '',
+      clientId: oidcConfig.clientId ?? '',
+      adminGroups: oidcConfig.adminGroups ?? '',
+      viewerGroups: oidcConfig.viewerGroups ?? '',
+      groupsClaim: oidcConfig.groupsClaim,
+    };
+  }, [oidcConfig]);
+
+  const form = hasChanges ? formDraft : baseForm;
+
+  const updateMut = useMutation({
+    mutationFn: (dto: OidcConfigUpdateDto) => api.updateOidcConfig(dto),
+    onSuccess: (_data, dto) => {
+      queryClient.invalidateQueries({ queryKey: ['oidc-admin-config'] });
+      setHasChanges(false);
+      // If OIDC was just enabled with valid config, re-init auth (triggers auto-redirect to IdP)
+      if (dto.enabled && dto.authority && dto.clientId) {
+        reinitialize();
+      }
+    },
+  });
+
+  function updateField<K extends keyof OidcConfigUpdateDto>(key: K, value: OidcConfigUpdateDto[K]) {
+    setFormDraft(prev => ({ ...(hasChanges ? prev : baseForm), [key]: value }));
+    setHasChanges(true);
+  }
+
+  if (isLoading) return <SkeletonChart height={200} />;
+
+  return (
+    <Card title="OIDC Authentication">
+      <p className={styles.description}>
+        Configure an OpenID Connect identity provider to secure the application.
+        When enabled, all users must authenticate via the OIDC provider.
+        Groups from the identity provider are mapped to application roles.
+      </p>
+
+      <div className={styles.formGrid}>
+        <label className={styles.label}>
+          <span>Enabled</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={form.enabled ?? false}
+              onChange={e => updateField('enabled', e.target.checked)}
+            />
+            <span className={styles.hint}>{form.enabled ? 'Authentication required' : 'Bootstrap mode (no auth)'}</span>
+          </div>
+        </label>
+
+        <label className={styles.label}>
+          <span>Authority URL</span>
+          <Input
+            value={form.authority ?? ''}
+            onChange={e => updateField('authority', e.target.value)}
+            placeholder="https://auth.example.com/application/o/myapp"
+          />
+          <span className={styles.hint}>The OIDC issuer/authority URL (e.g. authentik application provider URL)</span>
+        </label>
+
+        <label className={styles.label}>
+          <span>Client ID</span>
+          <Input
+            value={form.clientId ?? ''}
+            onChange={e => updateField('clientId', e.target.value)}
+            placeholder="my-app-client-id"
+          />
+        </label>
+
+        <label className={styles.label}>
+          <span>Groups Claim</span>
+          <Input
+            value={form.groupsClaim ?? 'groups'}
+            onChange={e => updateField('groupsClaim', e.target.value)}
+            placeholder="groups"
+          />
+          <span className={styles.hint}>The JWT claim name that contains the user&apos;s group memberships</span>
+        </label>
+
+        <label className={styles.label}>
+          <span>Admin Groups</span>
+          <Input
+            value={form.adminGroups ?? ''}
+            onChange={e => updateField('adminGroups', e.target.value)}
+            placeholder="network-admins, infra-team"
+          />
+          <span className={styles.hint}>Comma-separated group names that grant admin access (can manage settings)</span>
+        </label>
+
+        <label className={styles.label}>
+          <span>Viewer Groups</span>
+          <Input
+            value={form.viewerGroups ?? ''}
+            onChange={e => updateField('viewerGroups', e.target.value)}
+            placeholder="network-viewers, all-staff"
+          />
+          <span className={styles.hint}>Comma-separated group names that grant viewer access (read-only dashboard)</span>
+        </label>
+      </div>
+
+      <div className={styles.actions}>
+        <Button
+          variant="primary"
+          onClick={() => updateMut.mutate(form)}
+          disabled={!hasChanges || updateMut.isPending}
+        >
+          {updateMut.isPending ? 'Saving...' : 'Save Configuration'}
+        </Button>
+        {updateMut.isSuccess && <span className={styles.success}>Configuration saved</span>}
+        {updateMut.isError && <span className={styles.error}>Failed to save configuration</span>}
+      </div>
+    </Card>
   );
 }
 

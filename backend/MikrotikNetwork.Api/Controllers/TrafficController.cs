@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
@@ -9,6 +10,7 @@ namespace MikrotikNetwork.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/[controller]")]
+[Authorize(Policy = AuthConstants.ViewerPolicy)]
 public class TrafficController(AppDbContext db, DevicePollingService pollingService) : ControllerBase
 {
     [HttpGet("applications")]

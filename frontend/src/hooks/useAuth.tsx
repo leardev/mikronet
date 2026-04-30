@@ -1,0 +1,266 @@
+import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
+import { UserManager, WebStorageStateStore, User } from 'oidc-client-ts';
+
+export interface AuthState {
+  /** Whether the app requires authentication */
+  authEnabled: boolean;
+  /** Whether the user is authenticated */
+  authenticated: boolean;
+  /** Username from the identity provider */
+  username: string | null;
+  /** Full display name */
+  fullName: string | null;
+  /** Email address (used for Gravatar) */
+  email: string | null;
+  /** User role: 'admin' | 'viewer' | 'none' */
+  role: string;
+  /** Whether auth status is still loading */
+  loading: boolean;
+  /** Sign in via OIDC redirect */
+  signIn: () => void;
+  /** Sign out and clear tokens */
+  signOut: () => void;
+  /** Raw access token for API calls */
+  getAccessToken: () => string | null;
+  /** Re-check auth config (call after saving OIDC settings) */
+  reinitialize: () => void;
+}
+
+const AuthContext = createContext<AuthState | null>(null);
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function useAuth(): AuthState {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    return {
+      authEnabled: false,
+      authenticated: true,
+      username: null,
+      fullName: null,
+      email: null,
+      role: 'admin',
+      loading: false,
+      signIn: () => {},
+      signOut: () => {},
+      getAccessToken: () => null,
+      reinitialize: () => {},
+    };
+  }
+  return ctx;
+}
+
+interface OidcFrontendConfig {
+  enabled: boolean;
+  authority: string | null;
+  clientId: string | null;
+}
+
+interface AuthStatus {
+  authEnabled: boolean;
+  authenticated: boolean;
+  username: string | null;
+  role: string;
+  authority: string | null;
+  clientId: string | null;
+}
+
+// Module-level singleton so StrictMode double-effects share one callback
+let pendingCallback: Promise<User> | null = null;
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<Omit<AuthState, 'signIn' | 'signOut' | 'getAccessToken' | 'reinitialize'>>({
+    authEnabled: false,
+    authenticated: true,
+    username: null,
+    fullName: null,
+    email: null,
+    role: 'admin',
+    loading: true,
+  });
+  const [userManager, setUserManager] = useState<UserManager | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [initVersion, setInitVersion] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function init() {
+      try {
+        const configRes = await fetch('/api/v1/auth/oidc-config');
+        const oidcConfig: OidcFrontendConfig = await configRes.json();
+
+        if (oidcConfig.enabled && oidcConfig.authority && oidcConfig.clientId) {
+          const mgr = new UserManager({
+            authority: oidcConfig.authority,
+            client_id: oidcConfig.clientId,
+            redirect_uri: `${window.location.origin}/`,
+            post_logout_redirect_uri: `${window.location.origin}/`,
+            response_type: 'code',
+            scope: 'openid profile email groups',
+            userStore: new WebStorageStateStore({ store: window.localStorage }),
+            automaticSilentRenew: true,
+          });
+
+          if (!cancelled) setUserManager(mgr);
+
+          let currentUser: User | null = null;
+          const params = new URLSearchParams(window.location.search);
+          const hasCode = params.has('code') && params.has('state');
+
+          if (hasCode) {
+            // Deduplicate: first effect creates the promise, second awaits it
+            if (!pendingCallback) {
+              pendingCallback = mgr.signinRedirectCallback().finally(() => {
+                window.history.replaceState({}, '', window.location.pathname);
+              });
+            }
+            try {
+              currentUser = await pendingCallback;
+            } catch (err) {
+              console.warn('[Auth] callback failed:', err);
+              currentUser = await mgr.getUser();
+            } finally {
+              pendingCallback = null;
+            }
+          } else {
+            currentUser = await mgr.getUser();
+          }
+
+          if (!cancelled) setUser(currentUser);
+
+          if (currentUser?.access_token && !currentUser.expired) {
+            const statusRes = await fetch('/api/v1/auth/status', {
+              headers: { Authorization: `Bearer ${currentUser.access_token}` },
+            });
+            if (statusRes.ok) {
+              const status: AuthStatus = await statusRes.json();
+              if (!cancelled) {
+                const profile = currentUser.profile;
+                setState({
+                  authEnabled: true,
+                  authenticated: true,
+                  username: status.username,
+                  fullName: (profile.name as string) ?? status.username,
+                  email: (profile.email as string) ?? null,
+                  role: status.role,
+                  loading: false,
+                });
+              }
+              return;
+            }
+          }
+
+          // OIDC enabled but not authenticated — show login screen (don't auto-redirect)
+          if (!cancelled) {
+            setState({
+              authEnabled: true,
+              authenticated: false,
+              username: null,
+              fullName: null,
+              email: null,
+              role: 'none',
+              loading: false,
+            });
+          }
+        } else {
+          // No OIDC configured — check auth status (bootstrap or TEST_JWT_KEY mode)
+          const statusRes = await fetch('/api/v1/auth/status');
+          const status: AuthStatus = await statusRes.json();
+
+          if (status.authEnabled && !status.authenticated && !localStorage.getItem('test_jwt_token')) {
+            // Try the test-token endpoint (only available when TEST_JWT_KEY is set)
+            try {
+              const tokenRes = await fetch('/api/v1/auth/test-token', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: 'auto-admin', role: 'admin' }),
+              });
+              if (tokenRes.ok) {
+                const { token } = await tokenRes.json();
+                localStorage.setItem('test_jwt_token', token);
+                const recheck = await fetch('/api/v1/auth/status', {
+                  headers: { Authorization: `Bearer ${token}` },
+                });
+                const newStatus: AuthStatus = await recheck.json();
+                if (!cancelled) {
+                  setState({
+                    authEnabled: true,
+                    authenticated: newStatus.authenticated,
+                    username: newStatus.username,
+                    fullName: null,
+                    email: null,
+                    role: newStatus.role,
+                    loading: false,
+                  });
+                }
+                return;
+              }
+            } catch { /* fall through */ }
+          }
+
+          if (!cancelled) {
+            setState({
+              authEnabled: status.authEnabled,
+              authenticated: status.authenticated,
+              username: status.username,
+              fullName: null,
+              email: null,
+              role: status.role,
+              loading: false,
+            });
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setState({
+            authEnabled: false,
+            authenticated: true,
+            username: null,
+            fullName: null,
+            email: null,
+            role: 'admin',
+            loading: false,
+          });
+        }
+      }
+    }
+
+    init();
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initVersion]);
+
+  const signIn = useCallback(() => {
+    userManager?.signinRedirect();
+  }, [userManager]);
+
+  const signOut = useCallback(async () => {
+    if (userManager) {
+      // Remove user from store first to prevent redirect loops
+      await userManager.removeUser();
+      setUser(null);
+      setState(s => ({ ...s, authenticated: false, username: null, fullName: null, email: null, role: 'none' }));
+      try {
+        await userManager.signoutRedirect();
+      } catch {
+        // If IdP signout fails, local signout is still done
+      }
+    }
+  }, [userManager]);
+
+  const getAccessToken = useCallback(() => {
+    return user?.access_token ?? localStorage.getItem('test_jwt_token') ?? null;
+  }, [user]);
+
+  const reinitialize = useCallback(() => {
+    pendingCallback = null;
+    setState(s => ({ ...s, loading: true }));
+    setInitVersion(v => v + 1);
+  }, []);
+
+  return (
+    <AuthContext.Provider value={{ ...state, signIn, signOut, getAccessToken, reinitialize }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}

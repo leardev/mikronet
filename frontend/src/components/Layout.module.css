@@ -45,6 +45,23 @@
   overflow: hidden;
 }
 
+.logoBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 0;
+  border-radius: 4px;
+  transition: color 120ms ease-out;
+}
+
+.logoBtn:hover {
+  color: var(--color-primary);
+}
+
 .nav {
   display: flex;
   flex-direction: column;
@@ -100,17 +117,96 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 36px;
-  margin: 8px;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
   border-radius: 6px;
   border: none;
   background: transparent;
   color: var(--text-tertiary);
   cursor: pointer;
   transition: all 120ms ease-out;
+  flex-shrink: 0;
 }
 
 .collapseBtn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* Auth section */
+.authSection {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-top: 1px solid var(--border-default);
+  margin-top: auto;
+}
+
+.userInfo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+}
+
+.avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.avatarCollapsed {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  margin: 0 auto;
+}
+
+.userText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fullName {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.username {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.authBtn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: all 120ms ease-out;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.authBtn:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
@@ -230,4 +326,47 @@
 @keyframes spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+
+/* Login prompt */
+.loginPrompt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100%;
+  color: var(--text-secondary);
+}
+
+.loginPrompt h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.loginPrompt p {
+  margin: 0;
+  font-size: 14px;
+}
+
+.loginBtn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 24px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #fff;
+  background: var(--color-info);
+  border: none;
+  cursor: pointer;
+  transition: opacity 120ms ease-out;
+}
+
+.loginBtn:hover {
+  opacity: 0.85;
 }

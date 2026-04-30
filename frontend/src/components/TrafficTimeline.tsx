@@ -57,7 +57,7 @@ function CustomTooltip({ active, payload, label, colorMap, nameMap }: CustomTool
     const sorted = [...payload]
         .filter(p => (p.value ?? 0) > 0)
         .sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
-    const total = sorted.reduce((sum, p) => sum + (p.value ?? 0), 0);
+    const total = sorted.filter(p => p.dataKey !== 'Total').reduce((sum, p) => sum + (p.value ?? 0), 0);
 
     return (
         <div className={styles.tooltip}>

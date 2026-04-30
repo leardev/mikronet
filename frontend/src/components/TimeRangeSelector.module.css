@@ -54,7 +54,7 @@
     top: calc(100% + 6px);
     right: 0;
     z-index: 100;
-    background: var(--bg-card);
+    background: var(--bg-elevated);
     border: 1px solid var(--border-default);
     border-radius: 8px;
     padding: 12px;

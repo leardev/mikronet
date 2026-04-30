@@ -1,21 +1,22 @@
-import { useState, useRef, useCallback, type TouchEvent } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo, type TouchEvent } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import {
   mdiViewDashboard, mdiAccountMultiple, mdiSwapVertical, mdiEarth,
-  mdiCog, mdiServer, mdiBackburger, mdiForwardburger, mdiMenu,
-  mdiClose, mdiRefresh,
+  mdiCog, mdiServer, mdiBackburger, mdiMenu,
+  mdiClose, mdiRefresh, mdiLogin, mdiLogout,
 } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useAuth } from '../hooks/useAuth';
 import styles from './Layout.module.css';
 
-const NAV_ITEMS = [
-  { to: '/', icon: mdiViewDashboard, label: 'Dashboard' },
-  { to: '/clients', icon: mdiAccountMultiple, label: 'Clients' },
-  { to: '/traffic', icon: mdiSwapVertical, label: 'Traffic' },
-  { to: '/map', icon: mdiEarth, label: 'Map' },
-  { to: '/settings', icon: mdiCog, label: 'Settings' },
+const ALL_NAV_ITEMS = [
+  { to: '/', icon: mdiViewDashboard, label: 'Dashboard', adminOnly: false },
+  { to: '/clients', icon: mdiAccountMultiple, label: 'Clients', adminOnly: false },
+  { to: '/traffic', icon: mdiSwapVertical, label: 'Traffic', adminOnly: false },
+  { to: '/map', icon: mdiEarth, label: 'Map', adminOnly: false },
+  { to: '/settings', icon: mdiCog, label: 'Settings', adminOnly: true },
 ];
 
 const COLLAPSED_KEY = 'sidebar-collapsed';
@@ -26,8 +27,25 @@ export function Layout() {
   const location = useLocation();
   const isMobile = useIsMobile();
   const queryClient = useQueryClient();
+  const { role, authEnabled, authenticated, username, fullName, email, signIn, signOut } = useAuth();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === '1');
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [gravatarUrl, setGravatarUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!email) { setGravatarUrl(null); return; }
+    const trimmed = email.trim().toLowerCase();
+    crypto.subtle.digest('SHA-256', new TextEncoder().encode(trimmed)).then(buf => {
+      const hex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+      setGravatarUrl(`https://www.gravatar.com/avatar/${hex}?s=64&d=mp`);
+    });
+  }, [email]);
+
+  const isAdmin = role === 'admin';
+  const NAV_ITEMS = useMemo(
+    () => ALL_NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin),
+    [isAdmin],
+  );
 
   const contentRef = useRef<HTMLElement>(null);
   const [pullDistance, setPullDistance] = useState(0);
@@ -100,8 +118,21 @@ export function Layout() {
 
       <aside className={sidebarClass}>
         <div className={styles.logo}>
-          <MdiIcon path={mdiServer} size={20} />
-          {(!collapsed || isMobile) && <span>MikroNet</span>}
+          {!isMobile && collapsed ? (
+            <button className={styles.logoBtn} onClick={toggleCollapsed} title="Expand sidebar">
+              <MdiIcon path={mdiServer} size={20} />
+            </button>
+          ) : (
+            <>
+              <MdiIcon path={mdiServer} size={20} />
+              <span>MikroNet</span>
+              {!isMobile && (
+                <button className={styles.collapseBtn} onClick={toggleCollapsed} title="Collapse sidebar">
+                  <MdiIcon path={mdiBackburger} size={16} />
+                </button>
+              )}
+            </>
+          )}
         </div>
         <nav className={styles.nav}>
           {(!collapsed || isMobile) && <div className={styles.sectionLabel}>Network</div>}
@@ -120,10 +151,38 @@ export function Layout() {
             </NavLink>
           ))}
         </nav>
-        {!isMobile && (
-          <button className={styles.collapseBtn} onClick={toggleCollapsed} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
-            {collapsed ? <MdiIcon path={mdiForwardburger} size={16} /> : <MdiIcon path={mdiBackburger} size={16} />}
-          </button>
+        {authEnabled && (
+          <div className={styles.authSection}>
+            {authenticated ? (
+              <>
+                {(!collapsed || isMobile) && (
+                  <div className={styles.userInfo}>
+                    {gravatarUrl && (
+                      <img src={gravatarUrl} alt="" className={styles.avatar} />
+                    )}
+                    <div className={styles.userText}>
+                      {fullName && <span className={styles.fullName}>{fullName}</span>}
+                      {username && fullName !== username && (
+                        <span className={styles.username}>{username}</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {collapsed && !isMobile && gravatarUrl && (
+                  <img src={gravatarUrl} alt="" className={styles.avatarCollapsed} title={fullName ?? username ?? ''} />
+                )}
+                <button className={styles.authBtn} onClick={signOut} title="Sign out">
+                  <MdiIcon path={mdiLogout} size={16} />
+                  {(!collapsed || isMobile) && <span>Sign Out</span>}
+                </button>
+              </>
+            ) : (
+              <button className={styles.authBtn} onClick={signIn} title="Sign in">
+                <MdiIcon path={mdiLogin} size={16} />
+                {(!collapsed || isMobile) && <span>Sign In</span>}
+              </button>
+            )}
+          </div>
         )}
       </aside>
 
@@ -151,7 +210,19 @@ export function Layout() {
               <MdiIcon path={mdiRefresh} size={20} className={refreshing ? styles.pullSpin : ''} />
             </div>
           )}
-          <Outlet />
+          {authEnabled && !authenticated ? (
+            <div className={styles.loginPrompt}>
+              <MdiIcon path={mdiServer} size={48} />
+              <h2>MikroNet</h2>
+              <p>Sign in to access the network dashboard.</p>
+              <button className={styles.loginBtn} onClick={signIn}>
+                <MdiIcon path={mdiLogin} size={18} />
+                <span>Sign In</span>
+              </button>
+            </div>
+          ) : (
+            <Outlet />
+          )}
         </main>
       </div>
     </div>
