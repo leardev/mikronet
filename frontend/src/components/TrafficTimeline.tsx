@@ -218,6 +218,7 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
 
         colors['Total'] = '#ffffff';
         return { chartData: rows, seriesNames: names, colorMap: colors, totalByApp: totals };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [data, hours, colorVersion]);
 
     if (!data || chartData.length < 2) {

@@ -26,7 +26,8 @@ export function useResizableColumns(storageKey: string, defaults: number[]) {
 
   const [activeCol, setActiveCol] = useState(-1);
   const widthsRef = useRef(widths);
-  widthsRef.current = widths;
+
+  useEffect(() => { widthsRef.current = widths; });
 
   useEffect(() => {
     try { localStorage.setItem(storageKey, JSON.stringify(widths)); } catch { /* ignore */ }

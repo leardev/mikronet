@@ -163,28 +163,8 @@
   width: 52px;
 }
 
-.thRight {
-  text-align: right !important;
-}
-
 .thAction {
   width: 40px;
-}
-
-/* Sortable headers */
-.sortable {
-  cursor: pointer;
-  user-select: none;
-}
-
-.sortable:hover {
-  color: var(--text-secondary);
-}
-
-.thContent {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 
 /* Cells */

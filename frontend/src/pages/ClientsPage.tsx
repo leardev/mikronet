@@ -4,10 +4,11 @@ import { api, type ClientDto, type ClientUpdateDto } from '../api';
 import { Card, EmptyState, Button, SourceBadge, SkeletonTable } from '../components/ui';
 import { DeviceIcon, ALL_ICONS, guessIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec, formatUptime } from '../utils';
-import { Users, Search, ArrowDown, ArrowUp, ChevronUp, ChevronDown, Cable, Wifi, X, Clock, Activity, Globe, History, Maximize2, Minimize2 } from 'lucide-react';
+import { Users, Search, ArrowDown, ArrowUp, Cable, Wifi, X, Clock, Activity, Globe, History, Maximize2, Minimize2 } from 'lucide-react';
 import { AppIcon, FaviconImg, VendorIcon } from '../components/AppIcons';
 import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange } from '../components/TimeRangeSelector';
 import { useResizableColumns } from '../hooks/useResizableColumns';
+import { SortableHeader } from '../components/SortableHeader';
 import { ClientTrafficGraph } from '../components/ClientTrafficGraph';
 import styles from './ClientsPage.module.css';
 
@@ -159,6 +160,7 @@ export function ClientsPage() {
 
   const sorted = useMemo(() => {
     if (!clients) return [];
+    // eslint-disable-next-line react-hooks/purity
     const cutoff = Date.now() - hours * 3600_000;
     return [...clients]
       .filter(c => c.isConnected || new Date(c.lastSeenAt).getTime() >= cutoff)
@@ -184,25 +186,6 @@ export function ClientsPage() {
   }
 
   const { widths: colWidths, startResize, activeCol } = useResizableColumns('clients-cols', [200, 120, 110, 130, 90, 90, 90, 90]);
-
-  function SortHeader({ label, sortId, align, colIndex }: { label: string; sortId: SortKey; align?: 'right'; colIndex: number }) {
-    const active = sortKey === sortId;
-    return (
-      <th
-        className={`${styles.sortable} ${align === 'right' ? styles.thRight : ''}`}
-        onClick={() => toggleSort(sortId)}
-      >
-        <span className={styles.thContent}>
-          {label}
-          {active && (sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
-        </span>
-        <span
-          className={`col-resizer${activeCol === colIndex ? ' col-resizer-active' : ''}`}
-          onMouseDown={e => startResize(colIndex, e)}
-        />
-      </th>
-    );
-  }
 
   return (
     <div className={styles.page}>
@@ -274,14 +257,14 @@ export function ClientsPage() {
                   </colgroup>
                   <thead>
                     <tr>
-                      <SortHeader label="Name" sortId="name" colIndex={0} />
-                      <SortHeader label="Vendor" sortId="vendor" colIndex={1} />
-                      <SortHeader label="Connection" sortId="connection" colIndex={2} />
-                      <SortHeader label="IP Address" sortId="ipAddress" colIndex={3} />
-                      <SortHeader label="Activity" sortId="activity" align="right" colIndex={4} />
-                      <SortHeader label="Total" sortId="total" align="right" colIndex={5} />
-                      <SortHeader label="Download" sortId="rxRate" align="right" colIndex={6} />
-                      <SortHeader label="Upload" sortId="txRate" align="right" colIndex={7} />
+                      <SortableHeader label="Name" sortId="name" colIndex={0} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                      <SortableHeader label="Vendor" sortId="vendor" colIndex={1} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                      <SortableHeader label="Connection" sortId="connection" colIndex={2} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                      <SortableHeader label="IP Address" sortId="ipAddress" colIndex={3} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                      <SortableHeader label="Activity" sortId="activity" align="right" colIndex={4} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                      <SortableHeader label="Total" sortId="total" align="right" colIndex={5} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                      <SortableHeader label="Download" sortId="rxRate" align="right" colIndex={6} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                      <SortableHeader label="Upload" sortId="txRate" align="right" colIndex={7} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
                     </tr>
                   </thead>
                   <tbody>
@@ -303,6 +286,7 @@ export function ClientsPage() {
         {selectedClient && (
           <div className={styles.splitSide}>
             <ClientDetailPanel
+              key={selectedClient.id}
               client={selectedClient}
               hours={hours}
               expanded={detailExpanded}
@@ -326,12 +310,6 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
   const [editName, setEditName] = useState(client.displayName ?? '');
   const [editIcon, setEditIcon] = useState(effectiveIcon(client));
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
-
-  // Reset edit fields when switching to a different client
-  useEffect(() => {
-    setEditName(client.displayName ?? '');
-    setEditIcon(effectiveIcon(client));
-  }, [client.id]);
 
   const updateMut = useMutation({
     mutationFn: (dto: ClientUpdateDto) => api.updateClient(client.id, dto),

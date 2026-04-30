@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 /**
  * Application/protocol brand icons for the traffic page.
  * Services with a known domain use real favicons via the backend proxy.
@@ -31,7 +32,7 @@ function hashCode(s: string): number {
 }
 
 function getInitials(vendor: string): string {
-  const words = vendor.replace(/[,.()\[\]]/g, ' ').trim().split(/\s+/).filter(w => w.length > 1);
+  const words = vendor.replace(/[,.()[\]]/g, ' ').trim().split(/\s+/).filter(w => w.length > 1);
   if (words.length === 0) return '?';
   if (words.length === 1) return words[0].substring(0, 2).toUpperCase();
   return (words[0][0] + words[1][0]).toUpperCase();

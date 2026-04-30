@@ -8,10 +8,11 @@ import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto } from '../api
 import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
 import { AppIcon, FaviconImg } from '../components/AppIcons';
 import { formatBytes } from '../utils';
-import { Globe as GlobeIcon, ChevronUp, ChevronDown, ChevronRight, ArrowDownRight, ArrowUpRight, Zap, MapPin, Activity, Loader2 } from 'lucide-react';
+import { Globe as GlobeIcon, ChevronRight, ArrowDownRight, ArrowUpRight, Zap, MapPin, Activity, Loader2 } from 'lucide-react';
 import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelector';
 import { numericToAlpha2 } from '../countryCodeMap';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { SortableHeader } from '../components/SortableHeader';
 import styles from './MapPage.module.css';
 
 const TOPO_URL = 'https://unpkg.com/world-atlas@2/countries-110m.json';
@@ -357,21 +358,6 @@ export function MapPage() {
     else { setSortKey(key); setSortDir(key === 'country' ? 'asc' : 'desc'); }
   }
 
-  function SortHeader({ label, sortId, align }: { label: string; sortId: GeoSortKey; align?: 'right' }) {
-    const active = sortKey === sortId;
-    return (
-      <th
-        className={`${styles.sortable} ${align === 'right' ? styles.thRight : ''}`}
-        onClick={() => toggleSort(sortId)}
-      >
-        <span className={styles.thContent}>
-          {label}
-          {active && (sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
-        </span>
-      </th>
-    );
-  }
-
   const maxBytes = geoData?.length ? Math.max(...geoData.map(g => g.txBytes + g.rxBytes), 1) : 1;
 
   return (
@@ -493,14 +479,14 @@ export function MapPage() {
                 <thead>
                   <tr>
                     <th />
-                    <SortHeader label="Country" sortId="country" />
-                    <SortHeader label="Download" sortId="rxBytes" align="right" />
-                    <SortHeader label="Upload" sortId="txBytes" align="right" />
-                    <SortHeader label="Connections" sortId="connectionCount" align="right" />
+                    <SortableHeader label="Country" sortId="country" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
+                    <SortableHeader label="Download" sortId="rxBytes" align="right" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
+                    <SortableHeader label="Upload" sortId="txBytes" align="right" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
+                    <SortableHeader label="Connections" sortId="connectionCount" align="right" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
                     <th className={styles.thRight}>
                       <span className={styles.thContent}>Ratio</span>
                     </th>
-                    <SortHeader label="Total" sortId="total" align="right" />
+                    <SortableHeader label="Total" sortId="total" align="right" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
                   </tr>
                 </thead>
                 <tbody>

@@ -3,8 +3,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type DeviceCreateDto, type DeviceDto } from '../api';
 import { Card, Button, StatusBadge, Modal, Input, Select, EmptyState, SourceBadge, formatDeviceType, DeviceTypeIcon, SkeletonTable } from '../components/ui';
 import { formatUptime, formatPercent } from '../utils';
-import { Server, Plus, Trash2, Wifi, ChevronUp, ChevronDown } from 'lucide-react';
+import { Server, Plus, Trash2, Wifi } from 'lucide-react';
 import { useResizableColumns } from '../hooks/useResizableColumns';
+import { SortableHeader } from '../components/SortableHeader';
 import styles from './DevicesPage.module.css';
 
 const DEVICE_TYPES = [
@@ -58,25 +59,6 @@ export function DevicesPage() {
 
   const { widths: colWidths, startResize, activeCol } = useResizableColumns('devices-cols', [80, 130, 90, 130, 150, 130, 130, 110, 70, 100, 40]);
 
-  function SortHeader({ label, sortId, align, colIndex }: { label: string; sortId: DevSortKey; align?: 'right'; colIndex: number }) {
-    const active = sortKey === sortId;
-    return (
-      <th
-        className={`${styles.sortable} ${align === 'right' ? styles.thRight : ''}`}
-        onClick={() => toggleSort(sortId)}
-      >
-        <span className={styles.thContent}>
-          {label}
-          {active && (sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
-        </span>
-        <span
-          className={`col-resizer${activeCol === colIndex ? ' col-resizer-active' : ''}`}
-          onMouseDown={e => startResize(colIndex, e)}
-        />
-      </th>
-    );
-  }
-
   const createMut = useMutation({
     mutationFn: (dto: DeviceCreateDto) => api.createDevice(dto),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['devices'] }); setShowAdd(false); resetForm(); },
@@ -116,16 +98,16 @@ export function DevicesPage() {
               </colgroup>
               <thead>
                 <tr>
-                  <SortHeader label="Status" sortId="status" colIndex={0} />
-                  <SortHeader label="Name" sortId="name" colIndex={1} />
-                  <SortHeader label="Source" sortId="source" colIndex={2} />
-                  <SortHeader label="Type" sortId="type" colIndex={3} />
-                  <SortHeader label="IP Address" sortId="host" colIndex={4} />
-                  <SortHeader label="MAC Address" sortId="mac" colIndex={5} />
-                  <SortHeader label="Model" sortId="model" colIndex={6} />
-                  <SortHeader label="Firmware" sortId="firmware" colIndex={7} />
-                  <SortHeader label="CPU" sortId="cpu" align="right" colIndex={8} />
-                  <SortHeader label="Uptime" sortId="uptime" colIndex={9} />
+                  <SortableHeader label="Status" sortId="status" colIndex={0} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Name" sortId="name" colIndex={1} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Source" sortId="source" colIndex={2} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Type" sortId="type" colIndex={3} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="IP Address" sortId="host" colIndex={4} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="MAC Address" sortId="mac" colIndex={5} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Model" sortId="model" colIndex={6} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Firmware" sortId="firmware" colIndex={7} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="CPU" sortId="cpu" align="right" colIndex={8} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Uptime" sortId="uptime" colIndex={9} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
                   <th></th>
                 </tr>
               </thead>

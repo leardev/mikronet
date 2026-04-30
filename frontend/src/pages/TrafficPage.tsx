@@ -3,12 +3,13 @@ import { useQuery } from '@tanstack/react-query';
 import { api, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
 import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
 import { formatBytes } from '../utils';
-import { Activity, ArrowDown, ArrowUp, ChevronUp, ChevronDown, ChevronRight, Globe, Users, Search, Maximize2, Minimize2 } from 'lucide-react';
+import { Activity, ArrowDown, ArrowUp, ChevronRight, Globe, Users, Search, Maximize2, Minimize2 } from 'lucide-react';
 import { AppIcon, getAppColor, FaviconImg, useFaviconColors } from '../components/AppIcons';
 import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange } from '../components/TimeRangeSelector';
 import { TrafficTimeline } from '../components/TrafficTimeline';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { SortableHeader } from '../components/SortableHeader';
 import styles from './TrafficPage.module.css';
 
 /* ------------------------------------------------------------------ */
@@ -190,25 +191,6 @@ export function TrafficPage() {
 
   const { widths: colWidths, startResize, activeCol } = useResizableColumns('traffic-cols', [280, 130, 130, 130, 70]);
 
-  function SortHeader({ label, sortId, align, colIndex }: { label: string; sortId: SortKey; align?: 'right'; colIndex: number }) {
-    const active = sortKey === sortId;
-    return (
-      <th
-        className={`${styles.sortable} ${align === 'right' ? styles.thRight : ''}`}
-        onClick={() => toggleSort(sortId)}
-      >
-        <span className={styles.thContent}>
-          {label}
-          {active && (sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
-        </span>
-        <span
-          className={`col-resizer${activeCol === colIndex ? ' col-resizer-active' : ''}`}
-          onMouseDown={e => startResize(colIndex, e)}
-        />
-      </th>
-    );
-  }
-
   const obsRef = useRef<ResizeObserver | null>(null);
   const [cloudWidth, setCloudWidth] = useState(0);
   const [hoveredBubble, setHoveredBubble] = useState<string | null>(null);
@@ -241,6 +223,7 @@ export function TrafficPage() {
       color: getAppColor(a.application),
     }));
     return packBubbles(items, cloudWidth, cloudHeight);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, cloudWidth, cloudHeight, colorVersion]);
 
   return (
@@ -351,11 +334,11 @@ export function TrafficPage() {
                     </colgroup>
                     <thead>
                       <tr>
-                        <SortHeader label="Application" sortId="application" colIndex={0} />
-                        <SortHeader label="Download" sortId="rxBytes" align="right" colIndex={1} />
-                        <SortHeader label="Upload" sortId="txBytes" align="right" colIndex={2} />
-                        <SortHeader label="Total" sortId="totalBytes" align="right" colIndex={3} />
-                        <SortHeader label="%" sortId="percentage" align="right" colIndex={4} />
+                        <SortableHeader label="Application" sortId="application" colIndex={0} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                        <SortableHeader label="Download" sortId="rxBytes" align="right" colIndex={1} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                        <SortableHeader label="Upload" sortId="txBytes" align="right" colIndex={2} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                        <SortableHeader label="Total" sortId="totalBytes" align="right" colIndex={3} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                        <SortableHeader label="%" sortId="percentage" align="right" colIndex={4} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
                       </tr>
                     </thead>
                     <tbody>

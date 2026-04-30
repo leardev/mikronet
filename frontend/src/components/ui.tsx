@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 import type { ReactNode } from 'react';
 import { Router, Network, Wifi } from 'lucide-react';
 import styles from './ui.module.css';
@@ -142,7 +143,7 @@ export function SkeletonRow({ cols = 5 }: { cols?: number }) {
     <tr>
       {Array.from({ length: cols }, (_, i) => (
         <td key={i} style={{ padding: '10px 16px' }}>
-          <Skeleton width={i === 0 ? '60%' : `${40 + Math.random() * 30}%`} />
+          <Skeleton width={i === 0 ? '60%' : `${40 + ((i * 17 + 13) % 30)}%`} />
         </td>
       ))}
     </tr>
@@ -154,7 +155,7 @@ export function SkeletonTable({ cols = 5, rows = 6 }: { cols?: number; rows?: nu
     <div className={styles.skeletonTable}>
       <div className={styles.skeletonTableHeader}>
         {Array.from({ length: cols }, (_, i) => (
-          <Skeleton key={i} width={`${50 + Math.random() * 30}%`} height={10} />
+          <Skeleton key={i} width={`${50 + ((i * 17 + 13) % 30)}%`} height={10} />
         ))}
       </div>
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>

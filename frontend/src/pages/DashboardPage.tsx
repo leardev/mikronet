@@ -3,10 +3,11 @@ import { useQuery } from '@tanstack/react-query';
 import { api, type DashboardLatencyDto, type DeviceDto } from '../api';
 import { StatCard, Card, StatusBadge, EmptyState, SourceBadge, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonTable, SkeletonChart } from '../components/ui';
 import { formatBitsPerSec, formatUptime, formatLatency } from '../utils';
-import { Server, ArrowDown, ArrowUp, ChevronUp, ChevronDown } from 'lucide-react';
+import { Server, ArrowDown, ArrowUp } from 'lucide-react';
 import { TargetIcon } from '../components/TargetIcons';
 import { LineChart, Line, ResponsiveContainer, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelector';
+import { SortableHeader } from '../components/SortableHeader';
 import styles from './DashboardPage.module.css';
 
 type DashDevSortKey = 'status' | 'name' | 'source' | 'type' | 'host' | 'model' | 'uptime';
@@ -197,18 +198,6 @@ function DeviceTable({ devices }: { devices: DeviceDto[] }) {
     else { setSortKey(key); setSortDir('asc'); }
   }
 
-  function SortHeader({ label, sortId }: { label: string; sortId: DashDevSortKey }) {
-    const active = sortKey === sortId;
-    return (
-      <th className={styles.sortable} onClick={() => toggleSort(sortId)}>
-        <span className={styles.thContent}>
-          {label}
-          {active && (sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
-        </span>
-      </th>
-    );
-  }
-
   return (
     <div className={styles.tableWrap}>
       <table className={styles.table}>
@@ -223,13 +212,13 @@ function DeviceTable({ devices }: { devices: DeviceDto[] }) {
         </colgroup>
         <thead>
           <tr>
-            <SortHeader label="Status" sortId="status" />
-            <SortHeader label="Name" sortId="name" />
-            <SortHeader label="Source" sortId="source" />
-            <SortHeader label="Type" sortId="type" />
-            <SortHeader label="IP Address" sortId="host" />
-            <SortHeader label="Model" sortId="model" />
-            <SortHeader label="Uptime" sortId="uptime" />
+            <SortableHeader label="Status" sortId="status" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
+            <SortableHeader label="Name" sortId="name" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
+            <SortableHeader label="Source" sortId="source" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
+            <SortableHeader label="Type" sortId="type" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
+            <SortableHeader label="IP Address" sortId="host" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
+            <SortableHeader label="Model" sortId="model" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
+            <SortableHeader label="Uptime" sortId="uptime" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
           </tr>
         </thead>
         <tbody>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, type TouchEvent } from 'react';
+import { useState, useRef, useCallback, type TouchEvent } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -45,10 +45,12 @@ export function Layout() {
   const pageTitle =
     NAV_ITEMS.find((n) => n.to === location.pathname)?.label ?? 'Dashboard';
 
-  // Close mobile menu on navigation
-  useEffect(() => {
-    setMobileOpen(false);
-  }, [location.pathname]);
+  // Close mobile menu on navigation (state-during-render pattern)
+  const [prevPath, setPrevPath] = useState(location.pathname);
+  if (prevPath !== location.pathname) {
+    setPrevPath(location.pathname);
+    if (mobileOpen) setMobileOpen(false);
+  }
 
   // Pull-to-refresh touch handlers
   const onTouchStart = useCallback((e: TouchEvent<HTMLElement>) => {

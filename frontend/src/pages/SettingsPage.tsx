@@ -3,9 +3,10 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPurgeResultDto, type DeviceCreateDto, type DeviceDto } from '../api';
 
 import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, SkeletonChart, Modal, SourceBadge, formatDeviceType, DeviceTypeIcon } from '../components/ui';
-import { RefreshCw, Trash2, Wifi, Activity, Database, AlertTriangle, RotateCcw, Users, Server, Plus, ChevronUp, ChevronDown, Pencil } from 'lucide-react';
+import { RefreshCw, Trash2, Wifi, Activity, Database, AlertTriangle, RotateCcw, Users, Server, Plus, Pencil } from 'lucide-react';
 import { formatUptime, formatPercent } from '../utils';
 import { useResizableColumns } from '../hooks/useResizableColumns';
+import { SortableHeader, ColHeader } from '../components/SortableHeader';
 import styles from './SettingsPage.module.css';
 
 type SettingsTab = 'devices' | 'traffic' | 'retention' | 'unifi' | 'clients' | 'networks' | 'wifi';
@@ -152,25 +153,6 @@ function DevicesTab() {
 
   const { widths: colWidths, startResize, activeCol } = useResizableColumns('devices-cols', [80, 130, 90, 130, 150, 130, 130, 110, 70, 100, 40]);
 
-  function SortHeader({ label, sortId, align, colIndex }: { label: string; sortId: DevSortKey; align?: 'right'; colIndex: number }) {
-    const active = sortKey === sortId;
-    return (
-      <th
-        className={`${styles.sortable} ${align === 'right' ? styles.thRight : ''}`}
-        onClick={() => toggleSort(sortId)}
-      >
-        <span className={styles.thContent}>
-          {label}
-          {active && (sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
-        </span>
-        <span
-          className={`col-resizer${activeCol === colIndex ? ' col-resizer-active' : ''}`}
-          onMouseDown={e => startResize(colIndex, e)}
-        />
-      </th>
-    );
-  }
-
   const createMut = useMutation({
     mutationFn: (dto: DeviceCreateDto) => api.createDevice(dto),
     onSuccess: () => {
@@ -242,16 +224,16 @@ function DevicesTab() {
               </colgroup>
               <thead>
                 <tr>
-                  <SortHeader label="Status" sortId="status" colIndex={0} />
-                  <SortHeader label="Name" sortId="name" colIndex={1} />
-                  <SortHeader label="Source" sortId="source" colIndex={2} />
-                  <SortHeader label="Type" sortId="type" colIndex={3} />
-                  <SortHeader label="IP Address" sortId="host" colIndex={4} />
-                  <SortHeader label="MAC Address" sortId="mac" colIndex={5} />
-                  <SortHeader label="Model" sortId="model" colIndex={6} />
-                  <SortHeader label="Firmware" sortId="firmware" colIndex={7} />
-                  <SortHeader label="CPU" sortId="cpu" align="right" colIndex={8} />
-                  <SortHeader label="Uptime" sortId="uptime" colIndex={9} />
+                  <SortableHeader label="Status" sortId="status" colIndex={0} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Name" sortId="name" colIndex={1} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Source" sortId="source" colIndex={2} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Type" sortId="type" colIndex={3} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="IP Address" sortId="host" colIndex={4} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="MAC Address" sortId="mac" colIndex={5} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Model" sortId="model" colIndex={6} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Firmware" sortId="firmware" colIndex={7} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="CPU" sortId="cpu" align="right" colIndex={8} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Uptime" sortId="uptime" colIndex={9} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
                   <th></th>
                 </tr>
               </thead>
@@ -886,15 +868,6 @@ function ClientsTab() {
     return <Card><EmptyState icon={<Wifi size={24} />} title="No UniFi clients" description="Run a sync to fetch clients from the UniFi controller." /></Card>;
   }
 
-  function ColHeader({ label, colIndex }: { label: string; colIndex: number }) {
-    return (
-      <th>
-        {label}
-        <span className={`col-resizer${activeCol === colIndex ? ' col-resizer-active' : ''}`} onMouseDown={e => startResize(colIndex, e)} />
-      </th>
-    );
-  }
-
   return (
     <Card title="Connected Clients">
       <div className={styles.tableWrap}>
@@ -904,11 +877,11 @@ function ClientsTab() {
           </colgroup>
           <thead>
             <tr>
-              <ColHeader label="Name" colIndex={0} />
-              <ColHeader label="IP" colIndex={1} />
-              <ColHeader label="MAC" colIndex={2} />
-              <ColHeader label="Type" colIndex={3} />
-              <ColHeader label="Connected At" colIndex={4} />
+              <ColHeader label="Name" colIndex={0} activeCol={activeCol} onStartResize={startResize} />
+              <ColHeader label="IP" colIndex={1} activeCol={activeCol} onStartResize={startResize} />
+              <ColHeader label="MAC" colIndex={2} activeCol={activeCol} onStartResize={startResize} />
+              <ColHeader label="Type" colIndex={3} activeCol={activeCol} onStartResize={startResize} />
+              <ColHeader label="Connected At" colIndex={4} activeCol={activeCol} onStartResize={startResize} />
             </tr>
           </thead>
           <tbody>
@@ -937,15 +910,6 @@ function NetworksTab() {
     return <Card><EmptyState icon={<Wifi size={24} />} title="No UniFi networks" description="Run a sync to fetch networks from the UniFi controller." /></Card>;
   }
 
-  function ColHeader({ label, colIndex }: { label: string; colIndex: number }) {
-    return (
-      <th>
-        {label}
-        <span className={`col-resizer${activeCol === colIndex ? ' col-resizer-active' : ''}`} onMouseDown={e => startResize(colIndex, e)} />
-      </th>
-    );
-  }
-
   return (
     <Card title="Networks">
       <div className={styles.tableWrap}>
@@ -955,11 +919,11 @@ function NetworksTab() {
           </colgroup>
           <thead>
             <tr>
-              <ColHeader label="Name" colIndex={0} />
-              <ColHeader label="VLAN" colIndex={1} />
-              <ColHeader label="Management" colIndex={2} />
-              <ColHeader label="Enabled" colIndex={3} />
-              <ColHeader label="Default" colIndex={4} />
+              <ColHeader label="Name" colIndex={0} activeCol={activeCol} onStartResize={startResize} />
+              <ColHeader label="VLAN" colIndex={1} activeCol={activeCol} onStartResize={startResize} />
+              <ColHeader label="Management" colIndex={2} activeCol={activeCol} onStartResize={startResize} />
+              <ColHeader label="Enabled" colIndex={3} activeCol={activeCol} onStartResize={startResize} />
+              <ColHeader label="Default" colIndex={4} activeCol={activeCol} onStartResize={startResize} />
             </tr>
           </thead>
           <tbody>
@@ -1005,15 +969,6 @@ function WifiTab() {
     return <Card><EmptyState icon={<Wifi size={24} />} title="No WiFi broadcasts" description="Run a sync to fetch WiFi broadcast information from the UniFi controller." /></Card>;
   }
 
-  function ColHeader({ label, colIndex }: { label: string; colIndex: number }) {
-    return (
-      <th>
-        {label}
-        <span className={`col-resizer${activeCol === colIndex ? ' col-resizer-active' : ''}`} onMouseDown={e => startResize(colIndex, e)} />
-      </th>
-    );
-  }
-
   return (
     <Card title="WiFi Broadcasts">
       <div className={styles.tableWrap}>
@@ -1023,13 +978,13 @@ function WifiTab() {
           </colgroup>
           <thead>
             <tr>
-              <ColHeader label="SSID" colIndex={0} />
-              <ColHeader label="Type" colIndex={1} />
-              <ColHeader label="Security" colIndex={2} />
-              <ColHeader label="Bands" colIndex={3} />
-              <ColHeader label="Enabled" colIndex={4} />
-              <ColHeader label="Hidden" colIndex={5} />
-              <ColHeader label="Isolation" colIndex={6} />
+              <ColHeader label="SSID" colIndex={0} activeCol={activeCol} onStartResize={startResize} />
+              <ColHeader label="Type" colIndex={1} activeCol={activeCol} onStartResize={startResize} />
+              <ColHeader label="Security" colIndex={2} activeCol={activeCol} onStartResize={startResize} />
+              <ColHeader label="Bands" colIndex={3} activeCol={activeCol} onStartResize={startResize} />
+              <ColHeader label="Enabled" colIndex={4} activeCol={activeCol} onStartResize={startResize} />
+              <ColHeader label="Hidden" colIndex={5} activeCol={activeCol} onStartResize={startResize} />
+              <ColHeader label="Isolation" colIndex={6} activeCol={activeCol} onStartResize={startResize} />
             </tr>
           </thead>
           <tbody>

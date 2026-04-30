@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 import {
   mdiLaptop, mdiMonitor, mdiCellphone, mdiTablet, mdiTelevision, mdiSpeaker,
   mdiCctv, mdiPrinter, mdiControllerClassic, mdiServer, mdiRouterWireless,
