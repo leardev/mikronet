@@ -172,7 +172,7 @@ test.describe('Auth — Role-Based Access', () => {
 });
 
 test.describe('Auth — UI Role Visibility', () => {
-  test('admin sees Settings in nav', async ({ page }) => {
+  test('admin sees Settings in nav', async ({ page, isMobile }) => {
     test.skip(!TEST_JWT_KEY, 'TEST_JWT_KEY not set');
 
     // Inject admin token before page load
@@ -194,12 +194,18 @@ test.describe('Auth — UI Role Visibility', () => {
     await page.reload();
     await page.waitForLoadState('networkidle');
 
+    // On mobile, open the hamburger menu first
+    if (isMobile) {
+      const menuBtn = page.locator('header button').first();
+      await menuBtn.click();
+    }
+
     // Check Settings link is visible
     const settingsLink = page.getByRole('link', { name: 'Settings' });
     await expect(settingsLink).toBeVisible();
   });
 
-  test('viewer does not see Settings in nav', async ({ page }) => {
+  test('viewer does not see Settings in nav', async ({ page, isMobile }) => {
     test.skip(!TEST_JWT_KEY, 'TEST_JWT_KEY not set');
 
     const baseURL = process.env.BASE_URL || 'http://localhost:5173';
@@ -219,6 +225,12 @@ test.describe('Auth — UI Role Visibility', () => {
     }, token);
     await page.reload();
     await page.waitForLoadState('networkidle');
+
+    // On mobile, open the hamburger menu first
+    if (isMobile) {
+      const menuBtn = page.locator('header button').first();
+      await menuBtn.click();
+    }
 
     // Settings link should NOT be visible
     const settingsLink = page.getByRole('link', { name: 'Settings' });

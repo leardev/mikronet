@@ -164,10 +164,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         } else {
           // No OIDC configured — check auth status (bootstrap or TEST_JWT_KEY mode)
-          const statusRes = await fetch('/api/v1/auth/status');
+          const existingToken = localStorage.getItem('test_jwt_token');
+          const headers: Record<string, string> = existingToken
+            ? { Authorization: `Bearer ${existingToken}` }
+            : {};
+          const statusRes = await fetch('/api/v1/auth/status', { headers });
           const status: AuthStatus = await statusRes.json();
 
-          if (status.authEnabled && !status.authenticated && !localStorage.getItem('test_jwt_token')) {
+          if (status.authEnabled && !status.authenticated && !existingToken) {
             // Try the test-token endpoint (only available when TEST_JWT_KEY is set)
             try {
               const tokenRes = await fetch('/api/v1/auth/test-token', {
