@@ -1,4 +1,5 @@
-import { ChevronUp, ChevronDown } from 'lucide-react';
+import { mdiChevronUp, mdiChevronDown } from '@mdi/js';
+import { MdiIcon } from './MdiIcon';
 import styles from './SortableHeader.module.css';
 
 interface SortableHeaderProps<K extends string = string> {
@@ -32,7 +33,7 @@ export function SortableHeader<K extends string>({
     >
       <span className={styles.thContent}>
         {label}
-        {active && (sortDir === 'asc' ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
+        {active && (sortDir === 'asc' ? <MdiIcon path={mdiChevronUp} size={12} /> : <MdiIcon path={mdiChevronDown} size={12} />)}
       </span>
       {colIndex != null && onStartResize && (
         <span

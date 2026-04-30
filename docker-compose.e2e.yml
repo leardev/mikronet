@@ -2,6 +2,10 @@
 # Usage (local):  docker compose -f docker-compose.yml -f docker-compose.e2e.yml up --build --abort-on-container-exit --exit-code-from e2e
 # Usage (CI):     same command — pre-built images are loaded before this runs.
 services:
+  postgres:
+    volumes:
+      - pgdata_e2e:/var/lib/postgresql/data
+
   frontend:
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:80/ || wget --spider -q http://localhost:80/"]
@@ -37,3 +41,6 @@ services:
     volumes:
       - ./e2e/test-results:/e2e/test-results
       - ./e2e/playwright-report:/e2e/playwright-report
+
+volumes:
+  pgdata_e2e:

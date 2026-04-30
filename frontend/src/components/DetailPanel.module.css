@@ -1,0 +1,41 @@
+.panelActions {
+  display: flex;
+  gap: 2px;
+}
+
+.closeBtn {
+  background: none;
+  border: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.expandBtn {
+  background: none;
+  border: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.closeBtn:hover,
+.expandBtn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+/* Hide expand button on mobile */
+@media (max-width: 767px) {
+  .expandBtn {
+    display: none;
+  }
+}

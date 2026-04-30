@@ -3,10 +3,12 @@ import { useQuery } from '@tanstack/react-query';
 import { api, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
 import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
 import { formatBytes } from '../utils';
-import { Activity, ArrowDown, ArrowUp, ChevronRight, Globe, Users, Search, Maximize2, Minimize2 } from 'lucide-react';
+import { MdiIcon } from '../components/MdiIcon';
+import { mdiPulse, mdiArrowDown, mdiArrowUp, mdiChevronRight, mdiEarth, mdiAccountMultiple, mdiMagnify } from '@mdi/js';
 import { AppIcon, getAppColor, FaviconImg, useFaviconColors } from '../components/AppIcons';
 import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange } from '../components/TimeRangeSelector';
 import { TrafficTimeline } from '../components/TrafficTimeline';
+import { DetailPanel } from '../components/DetailPanel';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { SortableHeader } from '../components/SortableHeader';
@@ -241,16 +243,16 @@ export function TrafficPage() {
         </>
       ) : !data || data.applications.length === 0 ? (
         <Card>
-          <EmptyState icon={<Activity size={24} />} title="No traffic data" description="Traffic analysis will appear once devices are reporting." />
+          <EmptyState icon={<MdiIcon path={mdiPulse} size={24} />} title="No traffic data" description="Traffic analysis will appear once devices are reporting." />
         </Card>
       ) : (
         <>
           <div className={styles.statsRow}>
             <Card title="Download">
-              <div className={`${styles.bigStat} ${styles.download}`}><ArrowDown size={18} />{formatBytes(data.totalRxBytes)}</div>
+              <div className={`${styles.bigStat} ${styles.download}`}><MdiIcon path={mdiArrowDown} size={18} />{formatBytes(data.totalRxBytes)}</div>
             </Card>
             <Card title="Upload">
-              <div className={`${styles.bigStat} ${styles.upload}`}><ArrowUp size={18} />{formatBytes(data.totalTxBytes)}</div>
+              <div className={`${styles.bigStat} ${styles.upload}`}><MdiIcon path={mdiArrowUp} size={18} />{formatBytes(data.totalTxBytes)}</div>
             </Card>
           </div>
 
@@ -300,8 +302,8 @@ export function TrafficPage() {
                       {b.name}
                     </div>
                     <div className={styles.bubbleTooltipRow}>
-                      <span className={styles.download}><ArrowDown size={10} /> {formatBytes(b.rx)}</span>
-                      <span className={styles.upload}><ArrowUp size={10} /> {formatBytes(b.tx)}</span>
+                      <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} /> {formatBytes(b.rx)}</span>
+                      <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} /> {formatBytes(b.tx)}</span>
                     </div>
                     <div className={styles.bubbleTooltipTotal}>{formatBytes(b.total)} total ({b.percentage}%)</div>
                   </div>
@@ -314,7 +316,7 @@ export function TrafficPage() {
             <div className={styles.splitMain}>
               <Card title="Application Breakdown">
                 <div className={styles.searchWrap}>
-                  <Search size={14} className={styles.searchIcon} />
+                  <MdiIcon path={mdiMagnify} size={14} className={styles.searchIcon} />
                   <input
                     type="text"
                     className={styles.searchInput}
@@ -349,15 +351,15 @@ export function TrafficPage() {
                           onClick={() => setSelectedApp(selectedApp === a.application ? null : a.application)}
                         >
                           <td className={styles.appName} title={a.application}>
-                            <ChevronRight size={12} className={`${styles.rowChevron} ${selectedApp === a.application ? styles.rowChevronActive : ''}`} />
+                            <MdiIcon path={mdiChevronRight} size={12} className={`${styles.rowChevron} ${selectedApp === a.application ? styles.rowChevronActive : ''}`} />
                             <AppIcon name={a.application} />
                             <span>{a.application}</span>
                           </td>
                           <td className={styles.thRight}>
-                            <span className={styles.download}><ArrowDown size={11} />{formatBytes(a.rxBytes)}</span>
+                            <span className={styles.download}><MdiIcon path={mdiArrowDown} size={11} />{formatBytes(a.rxBytes)}</span>
                           </td>
                           <td className={styles.thRight}>
-                            <span className={styles.upload}><ArrowUp size={11} />{formatBytes(a.txBytes)}</span>
+                            <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={11} />{formatBytes(a.txBytes)}</span>
                           </td>
                           <td className={styles.thRight}>{formatBytes(a.totalBytes)}</td>
                           <td className={styles.thRight}>{a.percentage}%</td>
@@ -371,18 +373,12 @@ export function TrafficPage() {
 
             {selectedApp && (
               <div className={styles.splitSide}>
-                <Card title={selectedApp} actions={
-                  <>
-                    <button
-                      className={styles.expandBtn}
-                      onClick={() => setDetailExpanded(e => !e)}
-                      title={detailExpanded ? 'Collapse panel' : 'Expand panel'}
-                    >
-                      {detailExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-                    </button>
-                    <button className={styles.closeBtn} onClick={() => { setSelectedApp(null); setDetailExpanded(false); }}>✕</button>
-                  </>
-                }>
+                <DetailPanel
+                  title={selectedApp}
+                  expanded={detailExpanded}
+                  onToggleExpand={() => setDetailExpanded(e => !e)}
+                  onClose={() => { setSelectedApp(null); setDetailExpanded(false); }}
+                >
 
                   {selectedPortBreakdown.length > 0 && (
                     <div className={styles.sideSection}>
@@ -399,7 +395,7 @@ export function TrafficPage() {
                   )}
 
                   <div className={styles.sideSection}>
-                    <div className={styles.sideSectionTitle}><Globe size={13} /> Destinations</div>
+                    <div className={styles.sideSectionTitle}><MdiIcon path={mdiEarth} size={13} /> Destinations</div>
                     {isSearchMode ? (
                       !searchSelectedApp?.destinations.length ? (
                         <div className={styles.emptyDetail}>No destination data.</div>
@@ -424,7 +420,7 @@ export function TrafficPage() {
                   </div>
 
                   <div className={styles.sideSection}>
-                    <div className={styles.sideSectionTitle}><Users size={13} /> Clients</div>
+                    <div className={styles.sideSectionTitle}><MdiIcon path={mdiAccountMultiple} size={13} /> Clients</div>
                     {isSearchMode ? (
                       !searchSelectedApp?.clients.length ? (
                         <div className={styles.emptyDetail}>No client data.</div>
@@ -434,8 +430,8 @@ export function TrafficPage() {
                             <div key={c.sourceIp} className={styles.detailItem}>
                               <div className={styles.detailName} title={c.hostname || c.sourceIp}>{c.hostname || c.sourceIp}</div>
                               <div className={styles.detailStats}>
-                                <span className={styles.download}><ArrowDown size={10} />{formatBytes(c.rxBytes)}</span>
-                                <span className={styles.upload}><ArrowUp size={10} />{formatBytes(c.txBytes)}</span>
+                                <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(c.rxBytes)}</span>
+                                <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} />{formatBytes(c.txBytes)}</span>
                               </div>
                             </div>
                           ))}
@@ -450,8 +446,8 @@ export function TrafficPage() {
                             <div key={c.sourceIp} className={styles.detailItem}>
                               <div className={styles.detailName} title={c.hostname || c.sourceIp}>{c.hostname || c.sourceIp}</div>
                               <div className={styles.detailStats}>
-                                <span className={styles.download}><ArrowDown size={10} />{formatBytes(c.rxBytes)}</span>
-                                <span className={styles.upload}><ArrowUp size={10} />{formatBytes(c.txBytes)}</span>
+                                <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(c.rxBytes)}</span>
+                                <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} />{formatBytes(c.txBytes)}</span>
                               </div>
                             </div>
                           ))}
@@ -459,7 +455,7 @@ export function TrafficPage() {
                       )
                     )}
                   </div>
-                </Card>
+                </DetailPanel>
               </div>
             )}
           </div>
@@ -494,8 +490,8 @@ function DestinationRow({ dest }: { dest: TrafficDestinationDto }) {
         {dest.asn && <div className={styles.destAsn} title={dest.asn}>{dest.asn}</div>}
       </div>
       <div className={styles.detailStats}>
-        <span className={styles.download}><ArrowDown size={10} />{formatBytes(dest.rxBytes)}</span>
-        <span className={styles.upload}><ArrowUp size={10} />{formatBytes(dest.txBytes)}</span>
+        <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(dest.rxBytes)}</span>
+        <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} />{formatBytes(dest.txBytes)}</span>
       </div>
     </div>
   );

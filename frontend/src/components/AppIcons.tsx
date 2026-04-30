@@ -10,10 +10,11 @@
  */
 import { useState, useEffect } from 'react';
 import {
-  Globe, Lock, Shield, Mail, Terminal, MessageCircle,
-  Video, Radio, Server, Wifi, MonitorSmartphone, HardDrive,
-  Clock, Eye, Network,
-} from 'lucide-react';
+  mdiEarth, mdiLock, mdiShieldOutline, mdiEmail, mdiConsole, mdiMessageText,
+  mdiVideo, mdiRadio, mdiServer, mdiWifi, mdiCellphone, mdiHarddisk,
+  mdiClock, mdiEye, mdiLan,
+} from '@mdi/js';
+import { MdiIcon } from './MdiIcon';
 import type { ReactNode } from 'react';
 
 /* ------------------------------------------------------------------ */
@@ -94,69 +95,69 @@ interface ProtocolIconEntry { icon: ReactNode; color: string }
 const SIZE = 16;
 
 const PROTOCOL_ICONS: Record<string, ProtocolIconEntry> = {
-  'TCP': { icon: <Lock size={SIZE} />, color: '#9ca3af' },
-  'UDP': { icon: <Radio size={SIZE} />, color: '#9ca3af' },
-  'HTTPS': { icon: <Lock size={SIZE} />, color: '#00b373' },
-  'HTTPS (Alt)': { icon: <Lock size={SIZE} />, color: '#00b373' },
-  'HTTP': { icon: <Globe size={SIZE} />, color: '#4da6ff' },
-  'DNS': { icon: <Server size={SIZE} />, color: '#f5a623' },
-  'DNS over TLS': { icon: <Shield size={SIZE} />, color: '#f5a623' },
-  'mDNS': { icon: <Wifi size={SIZE} />, color: '#f5a623' },
-  'Email (SMTP)': { icon: <Mail size={SIZE} />, color: '#4da6ff' },
-  'Email (POP3)': { icon: <Mail size={SIZE} />, color: '#4da6ff' },
-  'Email (IMAP)': { icon: <Mail size={SIZE} />, color: '#4da6ff' },
-  'SSH': { icon: <Terminal size={SIZE} />, color: '#9ea3ad' },
-  'Telnet': { icon: <Terminal size={SIZE} />, color: '#6b7280' },
-  'RDP': { icon: <MonitorSmartphone size={SIZE} />, color: '#006fff' },
-  'VNC': { icon: <MonitorSmartphone size={SIZE} />, color: '#006fff' },
-  'OpenVPN': { icon: <Shield size={SIZE} />, color: '#f5a623' },
-  'IPSec VPN': { icon: <Shield size={SIZE} />, color: '#f5a623' },
-  'L2TP VPN': { icon: <Shield size={SIZE} />, color: '#f5a623' },
-  'PPTP VPN': { icon: <Shield size={SIZE} />, color: '#f5a623' },
-  'GRE / VPN': { icon: <Shield size={SIZE} />, color: '#f5a623' },
-  'ICMP': { icon: <Network size={SIZE} />, color: '#9ca3af' },
-  'OSPF': { icon: <Network size={SIZE} />, color: '#9ca3af' },
-  'IGMP': { icon: <Network size={SIZE} />, color: '#9ca3af' },
-  'NTP': { icon: <Clock size={SIZE} />, color: '#9ea3ad' },
-  'SNMP': { icon: <Eye size={SIZE} />, color: '#9ea3ad' },
-  'Syslog': { icon: <Server size={SIZE} />, color: '#9ea3ad' },
-  'DHCP': { icon: <Wifi size={SIZE} />, color: '#00b4d8' },
-  'DHCPv6': { icon: <Wifi size={SIZE} />, color: '#00b4d8' },
-  'FTP': { icon: <HardDrive size={SIZE} />, color: '#9ea3ad' },
-  'TFTP': { icon: <HardDrive size={SIZE} />, color: '#9ea3ad' },
-  'SFTP': { icon: <HardDrive size={SIZE} />, color: '#9ea3ad' },
-  'rsync': { icon: <HardDrive size={SIZE} />, color: '#9ea3ad' },
-  'NFS': { icon: <HardDrive size={SIZE} />, color: '#c084fc' },
-  'SMB / CIFS': { icon: <HardDrive size={SIZE} />, color: '#4da6ff' },
-  'NetBIOS / SMB': { icon: <HardDrive size={SIZE} />, color: '#4da6ff' },
-  'LLMNR': { icon: <Server size={SIZE} />, color: '#f5a623' },
-  'HTTP Proxy': { icon: <Globe size={SIZE} />, color: '#4da6ff' },
-  'QUIC / HTTP3': { icon: <Lock size={SIZE} />, color: '#00b373' },
-  'MySQL': { icon: <Server size={SIZE} />, color: '#00a4c9' },
-  'PostgreSQL': { icon: <Server size={SIZE} />, color: '#5b9bd5' },
-  'MSSQL': { icon: <Server size={SIZE} />, color: '#cc2927' },
-  'MongoDB': { icon: <Server size={SIZE} />, color: '#47a248' },
-  'Redis': { icon: <Server size={SIZE} />, color: '#dc382d' },
-  'AMQP / RabbitMQ': { icon: <Server size={SIZE} />, color: '#ff6600' },
-  'Kafka': { icon: <Server size={SIZE} />, color: '#9ea3ad' },
-  'MQTT': { icon: <Wifi size={SIZE} />, color: '#c084fc' },
-  'iSCSI': { icon: <HardDrive size={SIZE} />, color: '#c084fc' },
-  'LDAP': { icon: <Shield size={SIZE} />, color: '#9ea3ad' },
-  'Kerberos': { icon: <Shield size={SIZE} />, color: '#9ea3ad' },
-  'SIP (VoIP)': { icon: <MessageCircle size={SIZE} />, color: '#00b4d8' },
-  'RTP (VoIP)': { icon: <MessageCircle size={SIZE} />, color: '#00b4d8' },
-  'STUN / TURN': { icon: <Network size={SIZE} />, color: '#9ea3ad' },
-  'BGP': { icon: <Network size={SIZE} />, color: '#9ea3ad' },
-  'RIP': { icon: <Network size={SIZE} />, color: '#9ea3ad' },
-  'Kubernetes API': { icon: <Server size={SIZE} />, color: '#326ce5' },
-  'Prometheus': { icon: <Eye size={SIZE} />, color: '#e6522c' },
-  'Grafana': { icon: <Eye size={SIZE} />, color: '#f46800' },
-  'IPP (Printing)': { icon: <Server size={SIZE} />, color: '#9ea3ad' },
-  'RTMP (Streaming)': { icon: <Video size={SIZE} />, color: '#f03d3d' },
-  'RTSP (Streaming)': { icon: <Video size={SIZE} />, color: '#f03d3d' },
-  'TeamSpeak (Voice)': { icon: <MessageCircle size={SIZE} />, color: '#2580c3' },
-  'Mumble': { icon: <MessageCircle size={SIZE} />, color: '#9ea3ad' },
-  'XMPP / Game Chat': { icon: <MessageCircle size={SIZE} />, color: '#9ea3ad' },
+  'TCP': { icon: <MdiIcon path={mdiLock} size={SIZE} />, color: '#9ca3af' },
+  'UDP': { icon: <MdiIcon path={mdiRadio} size={SIZE} />, color: '#9ca3af' },
+  'HTTPS': { icon: <MdiIcon path={mdiLock} size={SIZE} />, color: '#00b373' },
+  'HTTPS (Alt)': { icon: <MdiIcon path={mdiLock} size={SIZE} />, color: '#00b373' },
+  'HTTP': { icon: <MdiIcon path={mdiEarth} size={SIZE} />, color: '#4da6ff' },
+  'DNS': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#f5a623' },
+  'DNS over TLS': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#f5a623' },
+  'mDNS': { icon: <MdiIcon path={mdiWifi} size={SIZE} />, color: '#f5a623' },
+  'Email (SMTP)': { icon: <MdiIcon path={mdiEmail} size={SIZE} />, color: '#4da6ff' },
+  'Email (POP3)': { icon: <MdiIcon path={mdiEmail} size={SIZE} />, color: '#4da6ff' },
+  'Email (IMAP)': { icon: <MdiIcon path={mdiEmail} size={SIZE} />, color: '#4da6ff' },
+  'SSH': { icon: <MdiIcon path={mdiConsole} size={SIZE} />, color: '#9ea3ad' },
+  'Telnet': { icon: <MdiIcon path={mdiConsole} size={SIZE} />, color: '#6b7280' },
+  'RDP': { icon: <MdiIcon path={mdiCellphone} size={SIZE} />, color: '#006fff' },
+  'VNC': { icon: <MdiIcon path={mdiCellphone} size={SIZE} />, color: '#006fff' },
+  'OpenVPN': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#f5a623' },
+  'IPSec VPN': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#f5a623' },
+  'L2TP VPN': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#f5a623' },
+  'PPTP VPN': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#f5a623' },
+  'GRE / VPN': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#f5a623' },
+  'ICMP': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9ca3af' },
+  'OSPF': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9ca3af' },
+  'IGMP': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9ca3af' },
+  'NTP': { icon: <MdiIcon path={mdiClock} size={SIZE} />, color: '#9ea3ad' },
+  'SNMP': { icon: <MdiIcon path={mdiEye} size={SIZE} />, color: '#9ea3ad' },
+  'Syslog': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#9ea3ad' },
+  'DHCP': { icon: <MdiIcon path={mdiWifi} size={SIZE} />, color: '#00b4d8' },
+  'DHCPv6': { icon: <MdiIcon path={mdiWifi} size={SIZE} />, color: '#00b4d8' },
+  'FTP': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#9ea3ad' },
+  'TFTP': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#9ea3ad' },
+  'SFTP': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#9ea3ad' },
+  'rsync': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#9ea3ad' },
+  'NFS': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#c084fc' },
+  'SMB / CIFS': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#4da6ff' },
+  'NetBIOS / SMB': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#4da6ff' },
+  'LLMNR': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#f5a623' },
+  'HTTP Proxy': { icon: <MdiIcon path={mdiEarth} size={SIZE} />, color: '#4da6ff' },
+  'QUIC / HTTP3': { icon: <MdiIcon path={mdiLock} size={SIZE} />, color: '#00b373' },
+  'MySQL': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#00a4c9' },
+  'PostgreSQL': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#5b9bd5' },
+  'MSSQL': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#cc2927' },
+  'MongoDB': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#47a248' },
+  'Redis': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#dc382d' },
+  'AMQP / RabbitMQ': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#ff6600' },
+  'Kafka': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#9ea3ad' },
+  'MQTT': { icon: <MdiIcon path={mdiWifi} size={SIZE} />, color: '#c084fc' },
+  'iSCSI': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#c084fc' },
+  'LDAP': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#9ea3ad' },
+  'Kerberos': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#9ea3ad' },
+  'SIP (VoIP)': { icon: <MdiIcon path={mdiMessageText} size={SIZE} />, color: '#00b4d8' },
+  'RTP (VoIP)': { icon: <MdiIcon path={mdiMessageText} size={SIZE} />, color: '#00b4d8' },
+  'STUN / TURN': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9ea3ad' },
+  'BGP': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9ea3ad' },
+  'RIP': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9ea3ad' },
+  'Kubernetes API': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#326ce5' },
+  'Prometheus': { icon: <MdiIcon path={mdiEye} size={SIZE} />, color: '#e6522c' },
+  'Grafana': { icon: <MdiIcon path={mdiEye} size={SIZE} />, color: '#f46800' },
+  'IPP (Printing)': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#9ea3ad' },
+  'RTMP (Streaming)': { icon: <MdiIcon path={mdiVideo} size={SIZE} />, color: '#f03d3d' },
+  'RTSP (Streaming)': { icon: <MdiIcon path={mdiVideo} size={SIZE} />, color: '#f03d3d' },
+  'TeamSpeak (Voice)': { icon: <MdiIcon path={mdiMessageText} size={SIZE} />, color: '#2580c3' },
+  'Mumble': { icon: <MdiIcon path={mdiMessageText} size={SIZE} />, color: '#9ea3ad' },
+  'XMPP / Game Chat': { icon: <MdiIcon path={mdiMessageText} size={SIZE} />, color: '#9ea3ad' },
 };
 
 /* Brand colors for chart fills (used by getAppColor) */
@@ -188,7 +189,7 @@ const APP_COLORS: Record<string, string> = {
 /* ------------------------------------------------------------------ */
 export function FaviconImg({ domain, fallbackDomain, size = 16, className }: { domain: string; fallbackDomain?: string; size?: number; className?: string }) {
   const [level, setLevel] = useState(0); // 0 = primary, 1 = fallback, 2 = globe
-  if (level >= 2 || (level === 1 && !fallbackDomain)) return <Globe size={size} style={{ color: '#9ca3af' }} />;
+  if (level >= 2 || (level === 1 && !fallbackDomain)) return <MdiIcon path={mdiEarth} size={size} style={{ color: '#9ca3af' }} />;
   const activeDomain = level === 0 ? domain : fallbackDomain!;
   return (
     <img
@@ -237,7 +238,7 @@ export function AppIcon({ name, size: iconSize = 16 }: { name: string; size?: nu
     <ResolveIcon
       name={name}
       size={iconSize}
-      fallback={<Globe size={iconSize} style={{ color: '#9ca3af' }} />}
+      fallback={<MdiIcon path={mdiEarth} size={iconSize} style={{ color: '#9ca3af' }} />}
     />
   );
 }

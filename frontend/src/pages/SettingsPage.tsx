@@ -3,7 +3,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPurgeResultDto, type DeviceCreateDto, type DeviceDto } from '../api';
 
 import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, SkeletonChart, Modal, SourceBadge, formatDeviceType, DeviceTypeIcon } from '../components/ui';
-import { RefreshCw, Trash2, Wifi, Activity, Database, AlertTriangle, RotateCcw, Users, Server, Plus, Pencil } from 'lucide-react';
+import { MdiIcon } from '../components/MdiIcon';
+import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil } from '@mdi/js';
 import { formatUptime, formatPercent } from '../utils';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { SortableHeader, ColHeader } from '../components/SortableHeader';
@@ -78,7 +79,7 @@ function SyncButton() {
 
   return (
     <Button variant="secondary" onClick={() => syncMut.mutate()} disabled={syncMut.isPending}>
-      <RefreshCw size={14} className={syncMut.isPending ? styles.spin : ''} />
+      <MdiIcon path={mdiRefresh} size={14} className={syncMut.isPending ? styles.spin : ''} />
       {syncMut.isPending ? 'Syncing...' : 'Sync Now'}
     </Button>
   );
@@ -208,14 +209,14 @@ function DevicesTab() {
   return (
     <>
       <div className={styles.devicesHeader}>
-        <Button onClick={() => setShowAdd(true)}><Plus size={14} /> Add Device</Button>
+        <Button onClick={() => setShowAdd(true)}><MdiIcon path={mdiPlus} size={14} /> Add Device</Button>
       </div>
 
       <Card>
         {isLoading ? (
           <SkeletonTable cols={9} rows={4} />
         ) : !devices || devices.length === 0 ? (
-          <EmptyState icon={<Server size={24} />} title="No devices" description="Add a Mikrotik device or connect a UniFi controller." />
+          <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No devices" description="Add a Mikrotik device or connect a UniFi controller." />
         ) : (
           <div className={styles.tableWrap}>
             <table className={`${styles.table} ${styles.devicesTable}`} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
@@ -257,10 +258,10 @@ function DevicesTab() {
                       {d.source === 'Mikrotik' && (
                         <div className={styles.rowActions}>
                           <button className={styles.iconBtn} onClick={() => openEdit(d)} title="Edit">
-                            <Pencil size={14} />
+                            <MdiIcon path={mdiPencil} size={14} />
                           </button>
                           <button className={styles.iconBtn} onClick={() => deleteMut.mutate(d.id)} title="Delete">
-                            <Trash2 size={14} />
+                            <MdiIcon path={mdiDelete} size={14} />
                           </button>
                         </div>
                       )}
@@ -540,7 +541,7 @@ function TrafficSettingsTab() {  const queryClient = useQueryClient();
         <div className={styles.settingItem}>
           <div className={styles.settingInfo}>
             <div className={styles.settingHeader}>
-              <Activity size={15} className={styles.settingIcon} />
+              <MdiIcon path={mdiPulse} size={15} className={styles.settingIcon} />
               <span className={styles.settingLabel}>DNS Enrichment</span>
               <span className={`${styles.settingStatus} ${settings?.dnsEnrichment ? styles.enabled : styles.disabled}`}>
                 {settings?.dnsEnrichment ? 'Active' : 'Disabled'}
@@ -567,13 +568,13 @@ function TrafficSettingsTab() {  const queryClient = useQueryClient();
 }
 
 const RETENTION_FIELDS = [
-  { key: 'retentionDeviceMetricsDays' as const, label: 'Device Metrics', desc: 'CPU, memory, and throughput time-series data collected from devices.', icon: Activity },
-  { key: 'retentionLatencyDays' as const, label: 'Latency Measurements', desc: 'Ping results to monitored hosts (Google, Cloudflare, etc.).', icon: Activity },
-  { key: 'retentionTrafficDays' as const, label: 'Traffic Entries', desc: 'Per-connection traffic records with application classification.', icon: Database },
-  { key: 'retentionGeoTrafficDays' as const, label: 'Geo Traffic Summaries', desc: 'Aggregated traffic volume per country over time.', icon: Database },
-  { key: 'retentionArpEntriesDays' as const, label: 'ARP Entries', desc: 'ARP table snapshots from routers (stale client records).', icon: Database },
-  { key: 'retentionClientSessionsDays' as const, label: 'Client Sessions', desc: 'Connection history logs showing when clients connected and disconnected.', icon: Activity },
-] as const;
+  { key: 'retentionDeviceMetricsDays' as const, label: 'Device Metrics', desc: 'CPU, memory, and throughput time-series data collected from devices.', icon: mdiPulse },
+  { key: 'retentionLatencyDays' as const, label: 'Latency Measurements', desc: 'Ping results to monitored hosts (Google, Cloudflare, etc.).', icon: mdiPulse },
+  { key: 'retentionTrafficDays' as const, label: 'Traffic Entries', desc: 'Per-connection traffic records with application classification.', icon: mdiDatabase },
+  { key: 'retentionGeoTrafficDays' as const, label: 'Geo Traffic Summaries', desc: 'Aggregated traffic volume per country over time.', icon: mdiDatabase },
+  { key: 'retentionArpEntriesDays' as const, label: 'ARP Entries', desc: 'ARP table snapshots from routers (stale client records).', icon: mdiDatabase },
+  { key: 'retentionClientSessionsDays' as const, label: 'Client Sessions', desc: 'Connection history logs showing when clients connected and disconnected.', icon: mdiPulse },
+];
 
 function DataRetentionTab() {
   const queryClient = useQueryClient();
@@ -623,11 +624,11 @@ function DataRetentionTab() {
           Configure how long historical data is kept. A background job automatically purges expired records every hour.
         </p>
         <div className={styles.settingsList}>
-          {RETENTION_FIELDS.map(({ key, label, desc, icon: Icon }) => (
+          {RETENTION_FIELDS.map(({ key, label, desc, icon }) => (
             <div key={key} className={styles.settingItem}>
               <div className={styles.settingInfo}>
                 <div className={styles.settingHeader}>
-                  <Icon size={15} className={styles.settingIcon} />
+                  <MdiIcon path={icon} size={15} className={styles.settingIcon} />
                   <span className={styles.settingLabel}>{label}</span>
                   <span className={`${styles.settingStatus} ${styles.enabled}`}>
                     {settings?.[key] ?? '—'} days
@@ -661,7 +662,7 @@ function DataRetentionTab() {
               </p>
             </div>
             <Button variant="secondary" onClick={() => purgeMut.mutate()} disabled={purgeMut.isPending}>
-              <Database size={14} />
+              <MdiIcon path={mdiDatabase} size={14} />
               {purgeMut.isPending ? 'Purging...' : 'Purge Now'}
             </Button>
           </div>
@@ -677,13 +678,13 @@ function DataRetentionTab() {
             </div>
             {!confirmReset ? (
               <Button variant="danger" onClick={() => setConfirmReset(true)}>
-                <Trash2 size={14} />
+                <MdiIcon path={mdiDelete} size={14} />
                 Reset All Stats
               </Button>
             ) : (
               <div className={styles.confirmGroup}>
                 <Button variant="danger" onClick={() => purgeAllMut.mutate()} disabled={purgeAllMut.isPending}>
-                  <AlertTriangle size={14} />
+                  <MdiIcon path={mdiAlertOutline} size={14} />
                   {purgeAllMut.isPending ? 'Deleting...' : 'Confirm Reset'}
                 </Button>
                 <Button variant="secondary" onClick={() => setConfirmReset(false)}>Cancel</Button>
@@ -702,13 +703,13 @@ function DataRetentionTab() {
             </div>
             {!confirmResetClients ? (
               <Button variant="secondary" onClick={() => setConfirmResetClients(true)}>
-                <RotateCcw size={14} />
+                <MdiIcon path={mdiRotateLeft} size={14} />
                 Reset Clients
               </Button>
             ) : (
               <div className={styles.confirmGroup}>
                 <Button variant="danger" onClick={() => resetClientsMut.mutate()} disabled={resetClientsMut.isPending}>
-                  <Users size={14} />
+                  <MdiIcon path={mdiAccountMultiple} size={14} />
                   {resetClientsMut.isPending ? 'Resetting...' : 'Confirm Reset'}
                 </Button>
                 <Button variant="secondary" onClick={() => setConfirmResetClients(false)}>Cancel</Button>
@@ -848,7 +849,7 @@ function ConfigEditor({ config }: { config: NonNullable<Awaited<ReturnType<typeo
         </div>
         <div className={styles.formActions}>
           <Button variant="danger" onClick={() => deleteMut.mutate()} disabled={deleteMut.isPending}>
-            <Trash2 size={14} /> Remove
+            <MdiIcon path={mdiDelete} size={14} /> Remove
           </Button>
           <Button onClick={() => updateMut.mutate(form)} disabled={updateMut.isPending}>
             {updateMut.isPending ? 'Saving...' : 'Save Changes'}
@@ -865,7 +866,7 @@ function ClientsTab() {
 
   if (isLoading) return <SkeletonTable cols={5} rows={6} />;
   if (!clients || clients.length === 0) {
-    return <Card><EmptyState icon={<Wifi size={24} />} title="No UniFi clients" description="Run a sync to fetch clients from the UniFi controller." /></Card>;
+    return <Card><EmptyState icon={<MdiIcon path={mdiWifi} size={24} />} title="No UniFi clients" description="Run a sync to fetch clients from the UniFi controller." /></Card>;
   }
 
   return (
@@ -907,7 +908,7 @@ function NetworksTab() {
 
   if (isLoading) return <SkeletonTable cols={5} rows={6} />;
   if (!networks || networks.length === 0) {
-    return <Card><EmptyState icon={<Wifi size={24} />} title="No UniFi networks" description="Run a sync to fetch networks from the UniFi controller." /></Card>;
+    return <Card><EmptyState icon={<MdiIcon path={mdiWifi} size={24} />} title="No UniFi networks" description="Run a sync to fetch networks from the UniFi controller." /></Card>;
   }
 
   return (
@@ -966,7 +967,7 @@ function WifiTab() {
 
   if (isLoading) return <SkeletonTable cols={7} rows={6} />;
   if (!broadcasts || broadcasts.length === 0) {
-    return <Card><EmptyState icon={<Wifi size={24} />} title="No WiFi broadcasts" description="Run a sync to fetch WiFi broadcast information from the UniFi controller." /></Card>;
+    return <Card><EmptyState icon={<MdiIcon path={mdiWifi} size={24} />} title="No WiFi broadcasts" description="Run a sync to fetch WiFi broadcast information from the UniFi controller." /></Card>;
   }
 
   return (

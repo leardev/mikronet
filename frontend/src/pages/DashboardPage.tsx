@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { api, type DashboardLatencyDto, type DeviceDto } from '../api';
 import { StatCard, Card, StatusBadge, EmptyState, SourceBadge, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonTable, SkeletonChart } from '../components/ui';
 import { formatBitsPerSec, formatUptime, formatLatency } from '../utils';
-import { Server, ArrowDown, ArrowUp } from 'lucide-react';
+import { mdiServer, mdiArrowDown, mdiArrowUp } from '@mdi/js';
+import { MdiIcon } from '../components/MdiIcon';
 import { TargetIcon } from '../components/TargetIcons';
 import { LineChart, Line, ResponsiveContainer, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelector';
@@ -38,7 +39,7 @@ export function DashboardPage() {
       <Card title="Devices"><SkeletonTable cols={7} rows={4} /></Card>
     </div>
   );
-  if (!data) return <EmptyState icon={<Server size={24} />} title="No data" description="Connect a device to get started." />;
+  if (!data) return <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No data" description="Connect a device to get started." />;
 
   return (
     <div className={styles.page}>
@@ -47,10 +48,10 @@ export function DashboardPage() {
         <StatCard label="Online" value={data.onlineDevices} />
         <StatCard label="Clients" value={data.totalClients} />
         <StatCard label="Download" value={
-          <span className={styles.download}><ArrowDown size={14} />{formatBitsPerSec(data.totalThroughputRx)}</span>
+          <span className={styles.download}><MdiIcon path={mdiArrowDown} size={14} />{formatBitsPerSec(data.totalThroughputRx)}</span>
         } />
         <StatCard label="Upload" value={
-          <span className={styles.upload}><ArrowUp size={14} />{formatBitsPerSec(data.totalThroughputTx)}</span>
+          <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={14} />{formatBitsPerSec(data.totalThroughputTx)}</span>
         } />
         <StatCard label="Alerts" value={data.alertCount} />
       </div>
@@ -94,7 +95,7 @@ export function DashboardPage() {
 
       <Card title="Devices">
         {data.devices.length === 0 ? (
-          <EmptyState icon={<Server size={24} />} title="No devices" description="Add a Mikrotik device to get started." />
+          <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No devices" description="Add a Mikrotik device to get started." />
         ) : (
           <DeviceTable devices={data.devices} />
         )}

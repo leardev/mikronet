@@ -4,7 +4,8 @@ import { api } from '../api';
 import { Card, EmptyState, SkeletonChart } from '../components/ui';
 import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelector';
 import { formatLatency } from '../utils';
-import { Clock } from 'lucide-react';
+import { MdiIcon } from '../components/MdiIcon';
+import { mdiClock } from '@mdi/js';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import styles from './LatencyPage.module.css';
 
@@ -29,7 +30,7 @@ export function LatencyPage() {
         </div>
       ) : !hosts || hosts.length === 0 ? (
         <Card>
-          <EmptyState icon={<Clock size={24} />} title="No monitored hosts" description="Add hosts to monitor latency." />
+          <EmptyState icon={<MdiIcon path={mdiClock} size={24} />} title="No monitored hosts" description="Add hosts to monitor latency." />
         </Card>
       ) : (
         <div className={styles.grid}>

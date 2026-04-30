@@ -3,7 +3,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type DeviceCreateDto, type DeviceDto } from '../api';
 import { Card, Button, StatusBadge, Modal, Input, Select, EmptyState, SourceBadge, formatDeviceType, DeviceTypeIcon, SkeletonTable } from '../components/ui';
 import { formatUptime, formatPercent } from '../utils';
-import { Server, Plus, Trash2, Wifi } from 'lucide-react';
+import { MdiIcon } from '../components/MdiIcon';
+import { mdiServer, mdiPlus, mdiDelete, mdiWifi } from '@mdi/js';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { SortableHeader } from '../components/SortableHeader';
 import styles from './DevicesPage.module.css';
@@ -82,14 +83,14 @@ export function DevicesPage() {
     <div className={styles.page}>
       <div className={styles.header}>
         <h1 className={styles.title}>Devices</h1>
-        <Button onClick={() => setShowAdd(true)}><Plus size={14} /> Add Device</Button>
+        <Button onClick={() => setShowAdd(true)}><MdiIcon path={mdiPlus} size={14} /> Add Device</Button>
       </div>
 
       <Card>
         {isLoading ? (
           <SkeletonTable cols={9} rows={4} />
         ) : !devices || devices.length === 0 ? (
-          <EmptyState icon={<Server size={24} />} title="No devices" description="Add a Mikrotik device or connect a UniFi controller." />
+          <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No devices" description="Add a Mikrotik device or connect a UniFi controller." />
         ) : (
           <div className={styles.tableWrap}>
             <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
@@ -117,7 +118,7 @@ export function DevicesPage() {
                     <td><StatusBadge status={d.status} /></td>
                     <td className={styles.name} title={d.name}>
                       <DeviceTypeIcon deviceType={d.deviceType} size={14} className={styles.deviceIcon} />
-                      {d.source === 'UniFi' && <Wifi size={14} className={styles.sourceIcon} />}
+                      {d.source === 'UniFi' && <MdiIcon path={mdiWifi} size={14} className={styles.sourceIcon} />}
                       {d.name}
                     </td>
                     <td><SourceBadge source={d.source} /></td>
@@ -131,7 +132,7 @@ export function DevicesPage() {
                     <td>
                       {d.source === 'Mikrotik' && (
                         <button className={styles.iconBtn} onClick={() => deleteMut.mutate(d.id)} title="Delete">
-                          <Trash2 size={14} />
+                          <MdiIcon path={mdiDelete} size={14} />
                         </button>
                       )}
                     </td>

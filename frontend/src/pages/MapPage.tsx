@@ -8,7 +8,8 @@ import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto } from '../api
 import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
 import { AppIcon, FaviconImg } from '../components/AppIcons';
 import { formatBytes } from '../utils';
-import { Globe as GlobeIcon, ChevronRight, ArrowDownRight, ArrowUpRight, Zap, MapPin, Activity, Loader2 } from 'lucide-react';
+import { MdiIcon } from '../components/MdiIcon';
+import { mdiEarth, mdiChevronRight, mdiArrowBottomRight, mdiArrowTopRight, mdiFlash, mdiMapMarker, mdiPulse, mdiLoading } from '@mdi/js';
 import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelector';
 import { numericToAlpha2 } from '../countryCodeMap';
 import { useIsMobile } from '../hooks/useIsMobile';
@@ -375,7 +376,7 @@ export function MapPage() {
         </>
       ) : !geoData || geoData.length === 0 ? (
         <Card>
-          <EmptyState icon={<GlobeIcon size={24} />} title="No geo traffic data" description="Country-level traffic data will appear once traffic analysis is running." />
+          <EmptyState icon={<MdiIcon path={mdiEarth} size={24} />} title="No geo traffic data" description="Country-level traffic data will appear once traffic analysis is running." />
         </Card>
       ) : (
         <>
@@ -383,35 +384,35 @@ export function MapPage() {
           {summary && (
             <div className={styles.statsRow}>
               <div className={styles.statCard}>
-                <div className={styles.statIcon}><MapPin size={16} /></div>
+                <div className={styles.statIcon}><MdiIcon path={mdiMapMarker} size={16} /></div>
                 <div>
                   <div className={styles.statValue}>{summary.totalCountries}</div>
                   <div className={styles.statLabel}>Countries</div>
                 </div>
               </div>
               <div className={styles.statCard}>
-                <div className={styles.statIcon}><Zap size={16} /></div>
+                <div className={styles.statIcon}><MdiIcon path={mdiFlash} size={16} /></div>
                 <div>
                   <div className={styles.statValue}>{summary.totalConns.toLocaleString()}</div>
                   <div className={styles.statLabel}>Connections</div>
                 </div>
               </div>
               <div className={styles.statCard}>
-                <div className={styles.statIcon}><ArrowDownRight size={16} /></div>
+                <div className={styles.statIcon}><MdiIcon path={mdiArrowBottomRight} size={16} /></div>
                 <div>
                   <div className={styles.statValue}>{formatBytes(summary.totalRx)}</div>
                   <div className={styles.statLabel}>Download</div>
                 </div>
               </div>
               <div className={styles.statCard}>
-                <div className={styles.statIcon}><ArrowUpRight size={16} /></div>
+                <div className={styles.statIcon}><MdiIcon path={mdiArrowTopRight} size={16} /></div>
                 <div>
                   <div className={styles.statValue}>{formatBytes(summary.totalTx)}</div>
                   <div className={styles.statLabel}>Upload</div>
                 </div>
               </div>
               <div className={styles.statCard}>
-                <div className={styles.statIcon}><Activity size={16} /></div>
+                <div className={styles.statIcon}><MdiIcon path={mdiPulse} size={16} /></div>
                 <div>
                   <div className={styles.statValue}>{formatBytes(summary.totalBytes)}</div>
                   <div className={styles.statLabel}>Total Traffic</div>
@@ -548,7 +549,7 @@ function CountryRow({
         onClick={onToggle}
       >
         <td className={styles.expandCell}>
-          <ChevronRight size={14} className={`${styles.expandIcon} ${isExpanded ? styles.expandIconOpen : ''}`} />
+          <MdiIcon path={mdiChevronRight} size={14} className={`${styles.expandIcon} ${isExpanded ? styles.expandIconOpen : ''}`} />
         </td>
         <td className={styles.country}>
           <span className={styles.flag}>
@@ -589,7 +590,7 @@ function CountryRow({
         <tr className={styles.detailRow}>
           <td colSpan={7} className={styles.detailCell}>
             {detailLoading ? (
-              <div className={styles.detailLoading}><Loader2 size={16} className={styles.spinner} /> Loading details…</div>
+              <div className={styles.detailLoading}><MdiIcon path={mdiLoading} size={16} className={styles.spinner} /> Loading details…</div>
             ) : detail ? (
               <CountryDetail detail={detail} totalBytes={totalBytes} />
             ) : null}
@@ -620,13 +621,13 @@ function CountryDetail({ detail, totalBytes }: { detail: GeoCountryDetailDto; to
         <div className={styles.detailStat}>
           <div className={styles.detailLabel}>Download</div>
           <div className={`${styles.detailValue} ${styles.dlValue}`}>
-            <ArrowDownRight size={14} /> {formatBytes(detail.rxBytes)}
+            <MdiIcon path={mdiArrowBottomRight} size={14} /> {formatBytes(detail.rxBytes)}
           </div>
         </div>
         <div className={styles.detailStat}>
           <div className={styles.detailLabel}>Upload</div>
           <div className={`${styles.detailValue} ${styles.ulValue}`}>
-            <ArrowUpRight size={14} /> {formatBytes(detail.txBytes)}
+            <MdiIcon path={mdiArrowTopRight} size={14} /> {formatBytes(detail.txBytes)}
           </div>
         </div>
         <div className={styles.detailStat}>

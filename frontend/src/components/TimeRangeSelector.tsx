@@ -1,4 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
+import { useState, useRef, useEffect } from 'react';
+import { mdiCalendar } from '@mdi/js';
+import { MdiIcon } from './MdiIcon';
 import styles from './TimeRangeSelector.module.css';
 
 export interface TimeRangeOption {
@@ -17,18 +20,103 @@ export const TIME_RANGES: TimeRangeOption[] = [
 
 export const DEFAULT_HOURS = 24;
 
-export function TimeRangeSelector({ value, onChange }: { value: number; onChange: (hours: number) => void }) {
+export interface TimeRange {
+    hours: number;
+    /** Custom from/to (ISO strings) — when set, overrides hours */
+    from?: string;
+    to?: string;
+}
+
+export function TimeRangeSelector({ value, onChange, onCustomRange }: {
+    value: number;
+    onChange: (hours: number) => void;
+    /** Optional: called with { from, to } when a custom range is applied */
+    onCustomRange?: (from: string, to: string) => void;
+}) {
+    const [showCustom, setShowCustom] = useState(false);
+    const [customFrom, setCustomFrom] = useState('');
+    const [customTo, setCustomTo] = useState('');
+    const [isCustomActive, setIsCustomActive] = useState(false);
+    const popoverRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!showCustom) return;
+        function handleClickOutside(e: MouseEvent) {
+            if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+                setShowCustom(false);
+            }
+        }
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, [showCustom]);
+
+    function handlePresetClick(hours: number) {
+        setIsCustomActive(false);
+        onChange(hours);
+    }
+
+    function handleApplyCustom() {
+        if (!customFrom || !customTo) return;
+        const fromDate = new Date(customFrom);
+        const toDate = new Date(customTo);
+        if (fromDate >= toDate) return;
+        const diffHours = (toDate.getTime() - fromDate.getTime()) / 3_600_000;
+        setIsCustomActive(true);
+        setShowCustom(false);
+        if (onCustomRange) {
+            onCustomRange(fromDate.toISOString(), toDate.toISOString());
+        } else {
+            onChange(diffHours);
+        }
+    }
+
+    const isPresetActive = !isCustomActive;
+
     return (
         <div className={styles.selector}>
             {TIME_RANGES.map((r) => (
                 <button
                     key={r.label}
-                    className={`${styles.option} ${value === r.hours ? styles.active : ''}`}
-                    onClick={() => onChange(r.hours)}
+                    className={`${styles.option} ${isPresetActive && value === r.hours ? styles.active : ''}`}
+                    onClick={() => handlePresetClick(r.hours)}
                 >
                     {r.label}
                 </button>
             ))}
+            <div className={styles.customWrap} ref={popoverRef}>
+                <button
+                    className={`${styles.option} ${styles.customBtn} ${isCustomActive ? styles.active : ''}`}
+                    onClick={() => setShowCustom(s => !s)}
+                    title="Custom range"
+                >
+                    <MdiIcon path={mdiCalendar} size={13} />
+                </button>
+                {showCustom && (
+                    <div className={styles.customPopover}>
+                        <label className={styles.customLabel}>
+                            From
+                            <input
+                                type="datetime-local"
+                                className={styles.customInput}
+                                value={customFrom}
+                                onChange={e => setCustomFrom(e.target.value)}
+                            />
+                        </label>
+                        <label className={styles.customLabel}>
+                            To
+                            <input
+                                type="datetime-local"
+                                className={styles.customInput}
+                                value={customTo}
+                                onChange={e => setCustomTo(e.target.value)}
+                            />
+                        </label>
+                        <button className={styles.customApply} onClick={handleApplyCustom}>
+                            Apply
+                        </button>
+                    </div>
+                )}
+            </div>
         </div>
     );
 }

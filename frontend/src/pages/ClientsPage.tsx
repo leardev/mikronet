@@ -4,9 +4,11 @@ import { api, type ClientDto, type ClientUpdateDto } from '../api';
 import { Card, EmptyState, Button, SourceBadge, SkeletonTable } from '../components/ui';
 import { DeviceIcon, ALL_ICONS, guessIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec, formatUptime } from '../utils';
-import { Users, Search, ArrowDown, ArrowUp, Cable, Wifi, X, Clock, Activity, Globe, History, Maximize2, Minimize2 } from 'lucide-react';
+import { MdiIcon } from '../components/MdiIcon';
+import { mdiAccountMultiple, mdiMagnify, mdiArrowDown, mdiArrowUp, mdiEthernet, mdiWifi, mdiClock, mdiPulse, mdiEarth, mdiHistory } from '@mdi/js';
 import { AppIcon, FaviconImg, VendorIcon } from '../components/AppIcons';
 import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange } from '../components/TimeRangeSelector';
+import { DetailPanel } from '../components/DetailPanel';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { SortableHeader } from '../components/SortableHeader';
 import { ClientTrafficGraph } from '../components/ClientTrafficGraph';
@@ -194,7 +196,7 @@ export function ClientsPage() {
         <div className={styles.filters}>
           <TimeRangeSelector value={hours} onChange={setHours} />
           <div className={styles.searchWrap}>
-            <Search size={14} className={styles.searchIcon} />
+            <MdiIcon path={mdiMagnify} size={14} className={styles.searchIcon} />
             <input
               className={styles.searchInput}
               placeholder="Search by IP, MAC, name, or vendor..."
@@ -248,7 +250,7 @@ export function ClientsPage() {
             {isLoading ? (
               <SkeletonTable cols={8} rows={10} />
             ) : sorted.length === 0 ? (
-              <EmptyState icon={<Users size={24} />} title="No clients" description="Clients will appear once devices are connected and polled." />
+              <EmptyState icon={<MdiIcon path={mdiAccountMultiple} size={24} />} title="No clients" description="Clients will appear once devices are connected and polled." />
             ) : (
               <div className={styles.tableWrap}>
                 <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
@@ -328,14 +330,11 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
   });
 
   return (
-    <Card actions={
-      <div className={styles.panelActions}>
-        <button className={styles.expandBtn} onClick={onToggleExpand} title={expanded ? 'Collapse panel' : 'Expand panel'}>
-          {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-        </button>
-        <button className={styles.closeBtn} onClick={onClose}><X size={16} /></button>
-      </div>
-    }>
+    <DetailPanel
+      expanded={expanded}
+      onToggleExpand={onToggleExpand}
+      onClose={onClose}
+    >
 
       <div className={styles.detailHeader}>
         <span className={`${styles.statusDot} ${client.isConnected ? styles.online : styles.offline}`} />
@@ -362,28 +361,28 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
           className={`${styles.detailTab} ${activeTab === 'overview' ? styles.detailTabActive : ''}`}
           onClick={() => setActiveTab('overview')}
         >
-          <Activity size={13} />
+          <MdiIcon path={mdiPulse} size={13} />
           Overview
         </button>
         <button
           className={`${styles.detailTab} ${activeTab === 'traffic' ? styles.detailTabActive : ''}`}
           onClick={() => setActiveTab('traffic')}
         >
-          <Globe size={13} />
+          <MdiIcon path={mdiEarth} size={13} />
           Traffic
         </button>
         <button
           className={`${styles.detailTab} ${activeTab === 'destinations' ? styles.detailTabActive : ''}`}
           onClick={() => setActiveTab('destinations')}
         >
-          <Clock size={13} />
+          <MdiIcon path={mdiClock} size={13} />
           Details
         </button>
         <button
           className={`${styles.detailTab} ${activeTab === 'sessions' ? styles.detailTabActive : ''}`}
           onClick={() => setActiveTab('sessions')}
         >
-          <History size={13} />
+          <MdiIcon path={mdiHistory} size={13} />
           Sessions
         </button>
       </div>
@@ -475,14 +474,14 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
             <div className={styles.bandwidthItem}>
               <span className={styles.bandwidthLabel}>Download</span>
               <span className={`${styles.bandwidthValue} ${styles.download}`}>
-                <ArrowDown size={12} />
+                <MdiIcon path={mdiArrowDown} size={12} />
                 {formatBitsPerSec(client.rxRate)}
               </span>
             </div>
             <div className={styles.bandwidthItem}>
               <span className={styles.bandwidthLabel}>Upload</span>
               <span className={`${styles.bandwidthValue} ${styles.upload}`}>
-                <ArrowUp size={12} />
+                <MdiIcon path={mdiArrowUp} size={12} />
                 {formatBitsPerSec(client.txRate)}
               </span>
             </div>
@@ -502,13 +501,13 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
                 <div className={styles.usageItem}>
                   <span className={styles.usageLabel}>Downloaded</span>
                   <span className={`${styles.usageValue} ${styles.download}`}>
-                    <ArrowDown size={11} />{formatBytes(client.rxBytes)}
+                    <MdiIcon path={mdiArrowDown} size={11} />{formatBytes(client.rxBytes)}
                   </span>
                 </div>
                 <div className={styles.usageItem}>
                   <span className={styles.usageLabel}>Uploaded</span>
                   <span className={`${styles.usageValue} ${styles.upload}`}>
-                    <ArrowUp size={11} />{formatBytes(client.txBytes)}
+                    <MdiIcon path={mdiArrowUp} size={11} />{formatBytes(client.txBytes)}
                   </span>
                 </div>
               </div>
@@ -560,9 +559,9 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
               <div className={styles.detailSectionTitle}>
                 Applications ({formatTimeRange(hours)})
                 {' — '}
-                <span className={styles.download}><ArrowDown size={9} />{formatBytes(trafficData.totalRxBytes)}</span>
+                <span className={styles.download}><MdiIcon path={mdiArrowDown} size={9} />{formatBytes(trafficData.totalRxBytes)}</span>
                 {' '}
-                <span className={styles.upload}><ArrowUp size={9} />{formatBytes(trafficData.totalTxBytes)}</span>
+                <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={9} />{formatBytes(trafficData.totalTxBytes)}</span>
               </div>
               <div className={styles.detailList}>
                 {trafficData.applications.map((a) => (
@@ -574,8 +573,8 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
                         <span className={styles.trafficPercent}>{a.percentage.toFixed(1)}%</span>
                       </div>
                       <div className={styles.detailItemStats}>
-                        <span className={styles.download}><ArrowDown size={10} />{formatBytes(a.rxBytes)}</span>
-                        <span className={styles.upload}><ArrowUp size={10} />{formatBytes(a.txBytes)}</span>
+                        <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(a.rxBytes)}</span>
+                        <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} />{formatBytes(a.txBytes)}</span>
                       </div>
                     </div>
                     {a.topDestinations && a.topDestinations.length > 0 && (
@@ -603,7 +602,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
             </div>
           ) : (
             <div className={styles.emptyTab}>
-              <Globe size={20} className={styles.emptyTabIcon} />
+              <MdiIcon path={mdiEarth} size={20} className={styles.emptyTabIcon} />
               <span>No traffic data for {formatTimeRange(hours)}</span>
             </div>
           )}
@@ -618,9 +617,9 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
               <div className={styles.detailSectionTitle}>
                 Top Destinations ({formatTimeRange(hours)})
                 {' — '}
-                <span className={styles.download}><ArrowDown size={9} />{formatBytes(trafficData.totalRxBytes)}</span>
+                <span className={styles.download}><MdiIcon path={mdiArrowDown} size={9} />{formatBytes(trafficData.totalRxBytes)}</span>
                 {' '}
-                <span className={styles.upload}><ArrowUp size={9} />{formatBytes(trafficData.totalTxBytes)}</span>
+                <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={9} />{formatBytes(trafficData.totalTxBytes)}</span>
               </div>
               <div className={styles.destCards}>
                 {trafficData.topDestinations.map((d, i) => {
@@ -660,8 +659,8 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
                         </div>
                       </div>
                       <div className={styles.destCardStats}>
-                        <span className={styles.download}><ArrowDown size={10} />{formatBytes(d.rxBytes)}</span>
-                        <span className={styles.upload}><ArrowUp size={10} />{formatBytes(d.txBytes)}</span>
+                        <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(d.rxBytes)}</span>
+                        <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} />{formatBytes(d.txBytes)}</span>
                       </div>
                     </div>
                   );
@@ -670,7 +669,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
             </div>
           ) : (
             <div className={styles.emptyTab}>
-              <Clock size={20} className={styles.emptyTabIcon} />
+              <MdiIcon path={mdiClock} size={20} className={styles.emptyTabIcon} />
               <span>No destination data for {formatTimeRange(hours)}</span>
             </div>
           )}
@@ -705,8 +704,8 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
                       </div>
                       {(s.txBytes > 0 || s.rxBytes > 0) && (
                         <div className={styles.sessionTraffic}>
-                          <span className={styles.download}><ArrowDown size={10} />{formatBytes(s.rxBytes)}</span>
-                          <span className={styles.upload}><ArrowUp size={10} />{formatBytes(s.txBytes)}</span>
+                          <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(s.rxBytes)}</span>
+                          <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} />{formatBytes(s.txBytes)}</span>
                           <span className={styles.sessionTotal}>{formatBytes(s.txBytes + s.rxBytes)}</span>
                         </div>
                       )}
@@ -722,13 +721,13 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
             </div>
           ) : (
             <div className={styles.emptyTab}>
-              <History size={20} className={styles.emptyTabIcon} />
+              <MdiIcon path={mdiHistory} size={20} className={styles.emptyTabIcon} />
               <span>No session history yet</span>
             </div>
           )}
         </>
       )}
-    </Card>
+    </DetailPanel>
   );
 }
 
@@ -756,7 +755,7 @@ function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: 
       </td>
       <td className={styles.connectionCell}>
         <span className={styles.connectionIcon}>
-          {c.isWired === false ? <Wifi size={12} /> : <Cable size={12} />}
+          {c.isWired === false ? <MdiIcon path={mdiWifi} size={12} /> : <MdiIcon path={mdiEthernet} size={12} />}
         </span>
         {connectionLabel}
       </td>
@@ -777,13 +776,13 @@ function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: 
       </td>
       <td className={`${styles.bandwidthCell} mono`}>
         <span className={styles.download}>
-          <ArrowDown size={11} />
+          <MdiIcon path={mdiArrowDown} size={11} />
           {c.rxRate > 0 ? formatBitsPerSec(c.rxRate) : '0 bps'}
         </span>
       </td>
       <td className={`${styles.bandwidthCell} mono`}>
         <span className={styles.upload}>
-          <ArrowUp size={11} />
+          <MdiIcon path={mdiArrowUp} size={11} />
           {c.txRate > 0 ? formatBitsPerSec(c.txRate) : '0 bps'}
         </span>
       </td>

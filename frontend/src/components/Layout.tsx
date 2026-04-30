@@ -1,28 +1,21 @@
 import { useState, useRef, useCallback, type TouchEvent } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import {
-  LayoutDashboard,
-  Server,
-  Users,
-  Activity,
-  Globe,
-  Settings,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Menu,
-  X,
-  RefreshCw,
-} from 'lucide-react';
+  mdiViewDashboard, mdiAccountMultiple, mdiSwapVertical, mdiEarth,
+  mdiCog, mdiServer, mdiBackburger, mdiForwardburger, mdiMenu,
+  mdiClose, mdiRefresh,
+} from '@mdi/js';
+import { MdiIcon } from './MdiIcon';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIsMobile } from '../hooks/useIsMobile';
 import styles from './Layout.module.css';
 
 const NAV_ITEMS = [
-  { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/clients', icon: Users, label: 'Clients' },
-  { to: '/traffic', icon: Activity, label: 'Traffic' },
-  { to: '/map', icon: Globe, label: 'Map' },
-  { to: '/settings', icon: Settings, label: 'Settings' },
+  { to: '/', icon: mdiViewDashboard, label: 'Dashboard' },
+  { to: '/clients', icon: mdiAccountMultiple, label: 'Clients' },
+  { to: '/traffic', icon: mdiSwapVertical, label: 'Traffic' },
+  { to: '/map', icon: mdiEarth, label: 'Map' },
+  { to: '/settings', icon: mdiCog, label: 'Settings' },
 ];
 
 const COLLAPSED_KEY = 'sidebar-collapsed';
@@ -107,7 +100,7 @@ export function Layout() {
 
       <aside className={sidebarClass}>
         <div className={styles.logo}>
-          <Server size={20} />
+          <MdiIcon path={mdiServer} size={20} />
           {(!collapsed || isMobile) && <span>MikroNet</span>}
         </div>
         <nav className={styles.nav}>
@@ -122,14 +115,14 @@ export function Layout() {
               }
               title={collapsed && !isMobile ? item.label : undefined}
             >
-              <item.icon size={16} />
+              <MdiIcon path={item.icon} size={16} />
               {(!collapsed || isMobile) && <span>{item.label}</span>}
             </NavLink>
           ))}
         </nav>
         {!isMobile && (
           <button className={styles.collapseBtn} onClick={toggleCollapsed} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
-            {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+            {collapsed ? <MdiIcon path={mdiForwardburger} size={16} /> : <MdiIcon path={mdiBackburger} size={16} />}
           </button>
         )}
       </aside>
@@ -138,7 +131,7 @@ export function Layout() {
         <header className={styles.topbar}>
           {isMobile && (
             <button className={styles.menuBtn} onClick={() => setMobileOpen((o) => !o)}>
-              {mobileOpen ? <X size={20} /> : <Menu size={20} />}
+              {mobileOpen ? <MdiIcon path={mdiClose} size={20} /> : <MdiIcon path={mdiMenu} size={20} />}
             </button>
           )}
           <span className={styles.breadcrumb}>{pageTitle}</span>
@@ -155,7 +148,7 @@ export function Layout() {
               className={`${styles.pullIndicator} ${refreshing ? styles.pullRefreshing : ''}`}
               style={{ height: pullDistance }}
             >
-              <RefreshCw size={20} className={refreshing ? styles.pullSpin : ''} />
+              <MdiIcon path={mdiRefresh} size={20} className={refreshing ? styles.pullSpin : ''} />
             </div>
           )}
           <Outlet />

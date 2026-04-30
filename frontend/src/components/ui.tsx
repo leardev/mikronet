@@ -1,19 +1,20 @@
 /* eslint-disable react-refresh/only-export-components */
 import type { ReactNode } from 'react';
-import { Router, Network, Wifi } from 'lucide-react';
+import { mdiRouterWireless, mdiLan, mdiWifi } from '@mdi/js';
+import { MdiIcon } from './MdiIcon';
 import styles from './ui.module.css';
 
 /* ---- Device Type Icon ---- */
 export function DeviceTypeIcon({ deviceType, size = 14, className }: { deviceType: string; size?: number; className?: string }) {
   // Mikrotik types
-  if (deviceType === 'RouterOsRouter') return <Router size={size} className={className} />;
-  if (deviceType === 'RouterOsSwitch') return <Network size={size} className={className} />;
+  if (deviceType === 'RouterOsRouter') return <MdiIcon path={mdiRouterWireless} size={size} className={className} />;
+  if (deviceType === 'RouterOsSwitch') return <MdiIcon path={mdiLan} size={size} className={className} />;
   // UniFi types — deviceType often contains UAP (AP), USW (switch), UGW/UDM (gateway)
   const dt = deviceType.toUpperCase();
-  if (dt.startsWith('UAP') || dt.includes('AP')) return <Wifi size={size} className={className} />;
-  if (dt.startsWith('USW') || dt.includes('SWITCH')) return <Network size={size} className={className} />;
-  if (dt.startsWith('UGW') || dt.startsWith('UDM') || dt.includes('GATEWAY') || dt.includes('ROUTER')) return <Router size={size} className={className} />;
-  return <Network size={size} className={className} />;
+  if (dt.startsWith('UAP') || dt.includes('AP')) return <MdiIcon path={mdiWifi} size={size} className={className} />;
+  if (dt.startsWith('USW') || dt.includes('SWITCH')) return <MdiIcon path={mdiLan} size={size} className={className} />;
+  if (dt.startsWith('UGW') || dt.startsWith('UDM') || dt.includes('GATEWAY') || dt.includes('ROUTER')) return <MdiIcon path={mdiRouterWireless} size={size} className={className} />;
+  return <MdiIcon path={mdiLan} size={size} className={className} />;
 }
 
 /* ---- Stat Card ---- */
@@ -66,7 +67,7 @@ export function SourceBadge({ source }: { source: string }) {
   );
 }
 
-export function Card({ title, actions, children }: { title?: string; actions?: ReactNode; children: ReactNode }) {
+export function Card({ title, actions, children }: { title?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
     <div className={styles.card}>
       {(title || actions) && (
