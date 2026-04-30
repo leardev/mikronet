@@ -19,7 +19,7 @@ services:
       SEED_DEMO_DATA: "true"
       TEST_JWT_KEY: "e2e-test-signing-key-mikrotik-network-2025"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/api/v1/dashboard"]
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/v1/auth/status"]
       interval: 3s
       timeout: 3s
       retries: 15
