@@ -38,9 +38,10 @@ test.describe('Mobile Navigation', () => {
     await expect(page.getByRole('link', { name: 'Map' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible();
 
-    // Close menu via overlay
+    // Close menu via overlay (click right side, outside the 260px sidebar)
     const overlay = page.locator('[class*="overlay"]');
-    await overlay.click();
+    const viewport = page.viewportSize()!;
+    await overlay.click({ position: { x: viewport.width - 30, y: viewport.height / 2 } });
     await expect(sidebar).not.toHaveClass(/sidebarMobileOpen/);
   });
 

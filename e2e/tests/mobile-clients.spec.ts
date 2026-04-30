@@ -65,7 +65,7 @@ test.describe('Clients Page - Mobile', () => {
     expect(await tabs.count()).toBeGreaterThan(0);
 
     // Tabs should be visible
-    const visibleCount = await tabs.evaluateAll(els => els.filter(el => el.offsetParent !== null).length);
+    const visibleCount = await tabs.evaluateAll(els => els.filter(el => (el as HTMLElement).offsetParent !== null).length);
     expect(visibleCount).toBeGreaterThan(0);
   });
 

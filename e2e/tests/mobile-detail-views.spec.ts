@@ -341,17 +341,21 @@ test.describe('Map Country Detail - Mobile', () => {
       const viewport = page.viewportSize();
       if (!viewport) return;
 
-      // Each column should be roughly full-width (stacked)
-      for (let i = 0; i < await detailCols.count(); i++) {
-        const col = detailCols.nth(i);
-        if (await col.isVisible()) {
-          const box = await col.boundingBox();
-          if (box) {
-            // Column should NOT be side-by-side, so width should be > 50% of viewport
-            // (on desktop they'd be ~33% each)
-            expect(box.width).toBeGreaterThan(viewport.width * 0.4);
-          }
-        }
+      // Use evaluate to get all bounding boxes at once (avoids per-element timeout in CI)
+      const widths = await page.evaluate((selector) => {
+        const cols = document.querySelectorAll(selector);
+        return Array.from(cols)
+          .filter(el => {
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          })
+          .map(el => el.getBoundingClientRect().width);
+      }, '[class*="detailCol"], [class*="detailColumn"]');
+
+      for (const width of widths) {
+        // Column should NOT be side-by-side, so width should be > 50% of viewport
+        // (on desktop they'd be ~33% each)
+        expect(width).toBeGreaterThan(viewport.width * 0.4);
       }
     }
   });

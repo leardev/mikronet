@@ -73,24 +73,31 @@ test.describe('All Pages - Mobile Responsive Layout', () => {
       await page.goto(p.path);
       await waitForLoading(page);
 
-      // Check interactive elements have adequate touch target size
-      const buttons = page.locator('button:visible, a:visible');
-      const count = await buttons.count();
+      // Use evaluate to batch-get bounding boxes (avoids per-element timeouts on map page in CI)
+      const boxes = await page.evaluate(() => {
+        const elements = document.querySelectorAll('button, a');
+        return Array.from(elements)
+          .filter(el => {
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          })
+          .slice(0, 20)
+          .map(el => {
+            const rect = el.getBoundingClientRect();
+            return { width: rect.width, height: rect.height };
+          });
+      });
 
       let smallTargets = 0;
-      for (let i = 0; i < Math.min(count, 20); i++) {
-        const btn = buttons.nth(i);
-        const box = await btn.boundingBox();
-        if (box) {
-          // Allow some flexibility — either width or height should be >= 32px
-          // (strict 44px is ideal, but many icon buttons use padding for hit area)
-          if (box.width < 24 && box.height < 24) {
-            smallTargets++;
-          }
+      for (const box of boxes) {
+        // Allow some flexibility — either width or height should be >= 32px
+        // (strict 44px is ideal, but many icon buttons use padding for hit area)
+        if (box.width < 24 && box.height < 24) {
+          smallTargets++;
         }
       }
       // Allow up to 20% of elements to be small (icon buttons with padding)
-      const threshold = Math.ceil(Math.min(count, 20) * 0.2);
+      const threshold = Math.ceil(boxes.length * 0.2);
       expect(smallTargets).toBeLessThanOrEqual(threshold);
     });
 
