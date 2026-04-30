@@ -1,24 +1,142 @@
 stages:
   - build
+  - test
+  - push
+
+variables:
+  DOCKER_TLS_CERTDIR: ""
+  POSTGRES_PASSWORD: e2e_test_password
+  POSTGRES_DB: mikrotik_network
+  POSTGRES_USER: postgres
+
+# ─── Build ────────────────────────────────────────────────────────────────────
 
 build-backend:
   stage: build
   image: docker
+  services:
+    - docker:dind
   before_script:
     - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin $CI_REGISTRY
   script:
-    - docker build -t $CI_REGISTRY_IMAGE/backend:latest -f backend/Dockerfile backend/
-    - docker push $CI_REGISTRY_IMAGE/backend:latest
-  only:
-    - main
+    - docker build -t $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA -f backend/Dockerfile backend/
+    - docker push $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
 
 build-frontend:
   stage: build
   image: docker
+  services:
+    - docker:dind
   before_script:
     - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin $CI_REGISTRY
   script:
-    - docker build -t $CI_REGISTRY_IMAGE/frontend:latest -f frontend/Dockerfile frontend/
+    - docker build -t $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA -f frontend/Dockerfile frontend/
+    - docker push $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+build-e2e:
+  stage: build
+  image: docker
+  services:
+    - docker:dind
+  before_script:
+    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin $CI_REGISTRY
+  script:
+    - docker build -t $CI_REGISTRY_IMAGE/e2e:$CI_COMMIT_SHA -f e2e/Dockerfile e2e/
+    - docker push $CI_REGISTRY_IMAGE/e2e:$CI_COMMIT_SHA
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# ─── Test ─────────────────────────────────────────────────────────────────────
+
+unit-tests:
+  stage: test
+  image: docker
+  services:
+    - docker:dind
+  needs: []
+  script:
+    - docker build -f backend/Dockerfile.test -t mikrotik-unit-tests backend/
+    - docker run --rm mikrotik-unit-tests
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+e2e-tests:
+  stage: test
+  image: docker
+  services:
+    - docker:dind
+  needs: [build-backend, build-frontend, build-e2e]
+  before_script:
+    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin $CI_REGISTRY
+    - apk add --no-cache docker-compose || apk add --no-cache docker-cli-compose
+  script:
+    - |
+      # Pull pre-built images
+      docker pull $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
+      docker pull $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
+      docker pull $CI_REGISTRY_IMAGE/e2e:$CI_COMMIT_SHA
+
+      # Tag images to match what docker compose expects
+      docker tag $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA mikrotik-network-server-backend
+      docker tag $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA mikrotik-network-server-frontend
+      docker tag $CI_REGISTRY_IMAGE/e2e:$CI_COMMIT_SHA mikrotik-network-server-e2e
+
+      # Run E2E tests using pre-built images
+      export POSTGRES_PASSWORD="${POSTGRES_PASSWORD}"
+      export POSTGRES_DB="${POSTGRES_DB}"
+      export POSTGRES_USER="${POSTGRES_USER}"
+      export IPINFO_TOKEN=""
+
+      docker compose -f docker-compose.yml -f docker-compose.e2e.yml up \
+        --no-build \
+        --abort-on-container-exit \
+        --exit-code-from e2e
+  artifacts:
+    when: always
+    paths:
+      - e2e/playwright-report/
+      - e2e/test-results/
+    expire_in: 14 days
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# ─── Push ─────────────────────────────────────────────────────────────────────
+
+push-backend:
+  stage: push
+  image: docker
+  services:
+    - docker:dind
+  needs: [unit-tests, e2e-tests]
+  before_script:
+    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin $CI_REGISTRY
+  script:
+    - docker pull $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
+    - docker tag $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA $CI_REGISTRY_IMAGE/backend:latest
+    - docker push $CI_REGISTRY_IMAGE/backend:latest
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+
+push-frontend:
+  stage: push
+  image: docker
+  services:
+    - docker:dind
+  needs: [unit-tests, e2e-tests]
+  before_script:
+    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin $CI_REGISTRY
+  script:
+    - docker pull $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
+    - docker tag $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA $CI_REGISTRY_IMAGE/frontend:latest
     - docker push $CI_REGISTRY_IMAGE/frontend:latest
-  only:
-    - main
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"

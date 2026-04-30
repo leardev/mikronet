@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback, type TouchEvent } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -11,7 +11,9 @@ import {
   PanelLeftOpen,
   Menu,
   X,
+  RefreshCw,
 } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useIsMobile } from '../hooks/useIsMobile';
 import styles from './Layout.module.css';
 
@@ -25,11 +27,20 @@ const NAV_ITEMS = [
 
 const COLLAPSED_KEY = 'sidebar-collapsed';
 
+const PULL_THRESHOLD = 60;
+
 export function Layout() {
   const location = useLocation();
   const isMobile = useIsMobile();
+  const queryClient = useQueryClient();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === '1');
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const contentRef = useRef<HTMLElement>(null);
+  const [pullDistance, setPullDistance] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const touchStartY = useRef(0);
+  const pulling = useRef(false);
 
   const pageTitle =
     NAV_ITEMS.find((n) => n.to === location.pathname)?.label ?? 'Dashboard';
@@ -38,6 +49,41 @@ export function Layout() {
   useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname]);
+
+  // Pull-to-refresh touch handlers
+  const onTouchStart = useCallback((e: TouchEvent<HTMLElement>) => {
+    if (refreshing) return;
+    const el = contentRef.current;
+    if (!el || el.scrollTop > 0) return;
+    touchStartY.current = e.touches[0].clientY;
+    pulling.current = true;
+  }, [refreshing]);
+
+  const onTouchMove = useCallback((e: TouchEvent<HTMLElement>) => {
+    if (!pulling.current || refreshing) return;
+    const el = contentRef.current;
+    if (!el || el.scrollTop > 0) {
+      pulling.current = false;
+      setPullDistance(0);
+      return;
+    }
+    const dy = e.touches[0].clientY - touchStartY.current;
+    if (dy > 0) {
+      setPullDistance(Math.min(dy * 0.5, 100));
+    }
+  }, [refreshing]);
+
+  const onTouchEnd = useCallback(async () => {
+    if (!pulling.current) return;
+    pulling.current = false;
+    if (pullDistance >= PULL_THRESHOLD && !refreshing) {
+      setRefreshing(true);
+      setPullDistance(PULL_THRESHOLD);
+      await queryClient.invalidateQueries();
+      setRefreshing(false);
+    }
+    setPullDistance(0);
+  }, [pullDistance, refreshing, queryClient]);
 
   function toggleCollapsed() {
     setCollapsed((c) => {
@@ -95,7 +141,21 @@ export function Layout() {
           )}
           <span className={styles.breadcrumb}>{pageTitle}</span>
         </header>
-        <main className={styles.content}>
+        <main
+          ref={contentRef}
+          className={styles.content}
+          onTouchStart={onTouchStart}
+          onTouchMove={onTouchMove}
+          onTouchEnd={onTouchEnd}
+        >
+          {pullDistance > 0 && (
+            <div
+              className={`${styles.pullIndicator} ${refreshing ? styles.pullRefreshing : ''}`}
+              style={{ height: pullDistance }}
+            >
+              <RefreshCw size={20} className={refreshing ? styles.pullSpin : ''} />
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

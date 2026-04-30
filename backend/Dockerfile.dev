@@ -3,6 +3,7 @@ WORKDIR /src
 
 COPY MikrotikNetwork.slnx .
 COPY MikrotikNetwork.Api/MikrotikNetwork.Api.csproj MikrotikNetwork.Api/
+COPY MikrotikNetwork.Tests/MikrotikNetwork.Tests.csproj MikrotikNetwork.Tests/
 RUN dotnet restore
 
 COPY . .

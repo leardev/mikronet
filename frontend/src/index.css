@@ -80,13 +80,6 @@ body {
   font-family: var(--font-mono);
 }
 
-/* ── Mobile safe area ── */
-@supports (padding: env(safe-area-inset-bottom)) {
-  .content {
-    padding-bottom: max(24px, env(safe-area-inset-bottom));
-  }
-}
-
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
