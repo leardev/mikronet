@@ -6,8 +6,8 @@ import { getAppColor, useFaviconColors, AppIcon } from './AppIcons';
 import { DeviceIcon, guessIcon } from './DeviceIcon';
 import {
     ResponsiveContainer,
-    AreaChart,
-    Area,
+    LineChart,
+    Line,
     XAxis,
     YAxis,
     CartesianGrid,
@@ -181,6 +181,7 @@ interface AppChartProps {
 }
 
 function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChartProps) {
+    const [hoveredSeries, setHoveredSeries] = useState<string | null>(null);
     const seriesNamesList = useMemo(() => data?.seriesNames ?? [], [data]);
     const colorVersion = useFaviconColors(seriesNamesList);
 
@@ -201,17 +202,21 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
                 time: formatTime(pt.timestamp, hours),
                 _ts: pt.timestamp,
             };
+            let pointTotal = 0;
             for (const n of names) row[n] = 0;
             for (const s of pt.series) {
                 if (names.includes(s.name)) {
                     const val = s.txBytes + s.rxBytes;
                     row[s.name] = val;
                     totals[s.name] += val;
+                    pointTotal += val;
                 }
             }
+            row['Total'] = pointTotal;
             return row;
         });
 
+        colors['Total'] = '#ffffff';
         return { chartData: rows, seriesNames: names, colorMap: colors, totalByApp: totals };
     }, [data, hours, colorVersion]);
 
@@ -221,19 +226,13 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
 
     const visibleSeries = seriesNames.filter((n: string) => !hiddenSeries.has(n));
 
+    const showTotal = !hiddenSeries.has('Total');
+
     return (
         <div className={styles.chartLayout}>
             <div className={styles.chartWrap}>
                 <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={chartData} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
-                        <defs>
-                            {visibleSeries.map(name => (
-                                <linearGradient key={name} id={`tl-${name.replace(/[^a-zA-Z0-9]/g, '_')}`} x1="0" y1="0" x2="0" y2="1">
-                                    <stop offset="0%" stopColor={colorMap[name]} stopOpacity={0.3} />
-                                    <stop offset="100%" stopColor={colorMap[name]} stopOpacity={0.03} />
-                                </linearGradient>
-                            ))}
-                        </defs>
+                    <LineChart data={chartData} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
                         <CartesianGrid
                             horizontal
                             vertical={false}
@@ -268,30 +267,50 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
                             cursor={{ stroke: 'var(--border-default)', strokeWidth: 1 }}
                             isAnimationActive={false}
                         />
+                        {showTotal && (
+                            <Line
+                                type="monotone"
+                                dataKey="Total"
+                                stroke="#ffffff"
+                                strokeWidth={hoveredSeries === 'Total' ? 3 : 2}
+                                strokeOpacity={hoveredSeries && hoveredSeries !== 'Total' ? 0.2 : 1}
+                                strokeDasharray="4 2"
+                                dot={false}
+                                isAnimationActive={false}
+                            />
+                        )}
                         {visibleSeries.map(name => (
-                            <Area
+                            <Line
                                 key={name}
                                 type="monotone"
                                 dataKey={name}
-                                stackId="1"
                                 stroke={colorMap[name]}
-                                strokeWidth={1.5}
-                                fill={`url(#tl-${name.replace(/[^a-zA-Z0-9]/g, '_')})`}
+                                strokeWidth={hoveredSeries === name ? 3 : 1.5}
+                                strokeOpacity={hoveredSeries && hoveredSeries !== name ? 0.2 : 1}
                                 dot={false}
                                 isAnimationActive={false}
                             />
                         ))}
-                    </AreaChart>
+                    </LineChart>
                 </ResponsiveContainer>
             </div>
 
             {/* ── Legend (right side on desktop, below on mobile) ── */}
-            <div className={styles.legend}>
+            <div className={styles.legend} onMouseLeave={() => setHoveredSeries(null)}>
+                <div
+                    className={`${styles.legendItem} ${hiddenSeries.has('Total') ? styles.legendItemDimmed : ''}`}
+                    onClick={() => onToggleSeries('Total')}
+                    onMouseEnter={() => setHoveredSeries('Total')}
+                >
+                    <span className={styles.legendDot} style={{ background: '#ffffff', borderStyle: 'dashed' }} />
+                    <span className={styles.legendName}>Total</span>
+                </div>
                 {seriesNames.map((name: string) => (
                     <div
                         key={name}
                         className={`${styles.legendItem} ${hiddenSeries.has(name) ? styles.legendItemDimmed : ''}`}
                         onClick={() => onToggleSeries(name)}
+                        onMouseEnter={() => setHoveredSeries(name)}
                     >
                         <span className={styles.legendDot} style={{ background: colorMap[name] }} />
                         <span className={styles.legendIcon}>
@@ -316,6 +335,7 @@ interface TalkerChartProps {
 }
 
 function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: TalkerChartProps) {
+    const [hoveredSeries, setHoveredSeries] = useState<string | null>(null);
     const { chartData, talkerNames, colorMap, nameMap, iconMap, totalByKey } = useMemo(() => {
         if (!data || data.points.length === 0)
             return { chartData: [], talkerNames: [] as string[], colorMap: {} as Record<string, string>, nameMap: {} as Record<string, string>, iconMap: {} as Record<string, string>, totalByKey: {} as Record<string, number> };
@@ -353,15 +373,21 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
                 time: formatTime(pt.timestamp, hours),
                 _ts: pt.timestamp,
             };
+            let pointTotal = 0;
             for (const n of names) row[n] = 0;
             for (const s of pt.series) {
                 if (names.includes(s.name)) {
-                    row[s.name] = s.txBytes + s.rxBytes;
+                    const val = s.txBytes + s.rxBytes;
+                    row[s.name] = val;
+                    pointTotal += val;
                 }
             }
+            row['Total'] = pointTotal;
             return row;
         });
 
+        colors['Total'] = '#ffffff';
+        nm['Total'] = 'Total';
         return { chartData: rows, talkerNames: names, colorMap: colors, nameMap: nm, iconMap: icm, totalByKey: totals };
     }, [data, hours]);
 
@@ -371,19 +397,13 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
 
     const visibleSeries = talkerNames.filter((n: string) => !hiddenSeries.has(n));
 
+    const showTotal = !hiddenSeries.has('Total');
+
     return (
         <div className={styles.chartLayout}>
             <div className={styles.chartWrap}>
                 <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={chartData} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
-                        <defs>
-                            {visibleSeries.map(k => (
-                                <linearGradient key={k} id={`tk-${k.replace(/[^a-zA-Z0-9]/g, '_')}`} x1="0" y1="0" x2="0" y2="1">
-                                    <stop offset="0%" stopColor={colorMap[k]} stopOpacity={0.3} />
-                                    <stop offset="100%" stopColor={colorMap[k]} stopOpacity={0.03} />
-                                </linearGradient>
-                            ))}
-                        </defs>
+                    <LineChart data={chartData} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
                         <CartesianGrid
                             horizontal
                             vertical={false}
@@ -418,30 +438,50 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
                             cursor={{ stroke: 'var(--border-default)', strokeWidth: 1 }}
                             isAnimationActive={false}
                         />
+                        {showTotal && (
+                            <Line
+                                type="monotone"
+                                dataKey="Total"
+                                stroke="#ffffff"
+                                strokeWidth={hoveredSeries === 'Total' ? 3 : 2}
+                                strokeOpacity={hoveredSeries && hoveredSeries !== 'Total' ? 0.2 : 1}
+                                strokeDasharray="4 2"
+                                dot={false}
+                                isAnimationActive={false}
+                            />
+                        )}
                         {visibleSeries.map(k => (
-                            <Area
+                            <Line
                                 key={k}
                                 type="monotone"
                                 dataKey={k}
-                                stackId="1"
                                 stroke={colorMap[k]}
-                                strokeWidth={1.5}
-                                fill={`url(#tk-${k.replace(/[^a-zA-Z0-9]/g, '_')})`}
+                                strokeWidth={hoveredSeries === k ? 3 : 1.5}
+                                strokeOpacity={hoveredSeries && hoveredSeries !== k ? 0.2 : 1}
                                 dot={false}
                                 isAnimationActive={false}
                             />
                         ))}
-                    </AreaChart>
+                    </LineChart>
                 </ResponsiveContainer>
             </div>
 
             {/* ── Legend ── */}
-            <div className={styles.legend}>
+            <div className={styles.legend} onMouseLeave={() => setHoveredSeries(null)}>
+                <div
+                    className={`${styles.legendItem} ${hiddenSeries.has('Total') ? styles.legendItemDimmed : ''}`}
+                    onClick={() => onToggleSeries('Total')}
+                    onMouseEnter={() => setHoveredSeries('Total')}
+                >
+                    <span className={styles.legendDot} style={{ background: '#ffffff', borderStyle: 'dashed' }} />
+                    <span className={styles.legendName}>Total</span>
+                </div>
                 {talkerNames.map(key => (
                     <div
                         key={key}
                         className={`${styles.legendItem} ${hiddenSeries.has(key) ? styles.legendItemDimmed : ''}`}
                         onClick={() => onToggleSeries(key)}
+                        onMouseEnter={() => setHoveredSeries(key)}
                     >
                         <span className={styles.legendDot} style={{ background: colorMap[key] }} />
                         <span className={styles.legendIcon}>
