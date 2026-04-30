@@ -305,8 +305,8 @@ test.describe('Settings Detail Views - Mobile', () => {
       await waitForLoading(page);
       await assertNoHorizontalOverflow(page);
 
-      // Form inputs should be full width on mobile
-      const inputs = page.locator('input');
+      // Form text inputs should be full width on mobile
+      const inputs = page.locator('input[type="text"], input[type="password"], input[type="url"], input[type="email"], input:not([type])');
       if ((await inputs.count()) > 0) {
         const viewport = page.viewportSize();
         for (let i = 0; i < Math.min(await inputs.count(), 5); i++) {
@@ -314,7 +314,7 @@ test.describe('Settings Detail Views - Mobile', () => {
           if (await input.isVisible()) {
             const box = await input.boundingBox();
             if (box && viewport) {
-              // Input should take most of the width (at least 60%)
+              // Input should take most of the width (at least 40%)
               expect(box.width).toBeGreaterThan(viewport.width * 0.4);
             }
           }
