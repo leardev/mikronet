@@ -326,6 +326,9 @@ test.describe('Settings Detail Views - Mobile', () => {
 
 test.describe('Map Country Detail - Mobile', () => {
   test('country detail columns should stack on mobile', async ({ page }) => {
+    // Columns only stack on narrow viewports (mobile portrait)
+    test.skip((page.viewportSize()?.width ?? 0) > 767, 'Columns are side-by-side on wider viewports');
+
     await page.goto('/map');
     await waitForLoading(page);
 
