@@ -1432,8 +1432,10 @@ public class DevicePollingService(
                 }
                 else if (!client.IsConnected && hasOpenSession)
                 {
-                    // Transition: connected → disconnected — close the session
-                    session!.DisconnectedAt = now;
+                    // Transition: connected → disconnected — close the session.
+                    // Use LastSeenAt (when client was actually last in ARP) rather than now
+                    // (when disconnect was detected after the grace period expired).
+                    session!.DisconnectedAt = client.LastSeenAt;
                 }
             }
         }
