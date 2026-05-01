@@ -192,7 +192,7 @@ test.describe('Auth — UI Role Visibility', () => {
       localStorage.setItem('test_jwt_token', t);
     }, token);
     await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     // On mobile, open the hamburger menu if present
     const menuBtn = page.locator('header button').first();
@@ -224,7 +224,7 @@ test.describe('Auth — UI Role Visibility', () => {
       localStorage.setItem('test_jwt_token', t);
     }, token);
     await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     // On mobile, open the hamburger menu if present
     const menuBtn = page.locator('header button').first();

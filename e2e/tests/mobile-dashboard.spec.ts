@@ -23,10 +23,9 @@ test.describe('Dashboard Page - Mobile', () => {
     const table = page.locator('table');
     await expect(table.first()).toBeVisible();
 
-    // Should contain seeded device names
-    const tableText = await table.first().textContent();
-    expect(tableText).toContain('Main Router');
-    expect(tableText).toContain('Core Switch');
+    // Wait for seeded device names to appear (async data load)
+    await expect(table.first()).toContainText('Main Router');
+    await expect(table.first()).toContainText('Core Switch');
 
     // On mobile, certain columns should be hidden (Source, Type, Model)
     const headers = table.first().locator('th');
