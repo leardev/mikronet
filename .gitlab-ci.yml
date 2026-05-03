@@ -17,11 +17,11 @@ renovate:
   image: renovate/renovate:latest
   variables:
     RENOVATE_PLATFORM: gitlab
-    RENOVATE_ENDPOINT: ${CI_API_V4_URL}
+    RENOVATE_ENDPOINT: ${CI_SERVER_URL}/api/v4/
     RENOVATE_TOKEN: ${RENOVATE_TOKEN}
     RENOVATE_REPOSITORIES: ${CI_PROJECT_PATH}
     RENOVATE_GIT_AUTHOR: "Renovate Bot <renovate@noreply.gitlab.com>"
-    LOG_LEVEL: info
+    LOG_LEVEL: debug
   script:
     - renovate
   rules:
