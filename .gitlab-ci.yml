@@ -21,11 +21,8 @@ renovate:
     RENOVATE_TOKEN: ${RENOVATE_TOKEN}
     RENOVATE_REPOSITORIES: ${CI_PROJECT_PATH}
     RENOVATE_GIT_AUTHOR: "Renovate Bot <renovate@noreply.gitlab.com>"
-    LOG_LEVEL: debug
+    LOG_LEVEL: info
   script:
-    - echo "Endpoint=${CI_SERVER_URL}/api/v4/"
-    - echo "Project=${CI_PROJECT_PATH}"
-    - echo "Token length=$(echo -n $RENOVATE_TOKEN | wc -c)"
     - renovate
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
