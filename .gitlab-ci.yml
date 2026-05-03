@@ -1,4 +1,5 @@
 stages:
+  - check
   - build
   - test
   - push
@@ -9,6 +10,23 @@ variables:
   POSTGRES_DB: mikrotik_network
   POSTGRES_USER: postgres
 
+# ─── Check (Renovate) ────────────────────────────────────────────────────────
+
+renovate:
+  stage: check
+  image: renovate/renovate:latest
+  variables:
+    RENOVATE_PLATFORM: gitlab
+    RENOVATE_ENDPOINT: ${CI_API_V4_URL}
+    RENOVATE_TOKEN: ${RENOVATE_TOKEN}
+    RENOVATE_REPOSITORIES: ${CI_PROJECT_PATH}
+    LOG_LEVEL: info
+  script:
+    - renovate
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  needs: []
+
 # ─── Build ────────────────────────────────────────────────────────────────────
 
 build-backend:
@@ -17,9 +35,11 @@ build-backend:
   services:
     - docker:dind
   before_script:
-    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin $CI_REGISTRY
+    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin
+      $CI_REGISTRY
   script:
-    - docker build -t $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA -f backend/Dockerfile backend/
+    - docker build -t $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA -f
+      backend/Dockerfile backend/
     - docker push $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -31,9 +51,11 @@ build-frontend:
   services:
     - docker:dind
   before_script:
-    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin $CI_REGISTRY
+    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin
+      $CI_REGISTRY
   script:
-    - docker build -t $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA -f frontend/Dockerfile frontend/
+    - docker build -t $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA -f
+      frontend/Dockerfile frontend/
     - docker push $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -45,9 +67,11 @@ build-e2e:
   services:
     - docker:dind
   before_script:
-    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin $CI_REGISTRY
+    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin
+      $CI_REGISTRY
   script:
-    - docker build -t $CI_REGISTRY_IMAGE/e2e:$CI_COMMIT_SHA -f e2e/Dockerfile e2e/
+    - docker build -t $CI_REGISTRY_IMAGE/e2e:$CI_COMMIT_SHA -f e2e/Dockerfile
+      e2e/
     - docker push $CI_REGISTRY_IMAGE/e2e:$CI_COMMIT_SHA
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -73,9 +97,10 @@ e2e-tests:
   image: docker
   services:
     - docker:dind
-  needs: [build-backend, build-frontend, build-e2e]
+  needs: [ build-backend, build-frontend, build-e2e ]
   before_script:
-    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin $CI_REGISTRY
+    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin
+      $CI_REGISTRY
     - apk add --no-cache docker-compose || apk add --no-cache docker-cli-compose
   script:
     - |
@@ -116,12 +141,14 @@ push-backend:
   image: docker
   services:
     - docker:dind
-  needs: [unit-tests, e2e-tests]
+  needs: [ unit-tests, e2e-tests ]
   before_script:
-    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin $CI_REGISTRY
+    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin
+      $CI_REGISTRY
   script:
     - docker pull $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
-    - docker tag $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA $CI_REGISTRY_IMAGE/backend:latest
+    - docker tag $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
+      $CI_REGISTRY_IMAGE/backend:latest
     - docker push $CI_REGISTRY_IMAGE/backend:latest
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
@@ -131,12 +158,14 @@ push-frontend:
   image: docker
   services:
     - docker:dind
-  needs: [unit-tests, e2e-tests]
+  needs: [ unit-tests, e2e-tests ]
   before_script:
-    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin $CI_REGISTRY
+    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin
+      $CI_REGISTRY
   script:
     - docker pull $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
-    - docker tag $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA $CI_REGISTRY_IMAGE/frontend:latest
+    - docker tag $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
+      $CI_REGISTRY_IMAGE/frontend:latest
     - docker push $CI_REGISTRY_IMAGE/frontend:latest
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
