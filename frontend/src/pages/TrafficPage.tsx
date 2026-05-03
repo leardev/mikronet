@@ -225,7 +225,7 @@ export function TrafficPage() {
       color: getAppColor(a.application),
     }));
     return packBubbles(items, cloudWidth, cloudHeight);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, cloudWidth, cloudHeight, colorVersion]);
 
   return (
@@ -486,7 +486,7 @@ function DestinationRow({ dest }: { dest: TrafficDestinationDto }) {
           )}
           {domain || ip || 'Unknown'}
         </div>
-        {ip && <div className={styles.destIp} title={ip}>{ip}{dest.port ? `:${dest.port}` : ''}{domain ? '' : ' (no DNS)'}</div>}
+        {ip && <div className={styles.destIp} title={ip}>{ip}{dest.port ? `:${dest.port}` : ''}{dest.protocol ? `/${dest.protocol}` : ''}</div>}
         {dest.asn && <div className={styles.destAsn} title={dest.asn}>{dest.asn}</div>}
       </div>
       <div className={styles.detailStats}>

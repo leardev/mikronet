@@ -590,7 +590,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
                                 )}
                                 <span className={styles.destRowDomain} title={domain || d.ip || 'Unknown'}>{domain || d.ip || 'Unknown'}</span>
                               </div>
-                              {d.ip && <div className={styles.destRowIp} title={d.ip}>{d.ip}</div>}
+                              {d.ip && <div className={styles.destRowIp} title={d.ip}>{d.ip}{d.protocol ? `/${d.protocol}` : ''}</div>}
                             </div>
                           );
                         })}
@@ -641,7 +641,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
                             {domain || d.ip || 'Unknown'}
                           </span>
                           {domain && d.ip && (
-                            <span className={`${styles.destCardIp} mono`}>{d.ip}{d.port ? `:${d.port}` : ''}</span>
+                            <span className={`${styles.destCardIp} mono`}>{d.ip}{d.port ? `:${d.port}` : ''}{d.protocol ? `/${d.protocol}` : ''}</span>
                           )}
                         </div>
                         <span className={styles.destCardTotal}>{formatBytes(total)}</span>

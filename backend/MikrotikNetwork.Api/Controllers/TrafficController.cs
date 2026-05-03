@@ -41,7 +41,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         var appNames = grouped.Select(g => g.Application).ToList();
         var destQuery = await query
             .Where(t => appNames.Contains(t.Application))
-            .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port })
+            .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port, t.Protocol })
             .Select(g => new
             {
                 g.Key.Application,
@@ -49,6 +49,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                 Ip = g.Key.DestinationIp,
                 Asn = g.Key.DestinationAsn,
                 g.Key.Port,
+                g.Key.Protocol,
                 TxBytes = g.Sum(t => t.TxBytes),
                 RxBytes = g.Sum(t => t.RxBytes)
             })
@@ -58,9 +59,14 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             .GroupBy(d => d.Application)
             .ToDictionary(
                 g => g.Key,
-                g => g.OrderByDescending(d => d.TxBytes + d.RxBytes)
+                g => g.GroupBy(d => new { d.Domain, d.Ip, d.Asn, d.Port })
+                    .Select(dg => new TrafficDestinationDto(
+                        dg.Key.Domain, dg.Key.Ip, dg.Key.Asn, dg.Key.Port,
+                        MergeProtocolStrings(dg.Select(x => x.Protocol)),
+                        dg.Sum(x => x.TxBytes), dg.Sum(x => x.RxBytes),
+                        dg.Sum(x => x.TxBytes + x.RxBytes)))
+                    .OrderByDescending(d => d.TotalBytes)
                     .Take(5)
-                    .Select(d => new TrafficDestinationDto(d.Domain, d.Ip, d.Asn, d.Port, d.TxBytes, d.RxBytes, d.TxBytes + d.RxBytes))
                     .ToList() as IReadOnlyList<TrafficDestinationDto>
             );
 
@@ -84,7 +90,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     }
 
     /// <summary>
-    /// Merges applications like "TCP/40800", "TCP/12345" into a single "TCP" entry, 
+    /// Merges applications like "TCP/40800", "TCP/12345" into a single "TCP" entry,
     /// and "UDP/5101" into "UDP", with a PortBreakdown list.
     /// </summary>
     private static List<TrafficByApplicationDto> MergeUnclassifiedProtocols(
@@ -137,7 +143,9 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                 .SelectMany(p => destByApp.GetValueOrDefault(p.App.Application) ?? [])
                 .Concat(destByApp.GetValueOrDefault("TCP") ?? [])
                 .GroupBy(d => new { d.Domain, d.Ip, d.Asn })
-                .Select(g => new TrafficDestinationDto(g.Key.Domain, g.Key.Ip, g.Key.Asn, g.First().Port, g.Sum(x => x.TxBytes), g.Sum(x => x.RxBytes), g.Sum(x => x.TotalBytes)))
+                .Select(g => new TrafficDestinationDto(g.Key.Domain, g.Key.Ip, g.Key.Asn, g.First().Port,
+                    MergeProtocolStrings(g.Select(x => x.Protocol)),
+                    g.Sum(x => x.TxBytes), g.Sum(x => x.RxBytes), g.Sum(x => x.TotalBytes)))
                 .OrderByDescending(d => d.TotalBytes)
                 .Take(5)
                 .ToList();
@@ -156,7 +164,9 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                 .SelectMany(p => destByApp.GetValueOrDefault(p.App.Application) ?? [])
                 .Concat(destByApp.GetValueOrDefault("UDP") ?? [])
                 .GroupBy(d => new { d.Domain, d.Ip, d.Asn })
-                .Select(g => new TrafficDestinationDto(g.Key.Domain, g.Key.Ip, g.Key.Asn, g.First().Port, g.Sum(x => x.TxBytes), g.Sum(x => x.RxBytes), g.Sum(x => x.TotalBytes)))
+                .Select(g => new TrafficDestinationDto(g.Key.Domain, g.Key.Ip, g.Key.Asn, g.First().Port,
+                    MergeProtocolStrings(g.Select(x => x.Protocol)),
+                    g.Sum(x => x.TxBytes), g.Sum(x => x.RxBytes), g.Sum(x => x.TotalBytes)))
                 .OrderByDescending(d => d.TotalBytes)
                 .Take(5)
                 .ToList();
@@ -243,7 +253,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
 
         // Top destinations per matched application
         var destData = await matchingEntries
-            .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port })
+            .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port, t.Protocol })
             .Select(g => new
             {
                 Application = g.Key.Application,
@@ -251,6 +261,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                 Ip = g.Key.DestinationIp,
                 Asn = g.Key.DestinationAsn,
                 Port = g.Key.Port,
+                Protocol = g.Key.Protocol,
                 TxBytes = g.Sum(t => t.TxBytes),
                 RxBytes = g.Sum(t => t.RxBytes)
             })
@@ -260,9 +271,14 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             .GroupBy(d => d.Application)
             .ToDictionary(
                 g => g.Key,
-                g => g.OrderByDescending(d => d.TxBytes + d.RxBytes)
+                g => g.GroupBy(d => new { d.Domain, d.Ip, d.Asn, d.Port })
+                    .Select(dg => new TrafficDestinationDto(
+                        dg.Key.Domain, dg.Key.Ip, dg.Key.Asn, dg.Key.Port,
+                        MergeProtocolStrings(dg.Select(x => x.Protocol)),
+                        dg.Sum(x => x.TxBytes), dg.Sum(x => x.RxBytes),
+                        dg.Sum(x => x.TxBytes + x.RxBytes)))
+                    .OrderByDescending(d => d.TotalBytes)
                     .Take(5)
-                    .Select(d => new TrafficDestinationDto(d.Domain, d.Ip, d.Asn, d.Port, d.TxBytes, d.RxBytes, d.TxBytes + d.RxBytes))
                     .ToList() as IReadOnlyList<TrafficDestinationDto>
             );
 
@@ -288,23 +304,29 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         baseQuery = FilterByMergedApp(baseQuery, appName);
 
         var grouped = await baseQuery
-            .GroupBy(t => new { t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port })
+            .GroupBy(t => new { t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port, t.Protocol })
             .Select(g => new
             {
                 Domain = g.Key.DestinationDomain,
                 Ip = g.Key.DestinationIp,
                 Asn = g.Key.DestinationAsn,
                 Port = g.Key.Port,
+                Protocol = g.Key.Protocol,
                 TxBytes = g.Sum(t => t.TxBytes),
                 RxBytes = g.Sum(t => t.RxBytes)
             })
-            .OrderByDescending(g => g.TxBytes + g.RxBytes)
-            .Take(50)
             .ToListAsync();
 
-        var result = grouped.Select(g => new TrafficDestinationDto(
-            g.Domain, g.Ip, g.Asn, g.Port, g.TxBytes, g.RxBytes, g.TxBytes + g.RxBytes
-        )).ToList();
+        var result = grouped
+            .GroupBy(g => new { g.Domain, g.Ip, g.Asn, g.Port })
+            .Select(dg => new TrafficDestinationDto(
+                dg.Key.Domain, dg.Key.Ip, dg.Key.Asn, dg.Key.Port,
+                MergeProtocolStrings(dg.Select(x => x.Protocol)),
+                dg.Sum(x => x.TxBytes), dg.Sum(x => x.RxBytes),
+                dg.Sum(x => x.TxBytes + x.RxBytes)))
+            .OrderByDescending(d => d.TotalBytes)
+            .Take(50)
+            .ToList();
 
         return Ok(result);
     }
@@ -389,7 +411,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         var appNames = grouped.Select(g => g.Application).ToList();
         var destQuery = await db.TrafficEntries
             .Where(t => t.Timestamp >= since && t.SourceIp != null && clientIps.Contains(t.SourceIp) && appNames.Contains(t.Application))
-            .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port })
+            .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port, t.Protocol })
             .Select(g => new
             {
                 g.Key.Application,
@@ -397,6 +419,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                 Ip = g.Key.DestinationIp,
                 Asn = g.Key.DestinationAsn,
                 Port = g.Key.Port,
+                Protocol = g.Key.Protocol,
                 TxBytes = g.Sum(t => t.TxBytes),
                 RxBytes = g.Sum(t => t.RxBytes)
             })
@@ -406,9 +429,14 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             .GroupBy(d => d.Application)
             .ToDictionary(
                 g => g.Key,
-                g => g.OrderByDescending(d => d.TxBytes + d.RxBytes)
+                g => g.GroupBy(d => new { d.Domain, d.Ip, d.Asn, d.Port })
+                    .Select(dg => new TrafficDestinationDto(
+                        dg.Key.Domain, dg.Key.Ip, dg.Key.Asn, dg.Key.Port,
+                        MergeProtocolStrings(dg.Select(x => x.Protocol)),
+                        dg.Sum(x => x.TxBytes), dg.Sum(x => x.RxBytes),
+                        dg.Sum(x => x.TxBytes + x.RxBytes)))
+                    .OrderByDescending(d => d.TotalBytes)
                     .Take(5)
-                    .Select(d => new TrafficDestinationDto(d.Domain, d.Ip, d.Asn, d.Port, d.TxBytes, d.RxBytes, d.TxBytes + d.RxBytes))
                     .ToList() as IReadOnlyList<TrafficDestinationDto>
             );
 
@@ -429,6 +457,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                 g.Key.Ip,
                 g.FirstOrDefault()?.Asn,
                 null,
+                MergeProtocolStrings(g.Select(x => x.Protocol)),
                 g.Sum(d => d.TxBytes),
                 g.Sum(d => d.RxBytes),
                 g.Sum(d => d.TxBytes + d.RxBytes)))
@@ -536,15 +565,20 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
 
         // Top destinations (domain/IP)
         var topDests = await entries
-            .GroupBy(t => new { t.DestinationDomain, t.DestinationIp, t.DestinationAsn })
-            .Select(g => new { g.Key.DestinationDomain, g.Key.DestinationIp, g.Key.DestinationAsn, Tx = g.Sum(t => t.TxBytes), Rx = g.Sum(t => t.RxBytes) })
+            .GroupBy(t => new { t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Protocol })
+            .Select(g => new { g.Key.DestinationDomain, g.Key.DestinationIp, g.Key.DestinationAsn, g.Key.Protocol, Tx = g.Sum(t => t.TxBytes), Rx = g.Sum(t => t.RxBytes) })
             .OrderByDescending(g => g.Tx + g.Rx)
-            .Take(10)
             .ToListAsync();
 
-        var destDtos = topDests.Select(d => new TrafficDestinationDto(
-            d.DestinationDomain, d.DestinationIp, d.DestinationAsn, null, d.Tx, d.Rx, d.Tx + d.Rx
-        )).ToList();
+        var destDtos = topDests
+            .GroupBy(d => new { d.DestinationDomain, d.DestinationIp, d.DestinationAsn })
+            .Select(g => new TrafficDestinationDto(
+                g.Key.DestinationDomain, g.Key.DestinationIp, g.Key.DestinationAsn, null,
+                MergeProtocolStrings(g.Select(x => x.Protocol)),
+                g.Sum(x => x.Tx), g.Sum(x => x.Rx), g.Sum(x => x.Tx + x.Rx)))
+            .OrderByDescending(d => d.TotalBytes)
+            .Take(10)
+            .ToList();
 
         return Ok(new GeoCountryDetailDto(
             countryCode, countryName, totalTx, totalRx, connCount,
@@ -817,5 +851,19 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         if (appName is "TCP" or "UDP")
             return query.Where(t => t.Application == appName || t.Application.StartsWith(appName + "/"));
         return query.Where(t => t.Application == appName);
+    }
+
+    /// <summary>
+    /// Merges protocol strings (e.g. ["TCP","UDP"] → "tcp/udp", ["TCP"] → "tcp").
+    /// </summary>
+    private static string MergeProtocolStrings(IEnumerable<string?> protocols)
+    {
+        var distinct = protocols
+            .Where(p => !string.IsNullOrEmpty(p))
+            .Select(p => p!.ToLowerInvariant())
+            .Distinct()
+            .OrderBy(p => p)
+            .ToList();
+        return distinct.Count > 0 ? string.Join("/", distinct) : "unknown";
     }
 }
