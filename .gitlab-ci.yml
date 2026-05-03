@@ -18,8 +18,9 @@ renovate:
   variables:
     RENOVATE_PLATFORM: gitlab
     RENOVATE_ENDPOINT: ${CI_API_V4_URL}
-    RENOVATE_TOKEN: ${RENOVATE_TOKEN}
+    RENOVATE_TOKEN: ${CI_JOB_TOKEN}
     RENOVATE_REPOSITORIES: ${CI_PROJECT_PATH}
+    RENOVATE_GIT_AUTHOR: "Renovate Bot <renovate@noreply.gitlab.com>"
     LOG_LEVEL: info
   script:
     - renovate
