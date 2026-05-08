@@ -7,11 +7,12 @@ import { formatBytes, formatBitsPerSec, formatUptime } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiAccountMultiple, mdiMagnify, mdiArrowDown, mdiArrowUp, mdiEthernet, mdiWifi, mdiClock, mdiPulse, mdiEarth, mdiHistory } from '@mdi/js';
 import { AppIcon, FaviconImg, VendorIcon } from '../components/AppIcons';
-import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange } from '../components/TimeRangeSelector';
+import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange, ExternalTrafficToggle, useExternalOnly } from '../components/TimeRangeSelector';
 import { DetailPanel } from '../components/DetailPanel';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { SortableHeader } from '../components/SortableHeader';
 import { ClientTrafficGraph } from '../components/ClientTrafficGraph';
+import { PageHeader } from '../components/PageHeader';
 import styles from './ClientsPage.module.css';
 
 /** Live-updating relative time — ticks every second for recent, slows for older timestamps */
@@ -153,6 +154,7 @@ export function ClientsPage() {
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [hours, setHours] = useState(DEFAULT_HOURS);
+  const [externalOnly, setExternalOnly] = useExternalOnly();
 
   const { data: clients, isLoading } = useQuery({
     queryKey: ['clients', search, sourceFilter],
@@ -191,31 +193,29 @@ export function ClientsPage() {
 
   return (
     <div className={styles.page}>
-      <div className={styles.header}>
-        <h1 className={styles.title}>Clients</h1>
-        <div className={styles.filters}>
-          <TimeRangeSelector value={hours} onChange={setHours} />
-          <div className={styles.searchWrap}>
-            <MdiIcon path={mdiMagnify} size={14} className={styles.searchIcon} />
-            <input
-              className={styles.searchInput}
-              placeholder="Search by IP, MAC, name, or vendor..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
-          <select
-            className={styles.filterSelect}
-            value={sourceFilter}
-            onChange={(e) => setSourceFilter(e.target.value)}
-          >
-            <option value="">All Sources</option>
-            <option value="Mikrotik">Mikrotik</option>
-            <option value="UniFi">UniFi</option>
-            <option value="Multiple">Multiple</option>
-          </select>
+      <PageHeader title="Clients">
+        <TimeRangeSelector value={hours} onChange={setHours} />
+        <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
+        <div className={styles.searchWrap}>
+          <MdiIcon path={mdiMagnify} size={14} className={styles.searchIcon} />
+          <input
+            className={styles.searchInput}
+            placeholder="Search by IP, MAC, name, or vendor..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
         </div>
-      </div>
+        <select
+          className={styles.filterSelect}
+          value={sourceFilter}
+          onChange={(e) => setSourceFilter(e.target.value)}
+        >
+          <option value="">All Sources</option>
+          <option value="Mikrotik">Mikrotik</option>
+          <option value="UniFi">UniFi</option>
+          <option value="Multiple">Multiple</option>
+        </select>
+      </PageHeader>
 
       {sorted.length > 0 && (
         <div className={styles.stats}>
@@ -291,6 +291,7 @@ export function ClientsPage() {
               key={selectedClient.id}
               client={selectedClient}
               hours={hours}
+              externalOnly={externalOnly}
               expanded={detailExpanded}
               onToggleExpand={() => setDetailExpanded(e => !e)}
               onClose={() => { setSelectedClientId(null); setDetailExpanded(false); }}
@@ -307,7 +308,7 @@ export function ClientsPage() {
   );
 }
 
-function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggleExpand }: { client: ClientDto; onClose: () => void; onSaved: () => void; hours: number; expanded: boolean; onToggleExpand: () => void }) {
+function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expanded, onToggleExpand }: { client: ClientDto; onClose: () => void; onSaved: () => void; hours: number; externalOnly: boolean; expanded: boolean; onToggleExpand: () => void }) {
   const name = client.displayName || client.hostname || client.macAddress;
   const [editName, setEditName] = useState(client.displayName ?? '');
   const [editIcon, setEditIcon] = useState(effectiveIcon(client));
@@ -319,8 +320,8 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, expanded, onToggle
   });
 
   const { data: trafficData } = useQuery({
-    queryKey: ['client-traffic', client.id, hours],
-    queryFn: () => api.getClientTraffic(client.id, hours),
+    queryKey: ['client-traffic', client.id, hours, externalOnly],
+    queryFn: () => api.getClientTraffic(client.id, hours, externalOnly),
   });
 
   const { data: sessions } = useQuery({

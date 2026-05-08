@@ -10,10 +10,11 @@ import { AppIcon, FaviconImg } from '../components/AppIcons';
 import { formatBytes } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiEarth, mdiChevronRight, mdiArrowBottomRight, mdiArrowTopRight, mdiFlash, mdiMapMarker, mdiPulse, mdiLoading } from '@mdi/js';
-import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelector';
+import { TimeRangeSelector, DEFAULT_HOURS, ExternalTrafficToggle, useExternalOnly } from '../components/TimeRangeSelector';
 import { numericToAlpha2 } from '../countryCodeMap';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { SortableHeader } from '../components/SortableHeader';
+import { PageHeader } from '../components/PageHeader';
 import styles from './MapPage.module.css';
 
 const TOPO_URL = 'https://unpkg.com/world-atlas@2/countries-110m.json';
@@ -91,6 +92,7 @@ export function MapPage() {
   const [sortKey, setSortKey] = useState<GeoSortKey>('total');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [hours, setHours] = useState(DEFAULT_HOURS);
+  const [externalOnly, setExternalOnly] = useExternalOnly();
 
   const { data: geoData, isLoading } = useQuery({
     queryKey: ['geo-traffic', hours],
@@ -363,10 +365,10 @@ export function MapPage() {
 
   return (
     <div className={styles.page}>
-      <div className={styles.pageHeader}>
-        <h1 className={styles.title}>Traffic Map</h1>
+      <PageHeader title="Traffic Map">
         <TimeRangeSelector value={hours} onChange={setHours} />
-      </div>
+        <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
+      </PageHeader>
 
       {isLoading ? (
         <>

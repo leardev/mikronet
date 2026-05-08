@@ -28,6 +28,7 @@ type ViewMode = 'applications' | 'talkers';
 interface Props {
     hours: number;
     deviceId?: string;
+    externalOnly?: boolean;
 }
 
 function formatTime(timestamp: string, hours: number): string {
@@ -86,20 +87,20 @@ function CustomTooltip({ active, payload, label, colorMap, nameMap }: CustomTool
     );
 }
 
-export function TrafficTimeline({ hours, deviceId }: Props) {
+export function TrafficTimeline({ hours, deviceId, externalOnly }: Props) {
     const [mode, setMode] = useState<ViewMode>('applications');
     const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(new Set());
 
     const { data: appData } = useQuery({
-        queryKey: ['traffic-timeline', hours, deviceId],
-        queryFn: () => api.getTrafficTimeline(hours, 10, deviceId),
+        queryKey: ['traffic-timeline', hours, deviceId, externalOnly],
+        queryFn: () => api.getTrafficTimeline(hours, 10, deviceId, externalOnly),
         refetchInterval: 10_000,
         enabled: mode === 'applications',
     });
 
     const { data: talkerData } = useQuery({
-        queryKey: ['traffic-timeline-talkers', hours, deviceId],
-        queryFn: () => api.getTopTalkersTimeline(hours, 10, deviceId),
+        queryKey: ['traffic-timeline-talkers', hours, deviceId, externalOnly],
+        queryFn: () => api.getTopTalkersTimeline(hours, 10, deviceId, externalOnly),
         refetchInterval: 10_000,
         enabled: mode === 'talkers',
     });
@@ -219,7 +220,7 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
 
         colors['Total'] = '#ffffff';
         return { chartData: rows, seriesNames: names, colorMap: colors, totalByApp: totals };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [data, hours, colorVersion]);
 
     if (!data || chartData.length < 2) {

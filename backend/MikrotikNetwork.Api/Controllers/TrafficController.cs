@@ -13,14 +13,21 @@ namespace MikrotikNetwork.Api.Controllers;
 [Authorize(Policy = AuthConstants.ViewerPolicy)]
 public class TrafficController(AppDbContext db, DevicePollingService pollingService) : ControllerBase
 {
+    /// <summary>
+    /// Applies the externalOnly filter: excludes traffic with no DestinationCountry (i.e. internal/private IPs).
+    /// </summary>
+    private static IQueryable<TrafficEntry> ApplyExternalFilter(IQueryable<TrafficEntry> query, bool externalOnly)
+        => externalOnly ? query.Where(t => t.DestinationCountry != null) : query;
+
     [HttpGet("applications")]
-    public async Task<ActionResult<TrafficSummaryDto>> GetByApplication([FromQuery] double hours = 24, [FromQuery] Guid? deviceId = null)
+    public async Task<ActionResult<TrafficSummaryDto>> GetByApplication([FromQuery] double hours = 24, [FromQuery] Guid? deviceId = null, [FromQuery] bool externalOnly = false)
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
         var query = db.TrafficEntries.Where(t => t.Timestamp >= since);
         if (deviceId.HasValue)
             query = query.Where(t => t.DeviceId == deviceId.Value);
+        query = ApplyExternalFilter(query, externalOnly);
 
         var grouped = await query
             .GroupBy(t => t.Application)
@@ -177,7 +184,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     }
 
     [HttpGet("search")]
-    public async Task<ActionResult<TrafficSearchResultDto>> SearchTraffic([FromQuery] string q, [FromQuery] double hours = 24)
+    public async Task<ActionResult<TrafficSearchResultDto>> SearchTraffic([FromQuery] string q, [FromQuery] double hours = 24, [FromQuery] bool externalOnly = false)
     {
         if (string.IsNullOrWhiteSpace(q) || q.Length < 2)
             return Ok(new TrafficSearchResultDto([]));
@@ -186,14 +193,14 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         var term = q.Trim().ToLower();
 
         // Search across applications, domains, IPs, ASNs
-        var matchingEntries = db.TrafficEntries
+        var matchingEntries = ApplyExternalFilter(db.TrafficEntries
             .Where(t => t.Timestamp >= since && (
                 (t.Application != null && t.Application.ToLower().Contains(term)) ||
                 (t.DestinationDomain != null && t.DestinationDomain.ToLower().Contains(term)) ||
                 (t.DestinationIp != null && t.DestinationIp.ToLower().Contains(term)) ||
                 (t.DestinationAsn != null && t.DestinationAsn.ToLower().Contains(term)) ||
                 (t.SourceIp != null && t.SourceIp.ToLower().Contains(term))
-            ));
+            )), externalOnly);
 
         // Group by application to show which services matched
         var byApp = await matchingEntries
@@ -296,12 +303,13 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     }
 
     [HttpGet("applications/destinations/{*appName}")]
-    public async Task<ActionResult<IReadOnlyList<TrafficDestinationDto>>> GetDestinationsByApplication(string appName, [FromQuery] double hours = 24)
+    public async Task<ActionResult<IReadOnlyList<TrafficDestinationDto>>> GetDestinationsByApplication(string appName, [FromQuery] double hours = 24, [FromQuery] bool externalOnly = false)
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
         var baseQuery = db.TrafficEntries.Where(t => t.Timestamp >= since);
         baseQuery = FilterByMergedApp(baseQuery, appName);
+        baseQuery = ApplyExternalFilter(baseQuery, externalOnly);
 
         var grouped = await baseQuery
             .GroupBy(t => new { t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port, t.Protocol })
@@ -332,12 +340,13 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     }
 
     [HttpGet("applications/clients/{*appName}")]
-    public async Task<ActionResult<IReadOnlyList<TrafficByClientDto>>> GetClientsByApplication(string appName, [FromQuery] double hours = 24)
+    public async Task<ActionResult<IReadOnlyList<TrafficByClientDto>>> GetClientsByApplication(string appName, [FromQuery] double hours = 24, [FromQuery] bool externalOnly = false)
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
         var baseQuery = db.TrafficEntries.Where(t => t.Timestamp >= since && t.SourceIp != null);
         baseQuery = FilterByMergedApp(baseQuery, appName);
+        baseQuery = ApplyExternalFilter(baseQuery, externalOnly);
 
         var grouped = await baseQuery
             .GroupBy(t => t.SourceIp!)
@@ -378,7 +387,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     }
 
     [HttpGet("clients/{clientId:long}/applications")]
-    public async Task<ActionResult<ClientTrafficSummaryDto>> GetApplicationsByClient(long clientId, [FromQuery] double hours = 24)
+    public async Task<ActionResult<ClientTrafficSummaryDto>> GetApplicationsByClient(long clientId, [FromQuery] double hours = 24, [FromQuery] bool externalOnly = false)
     {
         var client = await db.Clients.FindAsync(clientId);
         if (client == null) return NotFound();
@@ -391,8 +400,11 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         if (!string.IsNullOrEmpty(client.Ipv6Address))
             clientIps.AddRange(client.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
-        var grouped = await db.TrafficEntries
-            .Where(t => t.Timestamp >= since && t.SourceIp != null && clientIps.Contains(t.SourceIp))
+        var clientQuery = ApplyExternalFilter(
+            db.TrafficEntries.Where(t => t.Timestamp >= since && t.SourceIp != null && clientIps.Contains(t.SourceIp)),
+            externalOnly);
+
+        var grouped = await clientQuery
             .GroupBy(t => t.Application)
             .Select(g => new
             {
@@ -409,8 +421,9 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
 
         // Fetch top destinations per application for this client
         var appNames = grouped.Select(g => g.Application).ToList();
-        var destQuery = await db.TrafficEntries
-            .Where(t => t.Timestamp >= since && t.SourceIp != null && clientIps.Contains(t.SourceIp) && appNames.Contains(t.Application))
+        var destQuery = await ApplyExternalFilter(
+            db.TrafficEntries.Where(t => t.Timestamp >= since && t.SourceIp != null && clientIps.Contains(t.SourceIp) && appNames.Contains(t.Application)),
+            externalOnly)
             .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port, t.Protocol })
             .Select(g => new
             {
@@ -621,13 +634,15 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     public async Task<ActionResult<TrafficTimelineDto>> GetTrafficTimeline(
         [FromQuery] double hours = 24,
         [FromQuery] int topN = 10,
-        [FromQuery] Guid? deviceId = null)
+        [FromQuery] Guid? deviceId = null,
+        [FromQuery] bool externalOnly = false)
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
         var query = db.TrafficEntries.Where(t => t.Timestamp >= since);
         if (deviceId.HasValue)
             query = query.Where(t => t.DeviceId == deviceId.Value);
+        query = ApplyExternalFilter(query, externalOnly);
 
         // Determine bucket size based on range
         var bucketSeconds = hours switch
@@ -703,13 +718,15 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     public async Task<ActionResult<TopTalkerTimelineDto>> GetTopTalkersTimeline(
         [FromQuery] double hours = 24,
         [FromQuery] int topN = 10,
-        [FromQuery] Guid? deviceId = null)
+        [FromQuery] Guid? deviceId = null,
+        [FromQuery] bool externalOnly = false)
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
         var query = db.TrafficEntries.Where(t => t.Timestamp >= since && t.SourceIp != null);
         if (deviceId.HasValue)
             query = query.Where(t => t.DeviceId == deviceId.Value);
+        query = ApplyExternalFilter(query, externalOnly);
 
         var bucketSeconds = hours switch
         {
