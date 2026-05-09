@@ -24,7 +24,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
-        var query = db.TrafficEntries.Where(t => t.Timestamp >= since);
+        var query = db.TrafficEntries.Where(t => t.Timestamp >= since && !t.IsRouterOriginated);
         if (deviceId.HasValue)
             query = query.Where(t => t.DeviceId == deviceId.Value);
         query = ApplyExternalFilter(query, externalOnly);
@@ -194,7 +194,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
 
         // Search across applications, domains, IPs, ASNs
         var matchingEntries = ApplyExternalFilter(db.TrafficEntries
-            .Where(t => t.Timestamp >= since && (
+            .Where(t => t.Timestamp >= since && !t.IsRouterOriginated && (
                 (t.Application != null && t.Application.ToLower().Contains(term)) ||
                 (t.DestinationDomain != null && t.DestinationDomain.ToLower().Contains(term)) ||
                 (t.DestinationIp != null && t.DestinationIp.ToLower().Contains(term)) ||
@@ -307,7 +307,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
-        var baseQuery = db.TrafficEntries.Where(t => t.Timestamp >= since);
+        var baseQuery = db.TrafficEntries.Where(t => t.Timestamp >= since && !t.IsRouterOriginated);
         baseQuery = FilterByMergedApp(baseQuery, appName);
         baseQuery = ApplyExternalFilter(baseQuery, externalOnly);
 
@@ -344,7 +344,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
-        var baseQuery = db.TrafficEntries.Where(t => t.Timestamp >= since && t.SourceIp != null);
+        var baseQuery = db.TrafficEntries.Where(t => t.Timestamp >= since && !t.IsRouterOriginated && t.SourceIp != null);
         baseQuery = FilterByMergedApp(baseQuery, appName);
         baseQuery = ApplyExternalFilter(baseQuery, externalOnly);
 
@@ -535,7 +535,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         countryCode = countryCode.ToUpperInvariant();
         var since = DateTime.UtcNow.AddHours(-hours);
 
-        var entries = db.TrafficEntries.Where(t => t.Timestamp >= since && t.DestinationCountry == countryCode);
+        var entries = db.TrafficEntries.Where(t => t.Timestamp >= since && !t.IsRouterOriginated && t.DestinationCountry == countryCode);
 
         // Aggregate summary
         var totalTx = await entries.SumAsync(t => t.TxBytes);
@@ -639,7 +639,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
-        var query = db.TrafficEntries.Where(t => t.Timestamp >= since);
+        var query = db.TrafficEntries.Where(t => t.Timestamp >= since && !t.IsRouterOriginated);
         if (deviceId.HasValue)
             query = query.Where(t => t.DeviceId == deviceId.Value);
         query = ApplyExternalFilter(query, externalOnly);
@@ -723,7 +723,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
-        var query = db.TrafficEntries.Where(t => t.Timestamp >= since && t.SourceIp != null);
+        var query = db.TrafficEntries.Where(t => t.Timestamp >= since && !t.IsRouterOriginated && t.SourceIp != null);
         if (deviceId.HasValue)
             query = query.Where(t => t.DeviceId == deviceId.Value);
         query = ApplyExternalFilter(query, externalOnly);

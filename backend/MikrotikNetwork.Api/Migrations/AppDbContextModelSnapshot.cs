@@ -544,6 +544,9 @@ namespace MikrotikNetwork.Api.Migrations
                     b.Property<Guid>("DeviceId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("IsRouterOriginated")
+                        .HasColumnType("boolean");
+
                     b.Property<int?>("Port")
                         .HasColumnType("integer");
 

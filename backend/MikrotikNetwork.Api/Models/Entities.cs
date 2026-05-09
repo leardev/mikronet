@@ -191,6 +191,8 @@ public class TrafficEntry
 
     [MaxLength(2)]
     public string? DestinationCountry { get; set; }
+
+    public bool IsRouterOriginated { get; set; }
 }
 
 public class GeoTrafficSummary
