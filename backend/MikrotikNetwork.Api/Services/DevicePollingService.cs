@@ -668,6 +668,7 @@ public class DevicePollingService(
                 conn.TryGetValue("repl-bytes", out var replBytesStr);
                 conn.TryGetValue("orig-fasttrack-bytes", out var origFtStr);
                 conn.TryGetValue("repl-fasttrack-bytes", out var replFtStr);
+                conn.TryGetValue("reply-src-address", out var replySrcAddrRaw);
 
                 // Require src-address + dst-address: real connection entries always have both.
                 // DNS cache/static entries (which can contaminate the stream after a desync)
@@ -691,7 +692,21 @@ public class DevicePollingService(
                 var (srcIp, _) = ParseAddress(srcAddrRaw);
                 if (srcIp == null) continue;
                 var srcIsLocal = IsInLocalSubnet(srcIp, localSubnets);
-                if (!srcIsLocal) { skippedSrcNotLocal++; continue; }
+                var srcIsRouter = routerOwnIps.Contains(srcIp);
+
+                // Check for DSTNAT: source is external but reply-src-address (the real
+                // destination after NAT) is a local server. This handles port-forwarded
+                // connections where internet traffic is forwarded to a local host.
+                string? dstNatLocalIp = null;
+                if (!srcIsLocal && !srcIsRouter && replySrcAddrRaw != null)
+                {
+                    var (replySrcIp, _) = ParseAddress(replySrcAddrRaw);
+                    if (replySrcIp != null && IsInLocalSubnet(replySrcIp, localSubnets))
+                        dstNatLocalIp = replySrcIp;
+                }
+                if (!srcIsLocal && !srcIsRouter && dstNatLocalIp == null) { skippedSrcNotLocal++; continue; }
+
+                var isDstNat = dstNatLocalIp != null;
 
                 long.TryParse(origBytesStr ?? "0", out var origBytes);
                 long.TryParse(replBytesStr ?? "0", out var replBytes);
@@ -703,6 +718,10 @@ public class DevicePollingService(
                 // Only sum them if a firmware variant reports them separately (ft > bytes).
                 var totalTx = origFtBytes <= origBytes ? origBytes : origBytes + origFtBytes;
                 var totalRx = replFtBytes <= replBytes ? replBytes : replBytes + replFtBytes;
+
+                // For DSTNAT: orig-bytes = external→server (RX for local server),
+                // repl-bytes = server→external (TX for local server). Swap perspective.
+                if (isDstNat) (totalTx, totalRx) = (totalRx, totalTx);
 
                 // Port comes as a separate field in RouterOS API
                 int? dstPort = int.TryParse(dstPortStr, out var dp) ? dp : null;
@@ -736,43 +755,56 @@ public class DevicePollingService(
                 // Skip if no new bytes (connection was already tracked)
                 if (deltaForTx == 0 && deltaForRx == 0) continue;
 
-                // Router's own IPs: track bytes for the device client entry but skip
-                // traffic/geo aggregation to avoid double-counting NATted connections.
-                if (routerOwnIps.Contains(srcIp))
+                // Determine effective client and peer IPs:
+                // - Normal outbound: client = src (local), peer = dst (external)
+                // - DSTNAT inbound: client = reply-src (local server), peer = src (external)
+                var clientIp = isDstNat ? dstNatLocalIp! : srcIp;
+                var peerIp = isDstNat ? srcIp : dstIp;
+
+                // Router's own IPs: track bytes for the device client entry.
+                // Still aggregate for traffic/geo analysis so router-originated traffic
+                // (DNS, NTP, updates, etc.) appears in the traffic view. The connection
+                // table always shows pre-NAT source IPs, so SRCNAT'd client traffic
+                // keeps its real client IP — no double-counting occurs.
+                var isRouterOwn = routerOwnIps.Contains(clientIp);
+                if (isRouterOwn)
                 {
                     routerTxBytes += deltaForTx;
                     routerRxBytes += deltaForRx;
-                    continue;
                 }
 
                 // Accumulate DELTA bytes per client IP for this poll interval.
                 // Using deltas (not cumulative) avoids the startup spike where prev=0 and
                 // cumulative bytes from long-lived connections inflate the rate enormously.
-                if (!perClientBytes.TryGetValue(srcIp, out var existing))
-                    perClientBytes[srcIp] = (deltaForTx, deltaForRx);
-                else
-                    perClientBytes[srcIp] = (existing.TxBytes + deltaForTx, existing.RxBytes + deltaForRx);
+                // Skip for router-own traffic — those bytes are tracked via routerOwnBytes.
+                if (!isRouterOwn)
+                {
+                    if (!perClientBytes.TryGetValue(clientIp, out var existing))
+                        perClientBytes[clientIp] = (deltaForTx, deltaForRx);
+                    else
+                        perClientBytes[clientIp] = (existing.TxBytes + deltaForTx, existing.RxBytes + deltaForRx);
+                }
 
-                // Classify application
-                var app = ApplicationClassifier.Classify(proto, dstPort, dstIp);
-                var geo = geoIp.Lookup(dstIp);
+                // Classify application — use peer IP for geo (for DSTNAT this is the external source)
+                var app = ApplicationClassifier.Classify(proto, dstPort, peerIp);
+                var geo = geoIp.Lookup(peerIp);
                 if (geo != null)
                     app = ApplicationClassifier.RefineByAsn(app, geo.AsName, geo.AsDomain);
 
-                // Resolve destination domain from DNS cache, or try reverse DNS
-                if (!_dnsReverseMap.TryGetValue(dstIp, out var dstDomain))
+                // Resolve peer domain from DNS cache, or try reverse DNS
+                if (!_dnsReverseMap.TryGetValue(peerIp, out var dstDomain))
                 {
                     // Try async reverse DNS for IPs not in RouterOS cache
-                    if (!_ptrAttempted.ContainsKey(dstIp))
+                    if (!_ptrAttempted.ContainsKey(peerIp))
                     {
-                        _ptrAttempted[dstIp] = true;
+                        _ptrAttempted[peerIp] = true;
                         try
                         {
-                            var hostEntry = await System.Net.Dns.GetHostEntryAsync(dstIp);
-                            if (hostEntry.HostName != dstIp)
+                            var hostEntry = await System.Net.Dns.GetHostEntryAsync(peerIp);
+                            if (hostEntry.HostName != peerIp)
                             {
                                 var resolved = hostEntry.HostName.ToLowerInvariant();
-                                _dnsReverseMap[dstIp] = resolved;
+                                _dnsReverseMap[peerIp] = resolved;
                                 dstDomain = resolved;
                             }
                         }
@@ -785,11 +817,11 @@ public class DevicePollingService(
 
                 var dstAsn = geo?.AsName;
 
-                // Aggregate DELTA traffic by app + source IP + destination domain
-                var aggKey = (app, srcIp, dstDomain);
+                // Aggregate DELTA traffic by app + client IP + destination domain
+                var aggKey = (app, clientIp, dstDomain);
                 if (!trafficAgg.TryGetValue(aggKey, out var existingTraffic))
                 {
-                    trafficAgg[aggKey] = (proto.ToUpperInvariant(), dstPort ?? 0, dstIp, dstDomain, dstAsn, deltaForTx, deltaForRx);
+                    trafficAgg[aggKey] = (proto.ToUpperInvariant(), dstPort ?? 0, peerIp, dstDomain, dstAsn, deltaForTx, deltaForRx);
                 }
                 else
                 {
@@ -837,9 +869,23 @@ public class DevicePollingService(
             foreach (var conn in allConnections)
             {
                 conn.TryGetValue("dst-address", out var da);
+                conn.TryGetValue("src-address", out var sa);
+                conn.TryGetValue("reply-src-address", out var rsa);
                 if (da == null) continue;
-                var dIp = da.Contains(':') ? da[..da.LastIndexOf(':')] : da.Split(':')[0];
-                var g = geoIp.Lookup(dIp);
+
+                // For DSTNAT connections (port forwarding): the dst-address is the router's
+                // WAN IP, not a useful geo target. Use src-address (the external peer) instead.
+                string geoTargetRaw = da;
+                if (rsa != null && sa != null)
+                {
+                    var (rsaIp, _) = ParseAddress(rsa);
+                    if (rsaIp != null && IsInLocalSubnet(rsaIp, localSubnets))
+                        geoTargetRaw = sa;
+                }
+
+                var (geoIpAddr, _) = ParseAddress(geoTargetRaw);
+                if (geoIpAddr == null) continue;
+                var g = geoIp.Lookup(geoIpAddr);
                 if (g == null || g.CountryCode == "??") continue;
 
                 conn.TryGetValue("orig-bytes", out var ob);
