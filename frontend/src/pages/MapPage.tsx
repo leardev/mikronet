@@ -15,6 +15,7 @@ import { numericToAlpha2 } from '../countryCodeMap';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { SortableHeader } from '../components/SortableHeader';
 import { PageHeader } from '../components/PageHeader';
+import { useTheme } from '../hooks/useTheme';
 import styles from './MapPage.module.css';
 
 const TOPO_URL = 'https://unpkg.com/world-atlas@2/countries-110m.json';
@@ -82,6 +83,7 @@ type GlobeFeature = any;
 
 export function MapPage() {
   const isMobile = useIsMobile();
+  const { theme } = useTheme();
   const globeHeight = isMobile ? 300 : 560;
   const globeRef = useRef<any>(null);    // eslint-disable-line @typescript-eslint/no-explicit-any
   const containerRef = useRef<HTMLDivElement>(null);
@@ -430,14 +432,16 @@ export function MapPage() {
                 width={globeWidth}
                 height={globeHeight}
                 backgroundColor="rgba(0,0,0,0)"
-                globeImageUrl="//unpkg.com/three-globe/example/img/earth-night.jpg"
+                globeImageUrl={theme === 'light'
+                  ? '//unpkg.com/three-globe/example/img/earth-day.jpg'
+                  : '//unpkg.com/three-globe/example/img/earth-night.jpg'}
                 showAtmosphere={true}
                 atmosphereColor="#006fff"
                 atmosphereAltitude={0.15}
                 polygonsData={countries}
                 polygonCapColor={capColor}
-                polygonSideColor={() => 'rgba(0,20,50,0.6)'}
-                polygonStrokeColor={() => '#2e3035'}
+                polygonSideColor={() => theme === 'light' ? 'rgba(180,200,220,0.6)' : 'rgba(0,20,50,0.6)'}
+                polygonStrokeColor={() => theme === 'light' ? '#b0b4ba' : '#2e3035'}
                 polygonLabel={labelFn}
                 polygonAltitude={altFn}
                 polygonsTransitionDuration={300}

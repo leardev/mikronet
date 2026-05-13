@@ -229,6 +229,45 @@
   justify-content: flex-end;
 }
 
+.addDeviceWrap {
+  position: relative;
+}
+
+.addDeviceMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  min-width: 180px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  padding: 4px 0;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+}
+
+.addDeviceItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  background: none;
+  border: none;
+  color: var(--text-primary);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 100ms;
+}
+
+.addDeviceItem:hover {
+  background: var(--bg-hover);
+}
+
+.addDeviceItem svg {
+  color: var(--text-tertiary);
+}
+
 .deviceIcon {
   flex-shrink: 0;
   color: var(--text-tertiary);

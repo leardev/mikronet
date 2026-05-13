@@ -1,0 +1,85 @@
+using MikrotikNetwork.Api.Models;
+
+namespace MikrotikNetwork.Api.Services.Polling;
+
+/// <summary>
+/// Interface for polling network devices. Implement this to add support for new device types
+/// (e.g. TP-Link switches, SwitchOS devices, etc.).
+/// </summary>
+public interface IDevicePoller : IDisposable
+{
+    /// <summary>Whether this poller can handle the given device.</summary>
+    bool CanPoll(Device device);
+
+    /// <summary>Poll the device and return all available data.</summary>
+    Task<DevicePollResult> PollAsync(DevicePollContext context, CancellationToken ct);
+
+    /// <summary>Dispose any persistent connection for the given device.</summary>
+    void DisposeConnection(Guid deviceId);
+}
+
+/// <summary>Context passed to a poller with everything it needs to poll a device.</summary>
+public record DevicePollContext(
+    Device Device,
+    string DecryptedPassword,
+    /// <summary>
+    /// Cross-device MAC→IP mapping for switch ARP enrichment.
+    /// Populated by the orchestrator from other devices' ARP tables.
+    /// </summary>
+    IReadOnlyDictionary<string, KnownMacInfo>? KnownMacIps = null
+);
+
+/// <summary>Known MAC address info from other devices (used for switch bridge host enrichment).</summary>
+public record KnownMacInfo(string Ip4, string? Ip6, string? Hostname);
+
+/// <summary>Result of polling a device — contains all data collected.</summary>
+public class DevicePollResult
+{
+    // System info
+    public double? CpuUsage { get; init; }
+    public long? MemoryUsed { get; init; }
+    public long? MemoryTotal { get; init; }
+    public long? UptimeSeconds { get; init; }
+    public string? Model { get; init; }
+    public string? FirmwareVersion { get; init; }
+    public string? SerialNumber { get; init; }
+    public string? MacAddress { get; init; }
+
+    // ARP / MAC table entries (deduplicated, best-candidate-selected)
+    public IReadOnlyList<PolledArpEntry> ArpEntries { get; init; } = [];
+
+    // LLDP/CDP neighbors (raw, before device-ID matching)
+    public IReadOnlyList<PolledNeighbor> Neighbors { get; init; } = [];
+
+    // DHCP hostname enrichment (MAC → hostname)
+    public IReadOnlyDictionary<string, string> DhcpHostnames { get; init; } = new Dictionary<string, string>();
+
+    // Detected LAN interfaces
+    public IReadOnlySet<string> LanInterfaces { get; init; } = new HashSet<string>();
+
+    // IP addresses belonging to the device itself
+    public IReadOnlySet<string> OwnIpAddresses { get; init; } = new HashSet<string>();
+}
+
+/// <summary>A single ARP / MAC table entry discovered by the poller.</summary>
+public record PolledArpEntry(
+    string MacAddress,
+    string? IpAddress,
+    /// <summary>Comma-separated IPv6 addresses.</summary>
+    string? Ipv6Addresses,
+    string? Interface,
+    string? Hostname,
+    bool IsComplete,
+    /// <summary>All IPv4 addresses seen for this MAC (including the primary).</summary>
+    IReadOnlySet<string> AllIpv4Addresses
+);
+
+/// <summary>A single LLDP/CDP neighbor discovered by the poller.</summary>
+public record PolledNeighbor(
+    string LocalInterface,
+    string? RemoteIdentity,
+    string? RemoteIp,
+    string? RemoteInterface,
+    string? RemotePlatform,
+    string? RemoteMac
+);

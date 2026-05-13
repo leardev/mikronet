@@ -5,13 +5,16 @@ import { Card, Button, StatusBadge, Modal, Input, Select, EmptyState, SourceBadg
 import { formatUptime, formatPercent } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiServer, mdiPlus, mdiDelete, mdiWifi } from '@mdi/js';
+import { DeviceTypes, defaultPortForType } from '../deviceTypes';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { SortableHeader } from '../components/SortableHeader';
 import styles from './DevicesPage.module.css';
 
-const DEVICE_TYPES = [
-  { value: 'RouterOsRouter', label: 'RouterOS Router' },
-  { value: 'RouterOsSwitch', label: 'RouterOS Switch' },
+const DEVICE_TYPE_OPTIONS = [
+  { value: DeviceTypes.RouterOsRouter, label: formatDeviceType(DeviceTypes.RouterOsRouter) },
+  { value: DeviceTypes.RouterOsSwitch, label: formatDeviceType(DeviceTypes.RouterOsSwitch) },
+  { value: DeviceTypes.TpLinkSwitch, label: formatDeviceType(DeviceTypes.TpLinkSwitch) },
+  { value: DeviceTypes.SwitchOsSwitch, label: formatDeviceType(DeviceTypes.SwitchOsSwitch) },
 ];
 
 type DevSortKey = 'status' | 'name' | 'source' | 'type' | 'host' | 'mac' | 'model' | 'firmware' | 'cpu' | 'uptime';
@@ -37,7 +40,7 @@ export function DevicesPage() {
   const queryClient = useQueryClient();
   const { data: devices, isLoading } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices, refetchInterval: 5_000 });
   const [showAdd, setShowAdd] = useState(false);
-  const [form, setForm] = useState<DeviceCreateDto>({ name: '', host: '', port: 8728, username: 'admin', password: '', deviceType: 'RouterOsRouter' });
+  const [form, setForm] = useState<DeviceCreateDto>({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), username: 'admin', password: '', deviceType: DeviceTypes.RouterOsRouter });
   const [sortKey, setSortKey] = useState<DevSortKey>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
 
@@ -71,7 +74,7 @@ export function DevicesPage() {
   });
 
   function resetForm() {
-    setForm({ name: '', host: '', port: 8728, username: 'admin', password: '', deviceType: 'RouterOsRouter' });
+    setForm({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), username: 'admin', password: '', deviceType: DeviceTypes.RouterOsRouter });
   }
 
   function handleSubmit() {
@@ -162,7 +165,7 @@ export function DevicesPage() {
           <Input label="Host / IP" placeholder="192.168.88.1" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} />
           <Input label="API Port" type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} />
           <Select label="Device Type" value={form.deviceType} onChange={(e) => setForm({ ...form, deviceType: e.target.value })}>
-            {DEVICE_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            {DEVICE_TYPE_OPTIONS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
           </Select>
           <Input label="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
           <Input label="Password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />

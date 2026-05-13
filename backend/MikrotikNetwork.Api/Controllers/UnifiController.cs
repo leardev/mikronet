@@ -11,7 +11,7 @@ namespace MikrotikNetwork.Api.Controllers;
 [ApiController]
 [Route("api/v1/[controller]")]
 [Authorize(Policy = AuthConstants.AdminPolicy)]
-public class UnifiController(AppDbContext db, UnifiApiService unifiApi, CredentialProtectionService credentials) : ControllerBase
+public class UnifiController(AppDbContext db, UnifiApiService unifiApi, CredentialProtectionService credentials, IServiceScopeFactory scopeFactory) : ControllerBase
 {
     // === Config CRUD ===
 
@@ -19,7 +19,7 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi, Credenti
     public async Task<ActionResult<UnifiConfigDto?>> GetConfig()
     {
         var config = await db.UnifiConfigs.FirstOrDefaultAsync();
-        if (config is null) return Ok((UnifiConfigDto?)null);
+        if (config is null) return NoContent();
         return Ok(ToDto(config));
     }
 
@@ -42,11 +42,28 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi, Credenti
             CreatedAt = DateTime.UtcNow
         };
 
-        // Test connection
-        config.ConnectionStatus = await unifiApi.TestConnectionAsync(config.ApiHost, dto.ApiKey, config.TrustSelfSignedCert);
-
+        // Save immediately, test connection in background
+        config.ConnectionStatus = "Pending";
         db.UnifiConfigs.Add(config);
         await db.SaveChangesAsync();
+
+        // Fire-and-forget connection test
+        var configId = config.Id;
+        var apiHost = config.ApiHost;
+        var apiKey = dto.ApiKey;
+        var trustSelfSigned = config.TrustSelfSignedCert;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var status = await unifiApi.TestConnectionAsync(apiHost, apiKey, trustSelfSigned);
+                using var scope = scopeFactory.CreateScope();
+                var scopedDb = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var c = await scopedDb.UnifiConfigs.FindAsync(configId);
+                if (c is not null) { c.ConnectionStatus = status; await scopedDb.SaveChangesAsync(); }
+            }
+            catch { /* logged inside TestConnectionAsync */ }
+        });
 
         return CreatedAtAction(nameof(GetConfig), ToDto(config));
     }
@@ -70,9 +87,28 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi, Credenti
             config.EncryptedApiKey = credentials.Protect(dto.ApiKey);
         }
 
-        config.ConnectionStatus = await unifiApi.TestConnectionAsync(config.ApiHost, apiKey, config.TrustSelfSignedCert);
-
+        // Save immediately, test connection in background
+        config.ConnectionStatus = "Pending";
         await db.SaveChangesAsync();
+
+        // Fire-and-forget connection test
+        var configId = config.Id;
+        var host = config.ApiHost;
+        var key = apiKey;
+        var trustSelfSigned = config.TrustSelfSignedCert;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var status = await unifiApi.TestConnectionAsync(host, key, trustSelfSigned);
+                using var scope = scopeFactory.CreateScope();
+                var scopedDb = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var c = await scopedDb.UnifiConfigs.FindAsync(configId);
+                if (c is not null) { c.ConnectionStatus = status; await scopedDb.SaveChangesAsync(); }
+            }
+            catch { /* logged inside TestConnectionAsync */ }
+        });
+
         return Ok(ToDto(config));
     }
 
@@ -135,10 +171,29 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi, Credenti
 
         try
         {
-            // Sync devices
-            var apiDevices = await unifiApi.GetDevicesAsync(config.ApiHost, apiKey, config.SiteName, config.TrustSelfSignedCert);
+            // Fetch all data in parallel
+            var devicesTask = unifiApi.GetDevicesAsync(config.ApiHost, apiKey, config.SiteName, config.TrustSelfSignedCert);
+            var clientsTask = unifiApi.GetClientsAsync(config.ApiHost, apiKey, config.SiteName, config.TrustSelfSignedCert);
+            var networksTask = unifiApi.GetNetworksAsync(config.ApiHost, apiKey, config.SiteName, config.TrustSelfSignedCert);
+            var broadcastsTask = unifiApi.GetWifiBroadcastsAsync(config.ApiHost, apiKey, config.SiteName, config.TrustSelfSignedCert);
+            await Task.WhenAll(devicesTask, clientsTask, networksTask, broadcastsTask);
+
+            var apiDevices = devicesTask.Result;
+            var apiClients = clientsTask.Result;
+            var apiNetworks = networksTask.Result;
+            var apiBroadcasts = broadcastsTask.Result;
+
+            // Remove existing data
             var existingDevices = await db.UnifiDevices.Where(d => d.UnifiConfigId == config.Id).ToListAsync();
             db.UnifiDevices.RemoveRange(existingDevices);
+            var existingClients = await db.UnifiClients.Where(c => c.UnifiConfigId == config.Id).ToListAsync();
+            db.UnifiClients.RemoveRange(existingClients);
+            var existingNetworks = await db.UnifiNetworks.Where(n => n.UnifiConfigId == config.Id).ToListAsync();
+            db.UnifiNetworks.RemoveRange(existingNetworks);
+            var existingBroadcasts = await db.UnifiWifiBroadcasts.Where(b => b.UnifiConfigId == config.Id).ToListAsync();
+            db.UnifiWifiBroadcasts.RemoveRange(existingBroadcasts);
+
+            // Sync devices
             foreach (var d in apiDevices)
             {
                 // Derive device type from features list
@@ -166,9 +221,6 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi, Credenti
             }
 
             // Sync clients
-            var apiClients = await unifiApi.GetClientsAsync(config.ApiHost, apiKey, config.SiteName, config.TrustSelfSignedCert);
-            var existingClients = await db.UnifiClients.Where(c => c.UnifiConfigId == config.Id).ToListAsync();
-            db.UnifiClients.RemoveRange(existingClients);
             foreach (var c in apiClients)
             {
                 db.UnifiClients.Add(new UnifiClient
@@ -183,9 +235,6 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi, Credenti
             }
 
             // Sync networks
-            var apiNetworks = await unifiApi.GetNetworksAsync(config.ApiHost, apiKey, config.SiteName, config.TrustSelfSignedCert);
-            var existingNetworks = await db.UnifiNetworks.Where(n => n.UnifiConfigId == config.Id).ToListAsync();
-            db.UnifiNetworks.RemoveRange(existingNetworks);
             foreach (var n in apiNetworks)
             {
                 db.UnifiNetworks.Add(new UnifiNetwork
@@ -200,9 +249,6 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi, Credenti
             }
 
             // Sync WiFi broadcasts
-            var apiBroadcasts = await unifiApi.GetWifiBroadcastsAsync(config.ApiHost, apiKey, config.SiteName, config.TrustSelfSignedCert);
-            var existingBroadcasts = await db.UnifiWifiBroadcasts.Where(b => b.UnifiConfigId == config.Id).ToListAsync();
-            db.UnifiWifiBroadcasts.RemoveRange(existingBroadcasts);
             foreach (var b in apiBroadcasts)
             {
                 var freqs = b.BroadcastingFrequenciesGHz != null

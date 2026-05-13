@@ -7,8 +7,14 @@ services:
       dockerfile: Dockerfile.dev
     volumes:
       - ./backend:/src
+      # Isolate build artifacts so the container (root) doesn't re-own host obj/bin
+      - /src/MikrotikNetwork.Api/obj
+      - /src/MikrotikNetwork.Api/bin
+      - /src/MikrotikNetwork.Tests/obj
+      - /src/MikrotikNetwork.Tests/bin
     environment:
       DOTNET_USE_POLLING_FILE_WATCHER: "true"
+      DPAPI_KEYS_PATH: /data/dpkeys
 
   frontend:
     build:

@@ -595,7 +595,12 @@ export const api = {
   purgeAllData: () => postJson<DataPurgeResultDto>('/settings/purge/all', {}),
 
   // === UniFi Integration ===
-  getUnifiConfig: () => fetchJson<UnifiConfigDto | null>('/unifi/config'),
+  getUnifiConfig: async (): Promise<UnifiConfigDto | null> => {
+    const res = await fetch(`${BASE}/unifi/config`, { headers: authHeaders() });
+    if (res.status === 204) return null;
+    if (!res.ok) throw new Error(`API error: ${res.status}`);
+    return res.json();
+  },
   createUnifiConfig: (dto: UnifiConfigCreateDto) => postJson<UnifiConfigDto>('/unifi/config', dto),
   updateUnifiConfig: (dto: UnifiConfigUpdateDto) => putJson<UnifiConfigDto>('/unifi/config', dto),
   deleteUnifiConfig: () => deleteReq('/unifi/config'),
@@ -736,12 +741,15 @@ export interface TopologyNodeDto {
   deviceType: string;
   status: string;
   model: string | null;
+  isDiscovered: boolean;
+  icon: string | null;
 }
 
 export interface TopologyLinkDto {
   sourceDeviceId: string;
   localInterface: string;
   targetDeviceId: string | null;
+  effectiveTargetId: string | null;
   remoteIdentity: string | null;
   remoteIp: string | null;
   remoteInterface: string | null;

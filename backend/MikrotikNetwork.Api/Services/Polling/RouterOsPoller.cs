@@ -1,0 +1,525 @@
+using System.Collections.Concurrent;
+using System.Net.Sockets;
+using Microsoft.Extensions.Logging;
+using MikrotikNetwork.Api.Models;
+
+namespace MikrotikNetwork.Api.Services.Polling;
+
+/// <summary>
+/// Polls Mikrotik RouterOS devices (both routers and CRS switches running RouterOS).
+/// Manages persistent TCP connections to the RouterOS API.
+/// </summary>
+public sealed class RouterOsPoller : IDevicePoller
+{
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(60);
+
+    private static readonly HashSet<string> LanInterfaceTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ether", "bridge", "vlan", "bonding", "slave"
+    };
+
+    private readonly ConcurrentDictionary<Guid, RouterOsClient> _persistentClients = new();
+    private readonly ILogger<RouterOsPoller> _logger;
+
+    public RouterOsPoller(ILogger<RouterOsPoller> logger)
+    {
+        _logger = logger;
+    }
+
+    public bool CanPoll(Device device) =>
+        device.DeviceType is DeviceType.RouterOsRouter or DeviceType.RouterOsSwitch;
+
+    public async Task<DevicePollResult> PollAsync(DevicePollContext context, CancellationToken ct)
+    {
+        var device = context.Device;
+        var client = await GetOrConnectAsync(device, context.DecryptedPassword, ct);
+
+        // System info
+        var (cpu, memUsed, memTotal, uptime, model, firmware, serial, mac) = await PollSystemInfoAsync(client, device, ct);
+
+        // LAN interfaces
+        var lanInterfaces = await FetchLanInterfacesAsync(client, device, ct);
+
+        // Own IPs
+        var ownIps = await FetchRouterOwnIpsAsync(client, ct);
+
+        // ARP / MAC table
+        var arpEntries = await PollArpEntriesAsync(client, device, lanInterfaces, ownIps, context.KnownMacIps, ct);
+
+        // DHCP hostnames
+        var dhcpHostnames = await FetchDhcpHostnamesAsync(client, ct);
+
+        // LLDP/CDP neighbors
+        var neighbors = await PollNeighborsAsync(client, ct);
+
+        return new DevicePollResult
+        {
+            CpuUsage = cpu,
+            MemoryUsed = memUsed,
+            MemoryTotal = memTotal,
+            UptimeSeconds = uptime,
+            Model = model,
+            FirmwareVersion = firmware,
+            SerialNumber = serial,
+            MacAddress = mac,
+            ArpEntries = arpEntries,
+            Neighbors = neighbors,
+            DhcpHostnames = dhcpHostnames,
+            LanInterfaces = lanInterfaces,
+            OwnIpAddresses = ownIps,
+        };
+    }
+
+    /// <summary>
+    /// Gets the persistent RouterOS connection for a device.
+    /// Used by the orchestrator for router-specific operations (traffic, DNS cache).
+    /// </summary>
+    public async Task<RouterOsClient> GetConnectionAsync(Device device, string password, CancellationToken ct)
+    {
+        return await GetOrConnectAsync(device, password, ct);
+    }
+
+    public void DisposeConnection(Guid deviceId)
+    {
+        if (_persistentClients.TryRemove(deviceId, out var client))
+        {
+            try { client.Dispose(); } catch { /* ignore */ }
+        }
+    }
+
+    public void Dispose()
+    {
+        foreach (var kvp in _persistentClients)
+        {
+            try { kvp.Value.Dispose(); } catch { /* ignore */ }
+        }
+        _persistentClients.Clear();
+    }
+
+    // ========== Connection Management ==========
+
+    private async Task<RouterOsClient> GetOrConnectAsync(Device device, string password, CancellationToken ct)
+    {
+        if (_persistentClients.TryGetValue(device.Id, out var existing))
+        {
+            try
+            {
+                await existing.ExecuteAsync("/system/identity/print", ct);
+                return existing;
+            }
+            catch
+            {
+                try { existing.Dispose(); } catch { /* ignore */ }
+                _persistentClients.TryRemove(device.Id, out _);
+            }
+        }
+
+        var client = await RouterOsClient.ConnectAsync(device.Host, device.Port, ConnectTimeout, ct);
+        await client.LoginAsync(device.Username, password, ct);
+        _persistentClients[device.Id] = client;
+        return client;
+    }
+
+    // ========== System Info ==========
+
+    private async Task<(double? Cpu, long? MemUsed, long? MemTotal, long? Uptime, string? Model, string? Firmware, string? Serial, string? Mac)>
+        PollSystemInfoAsync(RouterOsClient client, Device device, CancellationToken ct)
+    {
+        double? cpu = null;
+        long? memUsed = null, memTotal = null, uptime = null;
+        string? model = null, firmware = null, serial = null, mac = null;
+
+        var resource = await client.ExecuteSingleAsync("/system/resource/print", ct);
+        if (resource != null)
+        {
+            if (resource.TryGetValue("cpu-load", out var cpuLoad) && double.TryParse(cpuLoad, out var cpuVal))
+                cpu = cpuVal;
+            if (resource.TryGetValue("free-memory", out var freeMem) && long.TryParse(freeMem, out var free) &&
+                resource.TryGetValue("total-memory", out var totalMem) && long.TryParse(totalMem, out var total))
+            {
+                memTotal = total;
+                memUsed = total - free;
+            }
+            if (resource.TryGetValue("uptime", out var uptimeStr))
+                uptime = ParseRouterOsUptime(uptimeStr);
+            if (resource.TryGetValue("board-name", out var boardName))
+                model = boardName;
+            if (resource.TryGetValue("version", out var version))
+                firmware = version;
+        }
+
+        try
+        {
+            var routerboard = await client.ExecuteSingleAsync("/system/routerboard/print", ct);
+            if (routerboard != null)
+            {
+                if (routerboard.TryGetValue("serial-number", out var s)) serial = s;
+                if (routerboard.TryGetValue("model", out var m)) model = m;
+            }
+        }
+        catch { /* Not all devices support /system/routerboard */ }
+
+        if (device.MacAddress == null)
+        {
+            try
+            {
+                var ifaces = await client.ExecuteAsync("/interface/print", ct);
+                mac = ifaces
+                    .Where(i => i.ContainsKey("mac-address") && i.TryGetValue("type", out var t) && t == "ether")
+                    .Select(i => i["mac-address"])
+                    .FirstOrDefault();
+            }
+            catch { }
+        }
+
+        return (cpu, memUsed, memTotal, uptime, model, firmware, serial, mac);
+    }
+
+    // ========== LAN Interfaces ==========
+
+    private async Task<HashSet<string>> FetchLanInterfacesAsync(RouterOsClient client, Device device, CancellationToken ct)
+    {
+        var lanIfaces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(device.LanInterfaceList))
+        {
+            var configuredLists = device.LanInterfaceList
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            try
+            {
+                var listMembers = await client.ExecuteAsync("/interface/list/member/print", ct);
+                foreach (var member in listMembers)
+                {
+                    if (!member.TryGetValue("list", out var list)) continue;
+                    if (!configuredLists.Any(l => string.Equals(l, list, StringComparison.OrdinalIgnoreCase))) continue;
+                    if (member.TryGetValue("interface", out var iface) && !string.IsNullOrWhiteSpace(iface))
+                        lanIfaces.Add(iface);
+                }
+            }
+            catch { /* interface lists may not exist */ }
+
+            if (lanIfaces.Count > 0)
+            {
+                _logger.LogDebug("LAN interfaces (from device config '{Lists}'): {Interfaces}",
+                    device.LanInterfaceList, string.Join(", ", lanIfaces));
+                return lanIfaces;
+            }
+            _logger.LogWarning("Device {Name}: configured LAN list '{Lists}' resolved no interfaces — falling back to auto-detect",
+                device.Name, device.LanInterfaceList);
+        }
+
+        try
+        {
+            var interfaces = await client.ExecuteAsync("/interface/print", ct);
+            foreach (var iface in interfaces)
+            {
+                if (!iface.TryGetValue("name", out var name)) continue;
+                if (!iface.TryGetValue("type", out var type)) continue;
+                if (iface.TryGetValue("disabled", out var disabled) && disabled == "true") continue;
+                if (LanInterfaceTypes.Contains(type))
+                    lanIfaces.Add(name);
+            }
+        }
+        catch { /* non-critical */ }
+
+        _logger.LogDebug("LAN interfaces (auto-detect fallback): {Interfaces}", string.Join(", ", lanIfaces));
+        return lanIfaces;
+    }
+
+    // ========== Own IPs ==========
+
+    private static async Task<HashSet<string>> FetchRouterOwnIpsAsync(RouterOsClient client, CancellationToken ct)
+    {
+        var ownIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var addresses = await client.ExecuteAsync("/ip/address/print", ct);
+            foreach (var addr in addresses)
+            {
+                if (!addr.TryGetValue("address", out var cidr)) continue;
+                var slash = cidr.IndexOf('/');
+                var ip = slash > 0 ? cidr[..slash] : cidr;
+                ownIps.Add(ip);
+            }
+        }
+        catch { }
+
+        try
+        {
+            var addresses6 = await client.ExecuteAsync("/ipv6/address/print", ct);
+            foreach (var addr in addresses6)
+            {
+                if (!addr.TryGetValue("address", out var cidr)) continue;
+                var slash = cidr.IndexOf('/');
+                var ip = slash > 0 ? cidr[..slash] : cidr;
+                ownIps.Add(ip);
+            }
+        }
+        catch { }
+
+        return ownIps;
+    }
+
+    // ========== ARP / MAC Table ==========
+
+    private async Task<List<PolledArpEntry>> PollArpEntriesAsync(
+        RouterOsClient client, Device device,
+        HashSet<string> lanInterfaces, HashSet<string> routerOwnIps,
+        IReadOnlyDictionary<string, KnownMacInfo>? knownMacIps,
+        CancellationToken ct)
+    {
+        try
+        {
+            var arpList = await client.ExecuteAsync("/ip/arp/print", ct);
+
+            List<Dictionary<string, string>> ndList = [];
+            try { ndList = await client.ExecuteAsync("/ipv6/neighbor/print", ct); }
+            catch { /* IPv6 not enabled */ }
+
+            _logger.LogDebug("Device {Name}: raw ARP count={Arp}, raw ND count={Nd}, LAN interfaces={Lan}",
+                device.Name, arpList.Count, ndList.Count, string.Join(",", lanInterfaces));
+
+            // Best candidate per MAC: (bestIpv4, ip4Complete, ipv6s, iface, allIp4s)
+            var candidates = new Dictionary<string, (string? Ip4, bool Ip4Complete, HashSet<string> Ip6s, string? Iface, HashSet<string> AllIp4s)>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var arp in arpList)
+            {
+                if (!arp.TryGetValue("address", out var ip)) continue;
+                if (!arp.TryGetValue("mac-address", out var mac)) continue;
+                if (IsLinkLocalIp(ip)) continue;
+                if (routerOwnIps.Contains(ip)) continue;
+
+                arp.TryGetValue("interface", out var iface);
+                if (lanInterfaces.Count > 0 && (iface == null || !lanInterfaces.Contains(iface))) continue;
+
+                var isComplete = !arp.TryGetValue("complete", out var comp) || comp != "false";
+
+                if (!candidates.TryGetValue(mac, out var c))
+                {
+                    candidates[mac] = (ip, isComplete, [], iface, [ip]);
+                }
+                else
+                {
+                    c.AllIp4s.Add(ip);
+                    if (isComplete && !c.Ip4Complete)
+                        candidates[mac] = (ip, true, c.Ip6s, iface ?? c.Iface, c.AllIp4s);
+                    // When quality is equal, keep the existing one (stable)
+                }
+            }
+
+            foreach (var nd in ndList)
+            {
+                if (!nd.TryGetValue("address", out var ip)) continue;
+                if (!nd.TryGetValue("mac-address", out var mac)) continue;
+                if (IsLinkLocalIp(ip)) continue;
+                if (routerOwnIps.Contains(ip)) continue;
+
+                if (nd.TryGetValue("status", out var ndStatus) &&
+                    (ndStatus == "incomplete" || ndStatus == "failed" || ndStatus == "noarp"))
+                    continue;
+
+                nd.TryGetValue("interface", out var iface);
+                if (lanInterfaces.Count > 0 && (iface == null || !lanInterfaces.Contains(iface))) continue;
+
+                if (!candidates.TryGetValue(mac, out var c))
+                {
+                    candidates[mac] = (null, false, [ip], iface, []);
+                }
+                else
+                {
+                    if (c.Ip6s.Count < 10)
+                        c.Ip6s.Add(ip);
+                    if (c.Iface == null && iface != null)
+                        candidates[mac] = (c.Ip4, c.Ip4Complete, c.Ip6s, iface, c.AllIp4s);
+                }
+            }
+
+            // Bridge host table enrichment for switches
+            var bridgeHostnames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (device.DeviceType == DeviceType.RouterOsSwitch)
+            {
+                try
+                {
+                    var bridgeHosts = await client.ExecuteAsync("/interface/bridge/host/print", ct);
+                    foreach (var host in bridgeHosts)
+                    {
+                        if (!host.TryGetValue("mac-address", out var mac)) continue;
+                        if (host.TryGetValue("local", out var local) && local == "true") continue;
+                        if (host.TryGetValue("dynamic", out var dyn) && dyn == "false") continue;
+                        if (mac.Length >= 2 && (Convert.ToByte(mac[..2], 16) & 1) != 0) continue;
+
+                        host.TryGetValue("on-interface", out var bridgePort);
+
+                        if (candidates.TryGetValue(mac, out var existing2) && existing2.Ip4 != null)
+                        {
+                            if (existing2.Iface == null && bridgePort != null)
+                                candidates[mac] = (existing2.Ip4, existing2.Ip4Complete, existing2.Ip6s, bridgePort, existing2.AllIp4s);
+                        }
+                        else if (knownMacIps != null && knownMacIps.TryGetValue(mac.ToUpperInvariant(), out var known))
+                        {
+                            var ip6Set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                            if (known.Ip6 != null)
+                                foreach (var a in known.Ip6.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                                    ip6Set.Add(a);
+                            candidates[mac] = (known.Ip4, true, ip6Set, bridgePort, [known.Ip4]);
+                            if (known.Hostname != null)
+                                bridgeHostnames[mac.ToUpperInvariant()] = known.Hostname;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Device {Name}: bridge host table not available", device.Name);
+                }
+            }
+
+            // Convert candidates to PolledArpEntry list
+            var result = new List<PolledArpEntry>();
+            foreach (var (mac, (ip4, ip4Complete, ip6s, iface, allIp4s)) in candidates)
+            {
+                var primaryIp = ip4 ?? ip6s.FirstOrDefault();
+                if (primaryIp == null) continue;
+
+                var ip6Csv = ip6s.Count > 0 ? string.Join(",", ip6s) : null;
+                bridgeHostnames.TryGetValue(mac.ToUpperInvariant(), out var hostname);
+
+                result.Add(new PolledArpEntry(
+                    MacAddress: mac,
+                    IpAddress: primaryIp,
+                    Ipv6Addresses: ip6Csv,
+                    Interface: iface,
+                    Hostname: hostname,
+                    IsComplete: ip4 != null && ip4Complete,
+                    AllIpv4Addresses: allIp4s
+                ));
+            }
+
+            _logger.LogDebug("Device {Name}: {Count} ARP/ND entries ({V6} with IPv6)",
+                device.Name, result.Count, candidates.Count(c => c.Value.Ip6s.Count > 0));
+
+            return result;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to fetch ARP table from {Name}", device.Name);
+            return [];
+        }
+    }
+
+    // ========== DHCP Hostnames ==========
+
+    private static async Task<Dictionary<string, string>> FetchDhcpHostnamesAsync(RouterOsClient client, CancellationToken ct)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var leases = await client.ExecuteAsync("/ip/dhcp-server/lease/print", ct);
+            foreach (var lease in leases)
+            {
+                if (lease.TryGetValue("mac-address", out var mac) &&
+                    lease.TryGetValue("host-name", out var hostname) &&
+                    !string.IsNullOrWhiteSpace(hostname))
+                {
+                    result[mac.ToUpperInvariant()] = hostname;
+                }
+            }
+        }
+        catch { /* Device may not have DHCP server configured */ }
+        return result;
+    }
+
+    // ========== LLDP/CDP Neighbors ==========
+
+    private async Task<List<PolledNeighbor>> PollNeighborsAsync(RouterOsClient client, CancellationToken ct)
+    {
+        try
+        {
+            var neighbors = await client.ExecuteAsync("/ip/neighbor/print", ct);
+            if (neighbors.Count == 0) return [];
+
+            // Deduplicate: RouterOS reports separate entries for IPv4 and IPv6.
+            // Group by (local interface, MAC) to merge them into a single entry.
+            var deduped = new Dictionary<string, Dictionary<string, string>>();
+            foreach (var neighbor in neighbors)
+            {
+                neighbor.TryGetValue("interface", out var localIface);
+                neighbor.TryGetValue("mac-address", out var remoteMac);
+                neighbor.TryGetValue("address", out var remoteIp);
+
+                var dedupKey = $"{localIface ?? "?"}|{remoteMac?.ToUpperInvariant() ?? "?"}";
+                if (!deduped.ContainsKey(dedupKey))
+                {
+                    deduped[dedupKey] = neighbor;
+                }
+                else if (remoteIp != null && remoteIp.Contains('.') && !remoteIp.Contains(':'))
+                {
+                    deduped[dedupKey]["address"] = remoteIp;
+                }
+            }
+
+            var result = new List<PolledNeighbor>();
+            foreach (var neighbor in deduped.Values)
+            {
+                neighbor.TryGetValue("interface", out var localIface);
+                neighbor.TryGetValue("identity", out var remoteIdentity);
+                neighbor.TryGetValue("address", out var remoteIp);
+                neighbor.TryGetValue("interface-name", out var remoteIface);
+                neighbor.TryGetValue("platform", out var platform);
+                neighbor.TryGetValue("mac-address", out var remoteMac);
+
+                result.Add(new PolledNeighbor(
+                    LocalInterface: localIface ?? "unknown",
+                    RemoteIdentity: remoteIdentity,
+                    RemoteIp: remoteIp,
+                    RemoteInterface: remoteIface,
+                    RemotePlatform: platform,
+                    RemoteMac: remoteMac
+                ));
+            }
+            return result;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "LLDP/CDP neighbor discovery failed");
+            return [];
+        }
+    }
+
+    // ========== Utilities ==========
+
+    public static long ParseRouterOsUptime(string uptime)
+    {
+        long total = 0;
+        var num = 0L;
+        foreach (var c in uptime)
+        {
+            if (char.IsDigit(c))
+            {
+                num = num * 10 + (c - '0');
+            }
+            else
+            {
+                total += c switch
+                {
+                    'w' => num * 7 * 86400,
+                    'd' => num * 86400,
+                    'h' => num * 3600,
+                    'm' => num * 60,
+                    's' => num,
+                    _ => 0
+                };
+                num = 0;
+            }
+        }
+        return total;
+    }
+
+    private static bool IsLinkLocalIp(string ip)
+    {
+        if (!System.Net.IPAddress.TryParse(ip, out var addr)) return false;
+        var bytes = addr.GetAddressBytes();
+        if (bytes.Length == 4) return bytes[0] == 169 && bytes[1] == 254;
+        if (bytes.Length == 16) return bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80;
+        return false;
+    }
+}

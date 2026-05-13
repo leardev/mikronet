@@ -107,6 +107,11 @@
   color: #a78bfa;
 }
 
+.source-tplink {
+  background: rgba(76, 175, 80, 0.12);
+  color: #66bb6a;
+}
+
 /* ---- Card ---- */
 .card {
   background: var(--bg-elevated);

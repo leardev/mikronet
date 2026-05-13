@@ -4,7 +4,7 @@ import {
   mdiViewDashboard, mdiAccountMultiple, mdiSwapVertical, mdiEarth,
   mdiCog, mdiServer, mdiBackburger, mdiMenu,
   mdiClose, mdiRefresh, mdiLogin, mdiLogout,
-  mdiPulse, mdiWeatherNight, mdiWeatherSunny,
+  mdiWeatherNight, mdiWeatherSunny,
   mdiLan,
 } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
@@ -19,7 +19,6 @@ const ALL_NAV_ITEMS = [
   { to: '/', icon: mdiViewDashboard, label: 'Dashboard', adminOnly: false },
   { to: '/clients', icon: mdiAccountMultiple, label: 'Clients', adminOnly: false },
   { to: '/traffic', icon: mdiSwapVertical, label: 'Traffic', adminOnly: false },
-  { to: '/latency', icon: mdiPulse, label: 'Latency', adminOnly: false },
   { to: '/map', icon: mdiEarth, label: 'Map', adminOnly: false },
   { to: '/topology', icon: mdiLan, label: 'Topology', adminOnly: false },
   { to: '/settings', icon: mdiCog, label: 'Settings', adminOnly: true },

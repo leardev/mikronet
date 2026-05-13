@@ -54,6 +54,26 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 - **Backend:** .NET 10 Web API (C#) + Entity Framework Core
 - **Database:** PostgreSQL 17 (auto-migrated on startup)
 
+## Data & Encryption
+
+### Credential Encryption
+
+Device passwords and API keys are encrypted at rest using the **.NET Data Protection API** (AES-256-CBC + HMAC). Encryption keys are stored on disk and must be persisted across container restarts — otherwise all saved credentials become unreadable.
+
+### Docker Volumes
+
+The following named volumes are created by `docker-compose.yml` and **must be preserved** (especially during upgrades or migrations):
+
+| Volume       | Container Path             | Purpose                                                  |
+|--------------|----------------------------|----------------------------------------------------------|
+| `pgdata`     | `/var/lib/postgresql/data` | PostgreSQL database files                                |
+| `dpkeys`     | `/data/dpkeys`             | Data Protection encryption keys (AES-256 key ring)       |
+| `geoip_data` | `/data/geoip`              | IPInfo GeoIP MMDB database                               |
+
+> **Warning:** If the `dpkeys` volume is lost, all encrypted device passwords and API keys become permanently unrecoverable. You will need to re-enter credentials for every device and integration.
+
+The key path inside the backend container is controlled by the `DPAPI_KEYS_PATH` environment variable (default: `/data/dpkeys`).
+
 ## License
 
 [MIT](LICENSE)

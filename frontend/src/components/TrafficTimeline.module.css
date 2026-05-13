@@ -172,7 +172,7 @@
     color: var(--text-primary);
     min-width: 180px;
     max-width: 280px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
     pointer-events: none;
 }
 

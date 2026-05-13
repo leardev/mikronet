@@ -1,20 +1,15 @@
 /* eslint-disable react-refresh/only-export-components */
 import type { ReactNode } from 'react';
-import { mdiRouterWireless, mdiLan, mdiWifi } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import styles from './ui.module.css';
+import { formatDeviceType as _formatDeviceType, deviceTypeIconPath } from '../deviceTypes';
+
+// Re-export so existing imports from ui.tsx keep working
+export const formatDeviceType = _formatDeviceType;
 
 /* ---- Device Type Icon ---- */
 export function DeviceTypeIcon({ deviceType, size = 14, className }: { deviceType: string; size?: number; className?: string }) {
-  // Mikrotik types
-  if (deviceType === 'RouterOsRouter') return <MdiIcon path={mdiRouterWireless} size={size} className={className} />;
-  if (deviceType === 'RouterOsSwitch') return <MdiIcon path={mdiLan} size={size} className={className} />;
-  // UniFi types — deviceType often contains UAP (AP), USW (switch), UGW/UDM (gateway)
-  const dt = deviceType.toUpperCase();
-  if (dt.startsWith('UAP') || dt.includes('AP')) return <MdiIcon path={mdiWifi} size={size} className={className} />;
-  if (dt.startsWith('USW') || dt.includes('SWITCH')) return <MdiIcon path={mdiLan} size={size} className={className} />;
-  if (dt.startsWith('UGW') || dt.startsWith('UDM') || dt.includes('GATEWAY') || dt.includes('ROUTER')) return <MdiIcon path={mdiRouterWireless} size={size} className={className} />;
-  return <MdiIcon path={mdiLan} size={size} className={className} />;
+  return <MdiIcon path={deviceTypeIconPath(deviceType)} size={size} className={className} />;
 }
 
 /* ---- Stat Card ---- */
@@ -52,16 +47,8 @@ export function StatusBadge({ status }: { status: string }) {
 /* ---- Card ---- */
 
 /* ---- Source Badge ---- */
-const DEVICE_TYPE_LABELS: Record<string, string> = {
-  RouterOsRouter: 'RouterOS Router',
-  RouterOsSwitch: 'RouterOS Switch',
-};
-export function formatDeviceType(raw: string): string {
-  return DEVICE_TYPE_LABELS[raw] ?? raw;
-}
-
 export function SourceBadge({ source }: { source: string }) {
-  const variant = source === 'UniFi' ? 'unifi' : 'mikrotik';
+  const variant = source === 'UniFi' ? 'unifi' : source === 'TP-Link' ? 'tplink' : 'mikrotik';
   return (
     <span className={`${styles.sourceBadge} ${styles[`source-${variant}`]}`}>{source}</span>
   );

@@ -34,8 +34,14 @@ export function TimeRangeSelector({ value, onChange, onCustomRange }: {
     onCustomRange?: (from: string, to: string) => void;
 }) {
     const [showCustom, setShowCustom] = useState(false);
-    const [customFrom, setCustomFrom] = useState('');
-    const [customTo, setCustomTo] = useState('');
+    const [customFrom, setCustomFrom] = useState(() => {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T00:00:00`;
+    });
+    const [customTo, setCustomTo] = useState(() => {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T23:59:59`;
+    });
     const [isCustomActive, setIsCustomActive] = useState(false);
     const popoverRef = useRef<HTMLDivElement>(null);
 
@@ -124,7 +130,20 @@ export function TimeRangeSelector({ value, onChange, onCustomRange }: {
 /** Format hours value to a human-readable label for use in titles */
 export function formatTimeRange(hours: number): string {
     const match = TIME_RANGES.find((r) => r.hours === hours);
-    return match?.label ?? `${hours}h`;
+    if (match) return match.label;
+
+    // Break down into human-readable units
+    let totalMinutes = Math.round(hours * 60);
+    const parts: string[] = [];
+    const units: [string, number][] = [['y', 525960], ['mo', 43830], ['w', 10080], ['d', 1440], ['h', 60], ['m', 1]];
+    for (const [label, mins] of units) {
+        if (totalMinutes >= mins) {
+            const count = Math.floor(totalMinutes / mins);
+            totalMinutes -= count * mins;
+            parts.push(`${count}${label}`);
+        }
+    }
+    return parts.length > 0 ? parts.join(' ') : '0m';
 }
 
 const EXTERNAL_ONLY_KEY = 'externalTrafficOnly';

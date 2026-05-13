@@ -125,7 +125,8 @@
   font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
-  background: rgba(28, 30, 33, 0.85);
+  background: var(--bg-elevated);
+  opacity: 0.92;
   padding: 6px 12px;
   border-radius: 6px;
   border: 1px solid var(--border-default);

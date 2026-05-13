@@ -4,8 +4,9 @@ import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPur
 
 import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, SkeletonChart, Modal, SourceBadge, formatDeviceType, DeviceTypeIcon } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil } from '@mdi/js';
+import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork } from '@mdi/js';
 import { formatUptime, formatPercent } from '../utils';
+import { DeviceTypes, defaultPortForType, supportsInterfaceLists } from '../deviceTypes';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useAuth } from '../hooks/useAuth';
 import { SortableHeader, ColHeader } from '../components/SortableHeader';
@@ -118,14 +119,47 @@ function getDevSortValue(d: DeviceDto, key: DevSortKey): string | number {
 function DevicesTab() {
   const queryClient = useQueryClient();
   const { data: devices, isLoading } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices, refetchInterval: 5_000 });
-  const [showAdd, setShowAdd] = useState(false);
-  const [form, setForm] = useState<DeviceCreateDto>({ name: '', host: '', port: 8728, username: 'admin', password: '', deviceType: 'RouterOsRouter' });
+  const [addMode, setAddMode] = useState<null | 'routeros' | 'tplink' | 'switchos'>(null);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addMenuRef = useRef<HTMLDivElement>(null);
+  const [form, setForm] = useState<DeviceCreateDto>({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), username: 'admin', password: '', deviceType: DeviceTypes.RouterOsRouter });
   // Probe key for add-form pickers — incremented to trigger a fresh fetch when user clicks "Fetch Lists"
   const [probeKey, setProbeKey] = useState(0);
   const canProbe = !!(form.host && form.port && form.username && form.password);
 
+  // Close dropdown on outside click
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    function handleClick(e: MouseEvent) {
+      if (addMenuRef.current && !addMenuRef.current.contains(e.target as Node)) setAddMenuOpen(false);
+    }
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, [addMenuOpen]);
+
+  function openAddRouterOs() {
+    setAddMenuOpen(false);
+    setForm({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), username: 'admin', password: '', deviceType: DeviceTypes.RouterOsRouter });
+    setProbeKey(0);
+    setAddMode('routeros');
+  }
+
+  function openAddTpLink() {
+    setAddMenuOpen(false);
+    setForm({ name: '', host: '', port: defaultPortForType(DeviceTypes.TpLinkSwitch), username: 'admin', password: '', deviceType: DeviceTypes.TpLinkSwitch });
+    setProbeKey(0);
+    setAddMode('tplink');
+  }
+
+  function openAddSwOs() {
+    setAddMenuOpen(false);
+    setForm({ name: '', host: '', port: defaultPortForType(DeviceTypes.SwitchOsSwitch), username: 'admin', password: '', deviceType: DeviceTypes.SwitchOsSwitch });
+    setProbeKey(0);
+    setAddMode('switchos');
+  }
+
   const [editDevice, setEditDevice] = useState<DeviceDto | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', host: '', port: 8728, deviceType: 'RouterOsRouter', username: '', password: '', lanInterfaceList: '', wanInterfaceList: '' });
+  const [editForm, setEditForm] = useState({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), deviceType: DeviceTypes.RouterOsRouter, username: '', password: '', lanInterfaceList: '', wanInterfaceList: '' });
   // Track original interface lists to detect changes and offer client reset
   const [origLan, setOrigLan] = useState('');
   const [origWan, setOrigWan] = useState('');
@@ -167,8 +201,7 @@ function DevicesTab() {
     mutationFn: (dto: DeviceCreateDto) => api.createDevice(dto),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['devices'] });
-      setShowAdd(false);
-      resetForm();
+      setAddMode(null);
       setProbeKey(0);
     },
   });
@@ -206,10 +239,6 @@ function DevicesTab() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['devices'] }),
   });
 
-  function resetForm() {
-    setForm({ name: '', host: '', port: 8728, username: 'admin', password: '', deviceType: 'RouterOsRouter' });
-  }
-
   function handleSubmit() {
     if (!form.name || !form.host) return;
     createMut.mutate(form);
@@ -218,7 +247,22 @@ function DevicesTab() {
   return (
     <>
       <div className={styles.devicesHeader}>
-        <Button onClick={() => setShowAdd(true)}><MdiIcon path={mdiPlus} size={14} /> Add Device</Button>
+        <div className={styles.addDeviceWrap} ref={addMenuRef}>
+          <Button onClick={() => setAddMenuOpen(o => !o)}><MdiIcon path={mdiPlus} size={14} /> Add Device</Button>
+          {addMenuOpen && (
+            <div className={styles.addDeviceMenu}>
+              <button className={styles.addDeviceItem} onClick={openAddRouterOs}>
+                <MdiIcon path={mdiRouterWireless} size={16} /> RouterOS
+              </button>
+              <button className={styles.addDeviceItem} onClick={openAddTpLink}>
+                <MdiIcon path={mdiLan} size={16} /> TP-Link Switch
+              </button>
+              <button className={styles.addDeviceItem} onClick={openAddSwOs}>
+                <MdiIcon path={mdiServerNetwork} size={16} /> SwitchOS
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       <Card>
@@ -264,7 +308,7 @@ function DevicesTab() {
                     <td className={styles.thRight}>{formatPercent(d.cpuUsage)}</td>
                     <td>{formatUptime(d.uptimeSeconds)}</td>
                     <td>
-                      {d.source === 'Mikrotik' && (
+                      {d.source !== 'UniFi' && (
                         <div className={styles.rowActions}>
                           <button className={styles.iconBtn} onClick={() => openEdit(d)} title="Edit">
                             <MdiIcon path={mdiPencil} size={14} />
@@ -283,13 +327,14 @@ function DevicesTab() {
         )}
       </Card>
 
+      {/* RouterOS Add Modal */}
       <Modal
-        open={showAdd}
-        onClose={() => { setShowAdd(false); setProbeKey(0); }}
-        title="Add Mikrotik Device"
+        open={addMode === 'routeros'}
+        onClose={() => { setAddMode(null); setProbeKey(0); }}
+        title="Add RouterOS Device"
         footer={
           <>
-            <Button variant="secondary" onClick={() => { setShowAdd(false); setProbeKey(0); }}>Cancel</Button>
+            <Button variant="secondary" onClick={() => { setAddMode(null); setProbeKey(0); }}>Cancel</Button>
             <Button onClick={handleSubmit} disabled={createMut.isPending}>
               {createMut.isPending ? 'Adding...' : 'Add Device'}
             </Button>
@@ -303,12 +348,12 @@ function DevicesTab() {
           <div className={styles.fieldGroup}>
             <label className={styles.fieldLabel}>Mode</label>
             <div className={styles.radioGroup}>
-              <label className={`${styles.radioOption} ${form.deviceType === 'RouterOsRouter' ? styles.radioActive : ''}`}>
-                <input type="radio" name="rosMode" checked={form.deviceType === 'RouterOsRouter'} onChange={() => setForm({ ...form, deviceType: 'RouterOsRouter', port: 8728 })} />
+              <label className={`${styles.radioOption} ${form.deviceType === DeviceTypes.RouterOsRouter ? styles.radioActive : ''}`}>
+                <input type="radio" name="rosMode" checked={form.deviceType === DeviceTypes.RouterOsRouter} onChange={() => setForm({ ...form, deviceType: DeviceTypes.RouterOsRouter })} />
                 Router
               </label>
-              <label className={`${styles.radioOption} ${form.deviceType === 'RouterOsSwitch' ? styles.radioActive : ''}`}>
-                <input type="radio" name="rosMode" checked={form.deviceType === 'RouterOsSwitch'} onChange={() => setForm({ ...form, deviceType: 'RouterOsSwitch', port: 8728 })} />
+              <label className={`${styles.radioOption} ${form.deviceType === DeviceTypes.RouterOsSwitch ? styles.radioActive : ''}`}>
+                <input type="radio" name="rosMode" checked={form.deviceType === DeviceTypes.RouterOsSwitch} onChange={() => setForm({ ...form, deviceType: DeviceTypes.RouterOsSwitch })} />
                 Switch
               </label>
             </div>
@@ -350,6 +395,52 @@ function DevicesTab() {
         </div>
       </Modal>
 
+      {/* TP-Link Add Modal */}
+      <Modal
+        open={addMode === 'tplink'}
+        onClose={() => setAddMode(null)}
+        title="Add TP-Link Switch"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setAddMode(null)}>Cancel</Button>
+            <Button onClick={handleSubmit} disabled={createMut.isPending}>
+              {createMut.isPending ? 'Adding...' : 'Add Device'}
+            </Button>
+          </>
+        }
+      >
+        <div className={styles.form}>
+          <Input label="Name" placeholder="Office Switch" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <Input label="Host / IP" placeholder="192.168.0.1" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} />
+          <Input label="Web Port" type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} />
+          <Input label="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
+          <Input label="Password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+        </div>
+      </Modal>
+
+      {/* SwitchOS Add Modal */}
+      <Modal
+        open={addMode === 'switchos'}
+        onClose={() => setAddMode(null)}
+        title="Add SwitchOS Device"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setAddMode(null)}>Cancel</Button>
+            <Button onClick={handleSubmit} disabled={createMut.isPending}>
+              {createMut.isPending ? 'Adding...' : 'Add Device'}
+            </Button>
+          </>
+        }
+      >
+        <div className={styles.form}>
+          <Input label="Name" placeholder="Core Switch" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <Input label="Host / IP" placeholder="10.8.100.5" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} />
+          <Input label="Web Port" type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} />
+          <Input label="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
+          <Input label="Password" type="password" placeholder="Leave empty for no password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+        </div>
+      </Modal>
+
       <Modal
         open={editDevice !== null}
         onClose={() => setEditDevice(null)}
@@ -370,19 +461,27 @@ function DevicesTab() {
           <div className={styles.fieldGroup}>
             <label className={styles.fieldLabel}>Mode</label>
             <div className={styles.radioGroup}>
-              <label className={`${styles.radioOption} ${editForm.deviceType === 'RouterOsRouter' ? styles.radioActive : ''}`}>
-                <input type="radio" name="editRosMode" checked={editForm.deviceType === 'RouterOsRouter'} onChange={() => setEditForm({ ...editForm, deviceType: 'RouterOsRouter' })} />
+              <label className={`${styles.radioOption} ${editForm.deviceType === DeviceTypes.RouterOsRouter ? styles.radioActive : ''}`}>
+                <input type="radio" name="editRosMode" checked={editForm.deviceType === DeviceTypes.RouterOsRouter} onChange={() => setEditForm({ ...editForm, deviceType: DeviceTypes.RouterOsRouter })} />
                 Router
               </label>
-              <label className={`${styles.radioOption} ${editForm.deviceType === 'RouterOsSwitch' ? styles.radioActive : ''}`}>
-                <input type="radio" name="editRosMode" checked={editForm.deviceType === 'RouterOsSwitch'} onChange={() => setEditForm({ ...editForm, deviceType: 'RouterOsSwitch' })} />
+              <label className={`${styles.radioOption} ${editForm.deviceType === DeviceTypes.RouterOsSwitch ? styles.radioActive : ''}`}>
+                <input type="radio" name="editRosMode" checked={editForm.deviceType === DeviceTypes.RouterOsSwitch} onChange={() => setEditForm({ ...editForm, deviceType: DeviceTypes.RouterOsSwitch })} />
                 Switch
+              </label>
+              <label className={`${styles.radioOption} ${editForm.deviceType === DeviceTypes.TpLinkSwitch ? styles.radioActive : ''}`}>
+                <input type="radio" name="editRosMode" checked={editForm.deviceType === DeviceTypes.TpLinkSwitch} onChange={() => setEditForm({ ...editForm, deviceType: DeviceTypes.TpLinkSwitch })} />
+                TP-Link
+              </label>
+              <label className={`${styles.radioOption} ${editForm.deviceType === DeviceTypes.SwitchOsSwitch ? styles.radioActive : ''}`}>
+                <input type="radio" name="editRosMode" checked={editForm.deviceType === DeviceTypes.SwitchOsSwitch} onChange={() => setEditForm({ ...editForm, deviceType: DeviceTypes.SwitchOsSwitch })} />
+                SwitchOS
               </label>
             </div>
           </div>
           <Input label="Username" value={editForm.username} onChange={(e) => setEditForm({ ...editForm, username: e.target.value })} />
           <Input label="Password" type="password" placeholder="Leave blank to keep current" value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} />
-          {editDevice && (
+          {editDevice && supportsInterfaceLists(editForm.deviceType) && (
             <InterfaceListPicker
               queryKey={['device-interface-lists', editDevice.id]}
               queryFn={() => api.getDeviceInterfaceLists(editDevice.id)}
@@ -393,7 +492,7 @@ function DevicesTab() {
               onChange={(v) => setEditForm({ ...editForm, lanInterfaceList: v })}
             />
           )}
-          {editDevice && (
+          {editDevice && supportsInterfaceLists(editForm.deviceType) && (
             <InterfaceListPicker
               queryKey={['device-interface-lists', editDevice.id]}
               queryFn={() => api.getDeviceInterfaceLists(editDevice.id)}

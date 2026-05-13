@@ -211,7 +211,7 @@ public class DevicesController(AppDbContext db, CredentialProtectionService cred
         d.CpuUsage, d.MemoryUsed, d.MemoryTotal, d.UptimeSeconds,
         d.CreatedAt, d.LastSeenAt,
         d.LanInterfaceList, d.WanInterfaceList,
-        "Mikrotik"
+        d.DeviceType == DeviceType.TpLinkSwitch ? "TP-Link" : "Mikrotik"
     );
 
     /// <summary>Deterministic GUID from a UniFi device long id.</summary>

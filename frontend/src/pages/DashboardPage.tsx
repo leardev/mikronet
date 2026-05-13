@@ -154,7 +154,7 @@ function LatencyCard({ target, hours }: { target: DashboardLatencyDto; hours: nu
         <div className={styles.latencyChart}>
           <ResponsiveContainer width="100%" height={80}>
             <LineChart data={chartData} margin={{ left: 4, right: 4, top: 4, bottom: 4 }}>
-              <CartesianGrid horizontal={true} vertical={false} stroke="#2e3035" strokeDasharray="3 3" />
+              <CartesianGrid horizontal={true} vertical={false} stroke="var(--chart-grid)" strokeDasharray="3 3" />
               <YAxis
                 type="number"
                 domain={[0, (max: number) => Math.ceil(max * 1.1)]}
@@ -162,13 +162,13 @@ function LatencyCard({ target, hours }: { target: DashboardLatencyDto; hours: nu
                 tickFormatter={(v: number) => `${Math.round(v)}`}
                 stroke="none"
                 fontSize={9}
-                tick={{ fill: '#6b7280' }}
+                tick={{ fill: 'var(--chart-axis-tick)' }}
                 axisLine={false}
                 tickLine={false}
                 tickCount={5}
               />
               <Tooltip
-                contentStyle={{ background: '#1c1e21', border: '1px solid #2e3035', borderRadius: 6, fontSize: 12, color: '#f0f1f2', padding: '4px 8px' }}
+                contentStyle={{ background: 'var(--chart-tooltip-bg)', border: '1px solid var(--chart-tooltip-border)', borderRadius: 6, fontSize: 12, color: 'var(--chart-tooltip-text)', padding: '4px 8px' }}
                 labelStyle={{ display: 'none' }}
                 formatter={(value) => [`${Number(value).toFixed(1)} ms`, 'Latency']}
                 isAnimationActive={false}

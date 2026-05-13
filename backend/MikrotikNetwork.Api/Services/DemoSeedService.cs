@@ -214,15 +214,30 @@ public static class DemoSeedService
         db.SaveChanges(); // flush to get Client IDs
 
         // ── ARP Entries ──────────────────────────────────────────
+        // Assign wired clients to their physical switch for realistic topology
+        var clientSwitchAssignment = new Dictionary<string, (Guid deviceId, string iface)>
+        {
+            { "DE:AD:BE:EF:00:01", (coreSwitch.Id, "ether3") },   // Gaming PC
+            { "DE:AD:BE:EF:00:04", (coreSwitch.Id, "ether5") },   // Samsung TV
+            { "DE:AD:BE:EF:00:06", (officeSwitch.Id, "ether2") }, // Work Laptop
+            { "DE:AD:BE:EF:00:09", (coreSwitch.Id, "ether8") },   // HP Printer
+            { "DE:AD:BE:EF:00:0A", (coreSwitch.Id, "ether4") },   // PS5
+            { "DE:AD:BE:EF:00:0B", (coreSwitch.Id, "ether6") },   // NAS Server
+        };
+
         foreach (var client in clients)
         {
+            var (devId, iface) = clientSwitchAssignment.TryGetValue(client.MacAddress, out var assignment)
+                ? assignment
+                : (router.Id, client.Interface!);
+
             db.ArpEntries.Add(new ArpEntry
             {
-                DeviceId = router.Id,
+                DeviceId = devId,
                 IpAddress = client.IpAddress!,
                 MacAddress = client.MacAddress,
                 Ipv6Address = client.Ipv6Address,
-                Interface = client.Interface,
+                Interface = iface,
                 Hostname = client.Hostname,
                 IsComplete = true,
                 LastSeenAt = now,
@@ -323,6 +338,54 @@ public static class DemoSeedService
                 });
             }
         }
+
+        // ── Topology Links (LLDP/CDP neighbors) ────────────────
+        db.TopologyLinks.AddRange(
+            new TopologyLink
+            {
+                DeviceId = router.Id,
+                LocalInterface = "sfp-sfpplus1",
+                RemoteDeviceId = coreSwitch.Id,
+                RemoteIdentity = "Core Switch",
+                RemoteIp = "192.168.1.2",
+                RemoteInterface = "sfp-sfpplus1",
+                RemotePlatform = "MikroTik",
+                LastSeenAt = now,
+            },
+            new TopologyLink
+            {
+                DeviceId = coreSwitch.Id,
+                LocalInterface = "ether24",
+                RemoteDeviceId = officeSwitch.Id,
+                RemoteIdentity = "Office Switch",
+                RemoteIp = "192.168.1.3",
+                RemoteInterface = "ether1",
+                RemotePlatform = "MikroTik",
+                LastSeenAt = now,
+            },
+            new TopologyLink
+            {
+                DeviceId = router.Id,
+                LocalInterface = "ether5",
+                RemoteDeviceId = null,
+                RemoteIdentity = "Living Room AP",
+                RemoteIp = "192.168.1.10",
+                RemoteInterface = "ether0",
+                RemotePlatform = "MikroTik cAP ac",
+                LastSeenAt = now,
+            },
+            new TopologyLink
+            {
+                DeviceId = coreSwitch.Id,
+                LocalInterface = "ether12",
+                RemoteDeviceId = null,
+                RemoteIdentity = "Office AP",
+                RemoteIp = "192.168.1.11",
+                RemoteInterface = "ether0",
+                RemotePlatform = "MikroTik wAP ac",
+                LastSeenAt = now,
+            }
+        );
 
         db.SaveChanges();
 

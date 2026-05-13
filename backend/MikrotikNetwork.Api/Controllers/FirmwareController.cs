@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
+using MikrotikNetwork.Api.Models;
 using MikrotikNetwork.Api.Services;
 
 namespace MikrotikNetwork.Api.Controllers;
@@ -23,7 +24,8 @@ public class FirmwareController(AppDbContext db) : ControllerBase
             .ToListAsync();
 
         var devices = await db.Devices
-            .Where(d => d.FirmwareVersion != null)
+            .Where(d => d.FirmwareVersion != null &&
+                        (d.DeviceType == DeviceType.RouterOsRouter || d.DeviceType == DeviceType.RouterOsSwitch))
             .Select(d => new FirmwareDeviceDto(d.Id, d.Name, d.FirmwareVersion!, d.Model))
             .ToListAsync();
 
@@ -31,7 +33,11 @@ public class FirmwareController(AppDbContext db) : ControllerBase
         var latestLts = releases.FirstOrDefault(r => r.Channel == "long-term")?.Version;
 
         var outdated = devices
-            .Where(d => d.CurrentVersion != latestStable && d.CurrentVersion != latestLts)
+            .Where(d => {
+                // Device firmware is like "7.22.1 (stable)" — extract the version number
+                var ver = d.CurrentVersion.Split(' ')[0];
+                return ver != latestStable && ver != latestLts;
+            })
             .ToList();
 
         return Ok(new FirmwareStatusDto(

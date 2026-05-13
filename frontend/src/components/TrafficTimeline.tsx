@@ -218,7 +218,8 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
             return row;
         });
 
-        colors['Total'] = '#ffffff';
+        const style = getComputedStyle(document.documentElement);
+        colors['Total'] = style.getPropertyValue('--chart-total-line').trim() || '#ffffff';
         return { chartData: rows, seriesNames: names, colorMap: colors, totalByApp: totals };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [data, hours, colorVersion]);
@@ -246,7 +247,7 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
                             dataKey="time"
                             stroke="none"
                             fontSize={10}
-                            tick={{ fill: '#6b7280' }}
+                            tick={{ fill: 'var(--chart-axis-tick)' }}
                             tickLine={false}
                             axisLine={{ stroke: 'var(--border-default)' }}
                             interval="preserveStartEnd"
@@ -260,7 +261,7 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
                             tickFormatter={(v: number) => formatBitsPerSec(v)}
                             stroke="none"
                             fontSize={10}
-                            tick={{ fill: '#6b7280' }}
+                            tick={{ fill: 'var(--chart-axis-tick)' }}
                             axisLine={false}
                             tickLine={false}
                             tickCount={4}
@@ -274,7 +275,7 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
                             <Line
                                 type="monotone"
                                 dataKey="Total"
-                                stroke="#ffffff"
+                                stroke={colorMap['Total'] || '#ffffff'}
                                 strokeWidth={hoveredSeries === 'Total' ? 3 : 2}
                                 strokeOpacity={hoveredSeries && hoveredSeries !== 'Total' ? 0.2 : 1}
                                 strokeDasharray="4 2"
@@ -305,7 +306,7 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
                     onClick={() => onToggleSeries('Total')}
                     onMouseEnter={() => setHoveredSeries('Total')}
                 >
-                    <span className={styles.legendDot} style={{ background: '#ffffff', borderStyle: 'dashed' }} />
+                    <span className={styles.legendDot} style={{ background: colorMap['Total'] || '#ffffff', borderStyle: 'dashed' }} />
                     <span className={styles.legendName}>Total</span>
                 </div>
                 {seriesNames.map((name: string) => (
@@ -389,7 +390,8 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
             return row;
         });
 
-        colors['Total'] = '#ffffff';
+        const style = getComputedStyle(document.documentElement);
+        colors['Total'] = style.getPropertyValue('--chart-total-line').trim() || '#ffffff';
         nm['Total'] = 'Total';
         return { chartData: rows, talkerNames: names, colorMap: colors, nameMap: nm, iconMap: icm, totalByKey: totals };
     }, [data, hours]);
@@ -417,7 +419,7 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
                             dataKey="time"
                             stroke="none"
                             fontSize={10}
-                            tick={{ fill: '#6b7280' }}
+                            tick={{ fill: 'var(--chart-axis-tick)' }}
                             tickLine={false}
                             axisLine={{ stroke: 'var(--border-default)' }}
                             interval="preserveStartEnd"
@@ -431,7 +433,7 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
                             tickFormatter={(v: number) => formatBitsPerSec(v)}
                             stroke="none"
                             fontSize={10}
-                            tick={{ fill: '#6b7280' }}
+                            tick={{ fill: 'var(--chart-axis-tick)' }}
                             axisLine={false}
                             tickLine={false}
                             tickCount={4}
@@ -445,7 +447,7 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
                             <Line
                                 type="monotone"
                                 dataKey="Total"
-                                stroke="#ffffff"
+                                stroke={colorMap['Total'] || '#ffffff'}
                                 strokeWidth={hoveredSeries === 'Total' ? 3 : 2}
                                 strokeOpacity={hoveredSeries && hoveredSeries !== 'Total' ? 0.2 : 1}
                                 strokeDasharray="4 2"
@@ -476,7 +478,7 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
                     onClick={() => onToggleSeries('Total')}
                     onMouseEnter={() => setHoveredSeries('Total')}
                 >
-                    <span className={styles.legendDot} style={{ background: '#ffffff', borderStyle: 'dashed' }} />
+                    <span className={styles.legendDot} style={{ background: colorMap['Total'] || '#ffffff', borderStyle: 'dashed' }} />
                     <span className={styles.legendName}>Total</span>
                 </div>
                 {talkerNames.map(key => (

@@ -44,6 +44,14 @@
   --font-primary: 'Inter', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
 
+  /* Charts */
+  --chart-total-line: #ffffff;
+  --chart-grid: #2e3035;
+  --chart-axis-tick: #6b7280;
+  --chart-tooltip-bg: #1c1e21;
+  --chart-tooltip-border: #2e3035;
+  --chart-tooltip-text: #f0f1f2;
+
   /* Layout */
   --sidebar-width: 220px;
   --topbar-height: 48px;
@@ -77,6 +85,13 @@
   --text-secondary: #5f6368;
   --text-tertiary: #9aa0a6;
   --text-link: #006fff;
+
+  --chart-total-line: #1a1c1e;
+  --chart-grid: #d4d6db;
+  --chart-axis-tick: #9aa0a6;
+  --chart-tooltip-bg: #ffffff;
+  --chart-tooltip-border: #d4d6db;
+  --chart-tooltip-text: #1a1c1e;
 }
 
 *,

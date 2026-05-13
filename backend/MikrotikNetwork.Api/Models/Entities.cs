@@ -7,6 +7,8 @@ public enum DeviceType
 {
     RouterOsRouter,
     RouterOsSwitch,
+    TpLinkSwitch,
+    SwitchOsSwitch,
 }
 
 public enum DeviceStatus
@@ -318,6 +320,10 @@ public class Client
 
     public long? UptimeSeconds { get; set; }
 
+    /// <summary>MAC address of the UniFi AP/device this client is connected to (from UplinkDeviceId resolution).</summary>
+    [MaxLength(50)]
+    public string? UplinkDeviceMac { get; set; }
+
     public DateTime FirstSeenAt { get; set; } = DateTime.UtcNow;
 
     public DateTime LastSeenAt { get; set; } = DateTime.UtcNow;
@@ -392,6 +398,10 @@ public class UnifiDevice
 
     public Guid UnifiConfigId { get; set; }
     public UnifiConfig UnifiConfig { get; set; } = null!;
+
+    /// <summary>The UniFi-native device ID (used for UplinkDeviceId matching).</summary>
+    [MaxLength(50)]
+    public string? UnifiDeviceId { get; set; }
 
     [MaxLength(200)]
     public string? Name { get; set; }

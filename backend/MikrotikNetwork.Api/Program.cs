@@ -7,6 +7,8 @@ using Microsoft.Extensions.Options;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Services;
 
+using MikrotikNetwork.Api.Services.Polling;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Database
@@ -36,6 +38,24 @@ builder.Services.AddSingleton<IconService>();
 
 // SignalR for real-time updates
 builder.Services.AddSignalR();
+
+// Device pollers (extensible — add new IDevicePoller implementations here)
+builder.Services.AddSingleton<IDevicePoller, RouterOsPoller>();
+builder.Services.AddHttpClient("TpLinkSwitch").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    // TP-Link Easy Smart switches have a minimal HTTP server that doesn't
+    // support Expect: 100-continue, causing ResponseEnded errors on POSTs.
+    PooledConnectionLifetime = TimeSpan.Zero,
+    MaxConnectionsPerServer = 1,
+}).ConfigureHttpClient(c => c.DefaultRequestHeaders.ExpectContinue = false);
+builder.Services.AddSingleton<IDevicePoller, TpLinkPoller>();
+builder.Services.AddHttpClient("SwOsSwitch").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    // SwOS has a minimal HTTP/1.0 server — disable connection pooling
+    PooledConnectionLifetime = TimeSpan.Zero,
+    MaxConnectionsPerServer = 1,
+});
+builder.Services.AddSingleton<IDevicePoller, SwOsPoller>();
 
 // Background services
 builder.Services.AddSingleton<DevicePollingService>();

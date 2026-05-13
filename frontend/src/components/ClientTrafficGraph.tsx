@@ -93,14 +93,14 @@ export function ClientTrafficGraph({ clientId }: Props) {
                         <CartesianGrid
                             horizontal={true}
                             vertical={false}
-                            stroke="#2e3035"
+                            stroke="var(--chart-grid)"
                             strokeDasharray="3 3"
                         />
                         <XAxis
                             dataKey="time"
                             stroke="none"
                             fontSize={9}
-                            tick={{ fill: '#6b7280' }}
+                            tick={{ fill: 'var(--chart-axis-tick)' }}
                             tickLine={false}
                             axisLine={false}
                             interval="preserveStartEnd"
@@ -113,21 +113,21 @@ export function ClientTrafficGraph({ clientId }: Props) {
                             tickFormatter={(v: number) => formatBitsPerSec(v)}
                             stroke="none"
                             fontSize={9}
-                            tick={{ fill: '#6b7280' }}
+                            tick={{ fill: 'var(--chart-axis-tick)' }}
                             axisLine={false}
                             tickLine={false}
                             tickCount={4}
                         />
                         <Tooltip
                             contentStyle={{
-                                background: '#1c1e21',
-                                border: '1px solid #2e3035',
+                                background: 'var(--chart-tooltip-bg)',
+                                border: '1px solid var(--chart-tooltip-border)',
                                 borderRadius: 6,
                                 fontSize: 12,
-                                color: '#f0f1f2',
+                                color: 'var(--chart-tooltip-text)',
                                 padding: '6px 10px',
                             }}
-                            labelStyle={{ color: '#6b7280', fontSize: 10, marginBottom: 2 }}
+                            labelStyle={{ color: 'var(--chart-axis-tick)', fontSize: 10, marginBottom: 2 }}
                             formatter={(value, name) => [
                                 formatBitsPerSec(Number(value)),
                                 name === 'download' ? 'Download' : 'Upload',

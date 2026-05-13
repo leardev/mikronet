@@ -98,7 +98,7 @@
     font-family: inherit;
     color: var(--text-primary);
     outline: none;
-    color-scheme: dark;
+    color-scheme: light dark;
 }
 
 .customInput:focus {

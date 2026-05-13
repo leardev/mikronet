@@ -122,6 +122,7 @@ public class UnifiApiService(IHttpClientFactory httpClientFactory, ILogger<Unifi
         var clientName = trustSelfSigned ? "UnifiApiTrustSelfSigned" : "UnifiApi";
         var client = httpClientFactory.CreateClient(clientName);
         client.BaseAddress = new Uri(apiHost.TrimEnd('/'));
+        client.Timeout = TimeSpan.FromSeconds(10);
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         client.DefaultRequestHeaders.Add("X-API-Key", apiKey);
         return client;

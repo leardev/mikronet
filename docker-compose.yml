@@ -30,8 +30,10 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-mikrotik_network};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD}"
       GeoIp__Token: "${IPINFO_TOKEN}"
+      DPAPI_KEYS_PATH: /data/dpkeys
     volumes:
       - geoip_data:/data/geoip
+      - dpkeys:/data/dpkeys
     depends_on:
       postgres:
         condition: service_healthy
@@ -51,3 +53,4 @@ services:
 volumes:
   pgdata:
   geoip_data:
+  dpkeys:

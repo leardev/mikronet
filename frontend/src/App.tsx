@@ -7,7 +7,6 @@ import { Layout } from './components/Layout';
 import { DashboardPage } from './pages/DashboardPage';
 import { ClientsPage } from './pages/ClientsPage';
 import { TrafficPage } from './pages/TrafficPage';
-import { LatencyPage } from './pages/LatencyPage';
 import { MapPage } from './pages/MapPage';
 import { TopologyPage } from './pages/TopologyPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -28,7 +27,6 @@ export default function App() {
                   <Route index element={<DashboardPage />} />
                   <Route path="clients" element={<ClientsPage />} />
                   <Route path="traffic" element={<TrafficPage />} />
-                  <Route path="latency" element={<LatencyPage />} />
                   <Route path="map" element={<MapPage />} />
                   <Route path="topology" element={<TopologyPage />} />
                   <Route path="settings" element={<SettingsPage />} />

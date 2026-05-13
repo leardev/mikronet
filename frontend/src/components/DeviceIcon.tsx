@@ -35,6 +35,10 @@ const ICON_MAP: Record<string, string> = {
 
 export const ALL_ICONS = Object.keys(ICON_MAP);
 
+export function getIconPath(icon: string): string {
+  return ICON_MAP[icon] ?? ICON_MAP.unknown;
+}
+
 /** Auto-guess an icon based on hostname, MAC vendor, or other hints. */
 export function guessIcon(hostname: string | null, vendor: string | null): string {
   const h = (hostname ?? '').toLowerCase();

@@ -63,8 +63,8 @@ public partial class FirmwareCheckService(
         try
         {
             var response = await client.GetStringAsync(url, ct);
-            // The LATEST file contains just the version number, e.g. "7.18"
-            var version = response.Trim().Split('\n')[0].Trim();
+            // The LATEST file format is "7.18 1700221125" (version + build timestamp)
+            var version = response.Trim().Split('\n')[0].Trim().Split(' ')[0];
             if (string.IsNullOrWhiteSpace(version)) return;
 
             var exists = await db.FirmwareReleases.AnyAsync(
