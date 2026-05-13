@@ -1,5 +1,12 @@
 import { test, expect } from '@playwright/test';
-import { assertNoHorizontalOverflow, assertPageRendered, waitForLoading } from './helpers';
+import { assertNoHorizontalOverflow, waitForLoading } from './helpers';
+
+/** Click the "Audit Log" tab button on the Settings page */
+async function switchToAuditTab(page: import('@playwright/test').Page) {
+  const auditTab = page.getByRole('button', { name: 'Audit Log', exact: true });
+  await auditTab.click();
+  await waitForLoading(page);
+}
 
 test.describe('Settings Audit Log Tab', () => {
   test.beforeEach(async ({ page }) => {
@@ -8,21 +15,17 @@ test.describe('Settings Audit Log Tab', () => {
   });
 
   test('should show Audit Log tab button', async ({ page }) => {
-    const auditTab = page.locator('[class*="tab"]').filter({ hasText: 'Audit Log' });
-    await expect(auditTab.first()).toBeVisible();
+    const auditTab = page.getByRole('button', { name: 'Audit Log', exact: true });
+    await expect(auditTab).toBeVisible();
   });
 
   test('should switch to Audit Log tab', async ({ page }) => {
-    const auditTab = page.locator('[class*="tab"]').filter({ hasText: 'Audit Log' });
-    await auditTab.first().click();
-    await waitForLoading(page);
+    await switchToAuditTab(page);
     await assertNoHorizontalOverflow(page);
   });
 
   test('Audit Log tab - should render content', async ({ page }) => {
-    const auditTab = page.locator('[class*="tab"]').filter({ hasText: 'Audit Log' });
-    await auditTab.first().click();
-    await waitForLoading(page);
+    await switchToAuditTab(page);
 
     const main = page.locator('main');
     const text = await main.textContent();
@@ -31,9 +34,7 @@ test.describe('Settings Audit Log Tab', () => {
   });
 
   test('Audit Log tab - should show pagination if data exists', async ({ page }) => {
-    const auditTab = page.locator('[class*="tab"]').filter({ hasText: 'Audit Log' });
-    await auditTab.first().click();
-    await waitForLoading(page);
+    await switchToAuditTab(page);
 
     // Either pagination exists or there's an empty state
     const pagination = page.locator('[class*="pagination"], [class*="pager"]');
@@ -44,9 +45,7 @@ test.describe('Settings Audit Log Tab', () => {
   });
 
   test('Audit Log tab - should render without horizontal overflow', async ({ page }) => {
-    const auditTab = page.locator('[class*="tab"]').filter({ hasText: 'Audit Log' });
-    await auditTab.first().click();
-    await waitForLoading(page);
+    await switchToAuditTab(page);
     await assertNoHorizontalOverflow(page);
   });
 });

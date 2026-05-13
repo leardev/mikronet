@@ -21,11 +21,10 @@ test.describe('Clients Page - Mobile', () => {
 
   test('should show client table with seeded clients', async ({ page }) => {
     const table = page.locator('table');
-    await expect(table.first()).toBeVisible();
+    await expect(table.first()).toBeVisible({ timeout: 10_000 });
 
-    // Should contain seeded client names
-    const tableText = await table.first().textContent();
-    expect(tableText).toContain('Gaming PC');
+    // Wait for seeded client data to load
+    await expect(table.first()).toContainText('Gaming PC', { timeout: 10_000 });
 
     // Should have at least 12 rows (seeded clients)
     const rows = table.first().locator('tbody tr');
@@ -43,7 +42,7 @@ test.describe('Clients Page - Mobile', () => {
 
   test('should open client detail panel on row click', async ({ page }) => {
     const rows = page.locator('table tbody tr');
-    expect(await rows.count()).toBeGreaterThan(0);
+    await expect(rows.first()).toBeVisible({ timeout: 10_000 });
 
     // Click the first data row
     await rows.first().click();

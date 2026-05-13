@@ -23,9 +23,8 @@ test.describe('Latency Page', () => {
 
   test('should show latency hosts from seeded data', async ({ page }) => {
     const main = page.locator('main');
-    const text = await main.textContent();
-    // Seeded hosts: Google DNS, Cloudflare, Facebook
-    expect(text).toMatch(/google|cloudflare|facebook/i);
+    // Seeded hosts load asynchronously — wait for them to appear
+    await expect(main).toContainText(/google|cloudflare|facebook/i, { timeout: 10_000 });
   });
 
   test('should show time range selector', async ({ page }) => {
@@ -35,15 +34,20 @@ test.describe('Latency Page', () => {
     }
   });
 
-  test('should be navigable from sidebar', async ({ page, isMobile }) => {
+  test('should be navigable from sidebar', async ({ page }) => {
     await page.goto('/');
     await waitForLoading(page);
 
-    if (isMobile) {
-      await navigateMobile(page, 'Latency');
-    } else {
-      await page.getByRole('link', { name: 'Latency' }).click();
+    const viewport = page.viewportSize();
+    const isMobileViewport = viewport != null && viewport.width <= 767;
+
+    if (isMobileViewport) {
+      await page.locator('header button').first().click();
+      await page.waitForTimeout(400);
     }
+
+    const sidebarLink = page.getByRole('link', { name: 'Latency' });
+    await sidebarLink.click();
     await waitForLoading(page);
 
     await expect(page).toHaveURL(/latency/);

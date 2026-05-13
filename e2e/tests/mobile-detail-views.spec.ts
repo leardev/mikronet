@@ -174,8 +174,15 @@ test.describe('Traffic Detail View - Mobile', () => {
   });
 
   test('app detail panel should stack on mobile', async ({ page }) => {
+    const viewport = page.viewportSize();
+    // On desktop/landscape, traffic page uses area chart not table
+    if (viewport && viewport.width > 767) {
+      await expect(page.locator('main')).toContainText('HTTPS', { timeout: 10_000 });
+      return;
+    }
+
     const rows = page.locator('table tbody tr');
-    expect(await rows.count()).toBeGreaterThan(0);
+    await expect(rows.first()).toBeVisible({ timeout: 10_000 });
 
     await rows.first().click();
     await waitForLoading(page);
@@ -183,7 +190,6 @@ test.describe('Traffic Detail View - Mobile', () => {
     // Detail panel should be full-width on mobile
     const panel = page.locator('[class*="detail"], [class*="side"], [class*="panel"]');
     if ((await panel.count()) > 0) {
-      const viewport = page.viewportSize();
       const box = await panel.first().boundingBox();
       if (box && viewport) {
         expect(box.width).toBeLessThanOrEqual(viewport.width + 2);

@@ -1,5 +1,20 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
 import { assertNoHorizontalOverflow, waitForLoading } from './helpers';
+
+/** Click the theme toggle button — opens mobile sidebar if needed */
+async function clickThemeToggle(page: Page) {
+  const viewport = page.viewportSize();
+  const isMobileViewport = viewport != null && viewport.width <= 767;
+
+  if (isMobileViewport) {
+    await page.locator('header button').first().click();
+    await page.waitForTimeout(400); // sidebar animation
+  }
+  const themeBtn = page.getByRole('button', { name: /light mode|dark mode/i });
+  await expect(themeBtn).toBeVisible({ timeout: 5_000 });
+  await themeBtn.click();
+  await page.waitForTimeout(300);
+}
 
 test.describe('Theme Toggle', () => {
   test.beforeEach(async ({ page }) => {
@@ -7,89 +22,63 @@ test.describe('Theme Toggle', () => {
     await waitForLoading(page);
   });
 
-  test('should have a theme toggle button in sidebar', async ({ page }) => {
-    // Theme toggle button should exist (contains sun/moon icon)
-    const themeBtn = page.locator('[class*="themeToggle"], button[aria-label*="theme" i]');
-    if ((await themeBtn.count()) > 0) {
-      await expect(themeBtn.first()).toBeVisible();
-    } else {
-      // Look for button with sun/moon SVG
-      const btns = page.locator('aside button, header button');
-      expect(await btns.count()).toBeGreaterThan(0);
+  test('should have a theme toggle button', async ({ page }) => {
+    const viewport = page.viewportSize();
+    const isMobileViewport = viewport != null && viewport.width <= 767;
+
+    if (isMobileViewport) {
+      await page.locator('header button').first().click();
+      await page.waitForTimeout(400);
     }
+    const themeBtn = page.getByRole('button', { name: /light mode|dark mode/i });
+    await expect(themeBtn).toBeVisible({ timeout: 5_000 });
   });
 
   test('clicking theme toggle should change data-theme attribute', async ({ page }) => {
-    // Get initial theme
     const initialTheme = await page.evaluate(() =>
       document.documentElement.getAttribute('data-theme')
     );
 
-    // Find and click the theme toggle — it should be a button with an SVG icon
-    const themeBtn = page.locator('[class*="themeToggle"]');
-    if ((await themeBtn.count()) > 0) {
-      await themeBtn.first().click();
-      await page.waitForTimeout(300);
+    await clickThemeToggle(page);
 
-      const newTheme = await page.evaluate(() =>
-        document.documentElement.getAttribute('data-theme')
-      );
-      expect(newTheme).not.toEqual(initialTheme);
-    }
+    const newTheme = await page.evaluate(() =>
+      document.documentElement.getAttribute('data-theme')
+    );
+    expect(newTheme).not.toEqual(initialTheme);
   });
 
   test('light theme should change background color', async ({ page }) => {
-    // Switch to light theme
-    const themeBtn = page.locator('[class*="themeToggle"]');
-    if ((await themeBtn.count()) > 0) {
-      // Get initial background
-      const initialBg = await page.evaluate(() =>
-        getComputedStyle(document.body).backgroundColor
-      );
+    const initialBg = await page.evaluate(() =>
+      getComputedStyle(document.body).backgroundColor
+    );
 
-      await themeBtn.first().click();
-      await page.waitForTimeout(300);
+    await clickThemeToggle(page);
 
-      const newBg = await page.evaluate(() =>
-        getComputedStyle(document.body).backgroundColor
-      );
-
-      // Background should change between dark and light
-      expect(newBg).not.toEqual(initialBg);
-    }
+    const newBg = await page.evaluate(() =>
+      getComputedStyle(document.body).backgroundColor
+    );
+    expect(newBg).not.toEqual(initialBg);
   });
 
   test('theme preference should persist on reload', async ({ page }) => {
-    const themeBtn = page.locator('[class*="themeToggle"]');
-    if ((await themeBtn.count()) > 0) {
-      // Toggle theme
-      await themeBtn.first().click();
-      await page.waitForTimeout(300);
+    await clickThemeToggle(page);
 
-      const themeAfterToggle = await page.evaluate(() =>
-        document.documentElement.getAttribute('data-theme')
-      );
+    const themeAfterToggle = await page.evaluate(() =>
+      document.documentElement.getAttribute('data-theme')
+    );
 
-      // Reload page
-      await page.reload();
-      await waitForLoading(page);
+    await page.reload();
+    await waitForLoading(page);
 
-      const themeAfterReload = await page.evaluate(() =>
-        document.documentElement.getAttribute('data-theme')
-      );
-
-      expect(themeAfterReload).toEqual(themeAfterToggle);
-    }
+    const themeAfterReload = await page.evaluate(() =>
+      document.documentElement.getAttribute('data-theme')
+    );
+    expect(themeAfterReload).toEqual(themeAfterToggle);
   });
 
   test('should render without horizontal overflow in both themes', async ({ page }) => {
     await assertNoHorizontalOverflow(page);
-
-    const themeBtn = page.locator('[class*="themeToggle"]');
-    if ((await themeBtn.count()) > 0) {
-      await themeBtn.first().click();
-      await page.waitForTimeout(300);
-      await assertNoHorizontalOverflow(page);
-    }
+    await clickThemeToggle(page);
+    await assertNoHorizontalOverflow(page);
   });
 });

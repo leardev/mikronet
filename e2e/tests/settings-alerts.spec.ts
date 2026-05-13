@@ -1,5 +1,13 @@
 import { test, expect } from '@playwright/test';
-import { assertNoHorizontalOverflow, assertPageRendered, waitForLoading, navigateMobile } from './helpers';
+import { assertNoHorizontalOverflow, waitForLoading } from './helpers';
+
+/** Click the "Alerts" tab button on the Settings page */
+async function switchToAlertsTab(page: import('@playwright/test').Page) {
+  // Use exact role-based selector for the tab button
+  const alertsTab = page.getByRole('button', { name: 'Alerts', exact: true });
+  await alertsTab.click();
+  await waitForLoading(page);
+}
 
 test.describe('Settings Alerts Tab', () => {
   test.beforeEach(async ({ page }) => {
@@ -8,21 +16,17 @@ test.describe('Settings Alerts Tab', () => {
   });
 
   test('should show Alerts tab button', async ({ page }) => {
-    const alertsTab = page.locator('[class*="tab"]').filter({ hasText: 'Alerts' });
-    await expect(alertsTab.first()).toBeVisible();
+    const alertsTab = page.getByRole('button', { name: 'Alerts', exact: true });
+    await expect(alertsTab).toBeVisible();
   });
 
   test('should switch to Alerts tab', async ({ page }) => {
-    const alertsTab = page.locator('[class*="tab"]').filter({ hasText: 'Alerts' });
-    await alertsTab.first().click();
-    await waitForLoading(page);
+    await switchToAlertsTab(page);
     await assertNoHorizontalOverflow(page);
   });
 
   test('Alerts tab - should show alert rules section', async ({ page }) => {
-    const alertsTab = page.locator('[class*="tab"]').filter({ hasText: 'Alerts' });
-    await alertsTab.first().click();
-    await waitForLoading(page);
+    await switchToAlertsTab(page);
 
     // Should show "Alert Rules" heading or empty state
     const main = page.locator('main');
@@ -31,27 +35,23 @@ test.describe('Settings Alerts Tab', () => {
   });
 
   test('Alerts tab - should show channel settings section', async ({ page }) => {
-    const alertsTab = page.locator('[class*="tab"]').filter({ hasText: 'Alerts' });
-    await alertsTab.first().click();
-    await waitForLoading(page);
+    await switchToAlertsTab(page);
 
-    // Should show channel config sections (Email, Webhook, Telegram)
-    const main = page.locator('main');
-    const text = await main.textContent();
-    expect(text).toMatch(/email|webhook|telegram/i);
+    // Wait for the Channel Settings card to load (it fetches alert settings async)
+    const channelSettings = page.locator('text=Channel Settings');
+    await expect(channelSettings).toBeVisible({ timeout: 10_000 });
+
+    // Should show channel headers (Email, Webhook, Telegram)
+    await expect(page.locator('text=Email (SMTP)')).toBeVisible();
   });
 
   test('Alerts tab - should render without horizontal overflow', async ({ page }) => {
-    const alertsTab = page.locator('[class*="tab"]').filter({ hasText: 'Alerts' });
-    await alertsTab.first().click();
-    await waitForLoading(page);
+    await switchToAlertsTab(page);
     await assertNoHorizontalOverflow(page);
   });
 
   test('Alerts tab - should show Add Rule button', async ({ page }) => {
-    const alertsTab = page.locator('[class*="tab"]').filter({ hasText: 'Alerts' });
-    await alertsTab.first().click();
-    await waitForLoading(page);
+    await switchToAlertsTab(page);
 
     const addBtn = page.locator('button').filter({ hasText: /add|new|create/i });
     if ((await addBtn.count()) > 0) {

@@ -39,15 +39,20 @@ test.describe('Topology Page', () => {
     }
   });
 
-  test('should be navigable from sidebar', async ({ page, isMobile }) => {
+  test('should be navigable from sidebar', async ({ page }) => {
     await page.goto('/');
     await waitForLoading(page);
 
-    if (isMobile) {
-      await navigateMobile(page, 'Topology');
-    } else {
-      await page.getByRole('link', { name: 'Topology' }).click();
+    const viewport = page.viewportSize();
+    const isMobileViewport = viewport != null && viewport.width <= 767;
+
+    if (isMobileViewport) {
+      await page.locator('header button').first().click();
+      await page.waitForTimeout(400);
     }
+
+    const sidebarLink = page.getByRole('link', { name: 'Topology' });
+    await sidebarLink.click();
     await waitForLoading(page);
 
     await expect(page).toHaveURL(/topology/);
