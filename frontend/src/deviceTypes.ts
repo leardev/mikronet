@@ -1,4 +1,4 @@
-import { mdiRouterWireless, mdiLan, mdiServerNetwork, mdiWifi, mdiWifiStrengthOutline, mdiEarth, mdiLanConnect, mdiHelpCircleOutline } from '@mdi/js';
+import { mdiRouterWireless, mdiLan, mdiServerNetwork, mdiWifiStrengthOutline, mdiEarth, mdiLanConnect, mdiHelpCircleOutline } from '@mdi/js';
 
 /* ---- Device type enum values ---- */
 export const DeviceTypes = {
@@ -7,6 +7,8 @@ export const DeviceTypes = {
   TpLinkSwitch: 'TpLinkSwitch',
   SwitchOsSwitch: 'SwitchOsSwitch',
 } as const;
+
+export type DeviceType = (typeof DeviceTypes)[keyof typeof DeviceTypes];
 
 /* ---- Display labels ---- */
 const DEVICE_TYPE_LABELS: Record<string, string> = {

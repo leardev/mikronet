@@ -6,7 +6,7 @@ import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, Sk
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork } from '@mdi/js';
 import { formatUptime, formatPercent } from '../utils';
-import { DeviceTypes, defaultPortForType, supportsInterfaceLists } from '../deviceTypes';
+import { DeviceTypes, type DeviceType, defaultPortForType, supportsInterfaceLists } from '../deviceTypes';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useAuth } from '../hooks/useAuth';
 import { SortableHeader, ColHeader } from '../components/SortableHeader';
@@ -159,7 +159,7 @@ function DevicesTab() {
   }
 
   const [editDevice, setEditDevice] = useState<DeviceDto | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), deviceType: DeviceTypes.RouterOsRouter, username: '', password: '', lanInterfaceList: '', wanInterfaceList: '' });
+  const [editForm, setEditForm] = useState({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), deviceType: DeviceTypes.RouterOsRouter as DeviceType, username: '', password: '', lanInterfaceList: '', wanInterfaceList: '' });
   // Track original interface lists to detect changes and offer client reset
   const [origLan, setOrigLan] = useState('');
   const [origWan, setOrigWan] = useState('');
@@ -173,7 +173,7 @@ function DevicesTab() {
     setEditDevice(d);
     const lan = d.lanInterfaceList ?? '';
     const wan = d.wanInterfaceList ?? '';
-    setEditForm({ name: d.name, host: d.host, port: d.port, deviceType: d.deviceType, username: d.username, password: '', lanInterfaceList: lan, wanInterfaceList: wan });
+    setEditForm({ name: d.name, host: d.host, port: d.port, deviceType: d.deviceType as DeviceType, username: d.username, password: '', lanInterfaceList: lan, wanInterfaceList: wan });
     setOrigLan(lan);
     setOrigWan(wan);
   }
