@@ -6,6 +6,7 @@ import { formatBitsPerSec, formatUptime, formatLatency } from '../utils';
 import { mdiServer, mdiArrowDown, mdiArrowUp } from '@mdi/js';
 import { MdiIcon } from '../components/MdiIcon';
 import { TargetIcon } from '../components/TargetIcons';
+import { FirmwareCard } from '../components/FirmwareCard';
 import { LineChart, Line, ResponsiveContainer, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelector';
 import { SortableHeader } from '../components/SortableHeader';
@@ -92,6 +93,8 @@ export function DashboardPage() {
           </div>
         </Card>
       )}
+
+      <FirmwareCard />
 
       <Card title="Devices">
         {data.devices.length === 0 ? (

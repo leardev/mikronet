@@ -9,9 +9,11 @@ import { formatUptime, formatPercent } from '../utils';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useAuth } from '../hooks/useAuth';
 import { SortableHeader, ColHeader } from '../components/SortableHeader';
+import { AlertsTab } from '../components/AlertsTab';
+import { AuditLogTab } from '../components/AuditLogTab';
 import styles from './SettingsPage.module.css';
 
-type SettingsTab = 'devices' | 'traffic' | 'retention' | 'auth' | 'unifi' | 'clients' | 'networks' | 'wifi';
+type SettingsTab = 'devices' | 'traffic' | 'retention' | 'auth' | 'unifi' | 'clients' | 'networks' | 'wifi' | 'alerts' | 'audit';
 
 export function SettingsPage() {
   const [tab, setTab] = useState<SettingsTab>('devices');
@@ -43,6 +45,8 @@ export function SettingsPage() {
         <button className={`${styles.tab} ${tab === 'traffic' ? styles.tabActive : ''}`} onClick={() => setTab('traffic')}>Traffic</button>
         <button className={`${styles.tab} ${tab === 'retention' ? styles.tabActive : ''}`} onClick={() => setTab('retention')}>Data Retention</button>
         <button className={`${styles.tab} ${tab === 'auth' ? styles.tabActive : ''}`} onClick={() => setTab('auth')}>Authentication</button>
+        <button className={`${styles.tab} ${tab === 'alerts' ? styles.tabActive : ''}`} onClick={() => setTab('alerts')}>Alerts</button>
+        <button className={`${styles.tab} ${tab === 'audit' ? styles.tabActive : ''}`} onClick={() => setTab('audit')}>Audit Log</button>
         <button className={`${styles.tab} ${tab === 'unifi' ? styles.tabActive : ''}`} onClick={() => setTab('unifi')}>UniFi Integration</button>
         <button className={`${styles.tab} ${tab === 'clients' ? styles.tabActive : ''}`} onClick={() => setTab('clients')} disabled={!config && !configLoading}>
           UniFi Clients{clients ? ` (${clients.length})` : ''}
@@ -59,6 +63,8 @@ export function SettingsPage() {
       {tab === 'traffic' && <TrafficSettingsTab />}
       {tab === 'retention' && <DataRetentionTab />}
       {tab === 'auth' && <AuthenticationTab />}
+      {tab === 'alerts' && <AlertsTab />}
+      {tab === 'audit' && <AuditLogTab />}
       {tab === 'unifi' && (configLoading ? <SkeletonChart height={200} /> : config ? <ConfigEditor config={config} /> : <ConfigSetup />)}
       {tab === 'clients' && (configLoading ? <SkeletonTable cols={5} rows={6} /> : <ClientsTab />)}
       {tab === 'networks' && (configLoading ? <SkeletonTable cols={5} rows={6} /> : <NetworksTab />)}

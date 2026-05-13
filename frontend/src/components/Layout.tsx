@@ -4,18 +4,24 @@ import {
   mdiViewDashboard, mdiAccountMultiple, mdiSwapVertical, mdiEarth,
   mdiCog, mdiServer, mdiBackburger, mdiMenu,
   mdiClose, mdiRefresh, mdiLogin, mdiLogout,
+  mdiPulse, mdiWeatherNight, mdiWeatherSunny,
+  mdiLan,
 } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useAuth } from '../hooks/useAuth';
+import { useTheme } from '../hooks/useTheme';
+import { useSignalR } from '../hooks/useSignalR';
 import styles from './Layout.module.css';
 
 const ALL_NAV_ITEMS = [
   { to: '/', icon: mdiViewDashboard, label: 'Dashboard', adminOnly: false },
   { to: '/clients', icon: mdiAccountMultiple, label: 'Clients', adminOnly: false },
   { to: '/traffic', icon: mdiSwapVertical, label: 'Traffic', adminOnly: false },
+  { to: '/latency', icon: mdiPulse, label: 'Latency', adminOnly: false },
   { to: '/map', icon: mdiEarth, label: 'Map', adminOnly: false },
+  { to: '/topology', icon: mdiLan, label: 'Topology', adminOnly: false },
   { to: '/settings', icon: mdiCog, label: 'Settings', adminOnly: true },
 ];
 
@@ -28,6 +34,10 @@ export function Layout() {
   const isMobile = useIsMobile();
   const queryClient = useQueryClient();
   const { role, authEnabled, authenticated, username, fullName, email, signIn, signOut } = useAuth();
+  const { theme, toggle: toggleTheme } = useTheme();
+
+  // Real-time updates via SignalR
+  useSignalR();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === '1');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [gravatarUrl, setGravatarUrl] = useState<string | null>(null);
@@ -151,6 +161,12 @@ export function Layout() {
             </NavLink>
           ))}
         </nav>
+        <div className={styles.themeToggle}>
+          <button className={styles.authBtn} onClick={toggleTheme} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+            <MdiIcon path={theme === 'dark' ? mdiWeatherSunny : mdiWeatherNight} size={16} />
+            {(!collapsed || isMobile) && <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>}
+          </button>
+        </div>
         {authEnabled && (
           <div className={styles.authSection}>
             {authenticated ? (

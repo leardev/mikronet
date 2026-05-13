@@ -3,6 +3,7 @@
     "short_name": "MikroNet",
     "description": "Network management dashboard for Mikrotik equipment",
     "start_url": "/",
+    "scope": "/",
     "display": "standalone",
     "background_color": "#131416",
     "theme_color": "#131416",
@@ -33,5 +34,24 @@
         "utilities",
         "productivity"
     ],
-    "orientation": "any"
+    "orientation": "any",
+    "prefer_related_applications": false,
+    "screenshots": [],
+    "shortcuts": [
+        {
+            "name": "Dashboard",
+            "url": "/",
+            "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192" }]
+        },
+        {
+            "name": "Clients",
+            "url": "/clients",
+            "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192" }]
+        },
+        {
+            "name": "Traffic",
+            "url": "/traffic",
+            "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192" }]
+        }
+    ]
 }

@@ -134,6 +134,11 @@
   color: var(--text-primary);
 }
 
+/* Theme toggle */
+.themeToggle {
+  padding: 4px 8px;
+}
+
 /* Auth section */
 .authSection {
   display: flex;

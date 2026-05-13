@@ -11,7 +11,7 @@ namespace MikrotikNetwork.Api.Controllers;
 [ApiController]
 [Route("api/v1/[controller]")]
 [Authorize(Policy = AuthConstants.AdminPolicy)]
-public class UnifiController(AppDbContext db, UnifiApiService unifiApi) : ControllerBase
+public class UnifiController(AppDbContext db, UnifiApiService unifiApi, CredentialProtectionService credentials) : ControllerBase
 {
     // === Config CRUD ===
 
@@ -35,14 +35,15 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi) : Contro
         {
             Id = Guid.NewGuid(),
             ApiHost = dto.ApiHost.TrimEnd('/'),
-            EncryptedApiKey = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(dto.ApiKey)),
+            EncryptedApiKey = credentials.Protect(dto.ApiKey),
             SiteName = dto.SiteName,
             PollingIntervalSeconds = dto.PollingIntervalSeconds,
+            TrustSelfSignedCert = dto.TrustSelfSignedCert,
             CreatedAt = DateTime.UtcNow
         };
 
         // Test connection
-        config.ConnectionStatus = await unifiApi.TestConnectionAsync(config.ApiHost, dto.ApiKey);
+        config.ConnectionStatus = await unifiApi.TestConnectionAsync(config.ApiHost, dto.ApiKey, config.TrustSelfSignedCert);
 
         db.UnifiConfigs.Add(config);
         await db.SaveChangesAsync();
@@ -60,15 +61,16 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi) : Contro
         if (dto.SiteName is not null) config.SiteName = dto.SiteName;
         if (dto.Enabled.HasValue) config.Enabled = dto.Enabled.Value;
         if (dto.PollingIntervalSeconds.HasValue) config.PollingIntervalSeconds = dto.PollingIntervalSeconds.Value;
+        if (dto.TrustSelfSignedCert.HasValue) config.TrustSelfSignedCert = dto.TrustSelfSignedCert.Value;
 
-        string apiKey = DecryptApiKey(config.EncryptedApiKey);
+        string apiKey = credentials.Unprotect(config.EncryptedApiKey);
         if (dto.ApiKey is not null)
         {
             apiKey = dto.ApiKey;
-            config.EncryptedApiKey = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(dto.ApiKey));
+            config.EncryptedApiKey = credentials.Protect(dto.ApiKey);
         }
 
-        config.ConnectionStatus = await unifiApi.TestConnectionAsync(config.ApiHost, apiKey);
+        config.ConnectionStatus = await unifiApi.TestConnectionAsync(config.ApiHost, apiKey, config.TrustSelfSignedCert);
 
         await db.SaveChangesAsync();
         return Ok(ToDto(config));
@@ -89,26 +91,29 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi) : Contro
     // === Sites (live from UniFi API) ===
 
     [HttpGet("sites")]
-    public async Task<ActionResult<List<UnifiSiteDto>>> GetSites([FromQuery] string? apiHost, [FromQuery] string? apiKey)
+    public async Task<ActionResult<List<UnifiSiteDto>>> GetSites([FromQuery] string? apiHost, [FromQuery] string? apiKey, [FromQuery] bool? trustSelfSignedCert)
     {
         // Use provided params or fall back to stored config
         string host, key;
+        bool trustSelfSigned;
         if (apiHost is not null && apiKey is not null)
         {
             host = apiHost;
             key = apiKey;
+            trustSelfSigned = trustSelfSignedCert ?? false;
         }
         else
         {
             var config = await db.UnifiConfigs.FirstOrDefaultAsync();
             if (config is null) return BadRequest(new { error = "No UniFi config. Provide apiHost and apiKey query params." });
             host = config.ApiHost;
-            key = DecryptApiKey(config.EncryptedApiKey);
+            key = credentials.Unprotect(config.EncryptedApiKey);
+            trustSelfSigned = config.TrustSelfSignedCert;
         }
 
         try
         {
-            var sites = await unifiApi.GetSitesAsync(host, key);
+            var sites = await unifiApi.GetSitesAsync(host, key, trustSelfSigned);
             return Ok(sites);
         }
         catch (Exception ex)
@@ -126,12 +131,12 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi) : Contro
         if (config is null) return NotFound(new { error = "No UniFi config." });
         if (config.SiteName is null) return BadRequest(new { error = "Site not configured." });
 
-        var apiKey = DecryptApiKey(config.EncryptedApiKey);
+        var apiKey = credentials.Unprotect(config.EncryptedApiKey);
 
         try
         {
             // Sync devices
-            var apiDevices = await unifiApi.GetDevicesAsync(config.ApiHost, apiKey, config.SiteName);
+            var apiDevices = await unifiApi.GetDevicesAsync(config.ApiHost, apiKey, config.SiteName, config.TrustSelfSignedCert);
             var existingDevices = await db.UnifiDevices.Where(d => d.UnifiConfigId == config.Id).ToListAsync();
             db.UnifiDevices.RemoveRange(existingDevices);
             foreach (var d in apiDevices)
@@ -161,7 +166,7 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi) : Contro
             }
 
             // Sync clients
-            var apiClients = await unifiApi.GetClientsAsync(config.ApiHost, apiKey, config.SiteName);
+            var apiClients = await unifiApi.GetClientsAsync(config.ApiHost, apiKey, config.SiteName, config.TrustSelfSignedCert);
             var existingClients = await db.UnifiClients.Where(c => c.UnifiConfigId == config.Id).ToListAsync();
             db.UnifiClients.RemoveRange(existingClients);
             foreach (var c in apiClients)
@@ -178,7 +183,7 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi) : Contro
             }
 
             // Sync networks
-            var apiNetworks = await unifiApi.GetNetworksAsync(config.ApiHost, apiKey, config.SiteName);
+            var apiNetworks = await unifiApi.GetNetworksAsync(config.ApiHost, apiKey, config.SiteName, config.TrustSelfSignedCert);
             var existingNetworks = await db.UnifiNetworks.Where(n => n.UnifiConfigId == config.Id).ToListAsync();
             db.UnifiNetworks.RemoveRange(existingNetworks);
             foreach (var n in apiNetworks)
@@ -195,7 +200,7 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi) : Contro
             }
 
             // Sync WiFi broadcasts
-            var apiBroadcasts = await unifiApi.GetWifiBroadcastsAsync(config.ApiHost, apiKey, config.SiteName);
+            var apiBroadcasts = await unifiApi.GetWifiBroadcastsAsync(config.ApiHost, apiKey, config.SiteName, config.TrustSelfSignedCert);
             var existingBroadcasts = await db.UnifiWifiBroadcasts.Where(b => b.UnifiConfigId == config.Id).ToListAsync();
             db.UnifiWifiBroadcasts.RemoveRange(existingBroadcasts);
             foreach (var b in apiBroadcasts)
@@ -303,12 +308,6 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi) : Contro
     private static UnifiConfigDto ToDto(UnifiConfig c) => new(
         c.Id, c.ApiHost, c.SiteName, c.Enabled,
         c.PollingIntervalSeconds, c.ConnectionStatus,
-        c.CreatedAt, c.LastPolledAt
+        c.TrustSelfSignedCert, c.CreatedAt, c.LastPolledAt
     );
-
-    private static string DecryptApiKey(string encrypted)
-    {
-        // TODO: Replace with Data Protection API before production
-        return System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(encrypted));
-    }
 }

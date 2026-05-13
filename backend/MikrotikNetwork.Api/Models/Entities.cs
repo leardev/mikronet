@@ -371,6 +371,9 @@ public class UnifiConfig
 
     public bool Enabled { get; set; } = true;
 
+    /// <summary>When true, accepts self-signed SSL certificates from the UniFi controller.</summary>
+    public bool TrustSelfSignedCert { get; set; }
+
     public int PollingIntervalSeconds { get; set; } = 60;
 
     [MaxLength(20)]
@@ -515,4 +518,162 @@ public class AppSetting
 
     [MaxLength(500)]
     public string Value { get; set; } = string.Empty;
+}
+
+// === Alert System ===
+
+public enum AlertChannel
+{
+    Email,
+    Webhook,
+    Telegram
+}
+
+public enum AlertEventType
+{
+    DeviceOffline,
+    DeviceOnline,
+    HighCpu,
+    HighMemory,
+    HighLatency,
+    LatencyTimeout,
+    NewClient,
+    FirmwareAvailable
+}
+
+public class AlertRule
+{
+    public Guid Id { get; set; }
+
+    [Required, MaxLength(200)]
+    public string Name { get; set; } = string.Empty;
+
+    public AlertEventType EventType { get; set; }
+
+    public AlertChannel Channel { get; set; }
+
+    /// <summary>Threshold value (e.g. CPU %, latency ms). Null for non-threshold events.</summary>
+    public double? Threshold { get; set; }
+
+    /// <summary>Cooldown in minutes between repeated alerts of same type/target.</summary>
+    public int CooldownMinutes { get; set; } = 5;
+
+    public bool Enabled { get; set; } = true;
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class AlertNotification
+{
+    public long Id { get; set; }
+
+    public Guid? AlertRuleId { get; set; }
+    public AlertRule? AlertRule { get; set; }
+
+    public AlertEventType EventType { get; set; }
+
+    public AlertChannel Channel { get; set; }
+
+    [MaxLength(500)]
+    public string Message { get; set; } = string.Empty;
+
+    public bool Delivered { get; set; }
+
+    [MaxLength(500)]
+    public string? Error { get; set; }
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+// === Audit Log ===
+
+public class AuditLogEntry
+{
+    public long Id { get; set; }
+
+    [MaxLength(100)]
+    public string? Username { get; set; }
+
+    [MaxLength(50)]
+    public string Action { get; set; } = string.Empty;
+
+    [MaxLength(100)]
+    public string EntityType { get; set; } = string.Empty;
+
+    [MaxLength(100)]
+    public string? EntityId { get; set; }
+
+    /// <summary>JSON details of the change.</summary>
+    public string? Details { get; set; }
+
+    [MaxLength(45)]
+    public string? IpAddress { get; set; }
+
+    public DateTime Timestamp { get; set; } = DateTime.UtcNow;
+}
+
+// === Firmware Tracking ===
+
+public class FirmwareRelease
+{
+    public long Id { get; set; }
+
+    [Required, MaxLength(50)]
+    public string Channel { get; set; } = "stable";
+
+    [Required, MaxLength(50)]
+    public string Version { get; set; } = string.Empty;
+
+    public DateTime? ReleaseDate { get; set; }
+
+    [MaxLength(2000)]
+    public string? ChangelogUrl { get; set; }
+
+    public DateTime CheckedAt { get; set; } = DateTime.UtcNow;
+}
+
+// === Network Topology (LLDP/CDP neighbors) ===
+
+public class TopologyLink
+{
+    public long Id { get; set; }
+
+    public Guid DeviceId { get; set; }
+    public Device Device { get; set; } = null!;
+
+    [MaxLength(50)]
+    public string LocalInterface { get; set; } = string.Empty;
+
+    [MaxLength(200)]
+    public string? RemoteIdentity { get; set; }
+
+    [MaxLength(45)]
+    public string? RemoteIp { get; set; }
+
+    [MaxLength(50)]
+    public string? RemoteInterface { get; set; }
+
+    [MaxLength(50)]
+    public string? RemotePlatform { get; set; }
+
+    /// <summary>Matched device ID if the remote is a known device.</summary>
+    public Guid? RemoteDeviceId { get; set; }
+
+    public DateTime LastSeenAt { get; set; } = DateTime.UtcNow;
+}
+
+// === Dashboard Widget Layout ===
+
+public class DashboardLayout
+{
+    public long Id { get; set; }
+
+    /// <summary>Username or "default" for the default layout.</summary>
+    [Required, MaxLength(200)]
+    public string Username { get; set; } = "default";
+
+    /// <summary>JSON-serialized widget layout configuration.</summary>
+    public string LayoutJson { get; set; } = "[]";
+
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }

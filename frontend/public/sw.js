@@ -1,9 +1,9 @@
 /// <reference lib="webworker" />
 
-const CACHE_NAME = 'mikronet-v1';
+const CACHE_NAME = 'mikronet-v2';
+const API_CACHE_NAME = 'mikronet-api-v1';
 
-// App shell files to precache (populated at build time by the build script,
-// but we also cache on first load via the install event)
+// App shell files to precache
 const APP_SHELL = [
     '/',
     '/manifest.json',
@@ -12,12 +12,20 @@ const APP_SHELL = [
     '/pwa-512x512.png',
 ];
 
+// API endpoints to cache for offline dashboard access
+const CACHEABLE_API = [
+    '/api/v1/dashboard',
+    '/api/v1/clients',
+    '/api/v1/devices',
+    '/api/v1/latency/hosts',
+    '/api/v1/firmware',
+];
+
 // ── Install: precache app shell ──
 self.addEventListener('install', (event) => {
     event.waitUntil(
         caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL))
     );
-    // Activate immediately — don't wait for existing tabs to close
     self.skipWaiting();
 });
 
@@ -27,12 +35,11 @@ self.addEventListener('activate', (event) => {
         caches.keys().then((keys) =>
             Promise.all(
                 keys
-                    .filter((key) => key !== CACHE_NAME)
+                    .filter((key) => key !== CACHE_NAME && key !== API_CACHE_NAME)
                     .map((key) => caches.delete(key))
             )
         )
     );
-    // Take control of all open clients immediately
     self.clients.claim();
 });
 
@@ -47,8 +54,25 @@ self.addEventListener('fetch', (event) => {
     // Skip cross-origin requests
     if (url.origin !== self.location.origin) return;
 
-    // API calls: network-only (don't cache dynamic data)
-    if (url.pathname.startsWith('/api/')) return;
+    // API calls: network-first with offline fallback for cacheable endpoints
+    if (url.pathname.startsWith('/api/')) {
+        const isCacheable = CACHEABLE_API.some((p) => url.pathname.startsWith(p));
+        if (isCacheable) {
+            event.respondWith(
+                fetch(request)
+                    .then((response) => {
+                        if (response.ok) {
+                            const clone = response.clone();
+                            caches.open(API_CACHE_NAME).then((cache) => cache.put(request, clone));
+                        }
+                        return response;
+                    })
+                    .catch(() => caches.match(request))
+            );
+            return;
+        }
+        return;
+    }
 
     // Navigation requests (HTML): network-first, fall back to cached shell
     if (request.mode === 'navigate') {

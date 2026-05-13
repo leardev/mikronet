@@ -1,4 +1,7 @@
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using MikrotikNetwork.Api.Data;
@@ -10,8 +13,16 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 
-// HttpClient for UniFi API
-builder.Services.AddHttpClient("UnifiApi")
+// Data Protection (AES-256 credential encryption)
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(
+        Environment.GetEnvironmentVariable("DPAPI_KEYS_PATH") ?? Path.Combine(AppContext.BaseDirectory, "keys")))
+    .SetApplicationName("MikrotikNetwork");
+builder.Services.AddSingleton<CredentialProtectionService>();
+
+// HttpClient for UniFi API — SSL validation configured dynamically per-request
+builder.Services.AddHttpClient("UnifiApi");
+builder.Services.AddHttpClient("UnifiApiTrustSelfSigned")
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
     {
         ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
@@ -23,11 +34,17 @@ builder.Services.AddSingleton<GeoIpService>();
 builder.Services.AddSingleton<MacVendorService>();
 builder.Services.AddSingleton<IconService>();
 
+// SignalR for real-time updates
+builder.Services.AddSignalR();
+
 // Background services
 builder.Services.AddSingleton<DevicePollingService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DevicePollingService>());
 builder.Services.AddHostedService<MmdbUpdateService>();
 builder.Services.AddHostedService<DataRetentionService>();
+builder.Services.AddHostedService<FirmwareCheckService>();
+builder.Services.AddSingleton<AlertService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AlertService>());
 
 // Authentication — dynamic JWT Bearer (reads OIDC config from DB)
 builder.Services.AddScoped<DynamicJwtBearerEvents>();
@@ -48,14 +65,41 @@ builder.Services.AddControllers();
 // OpenAPI / Swagger
 builder.Services.AddOpenApi();
 
-// CORS — allow frontend dev server
+// Rate limiting — per-client IP
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("PerClient", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 200,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 600,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+});
+
+// CORS — configurable origin (defaults to dev server)
+var allowedOrigins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>()
+    ?? [Environment.GetEnvironmentVariable("CORS_ORIGIN") ?? "http://localhost:5173"];
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
     {
-        policy.WithOrigins("http://localhost:5173")
+        policy.WithOrigins(allowedOrigins)
               .AllowAnyHeader()
-              .AllowAnyMethod();
+              .AllowAnyMethod()
+              .AllowCredentials();
     });
 });
 
@@ -109,6 +153,19 @@ using (var scope = app.Services.CreateScope())
 
 app.UseCors();
 
+// Security headers
+app.Use(async (context, next) =>
+{
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["X-Frame-Options"] = "DENY";
+    context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    context.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+    await next();
+});
+
+// Rate limiting
+app.UseRateLimiter();
+
 // OpenAPI endpoint (always available — useful for debugging and agent context)
 app.MapOpenApi();
 
@@ -120,5 +177,27 @@ app.UseMiddleware<BootstrapAuthorizationMiddleware>();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<NetworkHub>("/hubs/network");
+
+// Migrate legacy Base64 credentials to DPAPI on startup
+using (var migrationScope = app.Services.CreateScope())
+{
+    var credService = app.Services.GetRequiredService<CredentialProtectionService>();
+    var migDb = migrationScope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+    var devicesToMigrate = migDb.Devices.Where(d => !d.EncryptedPassword.StartsWith("DPAPI:")).ToList();
+    foreach (var d in devicesToMigrate)
+        d.EncryptedPassword = credService.MigrateLegacy(d.EncryptedPassword);
+
+    var configsToMigrate = migDb.UnifiConfigs.Where(c => !c.EncryptedApiKey.StartsWith("DPAPI:")).ToList();
+    foreach (var c in configsToMigrate)
+        c.EncryptedApiKey = credService.MigrateLegacy(c.EncryptedApiKey);
+
+    if (devicesToMigrate.Count > 0 || configsToMigrate.Count > 0)
+    {
+        migDb.SaveChanges();
+        Console.WriteLine($"[Startup] Migrated {devicesToMigrate.Count} device passwords and {configsToMigrate.Count} API keys from Base64 to DPAPI encryption");
+    }
+}
 
 app.Run();

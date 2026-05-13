@@ -12,6 +12,7 @@ import { DetailPanel } from '../components/DetailPanel';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { SortableHeader } from '../components/SortableHeader';
+import { ExportButton } from '../components/ExportButton';
 import styles from './TrafficPage.module.css';
 
 /* ------------------------------------------------------------------ */
@@ -232,6 +233,7 @@ export function TrafficPage() {
     <div className={styles.page}>
       <div className={styles.pageHeader}>
         <h1 className={styles.title}>Traffic by Application</h1>
+        <ExportButton csvUrl={api.exportTrafficCsv(hours)} jsonUrl={api.exportTrafficJson(hours)} />
         <TimeRangeSelector value={hours} onChange={setHours} />
       </div>
 

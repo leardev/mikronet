@@ -16,9 +16,9 @@ public class UnifiApiService(IHttpClientFactory httpClientFactory, ILogger<Unifi
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    public async Task<List<UnifiSiteDto>> GetSitesAsync(string apiHost, string apiKey)
+    public async Task<List<UnifiSiteDto>> GetSitesAsync(string apiHost, string apiKey, bool trustSelfSigned = false)
     {
-        using var client = CreateClient(apiHost, apiKey);
+        using var client = CreateClient(apiHost, apiKey, trustSelfSigned);
         var url = $"{ApiPrefix}/v1/sites?limit={PageLimit}";
         var response = await client.GetAsync(url);
         var body = await response.Content.ReadAsStringAsync();
@@ -29,9 +29,9 @@ public class UnifiApiService(IHttpClientFactory httpClientFactory, ILogger<Unifi
         return json?.Data?.Select(s => new UnifiSiteDto(s.Id ?? "", s.Name ?? s.InternalReference ?? "")).ToList() ?? [];
     }
 
-    public async Task<List<DeviceApiModel>> GetDevicesAsync(string apiHost, string apiKey, string siteId)
+    public async Task<List<DeviceApiModel>> GetDevicesAsync(string apiHost, string apiKey, string siteId, bool trustSelfSigned = false)
     {
-        using var client = CreateClient(apiHost, apiKey);
+        using var client = CreateClient(apiHost, apiKey, trustSelfSigned);
         var url = $"{ApiPrefix}/v1/sites/{Uri.EscapeDataString(siteId)}/devices?limit={PageLimit}";
         var response = await client.GetAsync(url);
         var body = await response.Content.ReadAsStringAsync();
@@ -43,18 +43,18 @@ public class UnifiApiService(IHttpClientFactory httpClientFactory, ILogger<Unifi
         return json?.Data ?? [];
     }
 
-    public async Task<DeviceStatsApiModel?> GetDeviceStatsAsync(string apiHost, string apiKey, string siteId, string deviceId)
+    public async Task<DeviceStatsApiModel?> GetDeviceStatsAsync(string apiHost, string apiKey, string siteId, string deviceId, bool trustSelfSigned = false)
     {
-        using var client = CreateClient(apiHost, apiKey);
+        using var client = CreateClient(apiHost, apiKey, trustSelfSigned);
         var response = await client.GetAsync($"{ApiPrefix}/v1/sites/{Uri.EscapeDataString(siteId)}/devices/{Uri.EscapeDataString(deviceId)}/statistics/latest");
         if (!response.IsSuccessStatusCode) return null;
 
         return await response.Content.ReadFromJsonAsync<DeviceStatsApiModel>(JsonOptions);
     }
 
-    public async Task<List<ClientApiModel>> GetClientsAsync(string apiHost, string apiKey, string siteId)
+    public async Task<List<ClientApiModel>> GetClientsAsync(string apiHost, string apiKey, string siteId, bool trustSelfSigned = false)
     {
-        using var client = CreateClient(apiHost, apiKey);
+        using var client = CreateClient(apiHost, apiKey, trustSelfSigned);
         var url = $"{ApiPrefix}/v1/sites/{Uri.EscapeDataString(siteId)}/clients?limit={PageLimit}";
         var response = await client.GetAsync(url);
         var body = await response.Content.ReadAsStringAsync();
@@ -66,18 +66,18 @@ public class UnifiApiService(IHttpClientFactory httpClientFactory, ILogger<Unifi
         return json?.Data ?? [];
     }
 
-    public async Task<ClientDetailApiModel?> GetClientDetailAsync(string apiHost, string apiKey, string siteId, string clientId)
+    public async Task<ClientDetailApiModel?> GetClientDetailAsync(string apiHost, string apiKey, string siteId, string clientId, bool trustSelfSigned = false)
     {
-        using var client = CreateClient(apiHost, apiKey);
+        using var client = CreateClient(apiHost, apiKey, trustSelfSigned);
         var response = await client.GetAsync($"{ApiPrefix}/v1/sites/{Uri.EscapeDataString(siteId)}/clients/{Uri.EscapeDataString(clientId)}");
         if (!response.IsSuccessStatusCode) return null;
 
         return await response.Content.ReadFromJsonAsync<ClientDetailApiModel>(JsonOptions);
     }
 
-    public async Task<List<NetworkApiModel>> GetNetworksAsync(string apiHost, string apiKey, string siteId)
+    public async Task<List<NetworkApiModel>> GetNetworksAsync(string apiHost, string apiKey, string siteId, bool trustSelfSigned = false)
     {
-        using var client = CreateClient(apiHost, apiKey);
+        using var client = CreateClient(apiHost, apiKey, trustSelfSigned);
         var url = $"{ApiPrefix}/v1/sites/{Uri.EscapeDataString(siteId)}/networks?limit={PageLimit}";
         var response = await client.GetAsync(url);
         var body = await response.Content.ReadAsStringAsync();
@@ -89,9 +89,9 @@ public class UnifiApiService(IHttpClientFactory httpClientFactory, ILogger<Unifi
         return json?.Data ?? [];
     }
 
-    public async Task<List<WifiBroadcastApiModel>> GetWifiBroadcastsAsync(string apiHost, string apiKey, string siteId)
+    public async Task<List<WifiBroadcastApiModel>> GetWifiBroadcastsAsync(string apiHost, string apiKey, string siteId, bool trustSelfSigned = false)
     {
-        using var client = CreateClient(apiHost, apiKey);
+        using var client = CreateClient(apiHost, apiKey, trustSelfSigned);
         var url = $"{ApiPrefix}/v1/sites/{Uri.EscapeDataString(siteId)}/wifi/broadcasts?limit={PageLimit}";
         var response = await client.GetAsync(url);
         var body = await response.Content.ReadAsStringAsync();
@@ -103,11 +103,11 @@ public class UnifiApiService(IHttpClientFactory httpClientFactory, ILogger<Unifi
         return json?.Data ?? [];
     }
 
-    public async Task<string> TestConnectionAsync(string apiHost, string apiKey)
+    public async Task<string> TestConnectionAsync(string apiHost, string apiKey, bool trustSelfSigned = false)
     {
         try
         {
-            var sites = await GetSitesAsync(apiHost, apiKey);
+            var sites = await GetSitesAsync(apiHost, apiKey, trustSelfSigned);
             return sites.Count > 0 ? "Connected" : "Error";
         }
         catch (Exception ex)
@@ -117,9 +117,10 @@ public class UnifiApiService(IHttpClientFactory httpClientFactory, ILogger<Unifi
         }
     }
 
-    private HttpClient CreateClient(string apiHost, string apiKey)
+    private HttpClient CreateClient(string apiHost, string apiKey, bool trustSelfSigned = false)
     {
-        var client = httpClientFactory.CreateClient("UnifiApi");
+        var clientName = trustSelfSigned ? "UnifiApiTrustSelfSigned" : "UnifiApi";
+        var client = httpClientFactory.CreateClient(clientName);
         client.BaseAddress = new Uri(apiHost.TrimEnd('/'));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         client.DefaultRequestHeaders.Add("X-API-Key", apiKey);

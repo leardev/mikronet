@@ -380,6 +380,7 @@ export interface UnifiConfigDto {
   enabled: boolean;
   pollingIntervalSeconds: number;
   connectionStatus: string;
+  trustSelfSignedCert: boolean;
   createdAt: string;
   lastPolledAt: string | null;
 }
@@ -608,4 +609,143 @@ export const api = {
   getOidcConfig: () => fetchJson<OidcFrontendConfigDto>('/auth/oidc-config'),
   getOidcAdminConfig: () => fetchJson<OidcConfigDto>('/auth/oidc-config/admin'),
   updateOidcConfig: (dto: OidcConfigUpdateDto) => putJson<OidcConfigDto>('/auth/oidc-config', dto),
+
+  // === Alerts ===
+  getAlertRules: () => fetchJson<AlertRuleDto[]>('/alerts/rules'),
+  createAlertRule: (dto: AlertRuleCreateDto) => postJson<AlertRuleDto>('/alerts/rules', dto),
+  updateAlertRule: (id: string, dto: Partial<AlertRuleCreateDto> & { enabled?: boolean }) =>
+    putJson<AlertRuleDto>(`/alerts/rules/${id}`, dto),
+  deleteAlertRule: (id: string) => deleteReq(`/alerts/rules/${id}`),
+  getAlertSettings: () => fetchJson<Record<string, string>>('/alerts/settings'),
+  updateAlertSettings: (settings: Record<string, string>) => putJson<void>('/alerts/settings', settings),
+  getAlertNotifications: (limit?: number) =>
+    fetchJson<AlertNotificationDto[]>(`/alerts/notifications${limit ? `?limit=${limit}` : ''}`),
+  testAlert: (channel: string) => postJson<{ message: string }>('/alerts/test', { channel }),
+
+  // === Audit ===
+  getAuditLog: (page?: number, pageSize?: number) => {
+    const params = new URLSearchParams();
+    if (page) params.set('page', String(page));
+    if (pageSize) params.set('pageSize', String(pageSize));
+    const qs = params.toString();
+    return fetchJson<AuditPageDto>(`/audit${qs ? `?${qs}` : ''}`);
+  },
+
+  // === Firmware ===
+  getFirmwareStatus: () => fetchJson<FirmwareStatusDto>('/firmware'),
+
+  // === Topology ===
+  getTopology: () => fetchJson<TopologyDto>('/topology'),
+
+  // === Export ===
+  exportClientsCsv: () => `${BASE}/export/clients/csv`,
+  exportClientsJson: () => `${BASE}/export/clients/json`,
+  exportTrafficCsv: (hours?: number) => `${BASE}/export/traffic/csv${hours ? `?hours=${hours}` : ''}`,
+  exportTrafficJson: (hours?: number) => `${BASE}/export/traffic/json${hours ? `?hours=${hours}` : ''}`,
+  exportLatencyCsv: (hours?: number) => `${BASE}/export/latency/csv${hours ? `?hours=${hours}` : ''}`,
+  exportAuditCsv: (days?: number) => `${BASE}/export/audit/csv${days ? `?days=${days}` : ''}`,
+
+  // === Dashboard Layout ===
+  getDashboardLayout: () => fetchJson<DashboardLayoutDto>('/dashboard/layout'),
+  saveDashboardLayout: (layoutJson: string) => putJson<DashboardLayoutDto>('/dashboard/layout', { layoutJson }),
+  resetDashboardLayout: () => deleteReq('/dashboard/layout'),
 };
+
+// === New Types ===
+
+export interface AlertRuleDto {
+  id: string;
+  name: string;
+  eventType: string;
+  channel: string;
+  threshold: number | null;
+  cooldownMinutes: number;
+  enabled: boolean;
+  createdAt: string;
+}
+
+export interface AlertRuleCreateDto {
+  name: string;
+  eventType: string;
+  channel: string;
+  threshold?: number;
+  cooldownMinutes?: number;
+}
+
+export interface AlertNotificationDto {
+  id: number;
+  eventType: string;
+  channel: string;
+  message: string;
+  delivered: boolean;
+  error: string | null;
+  createdAt: string;
+}
+
+export interface AuditEntryDto {
+  id: number;
+  username: string | null;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  details: string | null;
+  ipAddress: string | null;
+  timestamp: string;
+}
+
+export interface AuditPageDto {
+  entries: AuditEntryDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface FirmwareReleaseDto {
+  channel: string;
+  version: string;
+  changelogUrl: string | null;
+  checkedAt: string;
+}
+
+export interface FirmwareDeviceDto {
+  deviceId: string;
+  name: string;
+  currentVersion: string;
+  model: string | null;
+}
+
+export interface FirmwareStatusDto {
+  latestStable: string | null;
+  latestLts: string | null;
+  releases: FirmwareReleaseDto[];
+  outdatedDevices: FirmwareDeviceDto[];
+}
+
+export interface TopologyNodeDto {
+  id: string;
+  name: string;
+  host: string;
+  deviceType: string;
+  status: string;
+  model: string | null;
+}
+
+export interface TopologyLinkDto {
+  sourceDeviceId: string;
+  localInterface: string;
+  targetDeviceId: string | null;
+  remoteIdentity: string | null;
+  remoteIp: string | null;
+  remoteInterface: string | null;
+  remotePlatform: string | null;
+  lastSeenAt: string;
+}
+
+export interface TopologyDto {
+  nodes: TopologyNodeDto[];
+  links: TopologyLinkDto[];
+}
+
+export interface DashboardLayoutDto {
+  layoutJson: string;
+}

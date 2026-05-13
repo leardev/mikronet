@@ -49,6 +49,36 @@
   --topbar-height: 48px;
 }
 
+/* ===== Light Theme ===== */
+[data-theme="light"] {
+  --bg-base: #f5f6f8;
+  --bg-elevated: #ffffff;
+  --bg-surface: #f0f1f3;
+  --bg-hover: #e8e9ec;
+  --bg-active: #dddee2;
+  --bg-sidebar: #ffffff;
+  --border-default: #d4d6db;
+  --border-subtle: #e8e9ec;
+
+  --color-primary: #006fff;
+  --color-primary-hover: #0060e0;
+  --color-primary-active: #0050c0;
+  --color-primary-subtle: rgba(0, 111, 255, 0.08);
+
+  --color-success: #00895a;
+  --color-success-subtle: rgba(0, 137, 90, 0.08);
+  --color-warning: #c68a00;
+  --color-warning-subtle: rgba(198, 138, 0, 0.08);
+  --color-error: #d32f2f;
+  --color-error-subtle: rgba(211, 47, 47, 0.08);
+  --color-info: #0088a3;
+
+  --text-primary: #1a1c1e;
+  --text-secondary: #5f6368;
+  --text-tertiary: #9aa0a6;
+  --text-link: #006fff;
+}
+
 *,
 *::before,
 *::after {

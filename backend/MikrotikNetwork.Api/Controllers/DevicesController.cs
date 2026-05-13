@@ -11,7 +11,7 @@ namespace MikrotikNetwork.Api.Controllers;
 [ApiController]
 [Route("api/v1/[controller]")]
 [Authorize(Policy = AuthConstants.ViewerPolicy)]
-public class DevicesController(AppDbContext db) : ControllerBase
+public class DevicesController(AppDbContext db, CredentialProtectionService credentials) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<DeviceDto>>> GetAll()
@@ -63,7 +63,6 @@ public class DevicesController(AppDbContext db) : ControllerBase
         if (!Enum.TryParse<DeviceType>(dto.DeviceType, true, out var deviceType))
             return BadRequest(new { error = $"Invalid device type: {dto.DeviceType}" });
 
-        // TODO: Replace with proper encryption (Data Protection API) before production
         var device = new Device
         {
             Id = Guid.NewGuid(),
@@ -71,7 +70,7 @@ public class DevicesController(AppDbContext db) : ControllerBase
             Host = dto.Host,
             Port = dto.Port,
             Username = dto.Username,
-            EncryptedPassword = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(dto.Password)),
+            EncryptedPassword = credentials.Protect(dto.Password),
             DeviceType = deviceType,
             Status = DeviceStatus.Pending,
             CreatedAt = DateTime.UtcNow
@@ -94,8 +93,7 @@ public class DevicesController(AppDbContext db) : ControllerBase
         if (dto.Port is not null) device.Port = dto.Port.Value;
         if (dto.Username is not null) device.Username = dto.Username;
         if (dto.Password is not null)
-            device.EncryptedPassword = Convert.ToBase64String(
-                System.Text.Encoding.UTF8.GetBytes(dto.Password));
+            device.EncryptedPassword = credentials.Protect(dto.Password);
         // These are always set (null means clear the override)
         device.LanInterfaceList = string.IsNullOrWhiteSpace(dto.LanInterfaceList) ? null : dto.LanInterfaceList.Trim();
         device.WanInterfaceList = string.IsNullOrWhiteSpace(dto.WanInterfaceList) ? null : dto.WanInterfaceList.Trim();
@@ -114,8 +112,7 @@ public class DevicesController(AppDbContext db) : ControllerBase
         var device = await db.Devices.FindAsync([id], ct);
         if (device is null) return NotFound();
 
-        var password = System.Text.Encoding.UTF8.GetString(
-            Convert.FromBase64String(device.EncryptedPassword));
+        var password = credentials.Unprotect(device.EncryptedPassword);
 
         try
         {

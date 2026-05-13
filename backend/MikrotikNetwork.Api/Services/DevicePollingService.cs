@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net.Sockets;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Dtos;
@@ -12,6 +13,9 @@ public class DevicePollingService(
     GeoIpService geoIp,
     UnifiApiService unifiApi,
     MacVendorService macVendor,
+    CredentialProtectionService credentials,
+    AlertService alertService,
+    IHubContext<NetworkHub> hub,
     ILogger<DevicePollingService> logger) : BackgroundService
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
@@ -165,8 +169,7 @@ public class DevicePollingService(
                 : PollInterval.TotalSeconds;
             _deviceLastPollTime[device.Id] = now;
 
-            var password = System.Text.Encoding.UTF8.GetString(
-                Convert.FromBase64String(device.EncryptedPassword));
+            var password = credentials.Unprotect(device.EncryptedPassword);
 
             var client = await GetOrConnectAsync(device, password, ct);
 
@@ -204,26 +207,55 @@ public class DevicePollingService(
             // --- Sync unified Client records from ARP + connection data ---
             await SyncMikrotikClientsAsync(db, device, dhcpHostnames, perClientBytes, localSubnets, routerOwnBytes, routerOwnIps, secondaryIpsByMac, elapsedSeconds, ct);
 
+            // --- LLDP/CDP neighbors → Topology links ---
+            await PollTopologyAsync(client, db, device, ct);
+
+            var prevStatus = device.Status;
             device.Status = DeviceStatus.Online;
             device.LastSeenAt = DateTime.UtcNow;
+
+            // Fire alerts on status change and high resource usage
+            if (prevStatus != DeviceStatus.Online)
+            {
+                alertService.Enqueue(AlertEventType.DeviceOnline, $"Device '{device.Name}' is now online", device.Id.ToString());
+                await hub.DeviceStatusChanged(device.Id, device.Name, "Online");
+            }
+            if (device.CpuUsage > 90)
+                alertService.Enqueue(AlertEventType.HighCpu, $"Device '{device.Name}' CPU at {device.CpuUsage:F0}%", device.Id.ToString());
+            if (device.MemoryUsed.HasValue && device.MemoryTotal.HasValue && device.MemoryTotal > 0)
+            {
+                var memPct = 100.0 * device.MemoryUsed.Value / device.MemoryTotal.Value;
+                if (memPct > 90)
+                    alertService.Enqueue(AlertEventType.HighMemory, $"Device '{device.Name}' memory at {memPct:F0}%", device.Id.ToString());
+            }
+
+            // Broadcast metrics update
+            await hub.MetricsUpdated();
+
             logger.LogDebug("Device {Name} polled successfully", device.Name);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             DisposeDeviceConnection(device.Id);
             device.Status = DeviceStatus.Offline;
+            alertService.Enqueue(AlertEventType.DeviceOffline, $"Device '{device.Name}' timed out", device.Id.ToString());
+            await hub.DeviceStatusChanged(device.Id, device.Name, "Offline");
             logger.LogDebug("Device {Name} timed out", device.Name);
         }
         catch (SocketException)
         {
             DisposeDeviceConnection(device.Id);
             device.Status = DeviceStatus.Offline;
+            alertService.Enqueue(AlertEventType.DeviceOffline, $"Device '{device.Name}' is offline (socket error)", device.Id.ToString());
+            await hub.DeviceStatusChanged(device.Id, device.Name, "Offline");
             logger.LogDebug("Device {Name} is offline (socket error)", device.Name);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             DisposeDeviceConnection(device.Id);
             device.Status = DeviceStatus.Error;
+            alertService.Enqueue(AlertEventType.DeviceOffline, $"Device '{device.Name}' error: {ex.Message}", device.Id.ToString());
+            await hub.DeviceStatusChanged(device.Id, device.Name, "Error");
             logger.LogWarning(ex, "Error polling device {Name}", device.Name);
         }
     }
@@ -1670,13 +1702,12 @@ public class DevicePollingService(
         if (config is null || !config.Enabled || config.SiteName is null)
             return;
 
-        var apiKey = System.Text.Encoding.UTF8.GetString(
-            Convert.FromBase64String(config.EncryptedApiKey));
+        var apiKey = credentials.Unprotect(config.EncryptedApiKey);
 
         try
         {
             // Fetch devices
-            var apiDevices = await unifiApi.GetDevicesAsync(config.ApiHost, apiKey, config.SiteName);
+            var apiDevices = await unifiApi.GetDevicesAsync(config.ApiHost, apiKey, config.SiteName, config.TrustSelfSignedCert);
             var existingDevices = await db.UnifiDevices.Where(d => d.UnifiConfigId == config.Id).ToListAsync(ct);
             db.UnifiDevices.RemoveRange(existingDevices);
             foreach (var d in apiDevices)
@@ -1708,7 +1739,7 @@ public class DevicePollingService(
                 {
                     try
                     {
-                        var stats = await unifiApi.GetDeviceStatsAsync(config.ApiHost, apiKey, config.SiteName, d.Id);
+                        var stats = await unifiApi.GetDeviceStatsAsync(config.ApiHost, apiKey, config.SiteName, d.Id, config.TrustSelfSignedCert);
                         if (stats?.UptimeSec != null)
                             uDevice.UptimeSeconds = stats.UptimeSec;
                     }
@@ -1719,7 +1750,7 @@ public class DevicePollingService(
             }
 
             // Fetch clients (list + detail for enrichment)
-            var apiClients = await unifiApi.GetClientsAsync(config.ApiHost, apiKey, config.SiteName);
+            var apiClients = await unifiApi.GetClientsAsync(config.ApiHost, apiKey, config.SiteName, config.TrustSelfSignedCert);
             var existingUnifiClients = await db.UnifiClients.Where(c => c.UnifiConfigId == config.Id).ToListAsync(ct);
             db.UnifiClients.RemoveRange(existingUnifiClients);
 
@@ -1746,7 +1777,7 @@ public class DevicePollingService(
                 UnifiApiService.ClientDetailApiModel? detail = null;
                 if (c.Id is not null)
                 {
-                    try { detail = await unifiApi.GetClientDetailAsync(config.ApiHost, apiKey, config.SiteName, c.Id); }
+                    try { detail = await unifiApi.GetClientDetailAsync(config.ApiHost, apiKey, config.SiteName, c.Id, config.TrustSelfSignedCert); }
                     catch { /* detail is optional */ }
                 }
 
@@ -1831,7 +1862,7 @@ public class DevicePollingService(
             }
 
             // Fetch networks
-            var apiNetworks = await unifiApi.GetNetworksAsync(config.ApiHost, apiKey, config.SiteName);
+            var apiNetworks = await unifiApi.GetNetworksAsync(config.ApiHost, apiKey, config.SiteName, config.TrustSelfSignedCert);
             var existingNetworks = await db.UnifiNetworks.Where(n => n.UnifiConfigId == config.Id).ToListAsync(ct);
             db.UnifiNetworks.RemoveRange(existingNetworks);
             foreach (var n in apiNetworks)
@@ -2021,5 +2052,58 @@ public class DevicePollingService(
             }
         }
         return total;
+    }
+
+    // ========== LLDP/CDP Topology Discovery ==========
+
+    private async Task PollTopologyAsync(RouterOsClient client, AppDbContext db, Device device, CancellationToken ct)
+    {
+        try
+        {
+            var neighbors = await client.ExecuteAsync("/ip/neighbor/print", ct);
+            if (neighbors.Count == 0) return;
+
+            // Remove stale links for this device
+            await db.TopologyLinks.Where(t => t.DeviceId == device.Id).ExecuteDeleteAsync(ct);
+
+            // Build a lookup of known devices by IP and MAC for link matching
+            var devicesByIp = await db.Devices.Where(d => d.Id != device.Id)
+                .ToDictionaryAsync(d => d.Host, d => d.Id, ct);
+            var devicesByMac = await db.Devices.Where(d => d.MacAddress != null && d.Id != device.Id)
+                .ToDictionaryAsync(d => d.MacAddress!.ToUpperInvariant(), d => d.Id, ct);
+
+            foreach (var neighbor in neighbors)
+            {
+                neighbor.TryGetValue("interface", out var localIface);
+                neighbor.TryGetValue("identity", out var remoteIdentity);
+                neighbor.TryGetValue("address", out var remoteIp);
+                neighbor.TryGetValue("interface-name", out var remoteIface);
+                neighbor.TryGetValue("platform", out var platform);
+                neighbor.TryGetValue("mac-address", out var remoteMac);
+
+                // Try to match to a known device
+                Guid? remoteDeviceId = null;
+                if (remoteIp != null && devicesByIp.TryGetValue(remoteIp, out var byIp))
+                    remoteDeviceId = byIp;
+                else if (remoteMac != null && devicesByMac.TryGetValue(remoteMac.ToUpperInvariant(), out var byMac))
+                    remoteDeviceId = byMac;
+
+                db.TopologyLinks.Add(new TopologyLink
+                {
+                    DeviceId = device.Id,
+                    LocalInterface = localIface ?? "unknown",
+                    RemoteIdentity = remoteIdentity,
+                    RemoteIp = remoteIp,
+                    RemoteInterface = remoteIface,
+                    RemotePlatform = platform,
+                    RemoteDeviceId = remoteDeviceId,
+                    LastSeenAt = DateTime.UtcNow
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Device {Name}: LLDP/CDP neighbor discovery failed", device.Name);
+        }
     }
 }

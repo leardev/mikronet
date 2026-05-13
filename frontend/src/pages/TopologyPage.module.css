@@ -1,0 +1,90 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.svgWrap {
+  width: 100%;
+  height: calc(100vh - 200px);
+  min-height: 400px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.svgWrap svg {
+  width: 100%;
+  height: 100%;
+}
+
+.link {
+  stroke: var(--border-default);
+  stroke-width: 2;
+}
+
+.nodeCircle {
+  stroke: var(--bg-base);
+  stroke-width: 2;
+  cursor: pointer;
+  transition: r 0.15s;
+}
+
+.nodeLabel {
+  font-size: 11px;
+  fill: var(--text-secondary);
+  text-anchor: middle;
+  pointer-events: none;
+  user-select: none;
+}
+
+.tooltip {
+  position: absolute;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--text-primary);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tooltipName {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.tooltipMeta {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.statusOnline {
+  fill: var(--color-success);
+}
+
+.statusOffline {
+  fill: var(--color-error);
+}
+
+.statusUnknown {
+  fill: var(--text-tertiary);
+}

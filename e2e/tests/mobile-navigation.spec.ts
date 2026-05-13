@@ -35,7 +35,9 @@ test.describe('Mobile Navigation', () => {
     await expect(page.getByRole('link', { name: 'Dashboard' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Clients' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Traffic' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Latency' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Map' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Topology' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible();
 
     // Close menu via overlay (click right side, outside the 260px sidebar)

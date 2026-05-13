@@ -23,6 +23,12 @@ public class AppDbContext : DbContext
     public DbSet<UnifiNetwork> UnifiNetworks => Set<UnifiNetwork>();
     public DbSet<UnifiWifiBroadcast> UnifiWifiBroadcasts => Set<UnifiWifiBroadcast>();
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
+    public DbSet<AlertRule> AlertRules => Set<AlertRule>();
+    public DbSet<AlertNotification> AlertNotifications => Set<AlertNotification>();
+    public DbSet<AuditLogEntry> AuditLogEntries => Set<AuditLogEntry>();
+    public DbSet<FirmwareRelease> FirmwareReleases => Set<FirmwareRelease>();
+    public DbSet<TopologyLink> TopologyLinks => Set<TopologyLink>();
+    public DbSet<DashboardLayout> DashboardLayouts => Set<DashboardLayout>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -141,6 +147,54 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<AppSetting>(e =>
         {
             e.HasKey(s => s.Key);
+        });
+
+        // AlertRule
+        modelBuilder.Entity<AlertRule>(e =>
+        {
+            e.HasKey(a => a.Id);
+            e.Property(a => a.EventType).HasConversion<string>().HasMaxLength(30);
+            e.Property(a => a.Channel).HasConversion<string>().HasMaxLength(20);
+        });
+
+        // AlertNotification
+        modelBuilder.Entity<AlertNotification>(e =>
+        {
+            e.HasKey(n => n.Id);
+            e.HasIndex(n => n.CreatedAt);
+            e.Property(n => n.EventType).HasConversion<string>().HasMaxLength(30);
+            e.Property(n => n.Channel).HasConversion<string>().HasMaxLength(20);
+            e.HasOne(n => n.AlertRule).WithMany().HasForeignKey(n => n.AlertRuleId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // AuditLogEntry
+        modelBuilder.Entity<AuditLogEntry>(e =>
+        {
+            e.HasKey(a => a.Id);
+            e.HasIndex(a => a.Timestamp);
+            e.HasIndex(a => a.EntityType);
+        });
+
+        // FirmwareRelease
+        modelBuilder.Entity<FirmwareRelease>(e =>
+        {
+            e.HasKey(f => f.Id);
+            e.HasIndex(f => new { f.Channel, f.Version }).IsUnique();
+        });
+
+        // TopologyLink
+        modelBuilder.Entity<TopologyLink>(e =>
+        {
+            e.HasKey(t => t.Id);
+            e.HasIndex(t => t.DeviceId);
+            e.HasOne(t => t.Device).WithMany().HasForeignKey(t => t.DeviceId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // DashboardLayout
+        modelBuilder.Entity<DashboardLayout>(e =>
+        {
+            e.HasKey(d => d.Id);
+            e.HasIndex(d => d.Username).IsUnique();
         });
 
         // Seed default app settings

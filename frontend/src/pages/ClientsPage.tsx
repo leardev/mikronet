@@ -12,6 +12,7 @@ import { DetailPanel } from '../components/DetailPanel';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { SortableHeader } from '../components/SortableHeader';
 import { ClientTrafficGraph } from '../components/ClientTrafficGraph';
+import { ExportButton } from '../components/ExportButton';
 import styles from './ClientsPage.module.css';
 
 /** Live-updating relative time — ticks every second for recent, slows for older timestamps */
@@ -193,6 +194,7 @@ export function ClientsPage() {
     <div className={styles.page}>
       <div className={styles.header}>
         <h1 className={styles.title}>Clients</h1>
+        <ExportButton csvUrl={api.exportClientsCsv()} jsonUrl={api.exportClientsJson()} />
         <div className={styles.filters}>
           <TimeRangeSelector value={hours} onChange={setHours} />
           <div className={styles.searchWrap}>

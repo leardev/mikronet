@@ -375,6 +375,7 @@ public record UnifiConfigDto(
     bool Enabled,
     int PollingIntervalSeconds,
     string ConnectionStatus,
+    bool TrustSelfSignedCert,
     DateTime CreatedAt,
     DateTime? LastPolledAt
 );
@@ -383,7 +384,8 @@ public record UnifiConfigCreateDto(
     string ApiHost,
     string ApiKey,
     string? SiteName,
-    int PollingIntervalSeconds = 60
+    int PollingIntervalSeconds = 60,
+    bool TrustSelfSignedCert = false
 );
 
 public record UnifiConfigUpdateDto(
@@ -391,7 +393,8 @@ public record UnifiConfigUpdateDto(
     string? ApiKey,
     string? SiteName,
     bool? Enabled,
-    int? PollingIntervalSeconds
+    int? PollingIntervalSeconds,
+    bool? TrustSelfSignedCert
 );
 
 public record UnifiSiteDto(
