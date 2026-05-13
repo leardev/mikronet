@@ -1,6 +1,7 @@
 .selector {
-    display: flex;
+    display: inline-flex;
     gap: 0;
+    background: var(--bg-surface);
     border: 1px solid var(--border-default);
     border-radius: 6px;
     overflow: visible;
@@ -9,7 +10,7 @@
 }
 
 .option {
-    padding: 0 12px;
+    padding: 0 10px;
     height: 28px;
     font-size: 12px;
     font-weight: 500;
@@ -17,17 +18,23 @@
     color: var(--text-secondary);
     background: transparent;
     border: none;
-    border-right: 1px solid var(--border-default);
     cursor: pointer;
     transition: all 120ms ease-out;
     display: flex;
     align-items: center;
     justify-content: center;
+    position: relative;
 }
 
-.option:last-child,
-.customWrap:last-child .option {
-    border-right: none;
+/* Divider between buttons using pseudo-element */
+.option+.option::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 1px;
+    background: var(--border-default);
 }
 
 .option:hover {
@@ -38,11 +45,19 @@
 .option.active {
     background: var(--color-primary);
     color: #fff;
+    border-radius: 4px;
+}
+
+/* Hide dividers next to active pill */
+.option.active::before,
+.option.active+.option::before {
+    display: none;
 }
 
 /* Custom range button + popover */
 .customWrap {
     position: relative;
+    border-left: 1px solid var(--border-default);
 }
 
 .customBtn {
@@ -110,10 +125,6 @@
 
 /* ── Mobile ── */
 @media (max-width: 767px) {
-    .selector {
-        flex-wrap: wrap;
-    }
-
     .option {
         padding: 0 8px;
         height: 26px;
@@ -124,5 +135,45 @@
         right: auto;
         left: 0;
         min-width: 200px;
+    }
+}
+
+/* ── External-only toggle ── */
+.externalToggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px;
+    height: 28px;
+    font-size: 12px;
+    font-weight: 500;
+    font-family: inherit;
+    color: var(--text-secondary);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 120ms ease-out;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.externalToggle:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.externalToggle.active {
+    background: var(--color-primary);
+    color: #fff;
+    border-color: var(--color-primary);
+}
+
+@media (max-width: 767px) {
+    .externalToggle {
+        height: 26px;
+        font-size: 11px;
+        padding: 0 8px;
+        gap: 4px;
     }
 }

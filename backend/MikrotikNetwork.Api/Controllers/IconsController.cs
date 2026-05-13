@@ -8,7 +8,7 @@ namespace MikrotikNetwork.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/icons")]
-[Authorize(Policy = AuthConstants.ViewerPolicy)]
+[AllowAnonymous]
 public partial class IconsController : ControllerBase
 {
     private readonly IHttpClientFactory _httpClientFactory;

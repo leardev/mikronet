@@ -8,6 +8,7 @@ import { MdiIcon } from '../components/MdiIcon';
 import { mdiClock } from '@mdi/js';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { ExportButton } from '../components/ExportButton';
+import { PageHeader } from '../components/PageHeader';
 import styles from './LatencyPage.module.css';
 
 const COLORS = ['#006fff', '#00b373', '#f5a623', '#f03d3d', '#00b4d8'];
@@ -18,11 +19,10 @@ export function LatencyPage() {
 
   return (
     <div className={styles.page}>
-      <div className={styles.pageHeader}>
-        <h1 className={styles.title}>Latency Monitor</h1>
+      <PageHeader title="Latency Monitor">
         <ExportButton csvUrl={api.exportLatencyCsv(hours)} />
         <TimeRangeSelector value={hours} onChange={setHours} />
-      </div>
+      </PageHeader>
 
       {isLoading ? (
         <div className={styles.grid}>

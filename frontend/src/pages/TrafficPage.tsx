@@ -6,13 +6,14 @@ import { formatBytes } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiPulse, mdiArrowDown, mdiArrowUp, mdiChevronRight, mdiEarth, mdiAccountMultiple, mdiMagnify } from '@mdi/js';
 import { AppIcon, getAppColor, FaviconImg, useFaviconColors } from '../components/AppIcons';
-import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange } from '../components/TimeRangeSelector';
+import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange, ExternalTrafficToggle, useExternalOnly } from '../components/TimeRangeSelector';
 import { TrafficTimeline } from '../components/TrafficTimeline';
 import { DetailPanel } from '../components/DetailPanel';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { SortableHeader } from '../components/SortableHeader';
 import { ExportButton } from '../components/ExportButton';
+import { PageHeader } from '../components/PageHeader';
 import styles from './TrafficPage.module.css';
 
 /* ------------------------------------------------------------------ */
@@ -118,6 +119,7 @@ export function TrafficPage() {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [hours, setHours] = useState(DEFAULT_HOURS);
+  const [externalOnly, setExternalOnly] = useExternalOnly();
 
   // Debounce search input (400ms)
   useEffect(() => {
@@ -128,26 +130,26 @@ export function TrafficPage() {
   const isSearchMode = debouncedSearch.length >= 2;
 
   const { data, isLoading } = useQuery({
-    queryKey: ['traffic', hours],
-    queryFn: () => api.getTrafficApplications(hours),
+    queryKey: ['traffic', hours, externalOnly],
+    queryFn: () => api.getTrafficApplications(hours, undefined, externalOnly),
     refetchInterval: 5_000,
   });
 
   const { data: searchData, isFetching: isSearching } = useQuery({
-    queryKey: ['traffic-search', debouncedSearch, hours],
-    queryFn: () => api.searchTraffic(debouncedSearch, hours),
+    queryKey: ['traffic-search', debouncedSearch, hours, externalOnly],
+    queryFn: () => api.searchTraffic(debouncedSearch, hours, externalOnly),
     enabled: isSearchMode,
   });
 
   const { data: appClients } = useQuery({
-    queryKey: ['traffic-app-clients', selectedApp, hours],
-    queryFn: () => api.getTrafficAppClients(selectedApp!, hours),
+    queryKey: ['traffic-app-clients', selectedApp, hours, externalOnly],
+    queryFn: () => api.getTrafficAppClients(selectedApp!, hours, externalOnly),
     enabled: !!selectedApp && !isSearchMode,
   });
 
   const { data: appDestinations } = useQuery({
-    queryKey: ['traffic-app-destinations', selectedApp, hours],
-    queryFn: () => api.getTrafficAppDestinations(selectedApp!, hours),
+    queryKey: ['traffic-app-destinations', selectedApp, hours, externalOnly],
+    queryFn: () => api.getTrafficAppDestinations(selectedApp!, hours, externalOnly),
     enabled: !!selectedApp && !isSearchMode,
   });
 
@@ -226,16 +228,16 @@ export function TrafficPage() {
       color: getAppColor(a.application),
     }));
     return packBubbles(items, cloudWidth, cloudHeight);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, cloudWidth, cloudHeight, colorVersion]);
 
   return (
     <div className={styles.page}>
-      <div className={styles.pageHeader}>
-        <h1 className={styles.title}>Traffic by Application</h1>
+      <PageHeader title="Traffic by Application">
         <ExportButton csvUrl={api.exportTrafficCsv(hours)} jsonUrl={api.exportTrafficJson(hours)} />
         <TimeRangeSelector value={hours} onChange={setHours} />
-      </div>
+        <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
+      </PageHeader>
 
       {isLoading ? (
         <>
@@ -259,7 +261,7 @@ export function TrafficPage() {
           </div>
 
           <Card title={`Bandwidth Timeline (${formatTimeRange(hours)})`}>
-            <TrafficTimeline hours={hours} />
+            <TrafficTimeline hours={hours} externalOnly={externalOnly} />
           </Card>
 
           <Card title={`Top Applications (${formatTimeRange(hours)})`}>
@@ -488,7 +490,7 @@ function DestinationRow({ dest }: { dest: TrafficDestinationDto }) {
           )}
           {domain || ip || 'Unknown'}
         </div>
-        {ip && <div className={styles.destIp} title={ip}>{ip}{dest.port ? `:${dest.port}` : ''}{domain ? '' : ' (no DNS)'}</div>}
+        {ip && <div className={styles.destIp} title={ip}>{ip}{dest.port ? `:${dest.port}` : ''}{dest.protocol ? `/${dest.protocol}` : ''}</div>}
         {dest.asn && <div className={styles.destAsn} title={dest.asn}>{dest.asn}</div>}
       </div>
       <div className={styles.detailStats}>

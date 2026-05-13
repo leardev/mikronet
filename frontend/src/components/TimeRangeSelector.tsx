@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { useState, useRef, useEffect } from 'react';
-import { mdiCalendar } from '@mdi/js';
+import { mdiCalendar, mdiEarth } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import styles from './TimeRangeSelector.module.css';
 
@@ -10,12 +10,12 @@ export interface TimeRangeOption {
 }
 
 export const TIME_RANGES: TimeRangeOption[] = [
-    { label: '5m', hours: 5 / 60 },
-    { label: '30m', hours: 0.5 },
+    { label: '10m', hours: 10 / 60 },
     { label: '1h', hours: 1 },
+    { label: '3h', hours: 3 },
+    { label: '6h', hours: 6 },
     { label: '1d', hours: 24 },
     { label: '1w', hours: 168 },
-    { label: '1M', hours: 720 },
 ];
 
 export const DEFAULT_HOURS = 24;
@@ -125,4 +125,49 @@ export function TimeRangeSelector({ value, onChange, onCustomRange }: {
 export function formatTimeRange(hours: number): string {
     const match = TIME_RANGES.find((r) => r.hours === hours);
     return match?.label ?? `${hours}h`;
+}
+
+const EXTERNAL_ONLY_KEY = 'externalTrafficOnly';
+
+/** Read the persisted external-only toggle state from localStorage */
+export function getPersistedExternalOnly(): boolean {
+    try {
+        return localStorage.getItem(EXTERNAL_ONLY_KEY) === 'true';
+    } catch {
+        return false;
+    }
+}
+
+/** Persist the external-only toggle state to localStorage */
+function setPersistedExternalOnly(value: boolean) {
+    try {
+        localStorage.setItem(EXTERNAL_ONLY_KEY, String(value));
+    } catch { /* ignore */ }
+}
+
+/** Custom hook for external-only toggle state with localStorage persistence */
+export function useExternalOnly(): [boolean, (v: boolean) => void] {
+    const [externalOnly, setExternalOnlyState] = useState(getPersistedExternalOnly);
+    const setExternalOnly = (v: boolean) => {
+        setExternalOnlyState(v);
+        setPersistedExternalOnly(v);
+    };
+    return [externalOnly, setExternalOnly];
+}
+
+/** Toggle button to show only external (non-internal) traffic */
+export function ExternalTrafficToggle({ value, onChange }: {
+    value: boolean;
+    onChange: (v: boolean) => void;
+}) {
+    return (
+        <button
+            className={`${styles.externalToggle} ${value ? styles.active : ''}`}
+            onClick={() => onChange(!value)}
+            title={value ? 'Showing external traffic only — click to show all traffic' : 'Show only external traffic (exclude internal/LAN)'}
+        >
+            <MdiIcon path={mdiEarth} size={13} />
+            External Only
+        </button>
+    );
 }

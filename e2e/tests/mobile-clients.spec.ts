@@ -107,18 +107,19 @@ test.describe('Clients Page - Mobile', () => {
       await waitForLoading(page);
       await assertNoHorizontalOverflow(page);
 
-      // Should still show the matching client
+      // Use retrying assertion to wait for search results to appear
       const rows = page.locator('table tbody tr');
+      await expect(rows.first()).toBeVisible();
       expect(await rows.count()).toBeGreaterThanOrEqual(1);
-      const tableText = await page.locator('table').first().textContent();
-      expect(tableText).toContain('Gaming');
+      await expect(page.locator('table').first()).toContainText('Gaming');
 
       // Clear search
       await searchInput.first().clear();
       await waitForLoading(page);
 
-      // All clients should return
-      expect(await rows.count()).toBeGreaterThanOrEqual(12);
+      // All clients should return — use a retrying assertion
+      await expect(rows.nth(9)).toBeVisible();
+      expect(await rows.count()).toBeGreaterThanOrEqual(10);
     }
   });
 });

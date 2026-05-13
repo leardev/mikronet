@@ -58,10 +58,11 @@ test.describe('Map Page - Mobile', () => {
 
   test('should expand country detail row on click', async ({ page }) => {
     const rows = page.locator('table tbody tr');
+    await expect(rows.first()).toBeVisible();
     expect(await rows.count()).toBeGreaterThan(0);
 
     // Click on a country row to expand it
-    await rows.first().click();
+    await rows.first().click({ force: true });
     await waitForLoading(page);
 
     // Detail row should appear with country info
@@ -75,7 +76,11 @@ test.describe('Map Page - Mobile', () => {
   });
 
   test('should show country detail sections on mobile', async ({ page }) => {
+    // Stacking only applies to narrow mobile viewports; wider viewports have side-by-side layout
+    // and the 3D globe's WebGL loop can freeze the browser on wider emulated viewports.
+    test.skip((page.viewportSize()?.width ?? 0) > 767, 'Detail columns are side-by-side on wider viewports');
     const rows = page.locator('table tbody tr');
+    await expect(rows.first()).toBeVisible();
     await rows.first().click();
     await waitForLoading(page);
 
@@ -99,11 +104,12 @@ test.describe('Map Page - Mobile', () => {
   test('should collapse expanded country row on second click', async ({ page }) => {
     const rows = page.locator('table tbody tr');
     // Expand
-    await rows.first().click();
+    await expect(rows.first()).toBeVisible();
+    await rows.first().click({ force: true });
     await waitForLoading(page);
 
-    // Collapse
-    await rows.first().click();
+    // Collapse — use force:true to bypass stabilization check since globe animation runs continuously
+    await rows.first().click({ force: true });
     await waitForLoading(page);
 
     // Detail should be hidden

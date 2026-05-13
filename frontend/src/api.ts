@@ -129,6 +129,7 @@ export interface TrafficDestinationDto {
   ip: string | null;
   asn: string | null;
   port: number | null;
+  protocol: string | null;
   txBytes: number;
   rxBytes: number;
   totalBytes: number;
@@ -506,33 +507,38 @@ export const api = {
     postJson<MonitoredHostDto>('/latency/hosts', dto),
   deleteLatencyHost: (id: string) => deleteReq(`/latency/hosts/${id}`),
 
-  getTrafficApplications: (hours?: number, deviceId?: string) => {
+  getTrafficApplications: (hours?: number, deviceId?: string, externalOnly?: boolean) => {
     const params = new URLSearchParams();
     if (hours) params.set('hours', String(hours));
     if (deviceId) params.set('deviceId', deviceId);
+    if (externalOnly) params.set('externalOnly', 'true');
     const qs = params.toString();
     return fetchJson<TrafficSummaryDto>(`/traffic/applications${qs ? `?${qs}` : ''}`);
   },
-  getTrafficAppClients: (appName: string, hours?: number) => {
+  getTrafficAppClients: (appName: string, hours?: number, externalOnly?: boolean) => {
     const params = new URLSearchParams();
     if (hours) params.set('hours', String(hours));
+    if (externalOnly) params.set('externalOnly', 'true');
     const qs = params.toString();
     return fetchJson<TrafficByClientDto[]>(`/traffic/applications/clients/${encodeURIComponent(appName).replace(/%2F/gi, '/')}${qs ? `?${qs}` : ''}`);
   },
-  getTrafficAppDestinations: (appName: string, hours?: number) => {
+  getTrafficAppDestinations: (appName: string, hours?: number, externalOnly?: boolean) => {
     const params = new URLSearchParams();
     if (hours) params.set('hours', String(hours));
+    if (externalOnly) params.set('externalOnly', 'true');
     const qs = params.toString();
     return fetchJson<TrafficDestinationDto[]>(`/traffic/applications/destinations/${encodeURIComponent(appName).replace(/%2F/gi, '/')}${qs ? `?${qs}` : ''}`);
   },
-  searchTraffic: (q: string, hours?: number) => {
+  searchTraffic: (q: string, hours?: number, externalOnly?: boolean) => {
     const params = new URLSearchParams({ q });
     if (hours) params.set('hours', String(hours));
+    if (externalOnly) params.set('externalOnly', 'true');
     return fetchJson<TrafficSearchResultDto>(`/traffic/search?${params.toString()}`);
   },
-  getClientTraffic: (clientId: number, hours?: number) => {
+  getClientTraffic: (clientId: number, hours?: number, externalOnly?: boolean) => {
     const params = new URLSearchParams();
     if (hours) params.set('hours', String(hours));
+    if (externalOnly) params.set('externalOnly', 'true');
     const qs = params.toString();
     return fetchJson<ClientTrafficSummaryDto>(`/traffic/clients/${clientId}/applications${qs ? `?${qs}` : ''}`);
   },
@@ -549,19 +555,21 @@ export const api = {
   getActiveGeoTraffic: () =>
     fetchJson<ActiveGeoCountryDto[]>('/traffic/geo/active'),
 
-  getTrafficTimeline: (hours?: number, topN?: number, deviceId?: string) => {
+  getTrafficTimeline: (hours?: number, topN?: number, deviceId?: string, externalOnly?: boolean) => {
     const params = new URLSearchParams();
     if (hours) params.set('hours', String(hours));
     if (topN) params.set('topN', String(topN));
     if (deviceId) params.set('deviceId', deviceId);
+    if (externalOnly) params.set('externalOnly', 'true');
     const qs = params.toString();
     return fetchJson<TrafficTimelineDto>(`/traffic/timeseries${qs ? `?${qs}` : ''}`);
   },
-  getTopTalkersTimeline: (hours?: number, topN?: number, deviceId?: string) => {
+  getTopTalkersTimeline: (hours?: number, topN?: number, deviceId?: string, externalOnly?: boolean) => {
     const params = new URLSearchParams();
     if (hours) params.set('hours', String(hours));
     if (topN) params.set('topN', String(topN));
     if (deviceId) params.set('deviceId', deviceId);
+    if (externalOnly) params.set('externalOnly', 'true');
     const qs = params.toString();
     return fetchJson<TopTalkerTimelineDto>(`/traffic/timeseries/talkers${qs ? `?${qs}` : ''}`);
   },

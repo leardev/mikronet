@@ -160,6 +160,7 @@ public record TrafficDestinationDto(
     string? Ip,
     string? Asn,
     int? Port,
+    string? Protocol,
     long TxBytes,
     long RxBytes,
     long TotalBytes

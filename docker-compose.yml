@@ -8,6 +8,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
+    restart: unless-stopped
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -24,6 +25,7 @@ services:
       dockerfile: Dockerfile
     ports:
       - "5130:8080"
+    restart: unless-stopped
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-mikrotik_network};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD}"
@@ -42,6 +44,7 @@ services:
       dockerfile: Dockerfile
     ports:
       - "8080:80"
+    restart: unless-stopped
     depends_on:
       - backend
 
