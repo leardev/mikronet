@@ -634,6 +634,73 @@
 
 /* ────────────── Interface List Picker ────────────── */
 
+/* ── UniFi Expandable Row ── */
+
+.expandedRow td {
+  border-bottom-color: transparent !important;
+}
+
+.expandedCell {
+  padding: 0 !important;
+  border-bottom: none !important;
+}
+
+.unifiExpandedContent {
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 12px 16px 16px;
+}
+
+.unifiExpandedHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.unifiSubTabs {
+  display: flex;
+  gap: 0;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.unifiSubTab {
+  padding: 5px 14px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  border: none;
+  border-right: 1px solid var(--border-default);
+  cursor: pointer;
+  transition: background 120ms, color 120ms;
+  font-family: inherit;
+}
+
+.unifiSubTab:last-child {
+  border-right: none;
+}
+
+.unifiSubTab:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.unifiSubTabActive {
+  background: var(--accent);
+  color: #fff;
+}
+
+.unifiSubTabActive:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* ────────────── Interface List Picker ────────────── */
+
 .ifacePickerWrap {
   position: relative;
 }

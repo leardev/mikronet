@@ -270,6 +270,42 @@ public class TopologyController(AppDbContext db) : ControllerBase
             unifiDeviceMacs.Select(d => d.Mac.ToUpperInvariant()),
             StringComparer.OrdinalIgnoreCase);
 
+        // ── ARP-inferred links for UniFi devices (APs/switches) ──
+        // UniFi devices typically don't have LLDP links. Infer their upstream
+        // from ARP like we do for TP-Link switches — find which device sees the
+        // UniFi device's MAC and link them.
+        foreach (var ud in unifiDeviceMacs)
+        {
+            var nodeId = Guid.Parse($"00000000-0000-0000-0000-{ud.Id:x12}");
+            if (!knownIds.Contains(nodeId)) continue;
+            if (devicesWithLinks.Contains(nodeId)) continue;
+
+            var udMacUpper = ud.Mac.ToUpperInvariant();
+            var candidates = arpEntries
+                .Where(a => a.MacAddress == udMacUpper && knownIds.Contains(a.DeviceId) && a.DeviceId != nodeId)
+                .ToList();
+            if (candidates.Count == 0) continue;
+
+            // Prefer the most downstream device: switch > router
+            var best = candidates[0];
+            foreach (var c in candidates.Skip(1))
+            {
+                var bestType = deviceTypeById.GetValueOrDefault(best.DeviceId, "");
+                var cType = deviceTypeById.GetValueOrDefault(c.DeviceId, "");
+                if (bestType.Contains("Router", StringComparison.OrdinalIgnoreCase)
+                    && cType.Contains("Switch", StringComparison.OrdinalIgnoreCase))
+                    best = c;
+            }
+
+            links.Add(new TopologyLinkDto(
+                best.DeviceId,
+                best.Interface ?? "",
+                nodeId,
+                null, null, null, null,
+                DateTime.UtcNow));
+            devicesWithLinks.Add(nodeId);
+        }
+
         foreach (var client in connectedClients)
         {
             // Skip clients whose MAC matches a known managed device (already a node)
