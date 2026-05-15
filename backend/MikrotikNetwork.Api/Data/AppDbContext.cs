@@ -78,6 +78,7 @@ public class AppDbContext : DbContext
             e.HasKey(t => t.Id);
             e.HasIndex(t => new { t.DeviceId, t.Timestamp });
             e.HasIndex(t => t.Application);
+            e.HasIndex(t => t.SourceMac);
             e.HasIndex(t => t.DestinationCountry);
             e.HasOne(t => t.Device).WithMany().HasForeignKey(t => t.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });

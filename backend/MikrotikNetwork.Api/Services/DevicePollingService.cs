@@ -184,6 +184,22 @@ public class DevicePollingService(
                     arp.Hostname = hostname;
             }
 
+            // --- Build IP → MAC lookup from ARP/ND entries for traffic MAC tagging ---
+            var ipToMac = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var arpForMapping = await db.ArpEntries.Where(a => a.DeviceId == device.Id).ToListAsync(ct);
+            foreach (var arp in arpForMapping)
+            {
+                if (!string.IsNullOrEmpty(arp.IpAddress))
+                    ipToMac.TryAdd(arp.IpAddress, arp.MacAddress.ToUpperInvariant());
+                if (arp.Ipv6Address != null)
+                    foreach (var ip6 in arp.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        ipToMac.TryAdd(ip6, arp.MacAddress.ToUpperInvariant());
+            }
+            // Also add secondary IPs
+            foreach (var (mac, ips) in secondaryIpsByMac)
+                foreach (var ip in ips)
+                    ipToMac.TryAdd(ip, mac.ToUpperInvariant());
+
             // --- Router-specific: DNS cache + connection tracking ---
             var perClientBytes = new Dictionary<string, (long TxBytes, long RxBytes)>(StringComparer.OrdinalIgnoreCase);
             List<(byte[] Network, int Prefix)> localSubnets = [];
@@ -201,7 +217,7 @@ public class DevicePollingService(
                 // Connection tracking → Traffic + Geo + per-client bandwidth
                 (perClientBytes, localSubnets, routerOwnBytes) = await PollConnectionsWithClientBytesAsync(
                     client, db, device, result.LanInterfaces.ToHashSet(StringComparer.OrdinalIgnoreCase),
-                    result.OwnIpAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase), ct);
+                    result.OwnIpAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase), ipToMac, ct);
             }
 
             // --- Sync unified Client records ---
@@ -428,7 +444,7 @@ public class DevicePollingService(
     // ========== Connection Tracking → Traffic + Geo + Per-Client Bytes ==========
 
     private async Task<(Dictionary<string, (long TxBytes, long RxBytes)>, List<(byte[] Network, int Prefix)>, (long TxBytes, long RxBytes))> PollConnectionsWithClientBytesAsync(
-        RouterOsClient client, AppDbContext db, Device device, HashSet<string> lanInterfaces, HashSet<string> routerOwnIps, CancellationToken ct)
+        RouterOsClient client, AppDbContext db, Device device, HashSet<string> lanInterfaces, HashSet<string> routerOwnIps, Dictionary<string, string> ipToMac, CancellationToken ct)
     {
         var perClientBytes = new Dictionary<string, (long TxBytes, long RxBytes)>(StringComparer.OrdinalIgnoreCase);
         List<(byte[] Network, int Prefix)> localSubnets = [];
@@ -809,6 +825,7 @@ public class DevicePollingService(
                     TxBytes = data.TxBytes,
                     RxBytes = data.RxBytes,
                     SourceIp = sourceIp,
+                    SourceMac = sourceIp != null ? ipToMac.GetValueOrDefault(sourceIp) : null,
                     DestinationIp = data.DstIp,
                     DestinationDomain = data.DstDomain?.Length > 255 ? data.DstDomain[..255] : data.DstDomain,
                     DestinationAsn = data.DstAsn?.Length > 200 ? data.DstAsn[..200] : data.DstAsn,

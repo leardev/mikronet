@@ -182,6 +182,9 @@ public class TrafficEntry
     [MaxLength(45)]
     public string? SourceIp { get; set; }
 
+    [MaxLength(17)]
+    public string? SourceMac { get; set; }
+
     [MaxLength(45)]
     public string? DestinationIp { get; set; }
 

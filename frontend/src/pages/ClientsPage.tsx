@@ -324,6 +324,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
   const { data: trafficData } = useQuery({
     queryKey: ['client-traffic', client.id, hours, externalOnly],
     queryFn: () => api.getClientTraffic(client.id, hours, externalOnly),
+    refetchInterval: 5_000,
   });
 
   const { data: sessions } = useQuery({
