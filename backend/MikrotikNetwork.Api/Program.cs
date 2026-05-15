@@ -143,24 +143,29 @@ using (var scope = app.Services.CreateScope())
     }
 
     // Reclassify traffic entries that still have raw protocol/port labels (e.g. "TCP/3260")
-    var unresolved = db.TrafficEntries
+    // Use distinct protocol/port combos + server-side ExecuteUpdate to avoid loading all rows into memory
+    var unresolvedCombos = db.TrafficEntries
         .Where(t => t.Port != null && t.Application == t.Protocol + "/" + t.Port)
+        .Select(t => new { t.Protocol, t.Port })
+        .Distinct()
         .ToList();
-    if (unresolved.Count > 0)
+    if (unresolvedCombos.Count > 0)
     {
         var updated = 0;
-        foreach (var entry in unresolved)
+        foreach (var combo in unresolvedCombos)
         {
-            var newApp = ApplicationClassifier.Classify(entry.Protocol, entry.Port, entry.DestinationIp);
-            if (newApp != entry.Application)
+            var oldApp = combo.Protocol + "/" + combo.Port;
+            var newApp = ApplicationClassifier.Classify(combo.Protocol, combo.Port, null);
+            if (newApp != oldApp)
             {
-                entry.Application = newApp;
-                updated++;
+                var count = db.TrafficEntries
+                    .Where(t => t.Application == oldApp)
+                    .ExecuteUpdate(s => s.SetProperty(t => t.Application, newApp));
+                updated += count;
             }
         }
         if (updated > 0)
         {
-            db.SaveChanges();
             Console.WriteLine($"[Startup] Reclassified {updated} traffic entries with updated port mappings");
         }
     }
