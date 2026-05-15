@@ -6,7 +6,7 @@ import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, Sk
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork, mdiLanConnect } from '@mdi/js';
 import { formatUptime, formatPercent } from '../utils';
-import { DeviceTypes, type DeviceType, defaultPortForType, supportsInterfaceLists } from '../deviceTypes';
+import { DeviceTypes, type DeviceType, defaultPortForType } from '../deviceTypes';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useAuth } from '../hooks/useAuth';
 import { SortableHeader, ColHeader } from '../components/SortableHeader';
@@ -98,7 +98,7 @@ function DevicesTab() {
   const canProbe = !!(form.host && form.port && form.username && form.password);
 
   // UniFi controller config
-  const { data: unifiConfig, isLoading: unifiConfigLoading } = useQuery({ queryKey: ['unifi-config'], queryFn: api.getUnifiConfig, staleTime: 60_000 });
+  const { data: unifiConfig } = useQuery({ queryKey: ['unifi-config'], queryFn: api.getUnifiConfig, staleTime: 60_000 });
   const [unifiSubTab, setUnifiSubTab] = useState<'clients' | 'networks' | 'wifi'>('clients');
   const [editUnifi, setEditUnifi] = useState(false);
   const { data: unifiClients } = useQuery({ queryKey: ['unifi-clients'], queryFn: api.getUnifiClients, enabled: !!unifiConfig, staleTime: 60_000 });
