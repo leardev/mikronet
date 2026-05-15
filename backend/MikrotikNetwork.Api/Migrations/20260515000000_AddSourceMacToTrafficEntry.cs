@@ -22,16 +22,26 @@ namespace MikrotikNetwork.Api.Migrations
                 table: "TrafficEntries",
                 column: "SourceMac");
 
-            // Backfill SourceMac from ARP entries for existing traffic data
+            // Backfill SourceMac from ARP entries (IPv4 match) — batched to avoid timeout
             migrationBuilder.Sql("""
                 UPDATE "TrafficEntries" t
                 SET "SourceMac" = UPPER(a."MacAddress")
                 FROM "ArpEntries" a
                 WHERE t."SourceMac" IS NULL
                   AND t."SourceIp" IS NOT NULL
-                  AND (t."SourceIp" = a."IpAddress"
-                       OR t."SourceIp" = ANY(string_to_array(a."Ipv6Address", ',')))
-                """);
+                  AND t."SourceIp" = a."IpAddress"
+                """, suppressTransaction: true);
+
+            // Backfill SourceMac from ARP entries (IPv6 match)
+            migrationBuilder.Sql("""
+                UPDATE "TrafficEntries" t
+                SET "SourceMac" = UPPER(a."MacAddress")
+                FROM "ArpEntries" a
+                WHERE t."SourceMac" IS NULL
+                  AND t."SourceIp" IS NOT NULL
+                  AND a."Ipv6Address" IS NOT NULL
+                  AND t."SourceIp" = ANY(string_to_array(a."Ipv6Address", ','))
+                """, suppressTransaction: true);
 
             // Backfill router-originated entries using the Device's own MAC
             migrationBuilder.Sql("""
@@ -42,7 +52,7 @@ namespace MikrotikNetwork.Api.Migrations
                   AND t."IsRouterOriginated" = true
                   AND t."DeviceId" = d."Id"
                   AND d."MacAddress" IS NOT NULL
-                """);
+                """, suppressTransaction: true);
         }
 
         /// <inheritdoc />

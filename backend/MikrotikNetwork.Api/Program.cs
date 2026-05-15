@@ -132,7 +132,9 @@ iconService.LoadMappings(signaturesPath);
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    db.Database.SetCommandTimeout(TimeSpan.FromMinutes(5));
     db.Database.Migrate();
+    db.Database.SetCommandTimeout(null); // restore default
 
     // Seed demo data for E2E tests when SEED_DEMO_DATA=true
     if (string.Equals(Environment.GetEnvironmentVariable("SEED_DEMO_DATA"), "true", StringComparison.OrdinalIgnoreCase))
