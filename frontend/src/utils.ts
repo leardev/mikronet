@@ -36,6 +36,53 @@ export function formatPercent(value: number | null | undefined): string {
   return `${value.toFixed(1)}%`;
 }
 
+/** Extract root domain for favicon lookup, handling edge cases like one.one.one.one */
+export function extractRootDomain(domain: string): string {
+  const parts = domain.toLowerCase().split('.');
+  // If all parts are the same word (e.g. one.one.one.one), return as-is
+  if (parts.length > 2 && new Set(parts).size === 1) return domain;
+  // Standard: keep last two segments
+  if (parts.length <= 2) return domain;
+  return domain.replace(/^.*?\.(?=[^.]+\.[^.]+$)/, '');
+}
+
+/** Best-effort: extract a plausible .com domain from an ASN org name */
+export function asnToFaviconDomain(asn: string): string | null {
+  const cleaned = asn
+    .replace(/,?\s*(Inc\.?|Incorporated|LLC|Ltd\.?|Limited|GmbH|B\.V\.?|Corp\.?|Corporation|Company|Co\.?|S\.A\.?|AG|plc)\s*/gi, '')
+    .replace(/[^a-zA-Z0-9. ]/g, '')
+    .trim();
+  if (!cleaned) return null;
+  if (cleaned.includes('.')) {
+    const dotPart = cleaned.split(/\s+/).find(p => p.includes('.'));
+    if (dotPart) return dotPart.toLowerCase();
+  }
+  const firstWord = cleaned.split(/\s+/)[0];
+  return firstWord ? `${firstWord.toLowerCase()}.com` : null;
+}
+
+/**
+ * Build an ordered list of favicon domains to try:
+ * 1. Full site domain (e.g. video.google.com)
+ * 2. Base/root domain (e.g. google.com)
+ * 3. ASN-derived domain (e.g. google.com from "Google LLC")
+ * Returns a deduped, non-null array (may be empty).
+ */
+export function buildFaviconDomains(domain: string | null | undefined, asn: string | null | undefined): string[] {
+  const list: string[] = [];
+  if (domain) {
+    list.push(domain);                        // 1. site favicon
+    const root = extractRootDomain(domain);
+    if (root !== domain) list.push(root);      // 2. base domain favicon
+  }
+  if (asn) {
+    const asnDom = asnToFaviconDomain(asn);
+    if (asnDom) list.push(asnDom);             // 3. ASN favicon
+  }
+  // Dedupe (case-insensitive) while preserving order
+  return [...new Map(list.map(d => [d.toLowerCase(), d])).values()];
+}
+
 export function getStatusColor(status: string): string {
   switch (status.toLowerCase()) {
     case 'online':

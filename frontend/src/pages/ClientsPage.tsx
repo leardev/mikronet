@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type ClientDto, type ClientUpdateDto } from '../api';
 import { Card, EmptyState, Button, SourceBadge, SkeletonTable } from '../components/ui';
 import { DeviceIcon, ALL_ICONS, guessIcon } from '../components/DeviceIcon';
-import { formatBytes, formatBitsPerSec, formatUptime } from '../utils';
+import { formatBytes, formatBitsPerSec, formatUptime, buildFaviconDomains } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiAccountMultiple, mdiMagnify, mdiArrowDown, mdiArrowUp, mdiEthernet, mdiWifi, mdiClock, mdiPulse, mdiEarth, mdiHistory } from '@mdi/js';
 import { AppIcon, FaviconImg, VendorIcon } from '../components/AppIcons';
@@ -585,12 +585,16 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                       <div className={styles.destList}>
                         {a.topDestinations.map((d, i) => {
                           const domain = d.domain;
-                          const faviconDomain = domain ? domain.replace(/^.*?\.(?=[^.]+\.[^.]+$)/, '') : null;
+                          const faviconDomains = buildFaviconDomains(domain, d.asn);
                           return (
                             <div key={i} className={styles.destRow}>
                               <div className={styles.destRowInfo}>
-                                {faviconDomain && (
-                                  <FaviconImg domain={faviconDomain} size={14} />
+                                {faviconDomains.length > 0 && (
+                                  <FaviconImg
+                                    domain={faviconDomains[0]}
+                                    fallbackDomains={faviconDomains.slice(1)}
+                                    size={14}
+                                  />
                                 )}
                                 <span className={styles.destRowDomain} title={domain || d.ip || 'Unknown'}>{domain || d.ip || 'Unknown'}</span>
                               </div>
@@ -628,7 +632,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
               <div className={styles.destCards}>
                 {trafficData.topDestinations.map((d, i) => {
                   const domain = d.domain;
-                  const faviconDomain = domain ? domain.replace(/^.*?\.(?=[^.]+\.[^.]+$)/, '') : null;
+                  const faviconDomains = buildFaviconDomains(domain, d.asn);
                   const total = d.rxBytes + d.txBytes;
                   const maxTotal = trafficData.topDestinations[0].rxBytes + trafficData.topDestinations[0].txBytes;
                   const pct = maxTotal > 0 ? (total / maxTotal) * 100 : 0;
@@ -637,8 +641,12 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                     <div key={i} className={styles.destCard}>
                       <div className={styles.destCardHeader}>
                         <span className={styles.destCardRank}>#{i + 1}</span>
-                        {faviconDomain && (
-                          <FaviconImg domain={faviconDomain} size={16} />
+                        {faviconDomains.length > 0 && (
+                          <FaviconImg
+                            domain={faviconDomains[0]}
+                            fallbackDomains={faviconDomains.slice(1)}
+                            size={16}
+                          />
                         )}
                         <div className={styles.destCardName}>
                           <span className={styles.destCardDomain} title={domain || d.ip || 'Unknown'}>
