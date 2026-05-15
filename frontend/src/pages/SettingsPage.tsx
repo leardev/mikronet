@@ -122,7 +122,7 @@ function DevicesTab() {
   const [addMode, setAddMode] = useState<null | 'routeros' | 'tplink' | 'switchos'>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const addMenuRef = useRef<HTMLDivElement>(null);
-  const [form, setForm] = useState<DeviceCreateDto>({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), username: 'admin', password: '', deviceType: DeviceTypes.RouterOsRouter });
+  const [form, setForm] = useState<DeviceCreateDto>({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), username: 'admin', password: '', deviceType: DeviceTypes.RouterOsRouter, pollingIntervalSeconds: 5 });
   // Probe key for add-form pickers — incremented to trigger a fresh fetch when user clicks "Fetch Lists"
   const [probeKey, setProbeKey] = useState(0);
   const canProbe = !!(form.host && form.port && form.username && form.password);
@@ -139,27 +139,27 @@ function DevicesTab() {
 
   function openAddRouterOs() {
     setAddMenuOpen(false);
-    setForm({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), username: 'admin', password: '', deviceType: DeviceTypes.RouterOsRouter });
+    setForm({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), username: 'admin', password: '', deviceType: DeviceTypes.RouterOsRouter, pollingIntervalSeconds: 5 });
     setProbeKey(0);
     setAddMode('routeros');
   }
 
   function openAddTpLink() {
     setAddMenuOpen(false);
-    setForm({ name: '', host: '', port: defaultPortForType(DeviceTypes.TpLinkSwitch), username: 'admin', password: '', deviceType: DeviceTypes.TpLinkSwitch });
+    setForm({ name: '', host: '', port: defaultPortForType(DeviceTypes.TpLinkSwitch), username: 'admin', password: '', deviceType: DeviceTypes.TpLinkSwitch, pollingIntervalSeconds: 5 });
     setProbeKey(0);
     setAddMode('tplink');
   }
 
   function openAddSwOs() {
     setAddMenuOpen(false);
-    setForm({ name: '', host: '', port: defaultPortForType(DeviceTypes.SwitchOsSwitch), username: 'admin', password: '', deviceType: DeviceTypes.SwitchOsSwitch });
+    setForm({ name: '', host: '', port: defaultPortForType(DeviceTypes.SwitchOsSwitch), username: 'admin', password: '', deviceType: DeviceTypes.SwitchOsSwitch, pollingIntervalSeconds: 5 });
     setProbeKey(0);
     setAddMode('switchos');
   }
 
   const [editDevice, setEditDevice] = useState<DeviceDto | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), deviceType: DeviceTypes.RouterOsRouter as DeviceType, username: '', password: '', lanInterfaceList: '', wanInterfaceList: '' });
+  const [editForm, setEditForm] = useState({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), deviceType: DeviceTypes.RouterOsRouter as DeviceType, username: '', password: '', pollingIntervalSeconds: 5, lanInterfaceList: '', wanInterfaceList: '' });
   // Track original interface lists to detect changes and offer client reset
   const [origLan, setOrigLan] = useState('');
   const [origWan, setOrigWan] = useState('');
@@ -173,7 +173,7 @@ function DevicesTab() {
     setEditDevice(d);
     const lan = d.lanInterfaceList ?? '';
     const wan = d.wanInterfaceList ?? '';
-    setEditForm({ name: d.name, host: d.host, port: d.port, deviceType: d.deviceType as DeviceType, username: d.username, password: '', lanInterfaceList: lan, wanInterfaceList: wan });
+    setEditForm({ name: d.name, host: d.host, port: d.port, deviceType: d.deviceType as DeviceType, username: d.username, password: '', pollingIntervalSeconds: d.pollingIntervalSeconds ?? 5, lanInterfaceList: lan, wanInterfaceList: wan });
     setOrigLan(lan);
     setOrigWan(wan);
   }
@@ -210,6 +210,7 @@ function DevicesTab() {
     mutationFn: ({ id, dto }: { id: string; dto: typeof editForm }) => api.updateDevice(id, {
       name: dto.name, host: dto.host, port: dto.port, deviceType: dto.deviceType,
       username: dto.username, ...(dto.password && { password: dto.password }),
+      pollingIntervalSeconds: dto.pollingIntervalSeconds,
       lanInterfaceList: dto.lanInterfaceList || null,
       wanInterfaceList: dto.wanInterfaceList || null,
     }),
@@ -360,6 +361,7 @@ function DevicesTab() {
           </div>
           <Input label="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
           <Input label="Password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          <Input label="Polling Interval (seconds)" type="number" min={1} value={form.pollingIntervalSeconds ?? 5} onChange={(e) => setForm({ ...form, pollingIntervalSeconds: Math.max(1, Number(e.target.value)) })} />
           <div className={styles.probeRow}>
             <Button
               variant="secondary"
@@ -415,6 +417,7 @@ function DevicesTab() {
           <Input label="Web Port" type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} />
           <Input label="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
           <Input label="Password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          <Input label="Polling Interval (seconds)" type="number" min={1} value={form.pollingIntervalSeconds ?? 5} onChange={(e) => setForm({ ...form, pollingIntervalSeconds: Math.max(1, Number(e.target.value)) })} />
         </div>
       </Modal>
 
@@ -438,13 +441,15 @@ function DevicesTab() {
           <Input label="Web Port" type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} />
           <Input label="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
           <Input label="Password" type="password" placeholder="Leave empty for no password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          <Input label="Polling Interval (seconds)" type="number" min={1} value={form.pollingIntervalSeconds ?? 5} onChange={(e) => setForm({ ...form, pollingIntervalSeconds: Math.max(1, Number(e.target.value)) })} />
         </div>
       </Modal>
 
+      {/* RouterOS Edit Modal */}
       <Modal
-        open={editDevice !== null}
+        open={editDevice !== null && (editForm.deviceType === DeviceTypes.RouterOsRouter || editForm.deviceType === DeviceTypes.RouterOsSwitch)}
         onClose={() => setEditDevice(null)}
-        title={`Edit Device — ${editDevice?.name ?? ''}`}
+        title={`Edit RouterOS Device — ${editDevice?.name ?? ''}`}
         footer={
           <>
             <Button variant="secondary" onClick={() => setEditDevice(null)}>Cancel</Button>
@@ -469,19 +474,12 @@ function DevicesTab() {
                 <input type="radio" name="editRosMode" checked={editForm.deviceType === DeviceTypes.RouterOsSwitch} onChange={() => setEditForm({ ...editForm, deviceType: DeviceTypes.RouterOsSwitch })} />
                 Switch
               </label>
-              <label className={`${styles.radioOption} ${editForm.deviceType === DeviceTypes.TpLinkSwitch ? styles.radioActive : ''}`}>
-                <input type="radio" name="editRosMode" checked={editForm.deviceType === DeviceTypes.TpLinkSwitch} onChange={() => setEditForm({ ...editForm, deviceType: DeviceTypes.TpLinkSwitch })} />
-                TP-Link
-              </label>
-              <label className={`${styles.radioOption} ${editForm.deviceType === DeviceTypes.SwitchOsSwitch ? styles.radioActive : ''}`}>
-                <input type="radio" name="editRosMode" checked={editForm.deviceType === DeviceTypes.SwitchOsSwitch} onChange={() => setEditForm({ ...editForm, deviceType: DeviceTypes.SwitchOsSwitch })} />
-                SwitchOS
-              </label>
             </div>
           </div>
           <Input label="Username" value={editForm.username} onChange={(e) => setEditForm({ ...editForm, username: e.target.value })} />
           <Input label="Password" type="password" placeholder="Leave blank to keep current" value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} />
-          {editDevice && supportsInterfaceLists(editForm.deviceType) && (
+          <Input label="Polling Interval (seconds)" type="number" min={1} value={editForm.pollingIntervalSeconds} onChange={(e) => setEditForm({ ...editForm, pollingIntervalSeconds: Math.max(1, Number(e.target.value)) })} />
+          {editDevice && (
             <InterfaceListPicker
               queryKey={['device-interface-lists', editDevice.id]}
               queryFn={() => api.getDeviceInterfaceLists(editDevice.id)}
@@ -492,7 +490,7 @@ function DevicesTab() {
               onChange={(v) => setEditForm({ ...editForm, lanInterfaceList: v })}
             />
           )}
-          {editDevice && supportsInterfaceLists(editForm.deviceType) && (
+          {editDevice && (
             <InterfaceListPicker
               queryKey={['device-interface-lists', editDevice.id]}
               queryFn={() => api.getDeviceInterfaceLists(editDevice.id)}
@@ -503,6 +501,54 @@ function DevicesTab() {
               onChange={(v) => setEditForm({ ...editForm, wanInterfaceList: v })}
             />
           )}
+        </div>
+      </Modal>
+
+      {/* TP-Link Edit Modal */}
+      <Modal
+        open={editDevice !== null && editForm.deviceType === DeviceTypes.TpLinkSwitch}
+        onClose={() => setEditDevice(null)}
+        title={`Edit TP-Link Switch — ${editDevice?.name ?? ''}`}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setEditDevice(null)}>Cancel</Button>
+            <Button onClick={() => editDevice && updateMut.mutate({ id: editDevice.id, dto: editForm })} disabled={updateMut.isPending}>
+              {updateMut.isPending ? 'Saving...' : 'Save Changes'}
+            </Button>
+          </>
+        }
+      >
+        <div className={styles.form}>
+          <Input label="Name" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
+          <Input label="Host / IP" value={editForm.host} onChange={(e) => setEditForm({ ...editForm, host: e.target.value })} />
+          <Input label="Web Port" type="number" value={editForm.port} onChange={(e) => setEditForm({ ...editForm, port: Number(e.target.value) })} />
+          <Input label="Username" value={editForm.username} onChange={(e) => setEditForm({ ...editForm, username: e.target.value })} />
+          <Input label="Password" type="password" placeholder="Leave blank to keep current" value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} />
+          <Input label="Polling Interval (seconds)" type="number" min={1} value={editForm.pollingIntervalSeconds} onChange={(e) => setEditForm({ ...editForm, pollingIntervalSeconds: Math.max(1, Number(e.target.value)) })} />
+        </div>
+      </Modal>
+
+      {/* SwitchOS Edit Modal */}
+      <Modal
+        open={editDevice !== null && editForm.deviceType === DeviceTypes.SwitchOsSwitch}
+        onClose={() => setEditDevice(null)}
+        title={`Edit SwitchOS Device — ${editDevice?.name ?? ''}`}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setEditDevice(null)}>Cancel</Button>
+            <Button onClick={() => editDevice && updateMut.mutate({ id: editDevice.id, dto: editForm })} disabled={updateMut.isPending}>
+              {updateMut.isPending ? 'Saving...' : 'Save Changes'}
+            </Button>
+          </>
+        }
+      >
+        <div className={styles.form}>
+          <Input label="Name" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
+          <Input label="Host / IP" value={editForm.host} onChange={(e) => setEditForm({ ...editForm, host: e.target.value })} />
+          <Input label="Web Port" type="number" value={editForm.port} onChange={(e) => setEditForm({ ...editForm, port: Number(e.target.value) })} />
+          <Input label="Username" value={editForm.username} onChange={(e) => setEditForm({ ...editForm, username: e.target.value })} />
+          <Input label="Password" type="password" placeholder="Leave blank to keep current" value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} />
+          <Input label="Polling Interval (seconds)" type="number" min={1} value={editForm.pollingIntervalSeconds} onChange={(e) => setEditForm({ ...editForm, pollingIntervalSeconds: Math.max(1, Number(e.target.value)) })} />
         </div>
       </Modal>
 

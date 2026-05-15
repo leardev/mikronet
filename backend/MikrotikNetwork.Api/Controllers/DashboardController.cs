@@ -42,6 +42,7 @@ public class DashboardController(AppDbContext db) : ControllerBase
             d.CpuUsage, d.MemoryUsed, d.MemoryTotal, d.UptimeSeconds,
             d.CreatedAt, d.LastSeenAt,
             d.LanInterfaceList, d.WanInterfaceList,
+            d.PollingIntervalSeconds,
             "Mikrotik"
         )).ToList();
 
@@ -54,6 +55,7 @@ public class DashboardController(AppDbContext db) : ControllerBase
             null, null, null, d.UptimeSeconds,
             d.LastSeenAt, d.LastSeenAt,
             null, null,
+            0,
             "UniFi"
         )).ToList();
 

@@ -39,7 +39,8 @@ public record DeviceCreateDto(
     int Port,
     string Username,
     string Password,
-    string DeviceType
+    string DeviceType,
+    int? PollingIntervalSeconds = null
 );
 
 public record DeviceUpdateDto(
@@ -49,7 +50,8 @@ public record DeviceUpdateDto(
     string? Username,
     string? Password,
     string? LanInterfaceList,
-    string? WanInterfaceList
+    string? WanInterfaceList,
+    int? PollingIntervalSeconds = null
 );
 
 /// <summary>Payload for probing RouterOS interface lists before a device is saved.</summary>
@@ -80,6 +82,7 @@ public record DeviceDto(
     DateTime? LastSeenAt,
     string? LanInterfaceList,
     string? WanInterfaceList,
+    int PollingIntervalSeconds = 5,
     string Source = "Mikrotik"
 );
 

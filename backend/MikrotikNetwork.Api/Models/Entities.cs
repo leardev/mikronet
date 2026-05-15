@@ -64,6 +64,10 @@ public class Device
     [MaxLength(500)]
     public string? WanInterfaceList { get; set; }
 
+    // Per-device polling interval in seconds. The polling service checks this
+    // value and only polls the device when enough time has elapsed.
+    public int PollingIntervalSeconds { get; set; } = 5;
+
     public double? CpuUsage { get; set; }
 
     public long? MemoryUsed { get; set; }

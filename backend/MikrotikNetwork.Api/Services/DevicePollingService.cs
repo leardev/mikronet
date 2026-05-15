@@ -28,6 +28,9 @@ public class DevicePollingService(
     // Track when we last polled each device so we can compute accurate elapsed time for rates
     private readonly ConcurrentDictionary<Guid, DateTime> _deviceLastPollTime = new();
 
+    // Track the last time a poll was actually initiated per device (for per-device interval gating)
+    private readonly ConcurrentDictionary<Guid, DateTime> _deviceLastPollStart = new();
+
     // Track previous connection byte totals per device to compute deltas
     private readonly ConcurrentDictionary<string, long> _prevConnectionBytes = new();
 
@@ -101,6 +104,16 @@ public class DevicePollingService(
                     logger.LogDebug("Device {Name}: previous poll still running, skipping cycle", device.Name);
                     continue;
                 }
+
+                // Per-device polling interval — skip if not enough time has elapsed
+                var interval = device.PollingIntervalSeconds > 0 ? device.PollingIntervalSeconds : 5;
+                if (_deviceLastPollStart.TryGetValue(device.Id, out var lastStart)
+                    && (DateTime.UtcNow - lastStart).TotalSeconds < interval)
+                {
+                    continue;
+                }
+                _deviceLastPollStart[device.Id] = DateTime.UtcNow;
+
                 var task = PollDeviceWithOwnScopeAsync(device.Id, ct);
                 _deviceTasks[device.Id] = task;
                 tasks.Add(task);

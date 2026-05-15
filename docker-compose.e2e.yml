@@ -3,10 +3,12 @@
 # Usage (CI):     same command — pre-built images are loaded before this runs.
 services:
   postgres:
+    ports: !override []
     volumes:
       - pgdata_e2e:/var/lib/postgresql/data
 
   frontend:
+    ports: !override []
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:80/ || wget --spider -q http://localhost:80/"]
       interval: 3s
@@ -15,6 +17,7 @@ services:
       start_period: 5s
 
   backend:
+    ports: !override []
     environment:
       SEED_DEMO_DATA: "true"
       TEST_JWT_KEY: "e2e-test-signing-key-mikrotik-network-2025"

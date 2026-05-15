@@ -42,6 +42,7 @@ public class DevicesController(AppDbContext db, CredentialProtectionService cred
             d.LastSeenAt,
             d.LastSeenAt,
             null, null,
+            0,
             "UniFi"
         ));
 
@@ -73,6 +74,7 @@ public class DevicesController(AppDbContext db, CredentialProtectionService cred
             EncryptedPassword = credentials.Protect(dto.Password),
             DeviceType = deviceType,
             Status = DeviceStatus.Pending,
+            PollingIntervalSeconds = dto.PollingIntervalSeconds is > 0 ? dto.PollingIntervalSeconds.Value : 5,
             CreatedAt = DateTime.UtcNow
         };
 
@@ -97,6 +99,8 @@ public class DevicesController(AppDbContext db, CredentialProtectionService cred
         // These are always set (null means clear the override)
         device.LanInterfaceList = string.IsNullOrWhiteSpace(dto.LanInterfaceList) ? null : dto.LanInterfaceList.Trim();
         device.WanInterfaceList = string.IsNullOrWhiteSpace(dto.WanInterfaceList) ? null : dto.WanInterfaceList.Trim();
+        if (dto.PollingIntervalSeconds is > 0)
+            device.PollingIntervalSeconds = dto.PollingIntervalSeconds.Value;
 
         await db.SaveChangesAsync();
         return Ok(ToDto(device));
@@ -211,6 +215,7 @@ public class DevicesController(AppDbContext db, CredentialProtectionService cred
         d.CpuUsage, d.MemoryUsed, d.MemoryTotal, d.UptimeSeconds,
         d.CreatedAt, d.LastSeenAt,
         d.LanInterfaceList, d.WanInterfaceList,
+        d.PollingIntervalSeconds,
         d.DeviceType == DeviceType.TpLinkSwitch ? "TP-Link" : "Mikrotik"
     );
 

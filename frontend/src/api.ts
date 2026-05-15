@@ -72,6 +72,7 @@ export interface DeviceDto {
   lastSeenAt: string | null;
   lanInterfaceList: string | null;
   wanInterfaceList: string | null;
+  pollingIntervalSeconds: number;
   source: string;
 }
 
@@ -368,6 +369,7 @@ export interface DeviceCreateDto {
   username: string;
   password: string;
   deviceType: string;
+  pollingIntervalSeconds?: number;
   lanInterfaceList?: string | null;
   wanInterfaceList?: string | null;
 }
