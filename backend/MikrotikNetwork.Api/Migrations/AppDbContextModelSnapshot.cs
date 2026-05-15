@@ -806,6 +806,10 @@ namespace MikrotikNetwork.Api.Migrations
                         .HasMaxLength(45)
                         .HasColumnType("character varying(45)");
 
+                    b.Property<string>("SourceMac")
+                        .HasMaxLength(17)
+                        .HasColumnType("character varying(17)");
+
                     b.Property<DateTime>("Timestamp")
                         .HasColumnType("timestamp with time zone");
 
@@ -817,6 +821,8 @@ namespace MikrotikNetwork.Api.Migrations
                     b.HasIndex("Application");
 
                     b.HasIndex("DestinationCountry");
+
+                    b.HasIndex("SourceMac");
 
                     b.HasIndex("DeviceId", "Timestamp");
 

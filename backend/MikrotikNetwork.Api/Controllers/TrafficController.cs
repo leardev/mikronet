@@ -344,41 +344,48 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
-        var baseQuery = db.TrafficEntries.Where(t => t.Timestamp >= since && !t.IsRouterOriginated && t.SourceIp != null);
+        var baseQuery = db.TrafficEntries.Where(t => t.Timestamp >= since && !t.IsRouterOriginated && (t.SourceMac != null || t.SourceIp != null));
         baseQuery = FilterByMergedApp(baseQuery, appName);
         baseQuery = ApplyExternalFilter(baseQuery, externalOnly);
 
+        // Group by MAC when available for accurate client attribution across IP changes;
+        // fall back to SourceIp for legacy entries without SourceMac
         var grouped = await baseQuery
-            .GroupBy(t => t.SourceIp!)
+            .GroupBy(t => t.SourceMac ?? t.SourceIp!)
             .Select(g => new
             {
-                SourceIp = g.Key,
+                Key = g.Key,
+                SourceIp = g.OrderByDescending(t => t.Timestamp).Select(t => t.SourceIp).FirstOrDefault(),
                 TxBytes = g.Sum(t => t.TxBytes),
                 RxBytes = g.Sum(t => t.RxBytes)
             })
             .OrderByDescending(g => g.TxBytes + g.RxBytes)
             .ToListAsync();
 
-        // Resolve hostnames from Client table (IPv4 + all IPv6 addresses including privacy extensions)
-        var ips = grouped.Select(g => g.SourceIp).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Resolve hostnames from Client table by MAC (primary) or IP (fallback)
+        var macSet = grouped.Where(g => g.Key.Contains(':')).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var ipSet = grouped.Select(g => g.SourceIp).Where(ip => ip != null).ToHashSet(StringComparer.OrdinalIgnoreCase)!;
         var allClients = await db.Clients
             .Where(c => c.IpAddress != null || c.Ipv6Address != null)
-            .Select(c => new { c.IpAddress, c.Ipv6Address, Name = c.DisplayName ?? c.Hostname })
+            .Select(c => new { c.MacAddress, c.IpAddress, c.Ipv6Address, Name = c.DisplayName ?? c.Hostname })
             .ToListAsync();
-        var clients = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var macToName = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var ipToName = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var c in allClients)
         {
-            if (c.IpAddress != null && ips.Contains(c.IpAddress))
-                clients.TryAdd(c.IpAddress, c.Name);
+            if (macSet.Contains(c.MacAddress))
+                macToName.TryAdd(c.MacAddress.ToUpperInvariant(), c.Name);
+            if (c.IpAddress != null && ipSet.Contains(c.IpAddress))
+                ipToName.TryAdd(c.IpAddress, c.Name);
             if (c.Ipv6Address != null)
                 foreach (var ip6 in c.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries))
-                    if (ips.Contains(ip6))
-                        clients.TryAdd(ip6, c.Name);
+                    if (ipSet.Contains(ip6))
+                        ipToName.TryAdd(ip6, c.Name);
         }
 
         var result = grouped.Select(g => new TrafficByClientDto(
-            g.SourceIp,
-            clients.GetValueOrDefault(g.SourceIp),
+            g.SourceIp ?? g.Key,
+            macToName.GetValueOrDefault(g.Key) ?? ipToName.GetValueOrDefault(g.SourceIp ?? ""),
             g.TxBytes,
             g.RxBytes
         )).ToList();
@@ -391,17 +398,23 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     {
         var client = await db.Clients.FindAsync(clientId);
         if (client == null) return NotFound();
-        if (client.IpAddress == null) return Ok(new ClientTrafficSummaryDto(0, 0, [], []));
+        if (client.IpAddress == null && client.MacAddress == null) return Ok(new ClientTrafficSummaryDto(0, 0, [], []));
 
         var since = DateTime.UtcNow.AddHours(-hours);
+        var mac = client.MacAddress.ToUpperInvariant();
 
-        // Collect all IPs for this client (IPv4 + all individual IPv6 addresses)
-        var clientIps = new List<string> { client.IpAddress };
+        // Collect all IPs for this client (IPv4 + all individual IPv6 addresses) — used as fallback for legacy entries without SourceMac
+        var clientIps = new List<string>();
+        if (client.IpAddress != null) clientIps.Add(client.IpAddress);
         if (!string.IsNullOrEmpty(client.Ipv6Address))
             clientIps.AddRange(client.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
+        // Match by MAC (handles IP changes), with IP fallback for entries before SourceMac was added
         var clientQuery = ApplyExternalFilter(
-            db.TrafficEntries.Where(t => t.Timestamp >= since && t.SourceIp != null && clientIps.Contains(t.SourceIp)),
+            db.TrafficEntries.Where(t => t.Timestamp >= since && (
+                t.SourceMac == mac ||
+                (t.SourceMac == null && t.SourceIp != null && clientIps.Contains(t.SourceIp))
+            )),
             externalOnly);
 
         var grouped = await clientQuery
@@ -422,7 +435,10 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         // Fetch top destinations per application for this client
         var appNames = grouped.Select(g => g.Application).ToList();
         var destQuery = await ApplyExternalFilter(
-            db.TrafficEntries.Where(t => t.Timestamp >= since && t.SourceIp != null && clientIps.Contains(t.SourceIp) && appNames.Contains(t.Application)),
+            db.TrafficEntries.Where(t => t.Timestamp >= since && appNames.Contains(t.Application) && (
+                t.SourceMac == mac ||
+                (t.SourceMac == null && t.SourceIp != null && clientIps.Contains(t.SourceIp))
+            )),
             externalOnly)
             .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port, t.Protocol })
             .Select(g => new
@@ -486,12 +502,14 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     {
         var client = await db.Clients.FindAsync(clientId);
         if (client == null) return NotFound();
-        if (client.IpAddress == null) return Ok(Array.Empty<TrafficTimePointDto>());
+        if (client.IpAddress == null && client.MacAddress == null) return Ok(Array.Empty<TrafficTimePointDto>());
 
         var since = DateTime.UtcNow.AddHours(-hours);
+        var mac = client.MacAddress.ToUpperInvariant();
 
-        // Collect all IPs for this client (IPv4 + all individual IPv6)
-        var clientIps = new List<string> { client.IpAddress };
+        // Collect all IPs for this client (IPv4 + all individual IPv6) — fallback for legacy entries
+        var clientIps = new List<string>();
+        if (client.IpAddress != null) clientIps.Add(client.IpAddress);
         if (!string.IsNullOrEmpty(client.Ipv6Address))
             clientIps.AddRange(client.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
@@ -505,8 +523,12 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             _ => 900          // > 24h → 15m buckets
         };
 
+        // Match by MAC (handles IP changes), with IP fallback for entries before SourceMac was added
         var raw = await db.TrafficEntries
-            .Where(t => t.Timestamp >= since && t.SourceIp != null && clientIps.Contains(t.SourceIp))
+            .Where(t => t.Timestamp >= since && (
+                t.SourceMac == mac ||
+                (t.SourceMac == null && t.SourceIp != null && clientIps.Contains(t.SourceIp))
+            ))
             .Select(t => new { t.Timestamp, t.TxBytes, t.RxBytes })
             .ToListAsync();
 
@@ -723,7 +745,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
-        var query = db.TrafficEntries.Where(t => t.Timestamp >= since && !t.IsRouterOriginated && t.SourceIp != null);
+        var query = db.TrafficEntries.Where(t => t.Timestamp >= since && !t.IsRouterOriginated && (t.SourceMac != null || t.SourceIp != null));
         if (deviceId.HasValue)
             query = query.Where(t => t.DeviceId == deviceId.Value);
         query = ApplyExternalFilter(query, externalOnly);
@@ -738,82 +760,93 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             _ => 3600
         };
 
-        // Fetch wider set of talkers to catch IPv4+IPv6 from the same client
+        // Fetch wider set of talkers; group by MAC when available for accurate merging
         var candidateTalkers = await query
-            .GroupBy(t => t.SourceIp!)
-            .Select(g => new { Ip = g.Key, Total = g.Sum(t => t.TxBytes + t.RxBytes) })
+            .GroupBy(t => t.SourceMac ?? t.SourceIp!)
+            .Select(g => new { Key = g.Key, Ip = g.OrderByDescending(t => t.Timestamp).Select(t => t.SourceIp).FirstOrDefault(), Total = g.Sum(t => t.TxBytes + t.RxBytes) })
             .OrderByDescending(g => g.Total)
             .Take(topN * 3)
             .ToListAsync();
 
-        var candidateIpSet = candidateTalkers.Select(t => t.Ip).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var candidateKeySet = candidateTalkers.Select(t => t.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        // Resolve hostnames + icons — build IP → canonical key mapping
+        // Resolve hostnames + icons — build key → canonical name mapping
         var allClients = await db.Clients
             .Where(c => c.IpAddress != null || c.Ipv6Address != null)
-            .Select(c => new { c.IpAddress, c.Ipv6Address, Name = c.DisplayName ?? c.Hostname, c.Icon })
+            .Select(c => new { c.MacAddress, c.IpAddress, c.Ipv6Address, Name = c.DisplayName ?? c.Hostname, c.Icon })
             .ToListAsync();
 
-        // Map each IP to a canonical key (resolved hostname) so v4+v6 merge
-        var ipToKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // Map each key (MAC or IP) to a canonical display name
+        var keyToName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var keyToIcon = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var c in allClients)
         {
             var hasName = !string.IsNullOrEmpty(c.Name);
-            if (c.IpAddress != null && candidateIpSet.Contains(c.IpAddress))
+            // Match by MAC
+            if (candidateKeySet.Contains(c.MacAddress))
             {
                 if (hasName)
                 {
-                    ipToKey.TryAdd(c.IpAddress, c.Name!);
+                    keyToName.TryAdd(c.MacAddress.ToUpperInvariant(), c.Name!);
                     keyToIcon.TryAdd(c.Name!, c.Icon);
                 }
-                // Also map icon by raw IP so unresolved clients get their icon
+                keyToIcon.TryAdd(c.MacAddress.ToUpperInvariant(), c.Icon);
+            }
+            // Match by IPv4
+            if (c.IpAddress != null && candidateKeySet.Contains(c.IpAddress))
+            {
+                if (hasName)
+                {
+                    keyToName.TryAdd(c.IpAddress, c.Name!);
+                    keyToIcon.TryAdd(c.Name!, c.Icon);
+                }
                 keyToIcon.TryAdd(c.IpAddress, c.Icon);
             }
+            // Match by IPv6
             if (c.Ipv6Address != null)
                 foreach (var ip6 in c.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                    if (candidateIpSet.Contains(ip6))
+                    if (candidateKeySet.Contains(ip6))
                     {
                         if (hasName)
                         {
-                            ipToKey.TryAdd(ip6, c.Name!);
+                            keyToName.TryAdd(ip6, c.Name!);
                             keyToIcon.TryAdd(c.Name!, c.Icon);
                         }
                         keyToIcon.TryAdd(ip6, c.Icon);
                     }
         }
-        // IPs without a resolved name use themselves as the key
-        foreach (var t in candidateTalkers)
-            ipToKey.TryAdd(t.Ip, t.Ip);
 
-        // Merge talkers by canonical key and pick top N
+        // Resolve display names: prefer client name, then most recent IP
+        foreach (var t in candidateTalkers)
+            keyToName.TryAdd(t.Key, t.Ip ?? t.Key);
+
+        // Merge talkers by resolved display name and pick top N
         var mergedTalkers = candidateTalkers
-            .GroupBy(t => ipToKey[t.Ip], StringComparer.OrdinalIgnoreCase)
+            .GroupBy(t => keyToName[t.Key], StringComparer.OrdinalIgnoreCase)
             .Select(g => new
             {
                 Key = g.Key,
-                // Prefer IPv4 as primary display IP
-                PrimaryIp = g.OrderBy(x => x.Ip.Contains(':') ? 1 : 0).First().Ip,
+                PrimaryIp = g.Select(x => x.Ip).FirstOrDefault(ip => ip != null && !ip.Contains(':')) ?? g.First().Ip,
                 Total = g.Sum(x => x.Total),
-                Ips = g.Select(x => x.Ip).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                Keys = g.Select(x => x.Key).ToHashSet(StringComparer.OrdinalIgnoreCase)
             })
             .OrderByDescending(g => g.Total)
             .Take(topN)
             .ToList();
 
         var topKeySet = mergedTalkers.Select(t => t.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var allTopIps = mergedTalkers.SelectMany(t => t.Ips).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var allTopGroupKeys = mergedTalkers.SelectMany(t => t.Keys).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         // Fetch raw data for bucketing
         var raw = await query
-            .Select(t => new { t.Timestamp, Ip = t.SourceIp!, t.TxBytes, t.RxBytes })
+            .Select(t => new { t.Timestamp, Key = t.SourceMac ?? t.SourceIp!, t.TxBytes, t.RxBytes })
             .ToListAsync();
 
         var bucketed = raw
             .Select(t => new
             {
                 Bucket = SnapToBucket(t.Timestamp, bucketSeconds),
-                Key = allTopIps.Contains(t.Ip) ? ipToKey.GetValueOrDefault(t.Ip, t.Ip) : "Other",
+                Key = allTopGroupKeys.Contains(t.Key) ? keyToName.GetValueOrDefault(t.Key, t.Key) : "Other",
                 t.TxBytes,
                 t.RxBytes
             })
@@ -843,9 +876,9 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         }
 
         var talkerInfos = mergedTalkers.Select(t => new TopTalkerInfoDto(
-            t.PrimaryIp,
+            t.PrimaryIp ?? t.Key,
             t.Key == t.PrimaryIp ? null : t.Key,
-            keyToIcon.GetValueOrDefault(t.Key, "unknown"),
+            keyToIcon.GetValueOrDefault(t.Key) ?? keyToIcon.GetValueOrDefault(t.PrimaryIp ?? "", "unknown"),
             t.Total
         )).ToList();
 

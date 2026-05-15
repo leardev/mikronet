@@ -8,7 +8,7 @@
  * backend/Data/app-signatures.json and are resolved via the unified
  * GET /api/v1/icons/resolve/{name} endpoint.
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   mdiEarth, mdiLock, mdiShieldOutline, mdiEmail, mdiConsole, mdiMessageText,
   mdiVideo, mdiRadio, mdiServer, mdiWifi, mdiCellphone, mdiHarddisk,
@@ -184,21 +184,30 @@ const APP_COLORS: Record<string, string> = {
 };
 
 /* ------------------------------------------------------------------ */
-/*  FaviconImg — cached <img> with error fallback                     */
-/*  Supports optional fallbackDomain to try before showing Globe      */
+/*  FaviconImg — cached <img> with cascading domain fallback          */
+/*  Tries: domain → each fallbackDomains entry → globe icon           */
 /* ------------------------------------------------------------------ */
-export function FaviconImg({ domain, fallbackDomain, size = 16, className }: { domain: string; fallbackDomain?: string; size?: number; className?: string }) {
-  const [level, setLevel] = useState(0); // 0 = primary, 1 = fallback, 2 = globe
-  if (level >= 2 || (level === 1 && !fallbackDomain)) return <MdiIcon path={mdiEarth} size={size} style={{ color: '#9ca3af' }} />;
-  const activeDomain = level === 0 ? domain : fallbackDomain!;
+export function FaviconImg({ domain, fallbackDomain, fallbackDomains, size = 16, className }: { domain: string; fallbackDomain?: string; fallbackDomains?: string[]; size?: number; className?: string }) {
+  // Build ordered list of unique domains to try
+  const domains = useMemo(() => {
+    const list: string[] = [domain];
+    if (fallbackDomains) list.push(...fallbackDomains);
+    else if (fallbackDomain) list.push(fallbackDomain);
+    // Dedupe while preserving order
+    return [...new Map(list.map(d => [d.toLowerCase(), d])).values()];
+  }, [domain, fallbackDomain, fallbackDomains]);
+
+  const [level, setLevel] = useState(0);
+
+  if (level >= domains.length) return <MdiIcon path={mdiEarth} size={size} style={{ color: '#9ca3af' }} />;
   return (
     <img
-      src={`/api/v1/icons/${encodeURIComponent(activeDomain)}`}
+      src={`/api/v1/icons/${encodeURIComponent(domains[level])}`}
       alt=""
       width={size}
       height={size}
       loading="lazy"
-      onError={() => setLevel(l => l + (l === 0 && !fallbackDomain ? 2 : 1))}
+      onError={() => setLevel(l => l + 1)}
       className={className}
       style={{ borderRadius: 3, flexShrink: 0 }}
     />

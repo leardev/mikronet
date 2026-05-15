@@ -7,7 +7,7 @@ import type { Topology } from 'topojson-specification';
 import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto } from '../api';
 import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
 import { AppIcon, FaviconImg } from '../components/AppIcons';
-import { formatBytes } from '../utils';
+import { formatBytes, buildFaviconDomains } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiEarth, mdiChevronRight, mdiArrowBottomRight, mdiArrowTopRight, mdiFlash, mdiMapMarker, mdiPulse, mdiLoading } from '@mdi/js';
 import { TimeRangeSelector, DEFAULT_HOURS, ExternalTrafficToggle, useExternalOnly } from '../components/TimeRangeSelector';
@@ -719,7 +719,10 @@ function CountryDetail({ detail, totalBytes }: { detail: GeoCountryDetailDto; to
                     <span className={styles.detailItemName}>
                       {d.domain ? (
                         <>
-                          <FaviconImg domain={d.domain} size={14} />
+                          {(() => {
+                            const fds = buildFaviconDomains(d.domain, d.asn);
+                            return fds.length > 0 ? <FaviconImg domain={fds[0]} fallbackDomains={fds.slice(1)} size={14} /> : null;
+                          })()}
                           <span className={styles.destDomain} title={d.domain}>{d.domain}</span>
                         </>
                       ) : (

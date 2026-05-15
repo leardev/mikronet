@@ -762,7 +762,8 @@ function InterfaceListPicker({ queryKey: qk, queryFn, label, placeholder, hint, 
   );
 }
 
-function TrafficSettingsTab() {  const queryClient = useQueryClient();
+function TrafficSettingsTab() {
+  const queryClient = useQueryClient();
   const { data: settings } = useQuery({ queryKey: ['app-settings'], queryFn: api.getAppSettings });
   const updateMut = useMutation({
     mutationFn: api.updateAppSettings,
@@ -816,6 +817,7 @@ function DataRetentionTab() {
   const [purgeResult, setPurgeResult] = useState<DataPurgeResultDto | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmResetClients, setConfirmResetClients] = useState(false);
+  const [iconCacheCleared, setIconCacheCleared] = useState(false);
 
   const resetClientsMut = useMutation({
     mutationFn: () => api.resetClients(),
@@ -823,6 +825,11 @@ function DataRetentionTab() {
       queryClient.invalidateQueries({ queryKey: ['clients'] });
       setConfirmResetClients(false);
     },
+  });
+
+  const clearIconCacheMut = useMutation({
+    mutationFn: () => api.clearIconCache(),
+    onSuccess: () => setIconCacheCleared(true),
   });
 
   const updateMut = useMutation({
@@ -949,6 +956,21 @@ function DataRetentionTab() {
                 <Button variant="secondary" onClick={() => setConfirmResetClients(false)}>Cancel</Button>
               </div>
             )}
+          </div>
+
+          <div className={styles.purgeDivider} />
+
+          <div className={styles.purgeRow}>
+            <div className={styles.purgeInfo}>
+              <span className={styles.settingLabel}>Clear Icon Cache</span>
+              <p className={styles.settingDesc}>
+                Clear all cached favicons and application icons. They will be re-fetched on next page load.
+              </p>
+            </div>
+            <Button variant="secondary" onClick={() => clearIconCacheMut.mutate()} disabled={clearIconCacheMut.isPending}>
+              <MdiIcon path={mdiRefresh} size={14} />
+              {clearIconCacheMut.isPending ? 'Clearing...' : iconCacheCleared ? 'Cleared ✓' : 'Clear Icons'}
+            </Button>
           </div>
 
           {purgeResult && (

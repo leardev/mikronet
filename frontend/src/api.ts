@@ -595,6 +595,7 @@ export const api = {
   updateAppSettings: (dto: AppSettingsUpdateDto) => putJson<AppSettingsDto>('/settings', dto),
   purgeExpiredData: () => postJson<DataPurgeResultDto>('/settings/purge', {}),
   purgeAllData: () => postJson<DataPurgeResultDto>('/settings/purge/all', {}),
+  clearIconCache: () => fetch(`${BASE}/icons/cache`, { method: 'DELETE', headers: authHeaders() }),
 
   // === UniFi Integration ===
   getUnifiConfig: async (): Promise<UnifiConfigDto | null> => {

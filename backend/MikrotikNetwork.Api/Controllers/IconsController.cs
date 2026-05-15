@@ -14,8 +14,8 @@ public partial class IconsController : ControllerBase
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IMemoryCache _cache;
     private readonly IconService _iconService;
-    private static readonly TimeSpan CacheDuration = TimeSpan.FromDays(7);
-    private static readonly TimeSpan ResolveCacheDuration = TimeSpan.FromDays(30);
+    private static readonly TimeSpan CacheDuration = TimeSpan.FromDays(1);
+    private static readonly TimeSpan ResolveCacheDuration = TimeSpan.FromDays(7);
 
     public IconsController(IHttpClientFactory httpClientFactory, IMemoryCache cache, IconService iconService)
     {
@@ -30,7 +30,7 @@ public partial class IconsController : ControllerBase
     /// Usage: GET /api/v1/icons/youtube.com
     /// </summary>
     [HttpGet("{domain}")]
-    [ResponseCache(Duration = 604800)] // 7 days browser cache
+    [ResponseCache(Duration = 86400)] // 1 day browser cache
     public async Task<IActionResult> GetIcon(string domain)
     {
         // Validate domain format — only allow alphanumeric, dots, hyphens
@@ -53,7 +53,7 @@ public partial class IconsController : ControllerBase
     /// Usage: GET /api/v1/icons/resolve/Proxmox%20Server%20Solutions%20GmbH
     /// </summary>
     [HttpGet("resolve/{*name}")]
-    [ResponseCache(Duration = 2592000)] // 30 days browser cache
+    [ResponseCache(Duration = 604800)] // 7 days browser cache
     public async Task<IActionResult> Resolve(string name)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Length > 300)
@@ -191,4 +191,18 @@ public partial class IconsController : ControllerBase
     }
 
     private sealed record CachedIcon(byte[] Data, string ContentType);
+
+    /// <summary>
+    /// Clear all cached favicons (both direct and resolved). Requires Admin role.
+    /// </summary>
+    [HttpDelete("cache")]
+    [Authorize(Policy = "Admin")]
+    public IActionResult ClearCache()
+    {
+        if (_cache is MemoryCache mc)
+            mc.Compact(1.0);
+        _defaultGlobeLoaded = false;
+        _defaultGlobeData = null;
+        return NoContent();
+    }
 }
