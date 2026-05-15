@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Dtos;
@@ -11,7 +12,7 @@ namespace MikrotikNetwork.Api.Controllers;
 [ApiController]
 [Route("api/v1/[controller]")]
 [Authorize(Policy = AuthConstants.ViewerPolicy)]
-public class DevicesController(AppDbContext db, CredentialProtectionService credentials) : ControllerBase
+public class DevicesController(AppDbContext db, CredentialProtectionService credentials, IHubContext<NetworkHub> hub) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<DeviceDto>>> GetAll()
@@ -79,6 +80,7 @@ public class DevicesController(AppDbContext db, CredentialProtectionService cred
         };
 
         db.Devices.Add(device);
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Create", "Device", device.Id.ToString(), $"Created device '{device.Name}' ({device.DeviceType})");
         await db.SaveChangesAsync();
 
         return CreatedAtAction(nameof(GetById), new { id = device.Id }, ToDto(device));
@@ -102,6 +104,7 @@ public class DevicesController(AppDbContext db, CredentialProtectionService cred
         if (dto.PollingIntervalSeconds is > 0)
             device.PollingIntervalSeconds = dto.PollingIntervalSeconds.Value;
 
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Update", "Device", device.Id.ToString(), $"Updated device '{device.Name}'");
         await db.SaveChangesAsync();
         return Ok(ToDto(device));
     }
@@ -203,7 +206,9 @@ public class DevicesController(AppDbContext db, CredentialProtectionService cred
         var device = await db.Devices.FindAsync(id);
         if (device is null) return NotFound();
 
+        var deviceName = device.Name;
         db.Devices.Remove(device);
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Delete", "Device", id.ToString(), $"Deleted device '{deviceName}'");
         await db.SaveChangesAsync();
         return NoContent();
     }

@@ -6,7 +6,6 @@ import { MdiIcon } from '../components/MdiIcon';
 import { getIconPath } from '../components/DeviceIcon';
 import { mdiLan } from '@mdi/js';
 import { deviceTypeIconPath, tierForType, formatDeviceType } from '../deviceTypes';
-import dagre from '@dagrejs/dagre';
 import styles from './TopologyPage.module.css';
 
 const INTERNET_ID = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
@@ -70,7 +69,7 @@ export function TopologyPage() {
   );
 }
 
-/* ── Build hierarchical layout using dagre ── */
+/* ── Build radial layout around Internet center ── */
 function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): { nodes: LayoutNode[]; links: LayoutLink[]; width: number; height: number } {
   const nodeMap = new Map<string, TopologyNodeDto>();
   rawNodes.forEach(n => nodeMap.set(n.id, n));
@@ -96,21 +95,19 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
   const parentMap = new Map<string, string>();
   const assigned = new Set<string>();
 
-  // Internet → routers
+  // Internet → only RouterOsRouter devices
   const internetNode = tiered.find(n => n.id === INTERNET_ID);
   if (internetNode) {
     assigned.add(internetNode.id);
     for (const n of tiered) {
-      if (n.tier === 1) {
+      if (n.deviceType === 'RouterOsRouter') {
         parentMap.set(n.id, internetNode.id);
         assigned.add(n.id);
       }
     }
   }
 
-  // Propagate through tiers 1→2→3, assigning unassigned neighbors as children.
-  // For client nodes (tier 4), allow reassignment to a better parent:
-  // AP (tier 3) > Switch (tier 2) > Router (tier 1).
+  // Propagate through tiers 1→2→3
   for (const tierLevel of [1, 2, 3]) {
     for (const n of tiered) {
       if (n.tier === tierLevel && assigned.has(n.id)) {
@@ -118,14 +115,10 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
         for (const neighborId of neighbors) {
           const neighborNode = tiered.find(t => t.id === neighborId);
           if (!neighborNode) continue;
-
           if (!assigned.has(neighborId)) {
-            // First assignment
             parentMap.set(neighborId, n.id);
             assigned.add(neighborId);
           } else if (neighborNode.tier === 4) {
-            // Client already assigned — reassign if current tier is more specific
-            // (higher tier number = closer to edge = better parent for clients)
             const currentParentId = parentMap.get(neighborId);
             if (currentParentId) {
               const currentParent = tiered.find(t => t.id === currentParentId);
@@ -148,64 +141,103 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
     }
   }
 
-  // ── Dagre graph setup ──
-  const g = new dagre.graphlib.Graph();
-  g.setGraph({
-    rankdir: 'TB',
-    nodesep: 60,
-    ranksep: 140,
-    edgesep: 30,
-    marginx: 60,
-    marginy: 40,
-    ranker: 'network-simplex',
-  });
-  g.setDefaultEdgeLabel(() => ({}));
-
-  // Add nodes with sizes based on type
-  const isClientNode = (dt: string) => dt === 'Client';
-  for (const n of tiered) {
-    const client = isClientNode(n.deviceType);
-    const w = client ? Math.max(n.name.length * 5, 50) + 20 : Math.max(n.name.length * 6.5, 70) + 40;
-    const h = client ? 50 : 70;
-    g.setNode(n.id, { width: w, height: h });
+  // ── Radial layout ──
+  // Group children by parent
+  const childrenOf = new Map<string, string[]>();
+  for (const [child, parent] of parentMap) {
+    if (!childrenOf.has(parent)) childrenOf.set(parent, []);
+    childrenOf.get(parent)!.push(child);
   }
 
-  // Add edges from parent relationships (defines hierarchy)
-  const edgeSet = new Set<string>();
-  for (const node of tiered) {
-    const parent = parentMap.get(node.id);
-    if (parent) {
-      const key = `${parent}-${node.id}`;
-      if (!edgeSet.has(key)) {
-        edgeSet.add(key);
-        g.setEdge(parent, node.id);
+  // BFS from root to assign ring levels
+  const rootId = internetNode?.id ?? firstRouter?.id ?? tiered[0]?.id;
+  if (!rootId) return { nodes: [], links: [], width: 0, height: 0 };
+
+  const ringLevel = new Map<string, number>();
+  ringLevel.set(rootId, 0);
+  const bfsQueue = [rootId];
+  const bfsOrder: string[] = [rootId];
+  let head = 0;
+  while (head < bfsQueue.length) {
+    const current = bfsQueue[head++];
+    const children = childrenOf.get(current) ?? [];
+    for (const child of children) {
+      if (!ringLevel.has(child)) {
+        ringLevel.set(child, (ringLevel.get(current) ?? 0) + 1);
+        bfsQueue.push(child);
+        bfsOrder.push(child);
       }
     }
   }
 
-  // Also add LLDP links not captured by parent relationships (skip client extras)
-  for (const link of rawLinks) {
-    const target = link.effectiveTargetId ?? link.targetDeviceId;
-    if (!target) continue;
-    const srcTier = tiered.find(n => n.id === link.sourceDeviceId)?.tier ?? 0;
-    const tgtTier = tiered.find(n => n.id === target)?.tier ?? 0;
-    if (srcTier === 4 || tgtTier === 4) continue; // clients only connect via parent
-    const key1 = `${link.sourceDeviceId}-${target}`;
-    const key2 = `${target}-${link.sourceDeviceId}`;
-    if (!edgeSet.has(key1) && !edgeSet.has(key2)) {
-      edgeSet.add(key1);
-      g.setEdge(link.sourceDeviceId, target);
+  // Count leaves in each subtree for angular weight
+  const subtreeSize = new Map<string, number>();
+  function countLeaves(id: string): number {
+    const children = childrenOf.get(id) ?? [];
+    if (children.length === 0) { subtreeSize.set(id, 1); return 1; }
+    let total = 0;
+    for (const c of children) total += countLeaves(c);
+    subtreeSize.set(id, total);
+    return total;
+  }
+  countLeaves(rootId);
+
+  // Radii per ring
+  const baseRadius = 180;
+  const ringSpacing = 160;
+
+  // Position nodes radially
+  const positions = new Map<string, { x: number; y: number }>();
+  const cx = 0, cy = 0; // center
+  positions.set(rootId, { x: cx, y: cy });
+
+  // Assign angular spans recursively
+  function layoutChildren(parentId: string, angleStart: number, angleEnd: number) {
+    const children = childrenOf.get(parentId) ?? [];
+    if (children.length === 0) return;
+
+    const parentRing = ringLevel.get(parentId) ?? 0;
+    const radius = baseRadius + parentRing * ringSpacing;
+
+    const totalWeight = children.reduce((sum, c) => sum + (subtreeSize.get(c) ?? 1), 0);
+    let currentAngle = angleStart;
+
+    for (const child of children) {
+      const weight = subtreeSize.get(child) ?? 1;
+      const span = (angleEnd - angleStart) * (weight / totalWeight);
+      const midAngle = currentAngle + span / 2;
+
+      positions.set(child, {
+        x: cx + radius * Math.cos(midAngle),
+        y: cy + radius * Math.sin(midAngle),
+      });
+
+      layoutChildren(child, currentAngle, currentAngle + span);
+      currentAngle += span;
     }
   }
 
-  // Run dagre layout
-  dagre.layout(g);
+  layoutChildren(rootId, 0, 2 * Math.PI);
 
-  // Extract positions
+  // Compute bounding box
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const pos of positions.values()) {
+    minX = Math.min(minX, pos.x);
+    maxX = Math.max(maxX, pos.x);
+    minY = Math.min(minY, pos.y);
+    maxY = Math.max(maxY, pos.y);
+  }
+  const padding = 120;
+  const width = maxX - minX + padding * 2;
+  const height = maxY - minY + padding * 2;
+  const offsetX = -minX + padding;
+  const offsetY = -minY + padding;
+
+  // Build layout nodes
   const layoutNodes: LayoutNode[] = [];
   const nodeById = new Map<string, LayoutNode>();
   for (const n of tiered) {
-    const pos = g.node(n.id);
+    const pos = positions.get(n.id);
     if (!pos) continue;
     const ln: LayoutNode = {
       id: n.id,
@@ -216,8 +248,8 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
       host: n.host,
       isDiscovered: n.isDiscovered,
       icon: n.icon,
-      x: pos.x,
-      y: pos.y,
+      x: pos.x + offsetX,
+      y: pos.y + offsetY,
       tier: tierForType(n.deviceType),
       parentId: parentMap.get(n.id) ?? null,
     };
@@ -225,30 +257,29 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
     nodeById.set(n.id, ln);
   }
 
-  // Build layout links with edge points from dagre
+  // Build layout links (straight lines for radial layout)
   const layoutLinks: LayoutLink[] = [];
   const linkSet = new Set<string>();
 
-  // From parent relationships
   for (const node of layoutNodes) {
     if (node.parentId) {
       const key = [node.parentId, node.id].sort().join('-');
       if (!linkSet.has(key)) {
         linkSet.add(key);
         const meta = linkMeta.get(`${node.parentId}-${node.id}`) ?? linkMeta.get(`${node.id}-${node.parentId}`);
-        const edge = g.edge(node.parentId, node.id) ?? g.edge(node.id, node.parentId);
+        const parentPos = nodeById.get(node.parentId);
         layoutLinks.push({
           sourceId: node.parentId,
           targetId: node.id,
           localInterface: meta?.localInterface ?? '',
           remoteInterface: meta?.remoteInterface ?? null,
-          points: edge?.points ?? [],
+          points: parentPos ? [{ x: parentPos.x, y: parentPos.y }, { x: node.x, y: node.y }] : [],
         });
       }
     }
   }
 
-  // Additional LLDP links (skip extra links to clients — they only connect via their parent)
+  // Additional LLDP links (skip clients)
   for (const link of rawLinks) {
     const target = link.effectiveTargetId ?? link.targetDeviceId;
     if (!target || !nodeById.has(link.sourceDeviceId) || !nodeById.has(target)) continue;
@@ -258,13 +289,12 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
     const key = [link.sourceDeviceId, target].sort().join('-');
     if (!linkSet.has(key)) {
       linkSet.add(key);
-      const edge = g.edge(link.sourceDeviceId, target) ?? g.edge(target, link.sourceDeviceId);
       layoutLinks.push({
         sourceId: link.sourceDeviceId,
         targetId: target,
         localInterface: link.localInterface,
         remoteInterface: link.remoteInterface,
-        points: edge?.points ?? [],
+        points: [{ x: srcNode!.x, y: srcNode!.y }, { x: tgtNode!.x, y: tgtNode!.y }],
       });
     }
   }

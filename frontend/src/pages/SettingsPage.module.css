@@ -2,6 +2,7 @@
   display: flex;
   flex-direction: column;
   gap: 24px;
+  position: relative;
 }
 
 .header {
@@ -225,6 +226,9 @@
 
 /* Device-specific */
 .devicesHeader {
+  position: absolute;
+  top: 0;
+  right: 0;
   display: flex;
   justify-content: flex-end;
 }
@@ -638,6 +642,23 @@
 
 .unifiSiteCard {
   padding: 4px 0 0;
+}
+
+.unifiCardTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 12px;
+}
+
+.unifiCardHost {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+  margin-left: auto;
 }
 
 .unifiSiteHeader {

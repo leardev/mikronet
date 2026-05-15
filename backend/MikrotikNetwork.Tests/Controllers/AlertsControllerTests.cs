@@ -10,7 +10,7 @@ public class AlertsControllerTests
     public async Task GetRules_Empty_ReturnsEmptyList()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
         var result = await controller.GetRules();
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var rules = Assert.IsType<List<AlertRuleDto>>(okResult.Value);
@@ -21,7 +21,7 @@ public class AlertsControllerTests
     public async Task CreateRule_ValidDto_ReturnsCreated()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         var dto = new AlertRuleCreateDto("Test Rule", "DeviceOffline", "Email", null, 10);
         var result = await controller.CreateRule(dto);
@@ -40,7 +40,7 @@ public class AlertsControllerTests
     public async Task CreateRule_InvalidEventType_ReturnsBadRequest()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         var dto = new AlertRuleCreateDto("Bad", "InvalidType", "Email", null, null);
         var result = await controller.CreateRule(dto);
@@ -51,7 +51,7 @@ public class AlertsControllerTests
     public async Task CreateRule_InvalidChannel_ReturnsBadRequest()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         var dto = new AlertRuleCreateDto("Bad", "DeviceOffline", "Pigeon", null, null);
         var result = await controller.CreateRule(dto);
@@ -62,7 +62,7 @@ public class AlertsControllerTests
     public async Task CreateRule_DefaultCooldown_IsFive()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         var dto = new AlertRuleCreateDto("Rule", "HighCpu", "Webhook", 90.0, null);
         var result = await controller.CreateRule(dto);
@@ -76,7 +76,7 @@ public class AlertsControllerTests
     public async Task GetRules_AfterCreation_ReturnsAll()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         await controller.CreateRule(new AlertRuleCreateDto("Rule A", "DeviceOffline", "Email", null, null));
         await controller.CreateRule(new AlertRuleCreateDto("Rule B", "HighCpu", "Telegram", 80.0, 15));
@@ -91,7 +91,7 @@ public class AlertsControllerTests
     public async Task GetRules_OrderedByName()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         await controller.CreateRule(new AlertRuleCreateDto("Zeta", "DeviceOffline", "Email", null, null));
         await controller.CreateRule(new AlertRuleCreateDto("Alpha", "HighCpu", "Webhook", null, null));
@@ -107,7 +107,7 @@ public class AlertsControllerTests
     public async Task UpdateRule_ExistingRule_UpdatesFields()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         var createResult = await controller.CreateRule(new AlertRuleCreateDto("Original", "DeviceOffline", "Email", null, 5));
         var created = Assert.IsType<CreatedAtActionResult>(createResult.Result);
@@ -130,7 +130,7 @@ public class AlertsControllerTests
     public async Task UpdateRule_PartialUpdate_OnlyChangesSpecifiedFields()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         var createResult = await controller.CreateRule(new AlertRuleCreateDto("Original", "DeviceOffline", "Email", null, 10));
         var created = Assert.IsType<CreatedAtActionResult>(createResult.Result);
@@ -152,7 +152,7 @@ public class AlertsControllerTests
     public async Task UpdateRule_NonExistent_ReturnsNotFound()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         var result = await controller.UpdateRule(Guid.NewGuid(), new AlertRuleUpdateDto("X", null, null, null, null, null));
         Assert.IsType<NotFoundResult>(result.Result);
@@ -162,7 +162,7 @@ public class AlertsControllerTests
     public async Task DeleteRule_ExistingRule_ReturnsNoContent()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         var createResult = await controller.CreateRule(new AlertRuleCreateDto("ToDelete", "DeviceOnline", "Telegram", null, null));
         var created = Assert.IsType<CreatedAtActionResult>(createResult.Result);
@@ -182,7 +182,7 @@ public class AlertsControllerTests
     public async Task DeleteRule_NonExistent_ReturnsNotFound()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         var result = await controller.DeleteRule(Guid.NewGuid());
         Assert.IsType<NotFoundResult>(result);
@@ -192,7 +192,7 @@ public class AlertsControllerTests
     public async Task GetAlertSettings_Empty_ReturnsEmptyDict()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         var result = await controller.GetAlertSettings();
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
@@ -205,7 +205,7 @@ public class AlertsControllerTests
     public async Task UpdateAlertSettings_StoresValues()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         var settings = new Dictionary<string, string>
         {
@@ -230,7 +230,7 @@ public class AlertsControllerTests
     public async Task UpdateAlertSettings_MasksPasswordsAndTokens()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         var settings = new Dictionary<string, string>
         {
@@ -250,7 +250,7 @@ public class AlertsControllerTests
     public async Task UpdateAlertSettings_IgnoresNonAlertKeys()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         var settings = new Dictionary<string, string>
         {
@@ -269,7 +269,7 @@ public class AlertsControllerTests
     public async Task UpdateAlertSettings_SkipsMaskedValues()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         // First set the real password
         await controller.UpdateAlertSettings(new Dictionary<string, string>
@@ -293,7 +293,7 @@ public class AlertsControllerTests
     public async Task GetNotifications_Empty_ReturnsEmptyList()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         var result = await controller.GetNotifications();
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
@@ -317,7 +317,7 @@ public class AlertsControllerTests
         );
         await db.SaveChangesAsync();
 
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
         var result = await controller.GetNotifications();
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var notifications = Assert.IsType<List<AlertNotificationDto>>(okResult.Value);
@@ -347,7 +347,7 @@ public class AlertsControllerTests
         }
         await db.SaveChangesAsync();
 
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
         var result = await controller.GetNotifications(3);
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var notifications = Assert.IsType<List<AlertNotificationDto>>(okResult.Value);
@@ -358,7 +358,7 @@ public class AlertsControllerTests
     public async Task GetNotifications_LimitCappedAt200()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new AlertsController(db);
+        var controller = new AlertsController(db, MockHub.Create());
 
         // Requesting 500 should be capped at 200
         var result = await controller.GetNotifications(500);

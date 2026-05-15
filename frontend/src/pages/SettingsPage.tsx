@@ -360,6 +360,11 @@ function DevicesTab() {
       {unifiConfig && (
         <Card>
           <div className={styles.unifiSiteCard}>
+            <div className={styles.unifiCardTitle}>
+              <MdiIcon path={mdiLanConnect} size={16} />
+              <span>UniFi Controller</span>
+              <span className={styles.unifiCardHost}>{unifiConfig.apiHost}</span>
+            </div>
             <div className={styles.unifiSiteHeader}>
               <div className={styles.unifiSubTabs}>
                 <button className={`${styles.unifiSubTab} ${unifiSubTab === 'clients' ? styles.unifiSubTabActive : ''}`} onClick={() => setUnifiSubTab('clients')}>

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Models;
@@ -10,7 +11,7 @@ namespace MikrotikNetwork.Api.Controllers;
 [ApiController]
 [Route("api/v1/[controller]")]
 [Authorize(Policy = AuthConstants.AdminPolicy)]
-public class AlertsController(AppDbContext db) : ControllerBase
+public class AlertsController(AppDbContext db, IHubContext<NetworkHub> hub) : ControllerBase
 {
     // === Alert Rules CRUD ===
 
@@ -42,6 +43,7 @@ public class AlertsController(AppDbContext db) : ControllerBase
         };
 
         db.AlertRules.Add(rule);
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Create", "AlertRule", rule.Id.ToString(), $"Created alert rule '{rule.Name}'");
         await db.SaveChangesAsync();
         return CreatedAtAction(nameof(GetRules), ToDto(rule));
     }
@@ -59,6 +61,7 @@ public class AlertsController(AppDbContext db) : ControllerBase
         if (dto.CooldownMinutes.HasValue) rule.CooldownMinutes = dto.CooldownMinutes.Value;
         if (dto.Enabled.HasValue) rule.Enabled = dto.Enabled.Value;
 
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Update", "AlertRule", rule.Id.ToString(), $"Updated alert rule '{rule.Name}'");
         await db.SaveChangesAsync();
         return Ok(ToDto(rule));
     }
@@ -68,7 +71,9 @@ public class AlertsController(AppDbContext db) : ControllerBase
     {
         var rule = await db.AlertRules.FindAsync(id);
         if (rule is null) return NotFound();
+        var ruleName = rule.Name;
         db.AlertRules.Remove(rule);
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Delete", "AlertRule", id.ToString(), $"Deleted alert rule '{ruleName}'");
         await db.SaveChangesAsync();
         return NoContent();
     }

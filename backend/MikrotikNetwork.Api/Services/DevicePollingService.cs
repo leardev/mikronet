@@ -201,19 +201,20 @@ public class DevicePollingService(
             var perClientBytes = new Dictionary<string, (long TxBytes, long RxBytes)>(StringComparer.OrdinalIgnoreCase);
             List<(byte[] Network, int Prefix)> localSubnets = [];
             (long TxBytes, long RxBytes) routerOwnBytes = (0, 0);
+            RouterOsClient? rosClient = null;
 
             if (poller is RouterOsPoller ros)
             {
-                var client = await ros.GetConnectionAsync(device, password, ct);
+                rosClient = await ros.GetConnectionAsync(device, password, ct);
 
                 // DNS cache enrichment (if enabled)
                 var dnsEnrichment = await db.AppSettings.FindAsync(["traffic.dnsEnrichment"], ct);
                 if (dnsEnrichment == null || dnsEnrichment.Value == "true")
-                    await PollDnsCacheAsync(client, ct);
+                    await PollDnsCacheAsync(rosClient, ct);
 
                 // Connection tracking → Traffic + Geo + per-client bandwidth
                 (perClientBytes, localSubnets, routerOwnBytes) = await PollConnectionsWithClientBytesAsync(
-                    client, db, device, result.LanInterfaces.ToHashSet(StringComparer.OrdinalIgnoreCase),
+                    rosClient, db, device, result.LanInterfaces.ToHashSet(StringComparer.OrdinalIgnoreCase),
                     result.OwnIpAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase), ct);
             }
 
@@ -221,7 +222,7 @@ public class DevicePollingService(
             await SyncMikrotikClientsAsync(db, device, result.DhcpHostnames.ToDictionary(StringComparer.OrdinalIgnoreCase),
                 perClientBytes, localSubnets, routerOwnBytes,
                 result.OwnIpAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase),
-                secondaryIpsByMac, elapsedSeconds, ct);
+                secondaryIpsByMac, elapsedSeconds, rosClient, ct);
 
             // --- Persist topology from neighbors ---
             await PersistTopologyAsync(db, device, result.Neighbors, ct);
@@ -879,6 +880,7 @@ public class DevicePollingService(
         HashSet<string> routerOwnIps,
         Dictionary<string, HashSet<string>> secondaryIpsByMac,
         double elapsedSeconds,
+        RouterOsClient? rosClient,
         CancellationToken ct)
     {
         try
@@ -1222,6 +1224,67 @@ public class DevicePollingService(
                 // Always zero rates when not in ARP
                 existingClient.TxRate = 0;
                 existingClient.RxRate = 0;
+            }
+
+            // --- ARP-ping verify zero-traffic clients via RouterOS ---
+            // RouterOS keeps stale ARP entries (complete=true) for offline devices long after
+            // they disconnect. To avoid false "online" status, we ARP-ping zero-traffic clients
+            // from the router. ARP operates at Layer 2 — devices MUST respond to ARP requests
+            // to function on the network, so it cannot be firewalled (unlike ICMP).
+            if (rosClient != null)
+            {
+                // Build MAC → interface lookup from ARP entries for the arp-ping interface parameter
+                var macToInterface = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var arp in arpEntries)
+                {
+                    if (arp.Interface != null)
+                        macToInterface[arp.MacAddress.ToUpperInvariant()] = arp.Interface;
+                }
+
+                var pingCandidates = new List<(string Mac, Client Client, string Interface)>();
+                foreach (var (mac, existingClient) in existingClients)
+                {
+                    if (!existingClient.IsConnected) continue;
+                    if (!arpMacs.Contains(mac)) continue;
+                    if (existingClient.TxRate > 0 || existingClient.RxRate > 0) continue;
+                    if (existingClient.IpAddress == null) continue;
+                    if (!macToInterface.TryGetValue(mac, out var iface)) continue;
+                    // Skip the router itself
+                    if (mac.Equals(routerMacForDisconnect, StringComparison.OrdinalIgnoreCase)) continue;
+                    pingCandidates.Add((mac, existingClient, iface));
+                }
+
+                foreach (var (mac, candidate, iface) in pingCandidates)
+                {
+                    try
+                    {
+                        var pingResult = await rosClient.ExecuteAsync("/ping", [
+                            ("address", candidate.IpAddress!),
+                            ("arp-ping", "yes"),
+                            ("interface", iface),
+                            ("count", "1"),
+                            ("interval", "1")
+                        ], ct);
+
+                        // RouterOS /ping returns one !re row per packet sent.
+                        // For arp-ping with count=1, a successful response has a "time" field.
+                        var reachable = pingResult.Any(r =>
+                            r.TryGetValue("time", out _) ||
+                            (r.TryGetValue("received", out var recv) && recv != "0"));
+
+                        if (!reachable)
+                        {
+                            candidate.IsConnected = false;
+                            logger.LogDebug("ARP-ping verify: {Ip} on {Iface} ({Host}) unreachable — marking offline",
+                                candidate.IpAddress, iface, candidate.Hostname ?? mac);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // Don't let a ping failure break the whole poll cycle
+                        logger.LogDebug(ex, "ARP-ping verify failed for {Ip}", candidate.IpAddress);
+                    }
+                }
             }
 
             // --- Clean up leftover synthetic duplicates ---

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Dtos;
@@ -11,7 +12,7 @@ namespace MikrotikNetwork.Api.Controllers;
 [ApiController]
 [Route("api/v1/[controller]")]
 [Authorize(Policy = AuthConstants.AdminPolicy)]
-public class UnifiController(AppDbContext db, UnifiApiService unifiApi, CredentialProtectionService credentials, IServiceScopeFactory scopeFactory) : ControllerBase
+public class UnifiController(AppDbContext db, UnifiApiService unifiApi, CredentialProtectionService credentials, IServiceScopeFactory scopeFactory, IHubContext<NetworkHub> hub) : ControllerBase
 {
     // === Config CRUD ===
 
@@ -45,6 +46,7 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi, Credenti
         // Save immediately, test connection in background
         config.ConnectionStatus = "Pending";
         db.UnifiConfigs.Add(config);
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Create", "UnifiConfig", config.Id.ToString(), $"Created UniFi config for {config.ApiHost}");
         await db.SaveChangesAsync();
 
         // Fire-and-forget connection test
@@ -89,6 +91,7 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi, Credenti
 
         // Save immediately, test connection in background
         config.ConnectionStatus = "Pending";
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Update", "UnifiConfig", config.Id.ToString(), $"Updated UniFi config");
         await db.SaveChangesAsync();
 
         // Fire-and-forget connection test
@@ -120,6 +123,7 @@ public class UnifiController(AppDbContext db, UnifiApiService unifiApi, Credenti
 
         // Cascade deletes will clean up devices/clients/networks
         db.UnifiConfigs.Remove(config);
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Delete", "UnifiConfig", config.Id.ToString(), $"Deleted UniFi config for {config.ApiHost}");
         await db.SaveChangesAsync();
         return NoContent();
     }

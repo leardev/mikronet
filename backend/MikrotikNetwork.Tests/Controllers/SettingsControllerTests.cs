@@ -11,7 +11,7 @@ public class SettingsControllerTests
     public async Task GetSettings_SeededDefaults_ReturnsCorrectValues()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new SettingsController(db);
+        var controller = new SettingsController(db, MockHub.Create());
         var result = await controller.GetSettings();
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var settings = Assert.IsType<AppSettingsDto>(okResult.Value);
@@ -28,7 +28,7 @@ public class SettingsControllerTests
     public async Task UpdateSettings_OverridesSeededValues()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new SettingsController(db);
+        var controller = new SettingsController(db, MockHub.Create());
 
         // Override seeded traffic days (14) to 60
         var result = await controller.UpdateSettings(new AppSettingsUpdateDto(false, 60, null, null, null, null, null));
@@ -42,7 +42,7 @@ public class SettingsControllerTests
     public async Task UpdateSettings_ClampsMinimum()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new SettingsController(db);
+        var controller = new SettingsController(db, MockHub.Create());
         var dto = new AppSettingsUpdateDto(null, 0, null, null, null, null, null);
 
         var result = await controller.UpdateSettings(dto);
@@ -55,7 +55,7 @@ public class SettingsControllerTests
     public async Task UpdateSettings_ClampsMaximum()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new SettingsController(db);
+        var controller = new SettingsController(db, MockHub.Create());
         var dto = new AppSettingsUpdateDto(null, 99999, null, null, null, null, null);
 
         var result = await controller.UpdateSettings(dto);
@@ -68,7 +68,7 @@ public class SettingsControllerTests
     public async Task UpdateSettings_ToggleDnsEnrichment()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new SettingsController(db);
+        var controller = new SettingsController(db, MockHub.Create());
 
         await controller.UpdateSettings(new AppSettingsUpdateDto(false, null, null, null, null, null, null));
         var result = await controller.GetSettings();
@@ -88,7 +88,7 @@ public class SettingsControllerTests
     {
         var db = TestDbContextFactory.Create();
         // retention.latency.days is seeded as "30", update to 45
-        var controller = new SettingsController(db);
+        var controller = new SettingsController(db, MockHub.Create());
         var result = await controller.UpdateSettings(new AppSettingsUpdateDto(null, null, 45, null, null, null, null));
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var settings = Assert.IsType<AppSettingsDto>(okResult.Value);
@@ -121,7 +121,7 @@ public class SettingsControllerTests
         });
         await db.SaveChangesAsync();
 
-        var controller = new SettingsController(db);
+        var controller = new SettingsController(db, MockHub.Create());
         var result = await controller.PurgeAll();
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var purge = Assert.IsType<DataPurgeResultDto>(okResult.Value);

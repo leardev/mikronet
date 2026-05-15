@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Dtos;
@@ -11,7 +12,7 @@ namespace MikrotikNetwork.Api.Controllers;
 [ApiController]
 [Route("api/v1/[controller]")]
 [Authorize(Policy = AuthConstants.AdminPolicy)]
-public class SettingsController(AppDbContext db) : ControllerBase
+public class SettingsController(AppDbContext db, IHubContext<NetworkHub> hub) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<AppSettingsDto>> GetSettings()
@@ -38,6 +39,7 @@ public class SettingsController(AppDbContext db) : ControllerBase
         if (dto.RetentionClientSessionsDays.HasValue)
             await UpsertAsync("retention.clientSessions.days", ClampDays(dto.RetentionClientSessionsDays.Value));
 
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Update", "Settings", null, "Updated application settings");
         await db.SaveChangesAsync();
         var settings = await db.AppSettings.ToDictionaryAsync(s => s.Key, s => s.Value);
         return Ok(BuildDto(settings));
@@ -64,6 +66,8 @@ public class SettingsController(AppDbContext db) : ControllerBase
         var a = await db.ArpEntries.Where(x => x.LastSeenAt < arpCutoff).ExecuteDeleteAsync();
         var cs = await db.ClientSessions.Where(x => x.ConnectedAt < sessionsCutoff).ExecuteDeleteAsync();
 
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Purge", "Data", null, $"Purged expired data: {m+l+t+g+a+cs} rows");
+        await db.SaveChangesAsync();
         return Ok(new DataPurgeResultDto(m, l, t, g, a, cs));
     }
 
@@ -77,6 +81,8 @@ public class SettingsController(AppDbContext db) : ControllerBase
         var a = await db.ArpEntries.ExecuteDeleteAsync();
         var cs = await db.ClientSessions.ExecuteDeleteAsync();
 
+        await AuditHelper.LogAsync(db, hub, HttpContext, "PurgeAll", "Data", null, $"Purged all data: {m+l+t+g+a+cs} rows");
+        await db.SaveChangesAsync();
         return Ok(new DataPurgeResultDto(m, l, t, g, a, cs));
     }
 
