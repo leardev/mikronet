@@ -91,7 +91,7 @@ export function DevicesPage() {
 
       <Card>
         {isLoading ? (
-          <SkeletonTable cols={9} rows={4} />
+          <SkeletonTable cols={11} rows={4} />
         ) : !devices || devices.length === 0 ? (
           <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No devices" description="Add a Mikrotik device or connect a UniFi controller." />
         ) : (

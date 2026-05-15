@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type AlertRuleCreateDto } from '../api';
-import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable } from './ui';
+import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart } from './ui';
 import { MdiIcon } from './MdiIcon';
 import { mdiPlus, mdiDelete, mdiChevronDown, mdiChevronRight, mdiEmail, mdiWebhook, mdiSend, mdiBellOutline } from '@mdi/js';
 import { useToast } from './Toast';
@@ -166,7 +166,7 @@ function ChannelSettingsSection() {
 
   const toggle = (ch: string) => setExpanded(expanded === ch ? null : ch);
 
-  if (isLoading) return <SkeletonTable cols={2} rows={3} />;
+  if (isLoading) return <SkeletonChart height={120} />;
 
   return (
     <Card title="Channel Settings">

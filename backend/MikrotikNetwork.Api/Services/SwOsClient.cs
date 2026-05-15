@@ -49,6 +49,11 @@ public sealed partial class SwOsClient
             return await probeResp.Content.ReadAsStringAsync(ct);
         }
 
+        // Drain the 401 response body so the connection is released back to the pool
+        // before we send the authenticated request. Without this, the connection stays
+        // occupied and the second request deadlocks with MaxConnectionsPerServer=1.
+        await probeResp.Content.ReadAsStringAsync(ct);
+
         if (probeResp.StatusCode != System.Net.HttpStatusCode.Unauthorized)
             throw new HttpRequestException($"SwOS {path}: unexpected status {probeResp.StatusCode}");
 

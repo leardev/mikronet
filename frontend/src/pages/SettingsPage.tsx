@@ -4,7 +4,7 @@ import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPur
 
 import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, SkeletonChart, Modal, SourceBadge, formatDeviceType, DeviceTypeIcon } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork, mdiChevronDown, mdiChevronUp, mdiLanConnect } from '@mdi/js';
+import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork, mdiLanConnect } from '@mdi/js';
 import { formatUptime, formatPercent } from '../utils';
 import { DeviceTypes, type DeviceType, defaultPortForType, supportsInterfaceLists } from '../deviceTypes';
 import { useResizableColumns } from '../hooks/useResizableColumns';
@@ -99,12 +99,11 @@ function DevicesTab() {
 
   // UniFi controller config
   const { data: unifiConfig, isLoading: unifiConfigLoading } = useQuery({ queryKey: ['unifi-config'], queryFn: api.getUnifiConfig, staleTime: 60_000 });
-  const [expandedUnifi, setExpandedUnifi] = useState(false);
   const [unifiSubTab, setUnifiSubTab] = useState<'clients' | 'networks' | 'wifi'>('clients');
   const [editUnifi, setEditUnifi] = useState(false);
-  const { data: unifiClients } = useQuery({ queryKey: ['unifi-clients'], queryFn: api.getUnifiClients, enabled: !!unifiConfig && expandedUnifi, staleTime: 60_000 });
-  const { data: unifiNetworks } = useQuery({ queryKey: ['unifi-networks'], queryFn: api.getUnifiNetworks, enabled: !!unifiConfig && expandedUnifi, staleTime: 60_000 });
-  const { data: unifiWifiBroadcasts } = useQuery({ queryKey: ['unifi-wifi'], queryFn: api.getUnifiWifiBroadcasts, enabled: !!unifiConfig && expandedUnifi, staleTime: 60_000 });
+  const { data: unifiClients } = useQuery({ queryKey: ['unifi-clients'], queryFn: api.getUnifiClients, enabled: !!unifiConfig, staleTime: 60_000 });
+  const { data: unifiNetworks } = useQuery({ queryKey: ['unifi-networks'], queryFn: api.getUnifiNetworks, enabled: !!unifiConfig, staleTime: 60_000 });
+  const { data: unifiWifiBroadcasts } = useQuery({ queryKey: ['unifi-wifi'], queryFn: api.getUnifiWifiBroadcasts, enabled: !!unifiConfig, staleTime: 60_000 });
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -232,7 +231,6 @@ function DevicesTab() {
       queryClient.invalidateQueries({ queryKey: ['unifi-clients'] });
       queryClient.invalidateQueries({ queryKey: ['unifi-networks'] });
       queryClient.invalidateQueries({ queryKey: ['unifi-wifi'] });
-      setExpandedUnifi(false);
     },
   });
 
@@ -267,10 +265,11 @@ function DevicesTab() {
 
       <Card>
         {isLoading ? (
-          <SkeletonTable cols={9} rows={4} />
+          <SkeletonTable cols={11} rows={4} />
         ) : !devices || devices.length === 0 ? (
           <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No devices" description="Add a Mikrotik device or connect a UniFi controller." />
         ) : (
+          <>
           <div className={styles.tableWrap}>
             <table className={`${styles.table} ${styles.devicesTable}`} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
               <colgroup>
@@ -295,12 +294,11 @@ function DevicesTab() {
                 {/* UniFi Controller row */}
                 {unifiConfig && (
                   <>
-                    <tr className={expandedUnifi ? styles.expandedRow : ''} style={{ cursor: 'pointer' }} onClick={() => setExpandedUnifi(e => !e)}>
-                      <td><StatusBadge status={unifiConfig.connectionStatus} /></td>
+                    <tr>
+                      <td><StatusBadge status={unifiConfig.connectionStatus === 'Connected' ? 'Online' : unifiConfig.connectionStatus === 'Error' ? 'Offline' : unifiConfig.connectionStatus} /></td>
                       <td className={styles.name} title="UniFi Controller">
                         <MdiIcon path={mdiLanConnect} size={14} className={styles.deviceIcon} />
                         UniFi Controller
-                        <MdiIcon path={expandedUnifi ? mdiChevronUp : mdiChevronDown} size={14} className={styles.deviceIcon} />
                       </td>
                       <td><SourceBadge source="UniFi" /></td>
                       <td title="UniFi Controller">Controller</td>
@@ -309,9 +307,9 @@ function DevicesTab() {
                       <td>—</td>
                       <td>—</td>
                       <td className={styles.thRight}>—</td>
-                      <td>{unifiConfig.lastPolledAt ? new Date(unifiConfig.lastPolledAt).toLocaleString() : '—'}</td>
+                      <td>—</td>
                       <td>
-                        <div className={styles.rowActions} onClick={e => e.stopPropagation()}>
+                        <div className={styles.rowActions}>
                           <button className={styles.iconBtn} onClick={() => setEditUnifi(true)} title="Edit">
                             <MdiIcon path={mdiPencil} size={14} />
                           </button>
@@ -321,31 +319,6 @@ function DevicesTab() {
                         </div>
                       </td>
                     </tr>
-                    {expandedUnifi && (
-                      <tr>
-                        <td colSpan={colWidths.length + 1} className={styles.expandedCell}>
-                          <div className={styles.unifiExpandedContent}>
-                            <div className={styles.unifiExpandedHeader}>
-                              <div className={styles.unifiSubTabs}>
-                                <button className={`${styles.unifiSubTab} ${unifiSubTab === 'clients' ? styles.unifiSubTabActive : ''}`} onClick={() => setUnifiSubTab('clients')}>
-                                  Clients{unifiClients ? ` (${unifiClients.length})` : ''}
-                                </button>
-                                <button className={`${styles.unifiSubTab} ${unifiSubTab === 'networks' ? styles.unifiSubTabActive : ''}`} onClick={() => setUnifiSubTab('networks')}>
-                                  Networks{unifiNetworks ? ` (${unifiNetworks.length})` : ''}
-                                </button>
-                                <button className={`${styles.unifiSubTab} ${unifiSubTab === 'wifi' ? styles.unifiSubTabActive : ''}`} onClick={() => setUnifiSubTab('wifi')}>
-                                  WiFi{unifiWifiBroadcasts ? ` (${unifiWifiBroadcasts.length})` : ''}
-                                </button>
-                              </div>
-                              <SyncButton />
-                            </div>
-                            {unifiSubTab === 'clients' && <UnifiClientsSubTable />}
-                            {unifiSubTab === 'networks' && <UnifiNetworksSubTable />}
-                            {unifiSubTab === 'wifi' && <UnifiWifiSubTable />}
-                          </div>
-                        </td>
-                      </tr>
-                    )}
                   </>
                 )}
                 {sorted.map((d) => (
@@ -380,8 +353,33 @@ function DevicesTab() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </Card>
+
+      {unifiConfig && (
+        <Card>
+          <div className={styles.unifiSiteCard}>
+            <div className={styles.unifiSiteHeader}>
+              <div className={styles.unifiSubTabs}>
+                <button className={`${styles.unifiSubTab} ${unifiSubTab === 'clients' ? styles.unifiSubTabActive : ''}`} onClick={() => setUnifiSubTab('clients')}>
+                  Clients{unifiClients ? ` (${unifiClients.length})` : ''}
+                </button>
+                <button className={`${styles.unifiSubTab} ${unifiSubTab === 'networks' ? styles.unifiSubTabActive : ''}`} onClick={() => setUnifiSubTab('networks')}>
+                  Networks{unifiNetworks ? ` (${unifiNetworks.length})` : ''}
+                </button>
+                <button className={`${styles.unifiSubTab} ${unifiSubTab === 'wifi' ? styles.unifiSubTabActive : ''}`} onClick={() => setUnifiSubTab('wifi')}>
+                  WiFi{unifiWifiBroadcasts ? ` (${unifiWifiBroadcasts.length})` : ''}
+                </button>
+              </div>
+              <SyncButton />
+            </div>
+            {unifiSubTab === 'clients' && <UnifiClientsSubTable />}
+            {unifiSubTab === 'networks' && <UnifiNetworksSubTable />}
+            {unifiSubTab === 'wifi' && <UnifiWifiSubTable />}
+          </div>
+        </Card>
+      )}
 
       {/* RouterOS Add Modal */}
       <Modal
@@ -1129,8 +1127,7 @@ function ConfigSetup({ onSuccess }: { onSuccess?: () => void } = {}) {
   }
 
   return (
-    <Card title="Connect UniFi Network Application">
-      <div className={styles.form}>
+    <div className={styles.form}>
         <Input label="API Host" placeholder="https://192.168.1.1:8443" value={form.apiHost} onChange={e => setForm({ ...form, apiHost: e.target.value })} />
         <Input label="API Key" type="password" placeholder="your-api-key" value={form.apiKey} onChange={e => setForm({ ...form, apiKey: e.target.value })} />
         <div className={styles.siteRow}>
@@ -1141,7 +1138,7 @@ function ConfigSetup({ onSuccess }: { onSuccess?: () => void } = {}) {
             </Select>
           </div>
           <Button variant="secondary" onClick={handleFetchSites} disabled={!form.apiHost || !form.apiKey || fetchingSites}>
-            {fetchingSites ? 'Loading...' : 'Fetch Sites'}
+            {fetchingSites ? '...' : 'Fetch'}
           </Button>
         </div>
         {createMut.isError && <div className={styles.error}>Failed to save configuration.</div>}
@@ -1150,8 +1147,7 @@ function ConfigSetup({ onSuccess }: { onSuccess?: () => void } = {}) {
             {createMut.isPending ? 'Saving...' : 'Save & Connect'}
           </Button>
         </div>
-      </div>
-    </Card>
+    </div>
   );
 }
 
@@ -1204,7 +1200,7 @@ function ConfigEditor({ config, onClose }: { config: NonNullable<Awaited<ReturnT
           </Select>
         </div>
         <Button variant="secondary" onClick={handleFetchSites} disabled={fetchingSites}>
-          {fetchingSites ? 'Loading...' : 'Fetch Sites'}
+          {fetchingSites ? '...' : 'Fetch'}
         </Button>
       </div>
       <div className={styles.formActions}>

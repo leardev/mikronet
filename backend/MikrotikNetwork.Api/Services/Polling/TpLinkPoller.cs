@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using MikrotikNetwork.Api.Models;
@@ -12,15 +14,13 @@ namespace MikrotikNetwork.Api.Services.Polling;
 /// </summary>
 public sealed partial class TpLinkPoller : IDevicePoller
 {
-    private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<TpLinkPoller> _logger;
 
     // Session cookies per device (cookie name → value)
     private readonly ConcurrentDictionary<Guid, string> _sessions = new();
 
-    public TpLinkPoller(IHttpClientFactory httpClientFactory, ILogger<TpLinkPoller> logger)
+    public TpLinkPoller(ILogger<TpLinkPoller> logger)
     {
-        _httpClientFactory = httpClientFactory;
         _logger = logger;
     }
 
@@ -72,37 +72,79 @@ public sealed partial class TpLinkPoller : IDevicePoller
 
     // ========== HTTP Session Management ==========
 
+    /// <summary>
+    /// Sends an HTTP request via raw TCP, writing headers + body in a single write.
+    /// TP-Link Easy Smart switches have a minimal HTTP server that drops connections
+    /// when headers and body arrive in separate TCP packets (which .NET HttpClient does).
+    /// Using raw TCP with a single write matches curl's behavior and works reliably.
+    /// </summary>
+    private async Task<(int statusCode, string body, string? cookie)> RawHttpAsync(
+        string host, int port, string method, string path, string? body, string? cookie, CancellationToken ct)
+    {
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(host, port, ct);
+        await using var stream = tcp.GetStream();
+
+        var sb = new StringBuilder();
+        sb.Append($"{method} {path} HTTP/1.0\r\n");
+        sb.Append($"Host: {host}:{port}\r\n");
+        if (cookie != null) sb.Append($"Cookie: {cookie}\r\n");
+        if (body != null)
+        {
+            sb.Append($"Content-Type: application/x-www-form-urlencoded\r\n");
+            sb.Append($"Content-Length: {Encoding.ASCII.GetByteCount(body)}\r\n");
+        }
+        sb.Append("\r\n");
+        if (body != null) sb.Append(body);
+
+        var requestBytes = Encoding.ASCII.GetBytes(sb.ToString());
+        await stream.WriteAsync(requestBytes, ct);
+
+        // Read full response
+        using var ms = new MemoryStream();
+        var buf = new byte[8192];
+        int read;
+        while ((read = await stream.ReadAsync(buf, ct)) > 0)
+            ms.Write(buf, 0, read);
+        var raw = Encoding.ASCII.GetString(ms.ToArray());
+
+        // Parse status line
+        var statusCode = 200;
+        var statusMatch = Regex.Match(raw, @"^HTTP/[\d.]+ (\d+)");
+        if (statusMatch.Success) statusCode = int.Parse(statusMatch.Groups[1].Value);
+
+        // Extract Set-Cookie
+        string? setCookie = null;
+        var cookieMatch = Regex.Match(raw, @"Set-Cookie:\s*(H_P_SSID=[^;\r\n]+)", RegexOptions.IgnoreCase);
+        if (cookieMatch.Success) setCookie = cookieMatch.Groups[1].Value;
+
+        // Split headers from body
+        var bodyStart = raw.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+        var responseBody = bodyStart >= 0 ? raw[(bodyStart + 4)..] : raw;
+
+        return (statusCode, responseBody, setCookie);
+    }
+
     private async Task<string> EnsureSessionAsync(Guid deviceId, string baseUrl, string username, string password, CancellationToken ct)
     {
         if (_sessions.TryGetValue(deviceId, out var existing))
             return existing;
 
-        // Step 1: GET the login page to get a session cookie
-        var client = CreateHttpClient();
-        var initReq = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/") { Version = HttpVersion.Version10 };
-        var initResp = await client.SendAsync(initReq, HttpCompletionOption.ResponseHeadersRead, ct);
-        // Must fully read body so the connection is returned to the pool
-        await initResp.Content.ReadAsStringAsync(ct);
-        var initCookie = ExtractSessionCookie(initResp);
+        var uri = new Uri(baseUrl);
+        var host = uri.Host;
+        var port = uri.Port;
 
-        // Step 2: POST credentials with the session cookie
-        // Use a NEW HttpClient to avoid connection reuse issues with Connection: close
-        var loginClient = CreateHttpClient();
-        var request = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/logon.cgi")
+        // POST credentials directly — the switch returns a session cookie in the response.
+        // Using raw TCP ensures headers+body go in one packet (TP-Link's HTTP server
+        // drops connections when they arrive in separate TCP segments).
+        var formBody = $"username={Uri.EscapeDataString(username)}&password={Uri.EscapeDataString(password)}&logon=Login";
+        var (statusCode, loginBody, sessionCookie) = await RawHttpAsync(host, port, "POST", "/logon.cgi", formBody, null, ct);
+
+        if (statusCode != 200)
         {
-            Version = HttpVersion.Version10,
-            Content = new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["username"] = username,
-                ["password"] = password,
-                ["logon"] = "Login",
-            })
-        };
-        if (initCookie != null)
-            request.Headers.Add("Cookie", initCookie);
-
-        var loginResp = await loginClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        var loginBody = await loginResp.Content.ReadAsStringAsync(ct);
+            _logger.LogWarning("TP-Link {BaseUrl}: login returned HTTP {Status}", baseUrl, statusCode);
+            throw new InvalidOperationException($"TP-Link login returned HTTP {statusCode}");
+        }
 
         // Check if login succeeded — logonInfo[0] == 0 means success
         var errMatch = Regex.Match(loginBody, @"logonInfo\s*=\s*new\s+Array\s*\(\s*(\d+)");
@@ -112,45 +154,19 @@ public sealed partial class TpLinkPoller : IDevicePoller
             throw new InvalidOperationException($"TP-Link login failed (error code {errMatch.Groups[1].Value})");
         }
 
-        var sessionCookie = ExtractSessionCookie(loginResp) ?? initCookie ?? "";
-
-        _sessions[deviceId] = sessionCookie;
+        var cookie = sessionCookie ?? "";
+        _sessions[deviceId] = cookie;
         _logger.LogDebug("TP-Link {BaseUrl}: logged in successfully", baseUrl);
-        return sessionCookie;
+        return cookie;
     }
 
     private async Task<string> GetPageAsync(string baseUrl, string path, string cookie, CancellationToken ct)
     {
-        var client = CreateHttpClient();
-        var request = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}{path}") { Version = HttpVersion.Version10 };
-        if (!string.IsNullOrEmpty(cookie))
-            request.Headers.Add("Cookie", cookie);
-        var response = await client.SendAsync(request, ct);
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadAsStringAsync(ct);
-    }
-
-    private HttpClient CreateHttpClient()
-    {
-        var client = _httpClientFactory.CreateClient("TpLinkSwitch");
-        client.Timeout = TimeSpan.FromSeconds(10);
-        return client;
-    }
-
-    private static string? ExtractSessionCookie(HttpResponseMessage response)
-    {
-        if (!response.Headers.TryGetValues("Set-Cookie", out var cookies))
-            return null;
-        foreach (var c in cookies)
-        {
-            // H_P_SSID=tplink_...;Max-Age=600
-            if (c.StartsWith("H_P_SSID=", StringComparison.OrdinalIgnoreCase))
-            {
-                var semi = c.IndexOf(';');
-                return semi > 0 ? c[..semi] : c;
-            }
-        }
-        return null;
+        var uri = new Uri(baseUrl);
+        var (statusCode, body, _) = await RawHttpAsync(uri.Host, uri.Port, "GET", path, null, cookie, ct);
+        if (statusCode != 200)
+            throw new HttpRequestException($"TP-Link GET {path} returned HTTP {statusCode}");
+        return body;
     }
 
     // ========== HTML/JS Parsing ==========

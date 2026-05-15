@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { api, type FirmwareStatusDto } from '../api';
-import { Card, SkeletonTable } from './ui';
+import { Card, SkeletonChart } from './ui';
 import { MdiIcon } from './MdiIcon';
 import { mdiUpdate, mdiCheckCircle } from '@mdi/js';
 import styles from './FirmwareCard.module.css';
@@ -11,7 +11,7 @@ export function FirmwareCard() {
     queryFn: api.getFirmwareStatus,
   });
 
-  if (isLoading) return <Card title="Firmware"><SkeletonTable cols={3} rows={3} /></Card>;
+  if (isLoading) return <Card title="Firmware"><SkeletonChart height={140} /></Card>;
 
   if (!data) return null;
 
