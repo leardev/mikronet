@@ -32,6 +32,17 @@ namespace MikrotikNetwork.Api.Migrations
                   AND (t."SourceIp" = a."IpAddress"
                        OR t."SourceIp" = ANY(string_to_array(a."Ipv6Address", ',')))
                 """);
+
+            // Backfill router-originated entries using the Device's own MAC
+            migrationBuilder.Sql("""
+                UPDATE "TrafficEntries" t
+                SET "SourceMac" = UPPER(d."MacAddress")
+                FROM "Devices" d
+                WHERE t."SourceMac" IS NULL
+                  AND t."IsRouterOriginated" = true
+                  AND t."DeviceId" = d."Id"
+                  AND d."MacAddress" IS NOT NULL
+                """);
         }
 
         /// <inheritdoc />

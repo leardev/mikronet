@@ -200,6 +200,17 @@ public class DevicePollingService(
                 foreach (var ip in ips)
                     ipToMac.TryAdd(ip, mac.ToUpperInvariant());
 
+            // Add the router's own IPs (all interface addresses) mapped to the device MAC.
+            // These IPs aren't in the ARP table since a router doesn't ARP for itself,
+            // but traffic originating from the router (DNS upstream, NTP, VPN, OSPF)
+            // uses these as SourceIp and needs to be linked to the router client.
+            if (!string.IsNullOrEmpty(device.MacAddress))
+            {
+                var routerMac = device.MacAddress.ToUpperInvariant();
+                foreach (var ownIp in result.OwnIpAddresses)
+                    ipToMac.TryAdd(ownIp, routerMac);
+            }
+
             // --- Router-specific: DNS cache + connection tracking ---
             var perClientBytes = new Dictionary<string, (long TxBytes, long RxBytes)>(StringComparer.OrdinalIgnoreCase);
             List<(byte[] Network, int Prefix)> localSubnets = [];
