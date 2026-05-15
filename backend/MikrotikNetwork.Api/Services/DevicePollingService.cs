@@ -526,6 +526,7 @@ public class DevicePollingService(
                 // directly-connected interface subnets (avoids transit/VPN IPs as clients).
                 var (srcIp, _) = ParseAddress(srcAddrRaw);
                 if (srcIp == null) continue;
+                if (NetworkHelpers.IsLinkLocalIp(srcIp)) continue;
                 var srcIsLocal = IsInLocalSubnet(srcIp, localSubnets);
                 var srcIsRouter = routerOwnIps.Contains(srcIp);
 
@@ -1053,6 +1054,7 @@ public class DevicePollingService(
             {
                 if (arpKnownIps.Contains(ip)) continue; // already handled above
                 if (!IsInLocalSubnet(ip, localSubnets)) continue; // skip IPs outside router's interface subnets
+                if (NetworkHelpers.IsLinkLocalIp(ip)) continue; // skip link-local addresses (fe80::, 169.254.x.x)
 
                 // Generate a stable synthetic MAC from the IP so we can track this client across polls
                 var synMac = SyntheticMacFromIp(ip);
@@ -1226,48 +1228,88 @@ public class DevicePollingService(
                 existingClient.RxRate = 0;
             }
 
-            // --- ARP-ping verify zero-traffic clients via RouterOS ---
+            // --- ARP-ping verify zero-traffic ARP clients via RouterOS ---
             // RouterOS keeps stale ARP entries (complete=true) for offline devices long after
             // they disconnect. To avoid false "online" status, we ARP-ping zero-traffic clients
             // from the router. ARP operates at Layer 2 — devices MUST respond to ARP requests
             // to function on the network, so it cannot be firewalled (unlike ICMP).
-            if (rosClient != null)
+            // ARP entries store the physical bridge port (e.g. sfp-sw01), but ARP-ping requires
+            // the bridge interface itself. We fetch bridge port memberships to resolve this.
+            if (rosClient != null && device.DeviceType == DeviceType.RouterOsRouter)
             {
-                // Build MAC → interface lookup from ARP entries for the arp-ping interface parameter
-                var macToInterface = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                // Build set of IPs that appeared in connection tracking this cycle — these clients
+                // are actively communicating even if their computed rate is 0 (first cycle, timing).
+                var activeIps = new HashSet<string>(perClientBytes.Keys, StringComparer.OrdinalIgnoreCase);
+
+                // Fetch bridge port→bridge mapping so we can resolve ARP interfaces
+                var portToBridge = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    var bridgePorts = await rosClient.ExecuteAsync("/interface/bridge/port/print", ct);
+                    foreach (var bp in bridgePorts)
+                    {
+                        if (bp.TryGetValue("interface", out var port) && bp.TryGetValue("bridge", out var bridge))
+                            portToBridge[port] = bridge;
+                    }
+                }
+                catch { /* non-fatal — fall back to ICMP ping if bridge info unavailable */ }
+
+                // Build MAC → ARP interface lookup
+                var macToArpIface = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var arp in arpEntries)
                 {
                     if (arp.Interface != null)
-                        macToInterface[arp.MacAddress.ToUpperInvariant()] = arp.Interface;
+                        macToArpIface[arp.MacAddress.ToUpperInvariant()] = arp.Interface;
                 }
 
-                var pingCandidates = new List<(string Mac, Client Client, string Interface)>();
+                var pingCandidates = new List<(string Mac, Client Client, string? ArpInterface)>();
                 foreach (var (mac, existingClient) in existingClients)
                 {
                     if (!existingClient.IsConnected) continue;
                     if (!arpMacs.Contains(mac)) continue;
                     if (existingClient.TxRate > 0 || existingClient.RxRate > 0) continue;
                     if (existingClient.IpAddress == null) continue;
-                    if (!macToInterface.TryGetValue(mac, out var iface)) continue;
+                    // Skip clients seen in connection tracking — they're actively communicating
+                    if (activeIps.Contains(existingClient.IpAddress)) continue;
                     // Skip the router itself
                     if (mac.Equals(routerMacForDisconnect, StringComparison.OrdinalIgnoreCase)) continue;
-                    pingCandidates.Add((mac, existingClient, iface));
+                    macToArpIface.TryGetValue(mac, out var arpIface);
+                    pingCandidates.Add((mac, existingClient, arpIface));
                 }
 
-                foreach (var (mac, candidate, iface) in pingCandidates)
+                if (pingCandidates.Count > 0)
+                    logger.LogDebug("Ping-verifying {Count} zero-traffic ARP clients", pingCandidates.Count);
+
+                foreach (var (mac, candidate, arpIface) in pingCandidates)
                 {
                     try
                     {
-                        var pingResult = await rosClient.ExecuteAsync("/ping", [
-                            ("address", candidate.IpAddress!),
-                            ("arp-ping", "yes"),
-                            ("interface", iface),
-                            ("count", "1"),
-                            ("interval", "1")
-                        ], ct);
+                        List<Dictionary<string, string>> pingResult;
 
-                        // RouterOS /ping returns one !re row per packet sent.
-                        // For arp-ping with count=1, a successful response has a "time" field.
+                        // Resolve bridge port → bridge interface for ARP-ping
+                        var bridgeIface = arpIface != null && portToBridge.TryGetValue(arpIface, out var br) ? br : arpIface;
+
+                        if (bridgeIface != null)
+                        {
+                            // ARP-ping on the resolved bridge interface (Layer 2, unfirewallable)
+                            pingResult = await rosClient.ExecuteAsync("/ping", [
+                                ("address", candidate.IpAddress!),
+                                ("arp-ping", "yes"),
+                                ("interface", bridgeIface),
+                                ("count", "1"),
+                                ("interval", "1")
+                            ], ct);
+                        }
+                        else
+                        {
+                            // No interface info — fall back to ICMP
+                            pingResult = await rosClient.ExecuteAsync("/ping", [
+                                ("address", candidate.IpAddress!),
+                                ("count", "1"),
+                                ("interval", "1")
+                            ], ct);
+                        }
+
                         var reachable = pingResult.Any(r =>
                             r.TryGetValue("time", out _) ||
                             (r.TryGetValue("received", out var recv) && recv != "0"));
@@ -1275,14 +1317,13 @@ public class DevicePollingService(
                         if (!reachable)
                         {
                             candidate.IsConnected = false;
-                            logger.LogDebug("ARP-ping verify: {Ip} on {Iface} ({Host}) unreachable — marking offline",
-                                candidate.IpAddress, iface, candidate.Hostname ?? mac);
+                            logger.LogDebug("Ping verify: {Ip} ({Host}) unreachable — marking offline",
+                                candidate.IpAddress, candidate.Hostname ?? mac);
                         }
                     }
                     catch (Exception ex)
                     {
-                        // Don't let a ping failure break the whole poll cycle
-                        logger.LogDebug(ex, "ARP-ping verify failed for {Ip}", candidate.IpAddress);
+                        logger.LogDebug(ex, "Ping verify failed for {Ip}", candidate.IpAddress);
                     }
                 }
             }

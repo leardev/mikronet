@@ -363,8 +363,6 @@ export function MapPage() {
     else { setSortKey(key); setSortDir(key === 'country' ? 'asc' : 'desc'); }
   }
 
-  const maxBytes = geoData?.length ? Math.max(...geoData.map(g => g.txBytes + g.rxBytes), 1) : 1;
-
   return (
     <div className={styles.page}>
       <PageHeader title="Traffic Map">
@@ -509,7 +507,6 @@ export function MapPage() {
                         total={total}
                         rxPct={rxPct}
                         pctOfTotal={pctOfTotal}
-                        maxBytes={maxBytes}
                         isExpanded={isExpanded}
                         onToggle={() => setSelectedCountry(isExpanded ? null : g.countryCode)}
                         totalBytes={summary?.totalBytes ?? 1}
@@ -529,13 +526,12 @@ export function MapPage() {
 
 /** Expandable country row with inline detail fetched on expand */
 function CountryRow({
-  g, total, rxPct, pctOfTotal, maxBytes, isExpanded, onToggle, totalBytes, hours,
+  g, total, rxPct, pctOfTotal, isExpanded, onToggle, totalBytes, hours,
 }: {
   g: GeoTrafficCountryDto;
   total: number;
   rxPct: number;
   pctOfTotal: string;
-  maxBytes: number;
   isExpanded: boolean;
   onToggle: () => void;
   totalBytes: number;
@@ -584,12 +580,7 @@ function CountryRow({
           </span>
         </td>
         <td className={`${styles.totalCell} ${styles.thRight}`}>
-          <span className={styles.totalCellInner}>
-            <span className={styles.barWrap}>
-              <span className={styles.bar} style={{ width: `${(total / maxBytes) * 100}%` }} />
-            </span>
-            {formatBytes(total)}
-          </span>
+          {formatBytes(total)}
         </td>
       </tr>
       {isExpanded && (

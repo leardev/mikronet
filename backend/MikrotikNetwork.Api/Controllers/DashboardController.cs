@@ -35,7 +35,10 @@ public class DashboardController(AppDbContext db) : ControllerBase
             }
         }
 
-        var deviceDtos = devices.Select(d => new DeviceDto(
+        var deviceDtos = devices
+            .OrderBy(d => DeviceTypeOrder(d.DeviceType))
+            .ThenBy(d => d.Name)
+            .Select(d => new DeviceDto(
             d.Id, d.Name, d.Host, d.Port, d.Username,
             d.DeviceType.ToString(), d.Status.ToString(),
             d.Model, d.FirmwareVersion, d.MacAddress, d.SerialNumber,
@@ -59,7 +62,7 @@ public class DashboardController(AppDbContext db) : ControllerBase
             "UniFi"
         )).ToList();
 
-        var allDevices = deviceDtos.Concat(unifiDeviceDtos).ToList();
+        var allDevices = deviceDtos.Concat(unifiDeviceDtos.OrderBy(d => d.Name)).ToList();
         var onlineMikrotik = devices.Count(d => d.Status == Models.DeviceStatus.Online);
         var onlineUnifi = unifiDevices.Count(d => string.Equals(d.Status, "Online", StringComparison.OrdinalIgnoreCase));
 
@@ -91,4 +94,12 @@ public class DashboardController(AppDbContext db) : ControllerBase
             latencyData
         ));
     }
+
+    private static int DeviceTypeOrder(Models.DeviceType dt) => dt switch
+    {
+        Models.DeviceType.RouterOsRouter => 0,
+        Models.DeviceType.RouterOsSwitch => 1,
+        Models.DeviceType.SwitchOsSwitch => 2,
+        _ => 3,
+    };
 }

@@ -18,7 +18,11 @@ public class DevicesController(AppDbContext db, CredentialProtectionService cred
     public async Task<ActionResult<IReadOnlyList<DeviceDto>>> GetAll()
     {
         var mikrotikDevices = await db.Devices
-            .OrderBy(d => d.Name)
+            .OrderBy(d => d.DeviceType == Models.DeviceType.RouterOsRouter ? 0
+                       : d.DeviceType == Models.DeviceType.RouterOsSwitch ? 1
+                       : d.DeviceType == Models.DeviceType.SwitchOsSwitch ? 2
+                       : 3)
+            .ThenBy(d => d.Name)
             .Select(d => ToDto(d))
             .ToListAsync();
 

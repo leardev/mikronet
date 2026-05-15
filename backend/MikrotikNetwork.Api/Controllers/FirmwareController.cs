@@ -26,6 +26,8 @@ public class FirmwareController(AppDbContext db) : ControllerBase
         var devices = await db.Devices
             .Where(d => d.FirmwareVersion != null &&
                         (d.DeviceType == DeviceType.RouterOsRouter || d.DeviceType == DeviceType.RouterOsSwitch))
+            .OrderBy(d => d.DeviceType == DeviceType.RouterOsRouter ? 0 : 1)
+            .ThenBy(d => d.Name)
             .Select(d => new FirmwareDeviceDto(d.Id, d.Name, d.FirmwareVersion!, d.Model))
             .ToListAsync();
 
@@ -34,9 +36,8 @@ public class FirmwareController(AppDbContext db) : ControllerBase
 
         var outdated = devices
             .Where(d => {
-                // Device firmware is like "7.22.1 (stable)" — extract the version number
                 var ver = d.CurrentVersion.Split(' ')[0];
-                return ver != latestStable && ver != latestLts;
+                return RouterOsVersion.IsOutdated(ver, latestStable, latestLts);
             })
             .ToList();
 

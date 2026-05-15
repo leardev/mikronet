@@ -745,6 +745,7 @@ export interface TopologyNodeDto {
   model: string | null;
   isDiscovered: boolean;
   icon: string | null;
+  macVendor: string | null;
 }
 
 export interface TopologyLinkDto {

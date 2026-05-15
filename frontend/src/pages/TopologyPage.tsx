@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, type TopologyDto, type TopologyNodeDto, type TopologyLinkDto } from '../api';
 import { SkeletonChart, EmptyState } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
-import { getIconPath } from '../components/DeviceIcon';
+import { getIconPath, guessIcon } from '../components/DeviceIcon';
 import { mdiLan } from '@mdi/js';
 import { deviceTypeIconPath, tierForType, formatDeviceType } from '../deviceTypes';
 import styles from './TopologyPage.module.css';
@@ -20,6 +20,7 @@ interface LayoutNode {
   host: string;
   isDiscovered: boolean;
   icon: string | null;
+  macVendor: string | null;
   x: number;
   y: number;
   tier: number;          // 0=internet, 1=router, 2=switch/neighbor, 3=leaf, 4=client
@@ -34,8 +35,11 @@ interface LayoutLink {
   points: { x: number; y: number }[];
 }
 
-function deviceIcon(deviceType: string, icon?: string | null) {
-  if (deviceType === 'Client' && icon) return getIconPath(icon);
+function deviceIcon(deviceType: string, name?: string, icon?: string | null, macVendor?: string | null) {
+  if (deviceType === 'Client') {
+    const resolved = (icon && icon !== 'unknown') ? icon : guessIcon(name ?? null, macVendor ?? null);
+    return getIconPath(resolved);
+  }
   return deviceTypeIconPath(deviceType);
 }
 
@@ -74,7 +78,7 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
   const nodeMap = new Map<string, TopologyNodeDto>();
   rawNodes.forEach(n => nodeMap.set(n.id, n));
 
-  // Build adjacency
+  // Build adjacency from links
   const adj = new Map<string, Set<string>>();
   const linkMeta = new Map<string, { localInterface: string; remoteInterface: string | null }>();
   for (const link of rawLinks) {
@@ -107,7 +111,7 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
     }
   }
 
-  // Propagate through tiers 1→2→3
+  // Propagate through tiers 1→2→3→4 via adjacency
   for (const tierLevel of [1, 2, 3]) {
     for (const n of tiered) {
       if (n.tier === tierLevel && assigned.has(n.id)) {
@@ -141,39 +145,51 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
     }
   }
 
-  // ── Radial layout ──
-  // Group children by parent
-  const childrenOf = new Map<string, string[]>();
+  // ── Separate infra and client nodes ──
+  const clientNodes = tiered.filter(n => n.tier === 4);
+
+  // Group children by parent (infra-only for radial layout)
+  const infraChildrenOf = new Map<string, string[]>();
   for (const [child, parent] of parentMap) {
-    if (!childrenOf.has(parent)) childrenOf.set(parent, []);
-    childrenOf.get(parent)!.push(child);
+    const childNode = tiered.find(n => n.id === child);
+    if (!childNode || childNode.tier === 4) continue; // exclude clients
+    if (!infraChildrenOf.has(parent)) infraChildrenOf.set(parent, []);
+    infraChildrenOf.get(parent)!.push(child);
   }
 
-  // BFS from root to assign ring levels
+  // Group clients by parent device
+  const clientsOf = new Map<string, typeof clientNodes>();
+  for (const cn of clientNodes) {
+    const parent = parentMap.get(cn.id);
+    if (!parent) continue;
+    if (!clientsOf.has(parent)) clientsOf.set(parent, []);
+    clientsOf.get(parent)!.push(cn);
+  }
+
+  // ── Radial layout for infrastructure ──
   const rootId = internetNode?.id ?? firstRouter?.id ?? tiered[0]?.id;
   if (!rootId) return { nodes: [], links: [], width: 0, height: 0 };
 
+  // BFS for ring levels (infra only)
   const ringLevel = new Map<string, number>();
   ringLevel.set(rootId, 0);
   const bfsQueue = [rootId];
-  const bfsOrder: string[] = [rootId];
   let head = 0;
   while (head < bfsQueue.length) {
     const current = bfsQueue[head++];
-    const children = childrenOf.get(current) ?? [];
+    const children = infraChildrenOf.get(current) ?? [];
     for (const child of children) {
       if (!ringLevel.has(child)) {
         ringLevel.set(child, (ringLevel.get(current) ?? 0) + 1);
         bfsQueue.push(child);
-        bfsOrder.push(child);
       }
     }
   }
 
-  // Count leaves in each subtree for angular weight
+  // Count infra leaves for angular weight
   const subtreeSize = new Map<string, number>();
   function countLeaves(id: string): number {
-    const children = childrenOf.get(id) ?? [];
+    const children = infraChildrenOf.get(id) ?? [];
     if (children.length === 0) { subtreeSize.set(id, 1); return 1; }
     let total = 0;
     for (const c of children) total += countLeaves(c);
@@ -182,18 +198,20 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
   }
   countLeaves(rootId);
 
-  // Radii per ring
   const baseRadius = 180;
   const ringSpacing = 160;
 
-  // Position nodes radially
+  // Position infra nodes radially
   const positions = new Map<string, { x: number; y: number }>();
-  const cx = 0, cy = 0; // center
+  const cx = 0, cy = 0;
   positions.set(rootId, { x: cx, y: cy });
 
-  // Assign angular spans recursively
-  function layoutChildren(parentId: string, angleStart: number, angleEnd: number) {
-    const children = childrenOf.get(parentId) ?? [];
+  // Track the angle each infra node was placed at (for client cluster direction)
+  const nodeAngle = new Map<string, number>();
+  nodeAngle.set(rootId, 0);
+
+  function layoutInfraChildren(parentId: string, angleStart: number, angleEnd: number) {
+    const children = infraChildrenOf.get(parentId) ?? [];
     if (children.length === 0) return;
 
     const parentRing = ringLevel.get(parentId) ?? 0;
@@ -211,15 +229,75 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
         x: cx + radius * Math.cos(midAngle),
         y: cy + radius * Math.sin(midAngle),
       });
+      nodeAngle.set(child, midAngle);
 
-      layoutChildren(child, currentAngle, currentAngle + span);
+      layoutInfraChildren(child, currentAngle, currentAngle + span);
       currentAngle += span;
     }
   }
 
-  layoutChildren(rootId, 0, 2 * Math.PI);
+  layoutInfraChildren(rootId, 0, 2 * Math.PI);
 
-  // Compute bounding box
+  // ── Position client nodes in grid clusters near their parent ──
+  // Clients are arranged in a grid that radiates outward from the parent.
+  // Rows extend outward (radial), columns spread tangentially.
+  // Both row and column spacing are computed to guarantee no label overlap,
+  // accounting for the grid's rotation angle (labels are always horizontal text).
+  const clientGap = 70;     // first row distance from parent
+  const minSpacing = 70;    // minimum spacing in either direction
+  const labelH = 18;        // approximate label height in SVG units
+
+  for (const [parentId, clients] of clientsOf) {
+    const parentPos = positions.get(parentId);
+    if (!parentPos) continue;
+
+    // Outward direction from center through parent
+    const dx = parentPos.x - cx;
+    const dy = parentPos.y - cy;
+    const len = Math.sqrt(dx * dx + dy * dy) || 1;
+    const rx = dx / len, ry = dy / len;
+    const tx = -ry, ty = rx;
+
+    const count = clients.length;
+
+    // Estimate widest label in this cluster (~7px per char)
+    const maxLabelW = clients.reduce((max, c) => Math.max(max, c.name.length * 7), 0);
+
+    // Row spacing (radial direction): when the radial vector is mostly horizontal,
+    // adjacent rows need enough horizontal separation for labels not to overlap.
+    // If vertical separation between rows (rowSpacing * |ry|) < labelH, we need
+    // rowSpacing * |rx| >= maxLabelW + pad.
+    const absRx = Math.abs(rx), absRy = Math.abs(ry);
+    let rowSpacing = minSpacing;
+    if (absRy * minSpacing < labelH && absRx > 0.1) {
+      rowSpacing = Math.max(minSpacing, (maxLabelW + 10) / absRx);
+    }
+
+    // Column spacing (tangent direction): same logic but for the tangent vector.
+    // tx = -ry, ty = rx, so |tx| = absRy, |ty| = absRx.
+    let colSpacing = Math.max(minSpacing, maxLabelW + 20);
+    if (absRx * minSpacing < labelH && absRy > 0.1) {
+      colSpacing = Math.max(colSpacing, (maxLabelW + 10) / absRy);
+    }
+
+    const maxCols = Math.min(count, 6);
+
+    for (let i = 0; i < count; i++) {
+      const row = Math.floor(i / maxCols);
+      const colsInRow = Math.min(maxCols, count - row * maxCols);
+      const col = i % maxCols;
+
+      const radialDist = clientGap + row * rowSpacing;
+      const tangentialOffset = (col - (colsInRow - 1) / 2) * colSpacing;
+
+      positions.set(clients[i].id, {
+        x: parentPos.x + rx * radialDist + tx * tangentialOffset,
+        y: parentPos.y + ry * radialDist + ty * tangentialOffset,
+      });
+    }
+  }
+
+  // ── Compute bounding box ──
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const pos of positions.values()) {
     minX = Math.min(minX, pos.x);
@@ -248,6 +326,7 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
       host: n.host,
       isDiscovered: n.isDiscovered,
       icon: n.icon,
+      macVendor: n.macVendor,
       x: pos.x + offsetX,
       y: pos.y + offsetY,
       tier: tierForType(n.deviceType),
@@ -257,7 +336,7 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
     nodeById.set(n.id, ln);
   }
 
-  // Build layout links (straight lines for radial layout)
+  // Build layout links (straight lines)
   const layoutLinks: LayoutLink[] = [];
   const linkSet = new Set<string>();
 
@@ -299,12 +378,12 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
     }
   }
 
-  const graphInfo = g.graph();
+  const graphInfo = { width, height };
   return {
     nodes: layoutNodes,
     links: layoutLinks,
-    width: (graphInfo.width ?? 800) + 120,
-    height: (graphInfo.height ?? 600) + 80,
+    width: graphInfo.width + 120,
+    height: graphInfo.height + 80,
   };
 }
 
@@ -603,7 +682,7 @@ function TopologyGraph({ nodes: rawNodes, links: rawLinks }: { nodes: TopologyNo
               <foreignObject x={pos.x - iconOffset} y={pos.y - iconOffset} width={iconSize + (isClient ? 0 : 6)} height={iconSize + (isClient ? 0 : 6)} style={{ pointerEvents: 'none' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%' }}>
                   <MdiIcon
-                    path={deviceIcon(node.deviceType, node.icon)}
+                    path={deviceIcon(node.deviceType, node.name, node.icon, node.macVendor)}
                     size={iconSize}
                     className={isInternet ? styles.internetIcon : isClient ? styles.clientIcon : styles.nodeIcon}
                   />

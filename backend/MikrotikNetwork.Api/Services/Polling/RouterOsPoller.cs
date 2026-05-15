@@ -181,14 +181,39 @@ public sealed class RouterOsPoller : IDevicePoller
     {
         var lanIfaces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        // Resolve WAN interface list members (used to exclude from LAN)
+        var wanIfaces = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        List<Dictionary<string, string>>? allListMembers = null;
+
+        if (!string.IsNullOrWhiteSpace(device.WanInterfaceList))
+        {
+            var wanListNames = device.WanInterfaceList
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            try
+            {
+                allListMembers = await client.ExecuteAsync("/interface/list/member/print", ct);
+                foreach (var member in allListMembers)
+                {
+                    if (!member.TryGetValue("list", out var list)) continue;
+                    if (!wanListNames.Any(l => string.Equals(l, list, StringComparison.OrdinalIgnoreCase))) continue;
+                    if (member.TryGetValue("interface", out var iface) && !string.IsNullOrWhiteSpace(iface))
+                        wanIfaces.Add(iface);
+                }
+                if (wanIfaces.Count > 0)
+                    _logger.LogDebug("WAN interfaces (from list '{Lists}'): {Interfaces}",
+                        device.WanInterfaceList, string.Join(", ", wanIfaces));
+            }
+            catch { /* interface lists may not exist */ }
+        }
+
         if (!string.IsNullOrWhiteSpace(device.LanInterfaceList))
         {
             var configuredLists = device.LanInterfaceList
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             try
             {
-                var listMembers = await client.ExecuteAsync("/interface/list/member/print", ct);
-                foreach (var member in listMembers)
+                allListMembers ??= await client.ExecuteAsync("/interface/list/member/print", ct);
+                foreach (var member in allListMembers)
                 {
                     if (!member.TryGetValue("list", out var list)) continue;
                     if (!configuredLists.Any(l => string.Equals(l, list, StringComparison.OrdinalIgnoreCase))) continue;
@@ -197,6 +222,9 @@ public sealed class RouterOsPoller : IDevicePoller
                 }
             }
             catch { /* interface lists may not exist */ }
+
+            // Remove any WAN interfaces that overlap
+            lanIfaces.ExceptWith(wanIfaces);
 
             if (lanIfaces.Count > 0)
             {
@@ -221,6 +249,9 @@ public sealed class RouterOsPoller : IDevicePoller
             }
         }
         catch { /* non-critical */ }
+
+        // Exclude WAN interfaces from auto-detected set
+        lanIfaces.ExceptWith(wanIfaces);
 
         _logger.LogDebug("LAN interfaces (auto-detect fallback): {Interfaces}", string.Join(", ", lanIfaces));
         return lanIfaces;
@@ -514,12 +545,5 @@ public sealed class RouterOsPoller : IDevicePoller
         return total;
     }
 
-    private static bool IsLinkLocalIp(string ip)
-    {
-        if (!System.Net.IPAddress.TryParse(ip, out var addr)) return false;
-        var bytes = addr.GetAddressBytes();
-        if (bytes.Length == 4) return bytes[0] == 169 && bytes[1] == 254;
-        if (bytes.Length == 16) return bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80;
-        return false;
-    }
+    private static bool IsLinkLocalIp(string ip) => NetworkHelpers.IsLinkLocalIp(ip);
 }

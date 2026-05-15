@@ -323,7 +323,8 @@ public class TopologyController(AppDbContext db) : ControllerBase
                 "Online",
                 null,
                 false,
-                client.Icon));
+                client.Icon,
+                client.MacVendor));
 
             // Priority 1: UniFi UplinkDeviceMac — client is connected to a specific AP/switch
             if (!string.IsNullOrEmpty(client.UplinkDeviceMac)
@@ -385,7 +386,7 @@ public class TopologyController(AppDbContext db) : ControllerBase
     }
 }
 
-public record TopologyNodeDto(Guid Id, string Name, string Host, string DeviceType, string Status, string? Model, bool IsDiscovered, string? Icon = null);
+public record TopologyNodeDto(Guid Id, string Name, string Host, string DeviceType, string Status, string? Model, bool IsDiscovered, string? Icon = null, string? MacVendor = null);
 
 public class TopologyLinkDto
 {

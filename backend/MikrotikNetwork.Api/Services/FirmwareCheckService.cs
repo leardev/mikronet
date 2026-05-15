@@ -1,5 +1,6 @@
-using System.Text.Json;
+using System.Globalization;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
@@ -8,7 +9,7 @@ using MikrotikNetwork.Api.Models;
 namespace MikrotikNetwork.Api.Services;
 
 /// <summary>
-/// Periodically checks the Mikrotik changelog page for new RouterOS firmware versions
+/// Periodically checks the Mikrotik RSS feed for new RouterOS firmware versions
 /// and stores them in the database. Fires alerts when new versions are found.
 /// </summary>
 public partial class FirmwareCheckService(
@@ -19,8 +20,10 @@ public partial class FirmwareCheckService(
     ILogger<FirmwareCheckService> logger) : BackgroundService
 {
     private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(6);
-    private const string ChangelogUrl = "https://upgrade.mikrotik.com/routeros/LATEST.7";
-    private const string ChangelogUrlLts = "https://upgrade.mikrotik.com/routeros/LATEST.7long";
+    private const string RssFeedUrl = "https://cdn.mikrotik.com/routeros/latest-stable-and-long-term.rss";
+
+    [GeneratedRegex(@"^RouterOS\s+(\S+)\s+\[([^\]]+)\]$")]
+    private static partial Regex TitlePattern();
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -49,23 +52,41 @@ public partial class FirmwareCheckService(
         using var client = httpClientFactory.CreateClient();
         client.Timeout = TimeSpan.FromSeconds(15);
 
-        // Check stable channel
-        await CheckChannelAsync(db, client, "stable", ChangelogUrl, ct);
-
-        // Check long-term (LTS) channel
-        await CheckChannelAsync(db, client, "long-term", ChangelogUrlLts, ct);
-
-        await db.SaveChangesAsync(ct);
-    }
-
-    private async Task CheckChannelAsync(AppDbContext db, HttpClient client, string channel, string url, CancellationToken ct)
-    {
+        string xml;
         try
         {
-            var response = await client.GetStringAsync(url, ct);
-            // The LATEST file format is "7.18 1700221125" (version + build timestamp)
-            var version = response.Trim().Split('\n')[0].Trim().Split(' ')[0];
-            if (string.IsNullOrWhiteSpace(version)) return;
+            xml = await client.GetStringAsync(RssFeedUrl, ct);
+        }
+        catch (HttpRequestException ex)
+        {
+            logger.LogDebug(ex, "Failed to fetch firmware RSS feed");
+            return;
+        }
+
+        var doc = XDocument.Parse(xml);
+        var items = doc.Descendants("item");
+
+        foreach (var item in items)
+        {
+            var title = item.Element("title")?.Value?.Trim();
+            if (string.IsNullOrEmpty(title)) continue;
+
+            // Title format: "RouterOS 7.22.3 [stable]" or "RouterOS 7.21.4 [long-term]"
+            var match = TitlePattern().Match(title);
+            if (!match.Success) continue;
+
+            var version = match.Groups[1].Value;
+            var channel = match.Groups[2].Value;
+
+            var link = item.Element("link")?.Value?.Trim();
+            DateTime? releaseDate = null;
+            var pubDateStr = item.Element("pubDate")?.Value?.Trim();
+            if (!string.IsNullOrEmpty(pubDateStr) &&
+                DateTimeOffset.TryParseExact(pubDateStr, "ddd, dd MMM yyyy HH:mm:ss zzz",
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var dto))
+            {
+                releaseDate = dto.UtcDateTime;
+            }
 
             var exists = await db.FirmwareReleases.AnyAsync(
                 f => f.Channel == channel && f.Version == version, ct);
@@ -76,31 +97,58 @@ public partial class FirmwareCheckService(
                 {
                     Channel = channel,
                     Version = version,
-                    ChangelogUrl = $"https://mikrotik.com/download/changelogs/{channel}-release-tree",
+                    ChangelogUrl = link,
+                    ReleaseDate = releaseDate,
                     CheckedAt = DateTime.UtcNow
                 });
-
-                // Check if any device is running an older version
-                var devices = await db.Devices
-                    .Where(d => d.FirmwareVersion != null && d.FirmwareVersion != version)
-                    .Select(d => new { d.Name, d.FirmwareVersion })
-                    .ToListAsync(ct);
-
-                if (devices.Count > 0)
-                {
-                    var names = string.Join(", ", devices.Select(d => d.Name));
-                    alertService.Enqueue(
-                        AlertEventType.FirmwareAvailable,
-                        $"RouterOS {version} ({channel}) available. Devices on older firmware: {names}");
-                    await hub.FirmwareAvailable(version, channel);
-                }
 
                 logger.LogInformation("New RouterOS {Channel} firmware: {Version}", channel, version);
             }
         }
-        catch (HttpRequestException ex)
+
+        await db.SaveChangesAsync(ct);
+
+        // After saving, check if any devices are outdated
+        await CheckForOutdatedDevicesAsync(db, ct);
+    }
+
+    private async Task CheckForOutdatedDevicesAsync(AppDbContext db, CancellationToken ct)
+    {
+        var latestStable = await db.FirmwareReleases
+            .Where(f => f.Channel == "stable")
+            .OrderByDescending(f => f.CheckedAt)
+            .Select(f => f.Version)
+            .FirstOrDefaultAsync(ct);
+
+        var latestLts = await db.FirmwareReleases
+            .Where(f => f.Channel == "long-term")
+            .OrderByDescending(f => f.CheckedAt)
+            .Select(f => f.Version)
+            .FirstOrDefaultAsync(ct);
+
+        if (latestStable is null && latestLts is null) return;
+
+        var devices = await db.Devices
+            .Where(d => d.FirmwareVersion != null &&
+                        (d.DeviceType == DeviceType.RouterOsRouter || d.DeviceType == DeviceType.RouterOsSwitch))
+            .Select(d => new { d.Name, d.FirmwareVersion })
+            .ToListAsync(ct);
+
+        var outdated = devices.Where(d =>
         {
-            logger.LogDebug(ex, "Failed to check {Channel} firmware version", channel);
+            var ver = d.FirmwareVersion!.Split(' ')[0];
+            return RouterOsVersion.IsOutdated(ver, latestStable, latestLts);
+        }).ToList();
+
+        if (outdated.Count > 0)
+        {
+            var names = string.Join(", ", outdated.Select(d => d.Name));
+            var version = latestStable ?? latestLts!;
+            var channel = latestStable is not null ? "stable" : "long-term";
+            alertService.Enqueue(
+                AlertEventType.FirmwareAvailable,
+                $"RouterOS {version} ({channel}) available. Devices on older firmware: {names}");
+            await hub.FirmwareAvailable(version, channel);
         }
     }
 }
