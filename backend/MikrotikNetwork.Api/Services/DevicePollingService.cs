@@ -1386,10 +1386,14 @@ public class DevicePollingService(
             }
 
             // --- Track connect/disconnect sessions ---
-            // Load open sessions (DisconnectedAt == null) for all clients in one query
-            var openSessions = await db.ClientSessions
+            // Load open sessions (DisconnectedAt == null) for all clients in one query.
+            // A client may have multiple open sessions (e.g. from a crash), so group by ClientId
+            // and keep the most recently connected session.
+            var openSessions = (await db.ClientSessions
                 .Where(s => s.DisconnectedAt == null)
-                .ToDictionaryAsync(s => s.ClientId, ct);
+                .ToListAsync(ct))
+                .GroupBy(s => s.ClientId)
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(s => s.ConnectedAt).First());
 
             foreach (var (_, client) in existingClients)
             {
