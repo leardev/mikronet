@@ -10,6 +10,12 @@ namespace MikrotikNetwork.Api.Services;
 /// </summary>
 public sealed class RouterOsClient : IDisposable
 {
+    // Per-command read/write timeout. NetworkStream.ReadAsync does NOT respect
+    // Socket.ReceiveTimeout (that only applies to synchronous reads), so we must
+    // enforce timeouts via CancellationToken to avoid infinite hangs when the
+    // RouterOS API stream gets desynced (e.g. after a malformed !trap response).
+    private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(30);
+
     private readonly TcpClient _tcp;
     private readonly NetworkStream _stream;
 
@@ -64,23 +70,29 @@ public sealed class RouterOsClient : IDisposable
             throw new InvalidOperationException($"Login failed: {msg?[9..] ?? "unknown error"}");
         }
     }
-    
+
 
     public async Task<List<Dictionary<string, string>>> ExecuteAsync(string command, CancellationToken ct)
     {
-        await SendWordAsync(command, ct);
-        await SendWordAsync("", ct);
-        return await ReadResponseAsync(ct);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(CommandTimeout);
+        var token = cts.Token;
+        await SendWordAsync(command, token);
+        await SendWordAsync("", token);
+        return await ReadResponseAsync(token);
     }
 
     /// <summary>Execute a command with additional parameter words, e.g. for /ping address=X count=1.</summary>
     public async Task<List<Dictionary<string, string>>> ExecuteAsync(string command, IEnumerable<(string Key, string Value)> args, CancellationToken ct)
     {
-        await SendWordAsync(command, ct);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(CommandTimeout);
+        var token = cts.Token;
+        await SendWordAsync(command, token);
         foreach (var (k, v) in args)
-            await SendWordAsync($"={k}={v}", ct);
-        await SendWordAsync("", ct);
-        return await ReadResponseAsync(ct);
+            await SendWordAsync($"={k}={v}", token);
+        await SendWordAsync("", token);
+        return await ReadResponseAsync(token);
     }
 
     private async Task<List<Dictionary<string, string>>> ReadResponseAsync(CancellationToken ct)

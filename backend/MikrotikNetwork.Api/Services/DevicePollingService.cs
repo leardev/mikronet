@@ -40,6 +40,11 @@ public class DevicePollingService(
     // Cache of IPs we've already attempted PTR lookups for (to avoid repeated failures)
     private readonly ConcurrentDictionary<string, bool> _ptrAttempted = new(StringComparer.OrdinalIgnoreCase);
 
+    // Track the last time each client IP was ARP/ICMP-pinged for liveness verification.
+    // Pings are expensive (RouterOS /ping with interval=1 costs ~1s per client). Rate-limiting
+    // to once per 60 s per IP reduces RouterOS API load from N pings/5s to N pings/60s.
+    private readonly ConcurrentDictionary<string, DateTime> _lastPingTime = new(StringComparer.OrdinalIgnoreCase);
+
     // Live active geo traffic snapshot — rebuilt every poll cycle from current connections
     private volatile IReadOnlyList<ActiveGeoCountryDto> _activeGeoCountries = [];
     public IReadOnlyList<ActiveGeoCountryDto> ActiveGeoCountries => _activeGeoCountries;
@@ -189,17 +194,17 @@ public class DevicePollingService(
             // --- Persist ARP entries ---
             var secondaryIpsByMac = await PersistArpEntriesAsync(db, device, result.ArpEntries, ct);
 
-            // --- Apply DHCP hostnames to ARP entries that lack them ---
-            var arpEntries = await db.ArpEntries.Where(a => a.DeviceId == device.Id && a.Hostname == null).ToListAsync(ct);
-            foreach (var arp in arpEntries)
+            // --- Apply DHCP hostnames to ARP entries that lack them, and build IP → MAC lookup ---
+            // Load all ARP entries once: hostname update only touches entries with Hostname == null,
+            // but the IP → MAC map needs all entries. A single query covers both.
+            var arpForMapping = await db.ArpEntries.Where(a => a.DeviceId == device.Id).ToListAsync(ct);
+            foreach (var arp in arpForMapping.Where(a => a.Hostname == null))
             {
                 if (result.DhcpHostnames.TryGetValue(arp.MacAddress.ToUpperInvariant(), out var hostname))
                     arp.Hostname = hostname;
             }
 
-            // --- Build IP → MAC lookup from ARP/ND entries for traffic MAC tagging ---
             var ipToMac = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var arpForMapping = await db.ArpEntries.Where(a => a.DeviceId == device.Id).ToListAsync(ct);
             foreach (var arp in arpForMapping)
             {
                 if (!string.IsNullOrEmpty(arp.IpAddress))
@@ -518,6 +523,9 @@ public class DevicePollingService(
                 logger.LogDebug("Connection sample: {Keys}", keys);
             }
 
+            // Accumulated during the main loop and used to update _activeGeoCountries after it.
+            var liveGeo = new Dictionary<string, (string? CountryName, long Count, long TxBytes, long RxBytes)>();
+
             int skippedNoProto = 0, skippedSrcNotLocal = 0;
             foreach (var conn in allConnections)
             {
@@ -615,20 +623,32 @@ public class DevicePollingService(
                     deltaForRx = deltaTx - deltaForTx;
                 }
 
-                // Skip if no new bytes (connection was already tracked)
-                if (deltaForTx == 0 && deltaForRx == 0) continue;
-
                 // Determine effective client and peer IPs:
                 // - Normal outbound: client = src (local), peer = dst (external)
                 // - DSTNAT inbound: client = reply-src (local server), peer = src (external)
                 var clientIp = isDstNat ? dstNatLocalIp! : srcIp;
                 var peerIp = isDstNat ? srcIp : dstIp;
+                var isRouterOwn = routerOwnIps.Contains(clientIp);
+                var geo = geoIp.Lookup(peerIp);
+
+                // Live geo: accumulate all active local connections (including zero-delta)
+                // so the map shows currently open connections, not just those with new bytes.
+                // This replaces the previous second pass through allConnections after the loop.
+                if (!isRouterOwn && geo != null && geo.CountryCode != "??")
+                {
+                    if (liveGeo.TryGetValue(geo.CountryCode, out var le))
+                        liveGeo[geo.CountryCode] = (le.CountryName ?? geo.CountryName, le.Count + 1, le.TxBytes + totalTx, le.RxBytes + totalRx);
+                    else
+                        liveGeo[geo.CountryCode] = (geo.CountryName, 1, totalTx, totalRx);
+                }
+
+                // Skip if no new bytes (connection was already tracked)
+                if (deltaForTx == 0 && deltaForRx == 0) continue;
 
                 // Router's own IPs: track bytes for the device client entry.
                 // Traffic entries are still stored (so client detail shows app breakdown)
                 // but flagged as router-originated so theyre excluded from the global
                 // application summary and geo/map views to avoid double-counting VPN/NAT.
-                var isRouterOwn = routerOwnIps.Contains(clientIp);
                 if (isRouterOwn)
                 {
                     routerTxBytes += deltaForTx;
@@ -647,9 +667,8 @@ public class DevicePollingService(
                         perClientBytes[clientIp] = (existing.TxBytes + deltaForTx, existing.RxBytes + deltaForRx);
                 }
 
-                // Classify application — use peer IP for geo (for DSTNAT this is the external source)
+                // Classify application — geo already computed above
                 var app = ApplicationClassifier.Classify(proto, dstPort, peerIp);
-                var geo = geoIp.Lookup(peerIp);
                 if (geo != null)
                     app = ApplicationClassifier.RefineByAsn(app, geo.AsName, geo.AsDomain);
 
@@ -727,42 +746,7 @@ public class DevicePollingService(
                     _prevConnectionBytes.TryRemove(key, out _);
             }
 
-            // Build live active-geo snapshot from current open connections
-            var liveGeo = new Dictionary<string, (string? CountryName, long Count, long TxBytes, long RxBytes)>();
-            foreach (var conn in allConnections)
-            {
-                conn.TryGetValue("dst-address", out var da);
-                conn.TryGetValue("src-address", out var sa);
-                conn.TryGetValue("reply-src-address", out var rsa);
-                if (da == null) continue;
-
-                // For DSTNAT connections (port forwarding): the dst-address is the router's
-                // WAN IP, not a useful geo target. Use src-address (the external peer) instead.
-                string geoTargetRaw = da;
-                if (rsa != null && sa != null)
-                {
-                    var (rsaIp, _) = ParseAddress(rsa);
-                    if (rsaIp != null && IsInLocalSubnet(rsaIp, localSubnets))
-                        geoTargetRaw = sa;
-                }
-
-                var (geoIpAddr, _) = ParseAddress(geoTargetRaw);
-                if (geoIpAddr == null) continue;
-                var g = geoIp.Lookup(geoIpAddr);
-                if (g == null || g.CountryCode == "??") continue;
-
-                conn.TryGetValue("orig-bytes", out var ob);
-                conn.TryGetValue("repl-bytes", out var rb);
-                conn.TryGetValue("orig-fasttrack-bytes", out var ofb);
-                conn.TryGetValue("repl-fasttrack-bytes", out var rfb);
-                var tx = (long.TryParse(ob, out var obv) ? obv : 0) + (long.TryParse(ofb, out var ofbv) ? ofbv : 0);
-                var rx = (long.TryParse(rb, out var rbv) ? rbv : 0) + (long.TryParse(rfb, out var rfbv) ? rfbv : 0);
-
-                if (liveGeo.TryGetValue(g.CountryCode, out var e))
-                    liveGeo[g.CountryCode] = (e.CountryName ?? g.CountryName, e.Count + 1, e.TxBytes + tx, e.RxBytes + rx);
-                else
-                    liveGeo[g.CountryCode] = (g.CountryName, 1, tx, rx);
-            }
+            // Publish live geo snapshot — built during the main connection loop above.
             _activeGeoCountries = liveGeo
                 .Select(kv => new ActiveGeoCountryDto(kv.Key, kv.Value.CountryName, kv.Value.Count, kv.Value.TxBytes, kv.Value.RxBytes))
                 .OrderByDescending(c => c.TxBytes + c.RxBytes)
@@ -1291,6 +1275,8 @@ public class DevicePollingService(
                 }
 
                 var pingCandidates = new List<(string Mac, Client Client, string? ArpInterface)>();
+                var pingCooldown = TimeSpan.FromSeconds(60);
+                var now2 = DateTime.UtcNow;
                 foreach (var (mac, existingClient) in existingClients)
                 {
                     if (!existingClient.IsConnected) continue;
@@ -1301,6 +1287,12 @@ public class DevicePollingService(
                     if (activeIps.Contains(existingClient.IpAddress)) continue;
                     // Skip the router itself
                     if (mac.Equals(routerMacForDisconnect, StringComparison.OrdinalIgnoreCase)) continue;
+                    // Rate-limit: only ping each IP at most once per 60 seconds.
+                    // RouterOS /ping with interval=1 costs ~1 s per client; without throttling,
+                    // N idle clients add N extra seconds to every 5-second poll cycle.
+                    if (_lastPingTime.TryGetValue(existingClient.IpAddress, out var lastPing)
+                        && (now2 - lastPing) < pingCooldown)
+                        continue;
                     macToArpIface.TryGetValue(mac, out var arpIface);
                     pingCandidates.Add((mac, existingClient, arpIface));
                 }
@@ -1310,6 +1302,9 @@ public class DevicePollingService(
 
                 foreach (var (mac, candidate, arpIface) in pingCandidates)
                 {
+                    // Record the ping attempt time before executing so the cooldown applies
+                    // even if the ping throws (prevents hammering a misbehaving device).
+                    _lastPingTime[candidate.IpAddress!] = DateTime.UtcNow;
                     try
                     {
                         List<Dictionary<string, string>> pingResult;
