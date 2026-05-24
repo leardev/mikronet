@@ -1047,9 +1047,15 @@ public class DevicePollingService(
                     if (device.DeviceType == DeviceType.RouterOsRouter || client.Interface == null)
                         client.Interface = arp.Interface;
 
-                    // Client is in ARP table → connected
-                    client.IsConnected = true;
-                    client.LastSeenAt = now;
+                    // Client is in ARP table — but only mark connected if there's actual traffic
+                    // OR the client was already connected. Stale ARP entries (IsComplete=true but
+                    // device gone) must not re-promote a ping-verified-offline client. Actual
+                    // reconnection is confirmed by non-zero traffic or a successful ARP-ping.
+                    if (clientBytes.TxBytes > 0 || clientBytes.RxBytes > 0 || client.IsConnected)
+                    {
+                        client.IsConnected = true;
+                        client.LastSeenAt = now;
+                    }
 
                     // Calculate rate (bytes/sec) directly from interval delta bytes.
                     if (clientBytes.TxBytes > 0 || clientBytes.RxBytes > 0)
