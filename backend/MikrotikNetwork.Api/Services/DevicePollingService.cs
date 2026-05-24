@@ -22,6 +22,10 @@ public class DevicePollingService(
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
 
+    // Maximum time a single device poll task may run before being cancelled.
+    // Prevents permanently hung tasks (dead TCP connections) from blocking the entire loop.
+    private static readonly TimeSpan DevicePollTimeout = TimeSpan.FromMinutes(2);
+
     // Track in-flight poll tasks per device — skip cycle if previous is still running
     private readonly ConcurrentDictionary<Guid, Task> _deviceTasks = new();
 
@@ -106,7 +110,13 @@ public class DevicePollingService(
             {
                 if (_deviceTasks.TryGetValue(device.Id, out var existing) && !existing.IsCompleted)
                 {
-                    logger.LogDebug("Device {Name}: previous poll still running, skipping cycle", device.Name);
+                    // Log a warning if the task has been running for an excessive amount of time
+                    if (_deviceLastPollStart.TryGetValue(device.Id, out var startedAt)
+                        && (DateTime.UtcNow - startedAt).TotalMinutes > 1)
+                    {
+                        logger.LogWarning("Device {Name}: poll task stuck for {Elapsed:F0}s — will be cancelled at {Timeout}s",
+                            device.Name, (DateTime.UtcNow - startedAt).TotalSeconds, DevicePollTimeout.TotalSeconds);
+                    }
                     continue;
                 }
 
@@ -119,7 +129,7 @@ public class DevicePollingService(
                 }
                 _deviceLastPollStart[device.Id] = DateTime.UtcNow;
 
-                var task = PollDeviceWithOwnScopeAsync(device.Id, ct);
+                var task = PollDeviceWithTimeoutAsync(device.Id, device.Name, ct);
                 _deviceTasks[device.Id] = task;
                 tasks.Add(task);
             }
@@ -129,6 +139,33 @@ public class DevicePollingService(
         tasks.Add(PollLatencyAsync(ct));
 
         await Task.WhenAll(tasks);
+    }
+
+    /// <summary>
+    /// Wraps device polling with a hard timeout to prevent permanently hung tasks
+    /// from blocking the entire polling loop (e.g., dead TCP connections to RouterOS).
+    /// </summary>
+    private async Task PollDeviceWithTimeoutAsync(Guid deviceId, string deviceName, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(DevicePollTimeout);
+        try
+        {
+            await PollDeviceWithOwnScopeAsync(deviceId, cts.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // The per-device timeout fired (not the global stopping token).
+            // Dispose the connection to force reconnection next cycle.
+            var poller = pollers.FirstOrDefault(p => p is Polling.RouterOsPoller) as Polling.RouterOsPoller;
+            poller?.DisposeConnection(deviceId);
+            logger.LogWarning("Device {Name}: poll timed out after {Timeout}s — connection disposed",
+                deviceName, DevicePollTimeout.TotalSeconds);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Device {Name}: poll task failed unexpectedly", deviceName);
+        }
     }
 
     private async Task PollDeviceWithOwnScopeAsync(Guid deviceId, CancellationToken ct)
