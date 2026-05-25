@@ -128,4 +128,46 @@ public class SettingsControllerTests
         Assert.Equal(1, purge.DeviceMetricsDeleted);
         Assert.Equal(1, purge.TrafficDeleted);
     }
+
+    [Fact]
+    public async Task GetSettings_ReturnsLogRetentionDefault()
+    {
+        var db = TestDbContextFactory.Create();
+        var controller = new SettingsController(db, MockHub.Create());
+        var result = await controller.GetSettings();
+        var okResult = Assert.IsType<OkObjectResult>(result.Result);
+        var settings = Assert.IsType<AppSettingsDto>(okResult.Value);
+        Assert.Equal(30, settings.RetentionLogsDays);
+    }
+
+    [Fact]
+    public async Task UpdateSettings_SetsLogRetention()
+    {
+        var db = TestDbContextFactory.Create();
+        var controller = new SettingsController(db, MockHub.Create());
+
+        var result = await controller.UpdateSettings(new AppSettingsUpdateDto(null, null, null, null, null, null, null, null, 14));
+        var okResult = Assert.IsType<OkObjectResult>(result.Result);
+        var settings = Assert.IsType<AppSettingsDto>(okResult.Value);
+        Assert.Equal(14, settings.RetentionLogsDays);
+    }
+
+    [Fact]
+    public async Task UpdateSettings_ClampsLogRetentionMinMax()
+    {
+        var db = TestDbContextFactory.Create();
+        var controller = new SettingsController(db, MockHub.Create());
+
+        // Min clamp
+        var result = await controller.UpdateSettings(new AppSettingsUpdateDto(null, null, null, null, null, null, null, null, 0));
+        var okResult = Assert.IsType<OkObjectResult>(result.Result);
+        var settings = Assert.IsType<AppSettingsDto>(okResult.Value);
+        Assert.Equal(1, settings.RetentionLogsDays);
+
+        // Max clamp
+        result = await controller.UpdateSettings(new AppSettingsUpdateDto(null, null, null, null, null, null, null, null, 9999));
+        okResult = Assert.IsType<OkObjectResult>(result.Result);
+        settings = Assert.IsType<AppSettingsDto>(okResult.Value);
+        Assert.Equal(3650, settings.RetentionLogsDays);
+    }
 }
