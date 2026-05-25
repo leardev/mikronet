@@ -80,13 +80,15 @@ public record PolledWanInfo(
 public record PolledArpEntry(
     string MacAddress,
     string? IpAddress,
-    /// <summary>Comma-separated IPv6 addresses.</summary>
+    /// <summary>Comma-separated non-link-local IPv6 addresses.</summary>
     string? Ipv6Addresses,
     string? Interface,
     string? Hostname,
     bool IsComplete,
     /// <summary>All IPv4 addresses seen for this MAC (including the primary).</summary>
-    IReadOnlySet<string> AllIpv4Addresses
+    IReadOnlySet<string> AllIpv4Addresses,
+    /// <summary>Link-local IPv6 address (fe80::) from the ND table, if available.</summary>
+    string? LinkLocalIpv6 = null
 );
 
 /// <summary>A single LLDP/CDP neighbor discovered by the poller.</summary>

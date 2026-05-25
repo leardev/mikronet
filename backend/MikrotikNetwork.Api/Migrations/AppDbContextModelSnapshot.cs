@@ -154,7 +154,7 @@ namespace MikrotikNetwork.Api.Migrations
                         new
                         {
                             Key = "retention.dnsQueries.days",
-                            Value = "7"
+                            Value = "30"
                         });
                 });
 
@@ -190,6 +190,10 @@ namespace MikrotikNetwork.Api.Migrations
 
                     b.Property<DateTime>("LastSeenAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LinkLocalIpv6")
+                        .HasMaxLength(45)
+                        .HasColumnType("character varying(45)");
 
                     b.Property<string>("MacAddress")
                         .IsRequired()
@@ -291,6 +295,10 @@ namespace MikrotikNetwork.Api.Migrations
 
                     b.Property<DateTime>("LastSeenAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LinkLocalIpv6")
+                        .HasMaxLength(45)
+                        .HasColumnType("character varying(45)");
 
                     b.Property<int?>("LinkSpeedMbps")
                         .HasColumnType("integer");

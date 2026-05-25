@@ -188,17 +188,25 @@ public class DnsController(AppDbContext db, GeoIpService geoIp, IMemoryCache cac
 
     // ── GET /api/v1/dns/client-names ──────────────────────────────────
     // Returns a map of known client IP → display name / hostname from the Clients table.
+    // Covers IPv4, non-link-local IPv6 (from Ipv6Address), and link-local IPv6 (fe80::).
     [HttpGet("client-names")]
     public async Task<ActionResult<Dictionary<string, string>>> ClientNames()
     {
         var clients = await db.Clients
-            .Where(c => c.IpAddress != null && (c.DisplayName != null || c.Hostname != null))
-            .Select(c => new { c.IpAddress, Name = c.DisplayName ?? c.Hostname })
+            .Where(c => (c.DisplayName != null || c.Hostname != null))
+            .Select(c => new { c.IpAddress, c.Ipv6Address, c.LinkLocalIpv6, Name = c.DisplayName ?? c.Hostname })
             .ToListAsync();
 
-        var map = clients
-            .Where(c => c.IpAddress != null && c.Name != null)
-            .ToDictionary(c => c.IpAddress!, c => c.Name!);
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in clients)
+        {
+            if (c.Name == null) continue;
+            if (c.IpAddress != null) map.TryAdd(c.IpAddress, c.Name);
+            if (c.LinkLocalIpv6 != null) map.TryAdd(c.LinkLocalIpv6, c.Name);
+            if (c.Ipv6Address != null)
+                foreach (var addr in c.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    map.TryAdd(addr.Trim(), c.Name);
+        }
 
         return Ok(map);
     }

@@ -520,6 +520,7 @@ public partial class DevicePollingService(
             {
                 entry.IpAddress = polled.IpAddress ?? string.Empty;
                 entry.Ipv6Address = polled.Ipv6Addresses;
+                if (polled.LinkLocalIpv6 != null) entry.LinkLocalIpv6 = polled.LinkLocalIpv6;
                 if (device.DeviceType == DeviceType.RouterOsRouter || entry.Interface == null)
                     entry.Interface = polled.Interface;
                 entry.IsComplete = polled.IsComplete;
@@ -534,6 +535,7 @@ public partial class DevicePollingService(
                     DeviceId = device.Id,
                     IpAddress = polled.IpAddress ?? string.Empty,
                     Ipv6Address = polled.Ipv6Addresses,
+                    LinkLocalIpv6 = polled.LinkLocalIpv6,
                     MacAddress = polled.MacAddress,
                     Interface = polled.Interface,
                     IsComplete = polled.IsComplete,
@@ -1184,6 +1186,7 @@ public partial class DevicePollingService(
                     // Update existing
                     if (arp.IpAddress != null) client.IpAddress = arp.IpAddress;
                     client.Ipv6Address = arp.Ipv6Address;
+                    if (arp.LinkLocalIpv6 != null) client.LinkLocalIpv6 = arp.LinkLocalIpv6;
                     if (hostname != null) client.Hostname = hostname;
                     // Prefer interface info from routers over switches
                     if (device.DeviceType == DeviceType.RouterOsRouter || client.Interface == null)
@@ -1227,6 +1230,7 @@ public partial class DevicePollingService(
                         MacAddress = arp.MacAddress,
                         IpAddress = arp.IpAddress,
                         Ipv6Address = arp.Ipv6Address,
+                        LinkLocalIpv6 = arp.LinkLocalIpv6,
                         Hostname = hostname,
                         Interface = arp.Interface,
                         Source = "Mikrotik",

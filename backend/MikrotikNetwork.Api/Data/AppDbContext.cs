@@ -216,7 +216,7 @@ public class AppDbContext : DbContext
             new AppSetting { Key = "retention.traffic.days", Value = "14" },
             new AppSetting { Key = "retention.geoTraffic.days", Value = "30" },
             new AppSetting { Key = "retention.arpEntries.days", Value = "7" },
-            new AppSetting { Key = "retention.dnsQueries.days", Value = "7" }
+            new AppSetting { Key = "retention.dnsQueries.days", Value = "30" }
         );
 
         // Seed default monitored hosts

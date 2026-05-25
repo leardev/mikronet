@@ -38,6 +38,8 @@ public class SettingsController(AppDbContext db, IHubContext<NetworkHub> hub) : 
             await UpsertAsync("retention.arpEntries.days", ClampDays(dto.RetentionArpEntriesDays.Value));
         if (dto.RetentionClientSessionsDays.HasValue)
             await UpsertAsync("retention.clientSessions.days", ClampDays(dto.RetentionClientSessionsDays.Value));
+        if (dto.RetentionDnsQueriesDays.HasValue)
+            await UpsertAsync("retention.dnsQueries.days", ClampDays(dto.RetentionDnsQueriesDays.Value));
 
         await AuditHelper.LogAsync(db, hub, HttpContext, "Update", "Settings", null, "Updated application settings");
         await db.SaveChangesAsync();
@@ -58,6 +60,7 @@ public class SettingsController(AppDbContext db, IHubContext<NetworkHub> hub) : 
         var geoCutoff = now.AddDays(-ParseDays(settings, "retention.geoTraffic.days", 90));
         var arpCutoff = now.AddDays(-ParseDays(settings, "retention.arpEntries.days", 7));
         var sessionsCutoff = now.AddDays(-ParseDays(settings, "retention.clientSessions.days", 30));
+        var dnsCutoff = now.AddDays(-ParseDays(settings, "retention.dnsQueries.days", 30));
 
         var m = await db.DeviceMetrics.Where(x => x.Timestamp < metricsCutoff).ExecuteDeleteAsync();
         var l = await db.LatencyMeasurements.Where(x => x.Timestamp < latencyCutoff).ExecuteDeleteAsync();
@@ -65,10 +68,11 @@ public class SettingsController(AppDbContext db, IHubContext<NetworkHub> hub) : 
         var g = await db.GeoTrafficSummaries.Where(x => x.BucketTime < geoCutoff).ExecuteDeleteAsync();
         var a = await db.ArpEntries.Where(x => x.LastSeenAt < arpCutoff).ExecuteDeleteAsync();
         var cs = await db.ClientSessions.Where(x => x.ConnectedAt < sessionsCutoff).ExecuteDeleteAsync();
+        var d = await db.DnsQueries.Where(x => x.Timestamp < dnsCutoff).ExecuteDeleteAsync();
 
-        await AuditHelper.LogAsync(db, hub, HttpContext, "Purge", "Data", null, $"Purged expired data: {m+l+t+g+a+cs} rows");
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Purge", "Data", null, $"Purged expired data: {m+l+t+g+a+cs+d} rows");
         await db.SaveChangesAsync();
-        return Ok(new DataPurgeResultDto(m, l, t, g, a, cs));
+        return Ok(new DataPurgeResultDto(m, l, t, g, a, cs, d));
     }
 
     [HttpPost("purge/all")]
@@ -80,10 +84,11 @@ public class SettingsController(AppDbContext db, IHubContext<NetworkHub> hub) : 
         var g = await db.GeoTrafficSummaries.ExecuteDeleteAsync();
         var a = await db.ArpEntries.ExecuteDeleteAsync();
         var cs = await db.ClientSessions.ExecuteDeleteAsync();
+        var d = await db.DnsQueries.ExecuteDeleteAsync();
 
-        await AuditHelper.LogAsync(db, hub, HttpContext, "PurgeAll", "Data", null, $"Purged all data: {m+l+t+g+a+cs} rows");
+        await AuditHelper.LogAsync(db, hub, HttpContext, "PurgeAll", "Data", null, $"Purged all data: {m+l+t+g+a+cs+d} rows");
         await db.SaveChangesAsync();
-        return Ok(new DataPurgeResultDto(m, l, t, g, a, cs));
+        return Ok(new DataPurgeResultDto(m, l, t, g, a, cs, d));
     }
 
     private static AppSettingsDto BuildDto(Dictionary<string, string> settings)
@@ -96,7 +101,8 @@ public class SettingsController(AppDbContext db, IHubContext<NetworkHub> hub) : 
             RetentionTrafficDays: GetDays("retention.traffic.days", 30),
             RetentionGeoTrafficDays: GetDays("retention.geoTraffic.days", 90),
             RetentionArpEntriesDays: GetDays("retention.arpEntries.days", 7),
-            RetentionClientSessionsDays: GetDays("retention.clientSessions.days", 30)
+            RetentionClientSessionsDays: GetDays("retention.clientSessions.days", 30),
+            RetentionDnsQueriesDays: GetDays("retention.dnsQueries.days", 30)
         );
     }
 

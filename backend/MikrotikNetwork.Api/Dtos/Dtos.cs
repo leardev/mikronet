@@ -9,7 +9,8 @@ public record AppSettingsDto(
     int RetentionTrafficDays,
     int RetentionGeoTrafficDays,
     int RetentionArpEntriesDays,
-    int RetentionClientSessionsDays
+    int RetentionClientSessionsDays,
+    int RetentionDnsQueriesDays
 );
 
 public record AppSettingsUpdateDto(
@@ -19,7 +20,8 @@ public record AppSettingsUpdateDto(
     int? RetentionTrafficDays,
     int? RetentionGeoTrafficDays,
     int? RetentionArpEntriesDays,
-    int? RetentionClientSessionsDays
+    int? RetentionClientSessionsDays,
+    int? RetentionDnsQueriesDays
 );
 
 public record DataPurgeResultDto(
@@ -28,7 +30,8 @@ public record DataPurgeResultDto(
     int TrafficDeleted,
     int GeoTrafficDeleted,
     int ArpEntriesDeleted,
-    int ClientSessionsDeleted
+    int ClientSessionsDeleted,
+    int DnsQueriesDeleted
 );
 
 // === Device DTOs ===

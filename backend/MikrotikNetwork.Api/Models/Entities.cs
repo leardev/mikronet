@@ -171,6 +171,10 @@ public class ArpEntry
     /// <summary>Comma-separated non-link-local IPv6 addresses from ND table (stable + privacy).</summary>
     public string? Ipv6Address { get; set; }
 
+    /// <summary>Link-local IPv6 address (fe80::) from the ND table.</summary>
+    [MaxLength(45)]
+    public string? LinkLocalIpv6 { get; set; }
+
     [MaxLength(50)]
     public string? Interface { get; set; }
 
@@ -318,6 +322,10 @@ public class Client
 
     /// <summary>Comma-separated non-link-local IPv6 addresses (stable + privacy extensions).</summary>
     public string? Ipv6Address { get; set; }
+
+    /// <summary>Link-local IPv6 address (fe80::) from the ND table — used to resolve DNS client identity.</summary>
+    [MaxLength(45)]
+    public string? LinkLocalIpv6 { get; set; }
 
     [MaxLength(200)]
     public string? Hostname { get; set; }

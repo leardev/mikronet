@@ -809,6 +809,7 @@ const RETENTION_FIELDS = [
   { key: 'retentionGeoTrafficDays' as const, label: 'Geo Traffic Summaries', desc: 'Aggregated traffic volume per country over time.', icon: mdiDatabase },
   { key: 'retentionArpEntriesDays' as const, label: 'ARP Entries', desc: 'ARP table snapshots from routers (stale client records).', icon: mdiDatabase },
   { key: 'retentionClientSessionsDays' as const, label: 'Client Sessions', desc: 'Connection history logs showing when clients connected and disconnected.', icon: mdiPulse },
+  { key: 'retentionDnsQueriesDays' as const, label: 'DNS Queries', desc: 'DNS query log entries captured from the router syslog.', icon: mdiDatabase },
 ];
 
 function DataRetentionTab() {
@@ -855,7 +856,7 @@ function DataRetentionTab() {
   }
 
   const totalDeleted = purgeResult
-    ? purgeResult.deviceMetricsDeleted + purgeResult.latencyDeleted + purgeResult.trafficDeleted + purgeResult.geoTrafficDeleted + purgeResult.arpEntriesDeleted
+    ? purgeResult.deviceMetricsDeleted + purgeResult.latencyDeleted + purgeResult.trafficDeleted + purgeResult.geoTrafficDeleted + purgeResult.arpEntriesDeleted + purgeResult.dnsQueriesDeleted
     : 0;
 
   return (
@@ -982,6 +983,7 @@ function DataRetentionTab() {
                 <span>Traffic: {purgeResult.trafficDeleted.toLocaleString()}</span>
                 <span>Geo Traffic: {purgeResult.geoTrafficDeleted.toLocaleString()}</span>
                 <span>ARP Entries: {purgeResult.arpEntriesDeleted.toLocaleString()}</span>
+                <span>DNS Queries: {purgeResult.dnsQueriesDeleted.toLocaleString()}</span>
               </div>
             </div>
           )}

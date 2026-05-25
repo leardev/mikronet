@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   api,
@@ -69,6 +69,7 @@ export function DnsPage() {
   const [selectedClient, setSelectedClient] = useState<DnsTopClientDto | null>(null);
   const [queryPage, setQueryPage] = useState(1);
   const [domainPage, setDomainPage] = useState(1);
+  const queryLogRef = useRef<HTMLDivElement>(null);
   const [queryFilter, setQueryFilter] = useState('');
   const [debouncedFilter, setDebouncedFilter] = useState('');
 
@@ -81,6 +82,11 @@ export function DnsPage() {
   // Reset pages on filter/hours change
   useEffect(() => { setQueryPage(1); }, [debouncedFilter, hours]);
   useEffect(() => { setDomainPage(1); }, [hours]);
+
+  // Scroll query log into view on page navigation (prevents scroll-to-top on page change)
+  useEffect(() => {
+    if (queryPage > 1) queryLogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [queryPage]);
 
   const { data: stats, isLoading: statsLoading } = useQuery({
     queryKey: ['dns-stats', hours],
@@ -337,7 +343,7 @@ export function DnsPage() {
           </div>
 
           {/* ── Query Log ── */}
-          <Card title={selectedClient ? `Query log — ${clientNames[selectedClient.clientIp] ?? selectedClient.clientIp}` : 'Query Log'}>
+          <div ref={queryLogRef}><Card title={selectedClient ? `Query log — ${clientNames[selectedClient.clientIp] ?? selectedClient.clientIp}` : 'Query Log'}>
             <div className={styles.toolbar}>
               <div className={styles.searchWrap}>
                 <MdiIcon path={mdiMagnify} size={14} className={styles.searchIcon} />
@@ -430,7 +436,7 @@ export function DnsPage() {
                 )}
               </>
             )}
-          </Card>
+          </Card></div>
         </>
       )}
     </div>

@@ -244,6 +244,7 @@ export interface AppSettingsDto {
   retentionGeoTrafficDays: number;
   retentionArpEntriesDays: number;
   retentionClientSessionsDays: number;
+  retentionDnsQueriesDays: number;
 }
 
 export interface AppSettingsUpdateDto {
@@ -254,6 +255,7 @@ export interface AppSettingsUpdateDto {
   retentionGeoTrafficDays?: number;
   retentionArpEntriesDays?: number;
   retentionClientSessionsDays?: number;
+  retentionDnsQueriesDays?: number;
 }
 
 export interface DataPurgeResultDto {
@@ -263,6 +265,7 @@ export interface DataPurgeResultDto {
   geoTrafficDeleted: number;
   arpEntriesDeleted: number;
   clientSessionsDeleted: number;
+  dnsQueriesDeleted: number;
 }
 
 export interface ActiveGeoCountryDto {

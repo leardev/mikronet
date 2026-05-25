@@ -318,6 +318,8 @@ public sealed class RouterOsPoller : IDevicePoller
 
             // Best candidate per MAC: (bestIpv4, ip4Complete, ipv6s, iface, allIp4s)
             var candidates = new Dictionary<string, (string? Ip4, bool Ip4Complete, HashSet<string> Ip6s, string? Iface, HashSet<string> AllIp4s)>(StringComparer.OrdinalIgnoreCase);
+            // Link-local IPv6 (fe80::) per MAC — tracked separately as they are excluded from Ip6s
+            var linkLocalByMac = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var arp in arpList)
             {
@@ -349,7 +351,13 @@ public sealed class RouterOsPoller : IDevicePoller
             {
                 if (!nd.TryGetValue("address", out var ip)) continue;
                 if (!nd.TryGetValue("mac-address", out var mac)) continue;
-                if (IsLinkLocalIp(ip)) continue;
+                if (IsLinkLocalIp(ip))
+                {
+                    // Keep the first link-local address seen for this MAC
+                    if (!linkLocalByMac.ContainsKey(mac))
+                        linkLocalByMac[mac] = ip;
+                    continue;
+                }
                 if (routerOwnIps.Contains(ip)) continue;
                 if (NetworkHelpers.IsLocallyAdministeredMac(mac)) continue;
 
@@ -422,6 +430,7 @@ public sealed class RouterOsPoller : IDevicePoller
 
                 var ip6Csv = ip6s.Count > 0 ? string.Join(",", ip6s) : null;
                 bridgeHostnames.TryGetValue(mac.ToUpperInvariant(), out var hostname);
+                linkLocalByMac.TryGetValue(mac, out var linkLocal);
 
                 result.Add(new PolledArpEntry(
                     MacAddress: mac,
@@ -430,7 +439,8 @@ public sealed class RouterOsPoller : IDevicePoller
                     Interface: iface,
                     Hostname: hostname,
                     IsComplete: ip4 != null && ip4Complete,
-                    AllIpv4Addresses: allIp4s
+                    AllIpv4Addresses: allIp4s,
+                    LinkLocalIpv6: linkLocal
                 ));
             }
 
