@@ -46,14 +46,14 @@ public class DashboardController(AppDbContext db) : ControllerBase
             d.CreatedAt, d.LastSeenAt,
             d.LanInterfaceList, d.WanInterfaceList,
             d.PollingIntervalSeconds,
-            "Mikrotik"
+            d.DeviceType.ToSourceLabel()
         )).ToList();
 
         // Include UniFi devices
         var unifiDevices = await db.UnifiDevices.ToListAsync();
         var unifiDeviceDtos = unifiDevices.Select(d => new DeviceDto(
             Guid.Empty, d.Name ?? "Unknown", d.Ip ?? "—", 0, "",
-            d.DeviceType ?? "UniFi", d.Status,
+            d.DeviceType != null ? $"UniFi {d.DeviceType}" : "UniFi", Models.DeviceTypeExtensions.MapUnifiState(d.Status),
             d.Model, d.FirmwareVersion, d.Mac, null,
             null, null, null, d.UptimeSeconds,
             d.LastSeenAt, d.LastSeenAt,

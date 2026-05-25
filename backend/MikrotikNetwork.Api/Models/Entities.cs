@@ -11,6 +11,26 @@ public enum DeviceType
     SwitchOsSwitch,
 }
 
+public static class DeviceTypeExtensions
+{
+    /// <summary>Returns the vendor/source label for a device type: "Mikrotik", "TP-Link", etc.</summary>
+    public static string ToSourceLabel(this DeviceType deviceType) => deviceType switch
+    {
+        DeviceType.TpLinkSwitch => "TP-Link",
+        _ => "Mikrotik",
+    };
+
+    /// <summary>Maps a UniFi API state string to a normalised display status.</summary>
+    public static string MapUnifiState(string state) => state.ToUpperInvariant() switch
+    {
+        "ONLINE" => "Online",
+        "OFFLINE" => "Offline",
+        "UPDATING" => "Updating",
+        "PENDING_ADOPTION" or "ADOPTING" => "Pending",
+        _ => state,
+    };
+}
+
 public enum DeviceStatus
 {
     Online,

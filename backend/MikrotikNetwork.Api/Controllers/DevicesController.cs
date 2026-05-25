@@ -37,7 +37,7 @@ public class DevicesController(AppDbContext db, CredentialProtectionService cred
             0,
             "",
             d.DeviceType != null ? $"UniFi {d.DeviceType}" : "UniFi",
-            MapUnifiState(d.Status),
+            Models.DeviceTypeExtensions.MapUnifiState(d.Status),
             d.Model,
             d.FirmwareVersion,
             d.Mac,
@@ -225,7 +225,7 @@ public class DevicesController(AppDbContext db, CredentialProtectionService cred
         d.CreatedAt, d.LastSeenAt,
         d.LanInterfaceList, d.WanInterfaceList,
         d.PollingIntervalSeconds,
-        d.DeviceType == DeviceType.TpLinkSwitch ? "TP-Link" : "Mikrotik"
+        d.DeviceType.ToSourceLabel()
     );
 
     /// <summary>Deterministic GUID from a UniFi device long id.</summary>
@@ -237,14 +237,4 @@ public class DevicesController(AppDbContext db, CredentialProtectionService cred
         BitConverter.TryWriteBytes(bytes.AsSpan(8), id);
         return new Guid(bytes);
     }
-
-    /// <summary>Map UniFi API state enum to display status.</summary>
-    private static string MapUnifiState(string state) => state.ToUpperInvariant() switch
-    {
-        "ONLINE" => "Online",
-        "OFFLINE" => "Offline",
-        "UPDATING" => "Updating",
-        "PENDING_ADOPTION" or "ADOPTING" => "Pending",
-        _ => state
-    };
 }
