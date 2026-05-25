@@ -319,6 +319,7 @@ public sealed class RouterOsPoller : IDevicePoller
                 if (!arp.TryGetValue("mac-address", out var mac)) continue;
                 if (IsLinkLocalIp(ip)) continue;
                 if (routerOwnIps.Contains(ip)) continue;
+                if (NetworkHelpers.IsLocallyAdministeredMac(mac)) continue;
 
                 arp.TryGetValue("interface", out var iface);
                 if (lanInterfaces.Count > 0 && (iface == null || !lanInterfaces.Contains(iface))) continue;
@@ -344,6 +345,7 @@ public sealed class RouterOsPoller : IDevicePoller
                 if (!nd.TryGetValue("mac-address", out var mac)) continue;
                 if (IsLinkLocalIp(ip)) continue;
                 if (routerOwnIps.Contains(ip)) continue;
+                if (NetworkHelpers.IsLocallyAdministeredMac(mac)) continue;
 
                 if (nd.TryGetValue("status", out var ndStatus) &&
                     (ndStatus == "incomplete" || ndStatus == "failed" || ndStatus == "noarp"))
@@ -378,6 +380,7 @@ public sealed class RouterOsPoller : IDevicePoller
                         if (host.TryGetValue("local", out var local) && local == "true") continue;
                         if (host.TryGetValue("dynamic", out var dyn) && dyn == "false") continue;
                         if (mac.Length >= 2 && (Convert.ToByte(mac[..2], 16) & 1) != 0) continue;
+                        if (NetworkHelpers.IsLocallyAdministeredMac(mac)) continue;
 
                         host.TryGetValue("on-interface", out var bridgePort);
 

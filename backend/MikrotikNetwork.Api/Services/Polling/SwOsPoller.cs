@@ -163,6 +163,10 @@ public sealed class SwOsPoller : IDevicePoller
                 if (hostMac.Equals(mac, StringComparison.OrdinalIgnoreCase))
                     continue;
 
+                // Skip locally-administered MACs (VMs, containers, CNI veth pairs)
+                if (NetworkHelpers.IsLocallyAdministeredMac(hostMac))
+                    continue;
+
                 // Try to enrich with IP from cross-device ARP table
                 string? ip4 = null;
                 string? ip6 = null;
