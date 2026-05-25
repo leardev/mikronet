@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Dtos;
+using MikrotikNetwork.Api.Models;
 using MikrotikNetwork.Api.Services;
 
 namespace MikrotikNetwork.Api.Controllers;
