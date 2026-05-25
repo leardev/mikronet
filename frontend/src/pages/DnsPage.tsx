@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import {
   api,
   type DnsTopDomainDto,
@@ -146,6 +146,7 @@ export function DnsPage() {
     queryFn: () => domainList.length > 0 ? api.getDomainCategories(domainList) : Promise.resolve({} as Record<string, DomainIntelResultDto>),
     enabled: domainList.length > 0,
     staleTime: 60_000,
+    placeholderData: keepPreviousData,
   });
 
   // Resolve category: prefer Cloudflare API result, fall back to local
