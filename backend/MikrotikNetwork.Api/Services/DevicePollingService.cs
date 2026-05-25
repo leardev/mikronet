@@ -228,6 +228,10 @@ public class DevicePollingService(
             if (result.SerialNumber != null) device.SerialNumber = result.SerialNumber;
             if (result.MacAddress != null) device.MacAddress = result.MacAddress;
 
+            // --- Persist WAN info (routers only) ---
+            if (result.WanInfo != null)
+                await PersistWanInfoAsync(db, device, result.WanInfo, ct);
+
             // --- Persist ARP entries ---
             var secondaryIpsByMac = await PersistArpEntriesAsync(db, device, result.ArpEntries, ct);
 
@@ -343,6 +347,37 @@ public class DevicePollingService(
             alertService.Enqueue(AlertEventType.DeviceOffline, $"Device '{device.Name}' error: {ex.Message}", device.Id.ToString());
             await hub.DeviceStatusChanged(device.Id, device.Name, "Error");
             logger.LogWarning(ex, "Error polling device {Name}", device.Name);
+        }
+    }
+
+    // ========== Persist WAN info ==========
+
+    private static async Task PersistWanInfoAsync(
+        AppDbContext db, Device device, PolledWanInfo polled, CancellationToken ct)
+    {
+        var existing = await db.WanInfos.FirstOrDefaultAsync(w => w.DeviceId == device.Id, ct);
+        if (existing != null)
+        {
+            existing.IpAddress = polled.IpAddress;
+            existing.Gateway = polled.Gateway;
+            existing.Dns1 = polled.Dns1;
+            existing.Dns2 = polled.Dns2;
+            existing.Interface = polled.Interface;
+            existing.UptimeSeconds = polled.UptimeSeconds;
+            existing.UpdatedAt = DateTime.UtcNow;
+        }
+        else
+        {
+            db.WanInfos.Add(new WanInfo
+            {
+                DeviceId = device.Id,
+                IpAddress = polled.IpAddress,
+                Gateway = polled.Gateway,
+                Dns1 = polled.Dns1,
+                Dns2 = polled.Dns2,
+                Interface = polled.Interface,
+                UptimeSeconds = polled.UptimeSeconds,
+            });
         }
     }
 

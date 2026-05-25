@@ -52,6 +52,11 @@ public sealed class RouterOsPoller : IDevicePoller
         // LLDP/CDP neighbors
         var neighbors = await PollNeighborsAsync(client, ct);
 
+        // WAN info (routers only)
+        PolledWanInfo? wanInfo = null;
+        if (device.DeviceType == DeviceType.RouterOsRouter)
+            wanInfo = await PollWanInfoAsync(client, device, ct);
+
         return new DevicePollResult
         {
             CpuUsage = cpu,
@@ -67,6 +72,7 @@ public sealed class RouterOsPoller : IDevicePoller
             DhcpHostnames = dhcpHostnames,
             LanInterfaces = lanInterfaces,
             OwnIpAddresses = ownIps,
+            WanInfo = wanInfo,
         };
     }
 
@@ -516,6 +522,153 @@ public sealed class RouterOsPoller : IDevicePoller
         {
             _logger.LogDebug(ex, "LLDP/CDP neighbor discovery failed");
             return [];
+        }
+    }
+
+    // ========== WAN Info ==========
+
+    private async Task<PolledWanInfo?> PollWanInfoAsync(RouterOsClient client, Device device, CancellationToken ct)
+    {
+        try
+        {
+            string? wanIp = null, gateway = null, wanIface = null;
+            long? uptimeSeconds = null;
+
+            // Try DHCP client first (most common WAN setup)
+            try
+            {
+                var dhcpClients = await client.ExecuteAsync("/ip/dhcp-client/print", ct);
+                var active = dhcpClients.FirstOrDefault(d =>
+                    d.TryGetValue("status", out var s) && s == "bound");
+                if (active != null)
+                {
+                    if (active.TryGetValue("address", out var addr))
+                    {
+                        var slash = addr.IndexOf('/');
+                        wanIp = slash > 0 ? addr[..slash] : addr;
+                    }
+                    if (active.TryGetValue("gateway", out var gw))
+                        gateway = gw;
+                    if (active.TryGetValue("interface", out var iface))
+                        wanIface = iface;
+                    if (active.TryGetValue("expires-after", out var expires))
+                    {
+                        // expires-after isn't uptime; use DHCP client's own uptime if available
+                    }
+                }
+            }
+            catch { /* No DHCP client configured */ }
+
+            // If no DHCP client, try static: find the route 0.0.0.0/0 and the address on that interface
+            if (wanIp == null)
+            {
+                try
+                {
+                    var routes = await client.ExecuteAsync("/ip/route/print", ct);
+                    var defaultRoute = routes.FirstOrDefault(r =>
+                        r.TryGetValue("dst-address", out var dst) && dst == "0.0.0.0/0" &&
+                        r.TryGetValue("active", out var a) && a == "true");
+                    if (defaultRoute != null)
+                    {
+                        if (defaultRoute.TryGetValue("gateway", out var gw))
+                            gateway = gw;
+                        if (defaultRoute.TryGetValue("interface", out var iface))
+                            wanIface = iface;
+
+                        // Get the IP on that WAN interface
+                        if (wanIface != null)
+                        {
+                            var addresses = await client.ExecuteAsync("/ip/address/print", ct);
+                            var wanAddr = addresses.FirstOrDefault(a =>
+                                a.TryGetValue("interface", out var ai) &&
+                                string.Equals(ai, wanIface, StringComparison.OrdinalIgnoreCase));
+                            if (wanAddr != null && wanAddr.TryGetValue("address", out var addr))
+                            {
+                                var slash = addr.IndexOf('/');
+                                wanIp = slash > 0 ? addr[..slash] : addr;
+                            }
+                        }
+                    }
+                }
+                catch { /* route query failed */ }
+            }
+
+            // If we still don't have a WAN interface, try the WanInterfaceList config
+            if (wanIp == null && !string.IsNullOrWhiteSpace(device.WanInterfaceList))
+            {
+                try
+                {
+                    var wanListNames = device.WanInterfaceList
+                        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    var listMembers = await client.ExecuteAsync("/interface/list/member/print", ct);
+                    string? configuredWanIface = null;
+                    foreach (var member in listMembers)
+                    {
+                        if (!member.TryGetValue("list", out var list)) continue;
+                        if (!wanListNames.Any(l => string.Equals(l, list, StringComparison.OrdinalIgnoreCase))) continue;
+                        if (member.TryGetValue("interface", out var iface))
+                        {
+                            configuredWanIface = iface;
+                            break;
+                        }
+                    }
+                    if (configuredWanIface != null)
+                    {
+                        wanIface = configuredWanIface;
+                        var addresses = await client.ExecuteAsync("/ip/address/print", ct);
+                        var wanAddr = addresses.FirstOrDefault(a =>
+                            a.TryGetValue("interface", out var ai) &&
+                            string.Equals(ai, wanIface, StringComparison.OrdinalIgnoreCase));
+                        if (wanAddr != null && wanAddr.TryGetValue("address", out var addr))
+                        {
+                            var slash = addr.IndexOf('/');
+                            wanIp = slash > 0 ? addr[..slash] : addr;
+                        }
+                    }
+                }
+                catch { /* interface list query failed */ }
+            }
+
+            if (wanIp == null && gateway == null) return null;
+
+            // Get DNS servers
+            string? dns1 = null, dns2 = null;
+            try
+            {
+                var dnsSettings = await client.ExecuteSingleAsync("/ip/dns/print", ct);
+                if (dnsSettings != null && dnsSettings.TryGetValue("servers", out var servers))
+                {
+                    var dnsList = servers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    if (dnsList.Length > 0) dns1 = dnsList[0];
+                    if (dnsList.Length > 1) dns2 = dnsList[1];
+                }
+            }
+            catch { /* DNS query failed */ }
+
+            // WAN uptime: use interface running-time if available
+            if (wanIface != null)
+            {
+                try
+                {
+                    var ifaces = await client.ExecuteAsync("/interface/print", ct);
+                    var wanIfaceData = ifaces.FirstOrDefault(i =>
+                        i.TryGetValue("name", out var n) && string.Equals(n, wanIface, StringComparison.OrdinalIgnoreCase));
+                    if (wanIfaceData != null && wanIfaceData.TryGetValue("last-link-up-time", out var linkUp))
+                    {
+                        // last-link-up-time is an absolute time like "2024-01-15 10:30:00"
+                        if (DateTime.TryParse(linkUp, out var linkUpTime))
+                            uptimeSeconds = (long)(DateTime.UtcNow - linkUpTime.ToUniversalTime()).TotalSeconds;
+                    }
+                }
+                catch { }
+            }
+
+            return new PolledWanInfo(wanIp, gateway, dns1, dns2, wanIface, uptimeSeconds);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Device {Name}: WAN info polling failed", device.Name);
+            return null;
         }
     }
 

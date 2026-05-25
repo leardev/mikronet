@@ -59,7 +59,20 @@ public class DevicePollResult
 
     // IP addresses belonging to the device itself
     public IReadOnlySet<string> OwnIpAddresses { get; init; } = new HashSet<string>();
+
+    // WAN connection info (routers only)
+    public PolledWanInfo? WanInfo { get; init; }
 }
+
+/// <summary>WAN connection info polled from a router.</summary>
+public record PolledWanInfo(
+    string? IpAddress,
+    string? Gateway,
+    string? Dns1,
+    string? Dns2,
+    string? Interface,
+    long? UptimeSeconds
+);
 
 /// <summary>A single ARP / MAC table entry discovered by the poller.</summary>
 public record PolledArpEntry(
