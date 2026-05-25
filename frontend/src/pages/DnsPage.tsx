@@ -139,6 +139,14 @@ export function DnsPage() {
     enabled: !!selectedClient,
   });
 
+  // Fetch a broader domain set for category filter pills (not limited to current page)
+  const { data: allDomainsForCategories } = useQuery({
+    queryKey: ['dns-all-domains-categories', hours],
+    queryFn: () => api.getDnsTopDomains(hours, 1, 500),
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
+  });
+
   // Fetch Cloudflare categories for visible domains (enriches local fallback)
   const domainList = useMemo(() => (topDomains?.items ?? []).map(d => d.domain), [topDomains?.items]);
   const { data: cfCategories } = useQuery({
@@ -163,10 +171,10 @@ export function DnsPage() {
     return local ? { name: local.name, color: local.color } : null;
   }, [cfCategories]);
 
-  // Compute categories present in current domain list for filter pills
+  // Compute categories present across ALL top domains (not just current page) for filter pills
   const activeCategories = useMemo(() => {
-    const items = topDomains?.items ?? [];
-    // Get local categories
+    const items = allDomainsForCategories?.items ?? topDomains?.items ?? [];
+    // Get local categories from the broad list
     const localCats = getActiveCategories(items.map(d => d.domain));
     // Also include Cloudflare categories not in local map
     if (cfCategories) {
@@ -182,7 +190,7 @@ export function DnsPage() {
       }
     }
     return localCats;
-  }, [topDomains?.items, cfCategories]);
+  }, [allDomainsForCategories?.items, topDomains?.items, cfCategories]);
 
   // Filter domains by selected category (client-side)
   const filteredDomains = useMemo(() => {

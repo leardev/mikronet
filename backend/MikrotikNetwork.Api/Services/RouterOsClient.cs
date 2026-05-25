@@ -44,6 +44,16 @@ public sealed class RouterOsClient : IDisposable
         return new RouterOsClient(tcp);
     }
 
+    /// <summary>
+    /// Clear socket timeouts for long-lived streaming connections where
+    /// no data may arrive for extended periods (e.g. /log/listen).
+    /// </summary>
+    public void ClearSocketTimeouts()
+    {
+        _tcp.ReceiveTimeout = 0;
+        _tcp.SendTimeout = 0;
+    }
+
     public async Task LoginAsync(string username, string password, CancellationToken ct)
     {
         // Post-6.43 plaintext login

@@ -79,7 +79,8 @@ public sealed class RouterLogStreamService(
         var password = credentials.Unprotect(device.EncryptedPassword);
 
         using var client = await RouterOsClient.ConnectAsync(
-            device.Host, device.Port, TimeSpan.FromSeconds(10), ct);
+            device.Host, device.Port, TimeSpan.FromSeconds(30), ct);
+        client.ClearSocketTimeouts();
         await client.LoginAsync(device.Username, password, ct);
 
         _connected = true;
