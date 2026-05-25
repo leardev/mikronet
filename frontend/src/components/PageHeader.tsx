@@ -1,10 +1,15 @@
 import type { ReactNode } from 'react';
+import { MdiIcon } from './MdiIcon';
 import styles from './PageHeader.module.css';
 
-export function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
+export function PageHeader({ title, icon, subtitle, children }: { title: string; icon?: string; subtitle?: string; children?: ReactNode }) {
   return (
     <div className={styles.header}>
-      <h1 className={styles.title}>{title}</h1>
+      <div className={styles.titleRow}>
+        {icon && <MdiIcon path={icon} size={20} />}
+        <h1 className={styles.title}>{title}</h1>
+      </div>
+      {subtitle && <span className={styles.subtitle}>{subtitle}</span>}
       {children && <div className={styles.controls}>{children}</div>}
     </div>
   );

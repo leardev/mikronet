@@ -14,8 +14,8 @@ import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelecto
 import { MdiIcon } from '../components/MdiIcon';
 import { FaviconImg } from '../components/AppIcons';
 import { buildFaviconDomains } from '../utils';
-import { getDomainCategory, getActiveCategories, CATEGORIES, type DomainCategory as LocalDomainCategory } from '../domainCategories';
-import { mdiDns, mdiMagnify, mdiAccount, mdiEarth, mdiChevronRight, mdiChevronLeft, mdiTag } from '@mdi/js';
+import { getDomainCategory, getActiveCategories, CATEGORIES } from '../domainCategories';
+import { mdiMagnify, mdiAccount, mdiEarth, mdiChevronRight, mdiChevronLeft, mdiTag } from '@mdi/js';
 import styles from './DnsPage.module.css';
 
 const PAGE_SIZE = 50;
@@ -143,7 +143,7 @@ export function DnsPage() {
   const domainList = useMemo(() => (topDomains?.items ?? []).map(d => d.domain), [topDomains?.items]);
   const { data: cfCategories } = useQuery({
     queryKey: ['cf-domain-categories', domainList],
-    queryFn: () => domainList.length > 0 ? api.getDomainCategories(domainList) : Promise.resolve({}),
+    queryFn: () => domainList.length > 0 ? api.getDomainCategories(domainList) : Promise.resolve({} as Record<string, DomainIntelResultDto>),
     enabled: domainList.length > 0,
     staleTime: 60_000,
   });

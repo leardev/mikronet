@@ -73,7 +73,7 @@ export function LogsPage() {
 
   // Listen for SignalR RouterLog events to prepend new entries
   useEffect(() => {
-    let connection: { on: (event: string, cb: (data: RouterLogEntry) => void) => void; off: (event: string) => void } | null = null;
+    let connection: { on: (event: string, cb: (data: RouterLogEntry) => void) => void; off: (event: string) => void; stop: () => Promise<void> } | null = null;
 
     async function setupListener() {
       try {
@@ -101,7 +101,7 @@ export function LogsPage() {
     setupListener();
     return () => {
       if (connection) {
-        (connection as { stop: () => Promise<void> }).stop?.();
+        connection.stop();
       }
     };
   }, [queryClient]);

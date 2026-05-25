@@ -5,11 +5,22 @@
     flex-wrap: wrap;
 }
 
+.titleRow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
 .title {
     font-size: 20px;
     font-weight: 600;
     margin: 0;
     white-space: nowrap;
+}
+
+.subtitle {
+    font-size: 13px;
+    color: var(--text-secondary);
 }
 
 .controls {
