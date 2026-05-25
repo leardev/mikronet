@@ -177,6 +177,63 @@ public sealed class RouterOsClient : IDisposable
         return results.FirstOrDefault();
     }
 
+    /// <summary>
+    /// Subscribe to a RouterOS /listen or streaming command.
+    /// Yields each !re sentence as a dictionary until the CancellationToken is cancelled.
+    /// The caller MUST cancel the token to stop listening (RouterOS listen commands never send !done).
+    /// </summary>
+    public async IAsyncEnumerable<Dictionary<string, string>> SubscribeAsync(
+        string command,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        await SendWordAsync(command, ct);
+        await SendWordAsync("", ct); // end of sentence
+
+        while (!ct.IsCancellationRequested)
+        {
+            List<string> sentence;
+            try
+            {
+                sentence = await ReadSentenceAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                yield break;
+            }
+            catch (IOException)
+            {
+                yield break;
+            }
+
+            if (sentence.Count == 0) continue;
+
+            if (sentence[0] == "!re")
+            {
+                var dict = new Dictionary<string, string>();
+                foreach (var word in sentence.Skip(1))
+                {
+                    if (word.StartsWith('='))
+                    {
+                        var eqIdx = word.IndexOf('=', 1);
+                        if (eqIdx > 0)
+                            dict[word[1..eqIdx]] = word[(eqIdx + 1)..];
+                    }
+                }
+                yield return dict;
+            }
+            else if (sentence[0] == "!done" || sentence[0] == "!fatal")
+            {
+                yield break;
+            }
+            else if (sentence[0] == "!trap")
+            {
+                // Drain following !done and stop
+                try { await ReadSentenceAsync(ct); } catch { /* best-effort */ }
+                yield break;
+            }
+        }
+    }
+
     // --- Protocol implementation ---
 
     private async Task SendWordAsync(string word, CancellationToken ct)

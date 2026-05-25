@@ -30,6 +30,8 @@ public class AppDbContext : DbContext
     public DbSet<TopologyLink> TopologyLinks => Set<TopologyLink>();
     public DbSet<DashboardLayout> DashboardLayouts => Set<DashboardLayout>();
     public DbSet<DnsQuery> DnsQueries => Set<DnsQuery>();
+    public DbSet<CloudflareConfig> CloudflareConfigs => Set<CloudflareConfig>();
+    public DbSet<DomainCategoryCache> DomainCategoryCache => Set<DomainCategoryCache>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -206,6 +208,18 @@ public class AppDbContext : DbContext
             e.HasIndex(q => q.Timestamp);
             e.HasIndex(q => q.ClientIp);
             e.HasIndex(q => q.Domain);
+        });
+
+        modelBuilder.Entity<DomainCategoryCache>(e =>
+        {
+            e.HasKey(c => c.Id);
+            e.HasIndex(c => c.Domain).IsUnique();
+            e.HasIndex(c => c.ExpiresAt);
+        });
+
+        modelBuilder.Entity<CloudflareConfig>(e =>
+        {
+            e.HasKey(c => c.Id);
         });
 
         // Seed default app settings

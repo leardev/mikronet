@@ -1,10 +1,10 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPurgeResultDto, type DeviceCreateDto, type DeviceDto, type OidcConfigUpdateDto } from '../api';
+import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPurgeResultDto, type DeviceCreateDto, type DeviceDto, type OidcConfigUpdateDto, type CloudflareConfigUpsertDto } from '../api';
 
 import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, SkeletonChart, Modal, SourceBadge, formatDeviceType, DeviceTypeIcon } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork, mdiLanConnect } from '@mdi/js';
+import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork, mdiLanConnect, mdiCloudSearch } from '@mdi/js';
 import { formatUptime, formatPercent } from '../utils';
 import { DeviceTypes, type DeviceType, defaultPortForType } from '../deviceTypes';
 import { useResizableColumns } from '../hooks/useResizableColumns';
@@ -771,6 +771,7 @@ function TrafficSettingsTab() {
   });
 
   return (
+    <>
     <Card title="Traffic Classification">
       <div className={styles.settingsList}>
         <div className={styles.settingItem}>
@@ -799,6 +800,148 @@ function TrafficSettingsTab() {
         </div>
       </div>
     </Card>
+
+    <CloudflareConfigSection />
+  </>
+  );
+}
+
+function CloudflareConfigSection() {
+  const queryClient = useQueryClient();
+  const { data: cfConfig } = useQuery({ queryKey: ['cloudflare-config'], queryFn: api.getCloudflareConfig });
+  const { data: cacheStats } = useQuery({ queryKey: ['cloudflare-cache-stats'], queryFn: api.getCloudflareCacheStats, enabled: !!cfConfig?.configured });
+
+  const [accountId, setAccountId] = useState('');
+  const [apiToken, setApiToken] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [testResult, setTestResult] = useState<boolean | null>(null);
+  const [testing, setTesting] = useState(false);
+
+  const saveMut = useMutation({
+    mutationFn: (dto: CloudflareConfigUpsertDto) => api.upsertCloudflareConfig(dto),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['cloudflare-config'] });
+      queryClient.invalidateQueries({ queryKey: ['cloudflare-cache-stats'] });
+      setEditing(false);
+      setApiToken('');
+    },
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: () => api.deleteCloudflareConfig(),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['cloudflare-config'] });
+      queryClient.invalidateQueries({ queryKey: ['cloudflare-cache-stats'] });
+      setAccountId('');
+      setApiToken('');
+    },
+  });
+
+  const clearCacheMut = useMutation({
+    mutationFn: () => api.clearCloudflareCache(),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['cloudflare-cache-stats'] }),
+  });
+
+  const handleTest = async () => {
+    if (!accountId.trim() || !apiToken.trim()) return;
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await api.testCloudflareConfig({ accountId: accountId.trim(), apiToken: apiToken.trim() });
+      setTestResult(res.success);
+    } catch {
+      setTestResult(false);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleSave = () => {
+    if (!accountId.trim() || !apiToken.trim()) return;
+    saveMut.mutate({ accountId: accountId.trim(), apiToken: apiToken.trim(), enabled: true });
+  };
+
+  return (
+    <Card title="Cloudflare Domain Intelligence">
+      <div className={styles.settingsList}>
+        <div className={styles.settingItem}>
+          <div className={styles.settingInfo}>
+            <div className={styles.settingHeader}>
+              <MdiIcon path={mdiCloudSearch} size={15} className={styles.settingIcon} />
+              <span className={styles.settingLabel}>Domain Categorization</span>
+              {cfConfig?.configured && (
+                <span className={`${styles.settingStatus} ${cfConfig.enabled ? styles.enabled : styles.disabled}`}>
+                  {cfConfig.enabled ? 'Active' : 'Disabled'}
+                </span>
+              )}
+            </div>
+            <p className={styles.settingDesc}>
+              Use the Cloudflare Intel API to categorize DNS queries by content type (e.g. Social Media, Streaming, Adult Content).
+              Requires a Cloudflare account with Intel API access. Results are cached for 7 days.
+              A local fallback database is used when the API is unavailable.
+            </p>
+          </div>
+        </div>
+
+        {cfConfig?.configured && !editing ? (
+          <div className={styles.cfConfigured}>
+            <div className={styles.cfRow}>
+              <span className={styles.cfLabel}>Account ID:</span>
+              <code className={styles.cfValue}>{cfConfig.accountId}</code>
+            </div>
+            {cacheStats && (
+              <div className={styles.cfRow}>
+                <span className={styles.cfLabel}>Cached domains:</span>
+                <span className={styles.cfValue}>{cacheStats.valid} valid, {cacheStats.expired} expired</span>
+              </div>
+            )}
+            <div className={styles.cfActions}>
+              <Button size="small" variant="secondary" onClick={() => { setAccountId(cfConfig.accountId ?? ''); setApiToken(''); setEditing(true); }}>
+                <MdiIcon path={mdiPencil} size={13} /> Edit
+              </Button>
+              <Button size="small" variant="secondary" onClick={() => clearCacheMut.mutate()} disabled={clearCacheMut.isPending}>
+                <MdiIcon path={mdiRotateLeft} size={13} /> Clear Cache
+              </Button>
+              <Button size="small" variant="danger" onClick={() => deleteMut.mutate()} disabled={deleteMut.isPending}>
+                <MdiIcon path={mdiDelete} size={13} /> Remove
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className={styles.cfForm}>
+            <Input
+              label="Account ID"
+              placeholder="e.g. a1b2c3d4e5f6..."
+              value={accountId}
+              onChange={e => setAccountId(e.target.value)}
+            />
+            <Input
+              label="API Token"
+              placeholder="Bearer token with Intel Read permission"
+              type="password"
+              value={apiToken}
+              onChange={e => setApiToken(e.target.value)}
+            />
+            {testResult !== null && (
+              <div className={testResult ? styles.testSuccess : styles.testFail}>
+                {testResult ? '✓ Connection successful' : '✗ Connection failed — check credentials'}
+              </div>
+            )}
+            <div className={styles.cfActions}>
+              <Button size="small" variant="secondary" onClick={handleTest} disabled={testing || !accountId || !apiToken}>
+                {testing ? 'Testing…' : 'Test Connection'}
+              </Button>
+              <Button size="small" variant="primary" onClick={handleSave} disabled={saveMut.isPending || !accountId || !apiToken}>
+                {saveMut.isPending ? 'Saving…' : 'Save'}
+              </Button>
+              {editing && (
+                <Button size="small" variant="secondary" onClick={() => setEditing(false)}>Cancel</Button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </Card>
   );
 }
 
@@ -810,6 +953,7 @@ const RETENTION_FIELDS = [
   { key: 'retentionArpEntriesDays' as const, label: 'ARP Entries', desc: 'ARP table snapshots from routers (stale client records).', icon: mdiDatabase },
   { key: 'retentionClientSessionsDays' as const, label: 'Client Sessions', desc: 'Connection history logs showing when clients connected and disconnected.', icon: mdiPulse },
   { key: 'retentionDnsQueriesDays' as const, label: 'DNS Queries', desc: 'DNS query log entries captured from the router syslog.', icon: mdiDatabase },
+  { key: 'retentionLogsDays' as const, label: 'Router Logs', desc: 'Live router log entries streamed via the RouterOS API.', icon: mdiDatabase },
 ];
 
 function DataRetentionTab() {
@@ -879,14 +1023,32 @@ function DataRetentionTab() {
                 <p className={styles.settingDesc}>{desc}</p>
               </div>
               <div className={styles.retentionInput}>
-                <input
-                  type="number"
-                  min={1}
-                  max={3650}
-                  className={styles.daysInput}
-                  value={settings?.[key] ?? ''}
-                  onChange={(e) => handleDaysChange(key, e.target.value)}
-                />
+                <div className={styles.daysInputWrap}>
+                  <input
+                    type="number"
+                    min={1}
+                    max={3650}
+                    className={styles.daysInput}
+                    value={settings?.[key] ?? ''}
+                    onChange={(e) => handleDaysChange(key, e.target.value)}
+                  />
+                  <div className={styles.daysSpinners}>
+                    <button
+                      type="button"
+                      className={styles.spinBtn}
+                      tabIndex={-1}
+                      onClick={() => handleDaysChange(key, String((settings?.[key] ?? 30) + 1))}
+                      aria-label="Increase"
+                    >▲</button>
+                    <button
+                      type="button"
+                      className={styles.spinBtn}
+                      tabIndex={-1}
+                      onClick={() => handleDaysChange(key, String((settings?.[key] ?? 30) - 1))}
+                      aria-label="Decrease"
+                    >▼</button>
+                  </div>
+                </div>
                 <span className={styles.daysLabel}>days</span>
               </div>
             </div>

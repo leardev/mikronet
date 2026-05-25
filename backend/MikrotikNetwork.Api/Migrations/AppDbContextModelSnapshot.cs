@@ -409,6 +409,33 @@ namespace MikrotikNetwork.Api.Migrations
                     b.ToTable("ClientSessions");
                 });
 
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.CloudflareConfig", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AccountId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("EncryptedApiToken")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("CloudflareConfigs");
+                });
+
             modelBuilder.Entity("MikrotikNetwork.Api.Models.DashboardLayout", b =>
                 {
                     b.Property<long>("Id")
@@ -603,6 +630,45 @@ namespace MikrotikNetwork.Api.Migrations
                     b.HasIndex("Timestamp");
 
                     b.ToTable("DnsQueries");
+                });
+
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.DomainCategoryCache", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("CategoriesJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Domain")
+                        .IsRequired()
+                        .HasMaxLength(253)
+                        .HasColumnType("character varying(253)");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("FetchedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("PopularityRank")
+                        .HasColumnType("integer");
+
+                    b.Property<double?>("RiskScore")
+                        .HasColumnType("double precision");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Domain")
+                        .IsUnique();
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.ToTable("DomainCategoryCache");
                 });
 
             modelBuilder.Entity("MikrotikNetwork.Api.Models.FirmwareRelease", b =>

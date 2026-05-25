@@ -31,11 +31,13 @@ builder.Services.AddHttpClient("UnifiApiTrustSelfSigned")
     });
 builder.Services.AddHttpClient("FaviconProxy");
 builder.Services.AddHttpClient("WanLookup");
+builder.Services.AddHttpClient("CloudflareIntel");
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<UnifiApiService>();
 builder.Services.AddSingleton<GeoIpService>();
 builder.Services.AddSingleton<MacVendorService>();
 builder.Services.AddSingleton<IconService>();
+builder.Services.AddScoped<CloudflareDomainIntelService>();
 
 // SignalR for real-time updates
 builder.Services.AddSignalR();
@@ -60,6 +62,8 @@ builder.Services.AddHostedService<FirmwareCheckService>();
 builder.Services.AddHostedService<DnsSyslogListener>();
 builder.Services.AddSingleton<AlertService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AlertService>());
+builder.Services.AddSingleton<RouterLogStreamService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<RouterLogStreamService>());
 
 // Authentication — dynamic JWT Bearer (reads OIDC config from DB)
 builder.Services.AddScoped<DynamicJwtBearerEvents>();

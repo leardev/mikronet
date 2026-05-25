@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   api,
@@ -6,6 +6,7 @@ import {
   type DnsTopClientDto,
   type DnsDomainClientDto,
   type DnsClientDomainDto,
+  type DomainIntelResultDto,
 } from '../api';
 import { Card, StatCard, SkeletonStatRow } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
@@ -13,7 +14,8 @@ import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelecto
 import { MdiIcon } from '../components/MdiIcon';
 import { FaviconImg } from '../components/AppIcons';
 import { buildFaviconDomains } from '../utils';
-import { mdiDns, mdiMagnify, mdiAccount, mdiEarth, mdiChevronRight, mdiChevronLeft } from '@mdi/js';
+import { getDomainCategory, getActiveCategories, CATEGORIES, type DomainCategory as LocalDomainCategory } from '../domainCategories';
+import { mdiDns, mdiMagnify, mdiAccount, mdiEarth, mdiChevronRight, mdiChevronLeft, mdiTag } from '@mdi/js';
 import styles from './DnsPage.module.css';
 
 const PAGE_SIZE = 50;
@@ -72,6 +74,7 @@ export function DnsPage() {
   const queryLogRef = useRef<HTMLDivElement>(null);
   const [queryFilter, setQueryFilter] = useState('');
   const [debouncedFilter, setDebouncedFilter] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
 
   // Debounce search input
   useEffect(() => {
@@ -136,7 +139,62 @@ export function DnsPage() {
     enabled: !!selectedClient,
   });
 
-  const maxDomainCount = topDomains?.items[0]?.queryCount ?? 1;
+  // Fetch Cloudflare categories for visible domains (enriches local fallback)
+  const domainList = useMemo(() => (topDomains?.items ?? []).map(d => d.domain), [topDomains?.items]);
+  const { data: cfCategories } = useQuery({
+    queryKey: ['cf-domain-categories', domainList],
+    queryFn: () => domainList.length > 0 ? api.getDomainCategories(domainList) : Promise.resolve({}),
+    enabled: domainList.length > 0,
+    staleTime: 60_000,
+  });
+
+  // Resolve category: prefer Cloudflare API result, fall back to local
+  const resolveCategory = useCallback((domain: string): { name: string; color: string } | null => {
+    const cfResult = cfCategories?.[domain.toLowerCase()];
+    if (cfResult && cfResult.categories.length > 0) {
+      const cat = cfResult.categories[0];
+      // Map Cloudflare category to a local color if available, otherwise use a default
+      const localMatch = Object.values(CATEGORIES).find(c => c.name === cat.name);
+      return { name: cat.name, color: localMatch?.color ?? '#006fff' };
+    }
+    // Fall back to local static map
+    const local = getDomainCategory(domain);
+    return local ? { name: local.name, color: local.color } : null;
+  }, [cfCategories]);
+
+  // Compute categories present in current domain list for filter pills
+  const activeCategories = useMemo(() => {
+    const items = topDomains?.items ?? [];
+    // Get local categories
+    const localCats = getActiveCategories(items.map(d => d.domain));
+    // Also include Cloudflare categories not in local map
+    if (cfCategories) {
+      const seen = new Set(localCats);
+      for (const result of Object.values(cfCategories)) {
+        for (const cat of (result as DomainIntelResultDto).categories) {
+          const key = Object.entries(CATEGORIES).find(([, v]) => v.name === cat.name)?.[0];
+          if (key && !seen.has(key)) {
+            seen.add(key);
+            localCats.push(key);
+          }
+        }
+      }
+    }
+    return localCats;
+  }, [topDomains?.items, cfCategories]);
+
+  // Filter domains by selected category (client-side)
+  const filteredDomains = useMemo(() => {
+    if (!categoryFilter || !topDomains?.items) return topDomains?.items ?? [];
+    const filterCat = CATEGORIES[categoryFilter];
+    if (!filterCat) return topDomains?.items ?? [];
+    return topDomains.items.filter(d => {
+      const resolved = resolveCategory(d.domain);
+      return resolved && resolved.name === filterCat.name;
+    });
+  }, [topDomains?.items, categoryFilter, resolveCategory]);
+
+  const maxDomainCount = filteredDomains[0]?.queryCount ?? 1;
   const maxClientCount = topClients?.items[0]?.queryCount ?? 1;
   const totalQueryPages = queries ? Math.ceil(queries.totalCount / PAGE_SIZE) : 1;
   const totalDomainPages = topDomains ? Math.ceil(topDomains.totalCount / DOMAINS_PAGE_SIZE) : 1;
@@ -175,6 +233,34 @@ export function DnsPage() {
         </Card>
       ) : (
         <>
+          {/* ── Category Filters ── */}
+          {activeCategories.length > 0 && (
+            <div className={styles.categoryFilters}>
+              <MdiIcon path={mdiTag} size={13} className={styles.categoryIcon} />
+              <button
+                className={`${styles.categoryPill} ${!categoryFilter ? styles.categoryPillActive : ''}`}
+                onClick={() => setCategoryFilter(null)}
+              >
+                All
+              </button>
+              {activeCategories.map(key => {
+                const cat = CATEGORIES[key];
+                if (!cat) return null;
+                return (
+                  <button
+                    key={key}
+                    className={`${styles.categoryPill} ${categoryFilter === key ? styles.categoryPillActive : ''}`}
+                    onClick={() => setCategoryFilter(categoryFilter === key ? null : key)}
+                    style={categoryFilter === key ? { borderColor: cat.color, color: cat.color } : undefined}
+                  >
+                    <span className={styles.categoryDot} style={{ background: cat.color }} />
+                    {cat.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* ── Top Domains & Top Clients ── */}
           <div className={styles.columns}>
             {/* Domains */}
@@ -190,13 +276,14 @@ export function DnsPage() {
             >
               {domainsLoading ? (
                 <div className={styles.loading}>Loading…</div>
-              ) : !topDomains?.items.length ? (
-                <div className={styles.noData}>No domains</div>
+              ) : !filteredDomains.length ? (
+                <div className={styles.noData}>{categoryFilter ? 'No domains in this category' : 'No domains'}</div>
               ) : (
                 <>
                   <div className={styles.rankList}>
-                    {topDomains.items.map((d, i) => {
+                    {filteredDomains.map((d, i) => {
                         const faviconDomains = buildFaviconDomains(d.domain, null);
+                        const domainCat = resolveCategory(d.domain);
                         return (
                       <div
                         key={d.domain}
@@ -216,7 +303,14 @@ export function DnsPage() {
                           />
                         )}
                         <div className={styles.rankInfo}>
-                          <div className={styles.rankName}>{d.domain}</div>
+                          <div className={styles.rankName}>
+                            {d.domain}
+                            {domainCat && (
+                              <span className={styles.categoryBadge} style={{ background: domainCat.color + '22', color: domainCat.color, borderColor: domainCat.color + '44' }}>
+                                {domainCat.name}
+                              </span>
+                            )}
+                          </div>
                           <div className={styles.rankMeta}>
                             {d.clientCount} client{d.clientCount !== 1 ? 's' : ''} · {formatRelative(d.lastSeen)} <DomainInfoBadge domain={d.domain} />
                           </div>
@@ -373,14 +467,16 @@ export function DnsPage() {
                       <th>Time</th>
                       <th>Client</th>
                       <th>Domain</th>
+                      <th>Category</th>
                       <th>Type</th>
                     </tr>
                   </thead>
                   <tbody>
                     {queries?.items.length === 0 ? (
-                      <tr className={styles.emptyRow}><td colSpan={4}>No queries match the current filter</td></tr>
+                      <tr className={styles.emptyRow}><td colSpan={5}>No queries match the current filter</td></tr>
                     ) : queries?.items.map(q => {
                       const faviconDomains = buildFaviconDomains(q.domain, null);
+                      const qCat = resolveCategory(q.domain);
                       return (
                       <tr key={q.id}>
                         <td className={styles.mono}>{formatRelative(q.timestamp)}</td>
@@ -414,6 +510,15 @@ export function DnsPage() {
                               }}
                             >{q.domain}</span>
                           </span>
+                        </td>
+                        <td>
+                          {qCat ? (
+                            <span className={styles.categoryBadgeCell} style={{ background: qCat.color + '22', color: qCat.color, borderColor: qCat.color + '44' }}>
+                              {qCat.name}
+                            </span>
+                          ) : (
+                            <span className={styles.uncategorized}>—</span>
+                          )}
                         </td>
                         <td><QueryTypeBadge type={q.queryType} /></td>
                       </tr>

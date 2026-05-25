@@ -10,7 +10,8 @@ public record AppSettingsDto(
     int RetentionGeoTrafficDays,
     int RetentionArpEntriesDays,
     int RetentionClientSessionsDays,
-    int RetentionDnsQueriesDays
+    int RetentionDnsQueriesDays,
+    int RetentionLogsDays
 );
 
 public record AppSettingsUpdateDto(
@@ -21,7 +22,8 @@ public record AppSettingsUpdateDto(
     int? RetentionGeoTrafficDays,
     int? RetentionArpEntriesDays,
     int? RetentionClientSessionsDays,
-    int? RetentionDnsQueriesDays
+    int? RetentionDnsQueriesDays,
+    int? RetentionLogsDays
 );
 
 public record DataPurgeResultDto(

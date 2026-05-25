@@ -756,3 +756,40 @@ public class DashboardLayout
 
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
+
+// === Cloudflare Domain Intelligence ===
+
+public class CloudflareConfig
+{
+    public Guid Id { get; set; }
+
+    [Required, MaxLength(100)]
+    public string AccountId { get; set; } = string.Empty;
+
+    [Required, MaxLength(500)]
+    public string EncryptedApiToken { get; set; } = string.Empty;
+
+    public bool Enabled { get; set; } = true;
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class DomainCategoryCache
+{
+    public long Id { get; set; }
+
+    [Required, MaxLength(253)]
+    public string Domain { get; set; } = string.Empty;
+
+    /// <summary>JSON array of category objects from Cloudflare: [{id, name, super_category_id}]</summary>
+    public string CategoriesJson { get; set; } = "[]";
+
+    public int? PopularityRank { get; set; }
+
+    public double? RiskScore { get; set; }
+
+    public DateTime FetchedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>Cache expires after this time. Re-fetch from API when expired.</summary>
+    public DateTime ExpiresAt { get; set; } = DateTime.UtcNow.AddDays(7);
+}

@@ -245,6 +245,7 @@ export interface AppSettingsDto {
   retentionArpEntriesDays: number;
   retentionClientSessionsDays: number;
   retentionDnsQueriesDays: number;
+  retentionLogsDays: number;
 }
 
 export interface AppSettingsUpdateDto {
@@ -256,6 +257,7 @@ export interface AppSettingsUpdateDto {
   retentionArpEntriesDays?: number;
   retentionClientSessionsDays?: number;
   retentionDnsQueriesDays?: number;
+  retentionLogsDays?: number;
 }
 
 export interface DataPurgeResultDto {
@@ -673,6 +675,15 @@ export const api = {
   saveDashboardLayout: (layoutJson: string) => putJson<DashboardLayoutDto>('/dashboard/layout', { layoutJson }),
   resetDashboardLayout: () => deleteReq('/dashboard/layout'),
 
+  // === Cloudflare Domain Intel ===
+  getCloudflareConfig: () => fetchJson<CloudflareConfigDto>('/cloudflare/config'),
+  upsertCloudflareConfig: (dto: CloudflareConfigUpsertDto) => putJson<CloudflareConfigDto>('/cloudflare/config', dto),
+  deleteCloudflareConfig: () => deleteReq('/cloudflare/config'),
+  testCloudflareConfig: (dto: CloudflareConfigUpsertDto) => postJson<{ success: boolean }>('/cloudflare/config/test', dto),
+  getDomainCategories: (domains: string[]) => postJson<Record<string, DomainIntelResultDto>>('/cloudflare/domains', { domains }),
+  getCloudflareCacheStats: () => fetchJson<{ total: number; expired: number; valid: number }>('/cloudflare/cache/stats'),
+  clearCloudflareCache: () => deleteReq('/cloudflare/cache'),
+
   // === DNS Analytics ===
   getDnsStats: (hours?: number) =>
     fetchJson<DnsStatsDto>(`/dns/stats${hours ? `?hours=${hours}` : ''}`),
@@ -859,4 +870,33 @@ export interface TopologyDto {
 
 export interface DashboardLayoutDto {
   layoutJson: string;
+}
+
+// === Cloudflare Domain Intel ===
+
+export interface CloudflareConfigDto {
+  configured: boolean;
+  accountId?: string;
+  enabled?: boolean;
+  createdAt?: string;
+}
+
+export interface CloudflareConfigUpsertDto {
+  accountId: string;
+  apiToken: string;
+  enabled?: boolean;
+}
+
+export interface DomainCategoryDto {
+  id: number;
+  name: string;
+  superCategoryId?: number;
+}
+
+export interface DomainIntelResultDto {
+  domain: string;
+  categories: DomainCategoryDto[];
+  popularityRank?: number;
+  riskScore?: number;
+  application?: string;
 }
