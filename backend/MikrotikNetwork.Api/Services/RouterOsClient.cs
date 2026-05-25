@@ -33,6 +33,14 @@ public sealed class RouterOsClient : IDisposable
         await tcp.ConnectAsync(host, port, cts.Token);
         tcp.ReceiveTimeout = (int)timeout.TotalMilliseconds;
         tcp.SendTimeout = (int)timeout.TotalMilliseconds;
+
+        // Enable TCP keepalive to prevent cloud NAT/firewall idle timeouts
+        // from silently dropping long-lived streaming connections (e.g. /log/listen)
+        tcp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+        tcp.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 60);
+        tcp.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 15);
+        tcp.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 4);
+
         return new RouterOsClient(tcp);
     }
 
