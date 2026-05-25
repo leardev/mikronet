@@ -70,6 +70,8 @@ public record PolledWanInfo(
     string? Gateway,
     string? Dns1,
     string? Dns2,
+    string? Dns3,
+    string? Dns4,
     string? Interface,
     long? UptimeSeconds
 );

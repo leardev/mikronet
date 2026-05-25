@@ -30,6 +30,7 @@ builder.Services.AddHttpClient("UnifiApiTrustSelfSigned")
         ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
     });
 builder.Services.AddHttpClient("FaviconProxy");
+builder.Services.AddHttpClient("WanLookup");
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<UnifiApiService>();
 builder.Services.AddSingleton<GeoIpService>();

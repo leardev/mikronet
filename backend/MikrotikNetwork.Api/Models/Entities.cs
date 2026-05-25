@@ -262,11 +262,25 @@ public class WanInfo
     [MaxLength(45)]
     public string? Dns2 { get; set; }
 
+    [MaxLength(45)]
+    public string? Dns3 { get; set; }
+
+    [MaxLength(45)]
+    public string? Dns4 { get; set; }
+
     [MaxLength(200)]
     public string? IspName { get; set; }
 
     [MaxLength(50)]
     public string? Interface { get; set; }
+
+    /// <summary>Public IPv4 address (fetched externally when behind CGNAT).</summary>
+    [MaxLength(45)]
+    public string? PublicIpv4 { get; set; }
+
+    /// <summary>Public IPv6 address (fetched externally).</summary>
+    [MaxLength(45)]
+    public string? PublicIpv6 { get; set; }
 
     public long? UptimeSeconds { get; set; }
 

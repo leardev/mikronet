@@ -631,16 +631,28 @@ public sealed class RouterOsPoller : IDevicePoller
 
             if (wanIp == null && gateway == null) return null;
 
-            // Get DNS servers
-            string? dns1 = null, dns2 = null;
+            // Get DNS servers (static "servers" and dynamic "dynamic-servers" from DHCP)
+            string? dns1 = null, dns2 = null, dns3 = null, dns4 = null;
             try
             {
                 var dnsSettings = await client.ExecuteSingleAsync("/ip/dns/print", ct);
-                if (dnsSettings != null && dnsSettings.TryGetValue("servers", out var servers))
+                if (dnsSettings != null)
                 {
-                    var dnsList = servers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    if (dnsList.Length > 0) dns1 = dnsList[0];
-                    if (dnsList.Length > 1) dns2 = dnsList[1];
+                    var allDns = new List<string>();
+                    // Static servers
+                    if (dnsSettings.TryGetValue("servers", out var servers) && !string.IsNullOrWhiteSpace(servers))
+                    {
+                        allDns.AddRange(servers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                    }
+                    // Dynamic servers (from DHCP client)
+                    if (dnsSettings.TryGetValue("dynamic-servers", out var dynServers) && !string.IsNullOrWhiteSpace(dynServers))
+                    {
+                        allDns.AddRange(dynServers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                    }
+                    if (allDns.Count > 0) dns1 = allDns[0];
+                    if (allDns.Count > 1) dns2 = allDns[1];
+                    if (allDns.Count > 2) dns3 = allDns[2];
+                    if (allDns.Count > 3) dns4 = allDns[3];
                 }
             }
             catch { /* DNS query failed */ }
@@ -663,7 +675,7 @@ public sealed class RouterOsPoller : IDevicePoller
                 catch { }
             }
 
-            return new PolledWanInfo(wanIp, gateway, dns1, dns2, wanIface, uptimeSeconds);
+            return new PolledWanInfo(wanIp, gateway, dns1, dns2, dns3, dns4, wanIface, uptimeSeconds);
         }
         catch (Exception ex)
         {

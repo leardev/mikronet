@@ -68,13 +68,19 @@ export function DashboardPage() {
               <span className={styles.wanLabel}>WAN IP</span>
               <span className="mono">{data.wanInfo.ipAddress ?? '—'}</span>
             </div>
+            {(data.wanInfo.publicIpv4 || data.wanInfo.publicIpv6) && (
+              <div className={styles.wanItem}>
+                <span className={styles.wanLabel}>Public IP</span>
+                <span className="mono">{[data.wanInfo.publicIpv4, data.wanInfo.publicIpv6].filter(Boolean).join(', ')}</span>
+              </div>
+            )}
             <div className={styles.wanItem}>
               <span className={styles.wanLabel}>Gateway</span>
               <span className="mono">{data.wanInfo.gateway ?? '—'}</span>
             </div>
             <div className={styles.wanItem}>
               <span className={styles.wanLabel}>DNS</span>
-              <span className="mono">{data.wanInfo.dns1 ?? '—'}{data.wanInfo.dns2 ? `, ${data.wanInfo.dns2}` : ''}</span>
+              <span className="mono">{[data.wanInfo.dns1, data.wanInfo.dns2, data.wanInfo.dns3, data.wanInfo.dns4].filter(Boolean).join(', ') || '—'}</span>
             </div>
             <div className={styles.wanItem}>
               <span className={styles.wanLabel}>Uptime</span>

@@ -81,9 +81,13 @@ export interface WanInfoDto {
   gateway: string | null;
   dns1: string | null;
   dns2: string | null;
+  dns3: string | null;
+  dns4: string | null;
   ispName: string | null;
   interface: string | null;
   uptimeSeconds: number | null;
+  publicIpv4: string | null;
+  publicIpv6: string | null;
 }
 
 export interface DashboardDto {

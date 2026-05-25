@@ -32,7 +32,7 @@ public class DashboardController(AppDbContext db) : ControllerBase
             var wan = await db.WanInfos.FirstOrDefaultAsync(w => w.DeviceId == router.Id);
             if (wan is not null)
             {
-                wanInfo = new WanInfoDto(wan.IpAddress, wan.Gateway, wan.Dns1, wan.Dns2, wan.IspName, wan.Interface, wan.UptimeSeconds);
+                wanInfo = new WanInfoDto(wan.IpAddress, wan.Gateway, wan.Dns1, wan.Dns2, wan.Dns3, wan.Dns4, wan.IspName, wan.Interface, wan.UptimeSeconds, wan.PublicIpv4, wan.PublicIpv6);
             }
         }
 

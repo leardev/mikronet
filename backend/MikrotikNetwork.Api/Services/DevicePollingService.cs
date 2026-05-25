@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net.Sockets;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
@@ -9,7 +10,7 @@ using MikrotikNetwork.Api.Services.Polling;
 
 namespace MikrotikNetwork.Api.Services;
 
-public class DevicePollingService(
+public partial class DevicePollingService(
     IServiceScopeFactory scopeFactory,
     IEnumerable<IDevicePoller> pollers,
     GeoIpService geoIp,
@@ -17,10 +18,15 @@ public class DevicePollingService(
     MacVendorService macVendor,
     CredentialProtectionService credentials,
     AlertService alertService,
+    IHttpClientFactory httpClientFactory,
     IHubContext<NetworkHub> hub,
     ILogger<DevicePollingService> logger) : BackgroundService
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
+
+    // Matches "AS12345/NAME" or "AS12345 / NAME" — captures number and name separately
+    [GeneratedRegex(@"^AS?(\d+)\s*/\s*(.+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex AsnResponseRegex();
 
     // Maximum time a single device poll task may run before being cancelled.
     // Prevents permanently hung tasks (dead TCP connections) from blocking the entire loop.
@@ -352,9 +358,23 @@ public class DevicePollingService(
 
     // ========== Persist WAN info ==========
 
-    private static async Task PersistWanInfoAsync(
+    // Cache external WAN lookups to avoid hitting ip.leardev.de every poll cycle
+    private DateTime _lastWanExternalLookup = DateTime.MinValue;
+    private string? _cachedAsn;
+    private string? _cachedPublicIpv4;
+    private string? _cachedPublicIpv6;
+    private static readonly TimeSpan WanExternalLookupInterval = TimeSpan.FromMinutes(5);
+
+    private async Task PersistWanInfoAsync(
         AppDbContext db, Device device, PolledWanInfo polled, CancellationToken ct)
     {
+        // Fetch ASN and public IP info periodically
+        if (DateTime.UtcNow - _lastWanExternalLookup > WanExternalLookupInterval)
+        {
+            await FetchExternalWanInfoAsync(polled.IpAddress, ct);
+            _lastWanExternalLookup = DateTime.UtcNow;
+        }
+
         var existing = await db.WanInfos.FirstOrDefaultAsync(w => w.DeviceId == device.Id, ct);
         if (existing != null)
         {
@@ -362,8 +382,13 @@ public class DevicePollingService(
             existing.Gateway = polled.Gateway;
             existing.Dns1 = polled.Dns1;
             existing.Dns2 = polled.Dns2;
+            existing.Dns3 = polled.Dns3;
+            existing.Dns4 = polled.Dns4;
             existing.Interface = polled.Interface;
             existing.UptimeSeconds = polled.UptimeSeconds;
+            existing.IspName = _cachedAsn;
+            existing.PublicIpv4 = _cachedPublicIpv4;
+            existing.PublicIpv6 = _cachedPublicIpv6;
             existing.UpdatedAt = DateTime.UtcNow;
         }
         else
@@ -375,10 +400,81 @@ public class DevicePollingService(
                 Gateway = polled.Gateway,
                 Dns1 = polled.Dns1,
                 Dns2 = polled.Dns2,
+                Dns3 = polled.Dns3,
+                Dns4 = polled.Dns4,
                 Interface = polled.Interface,
                 UptimeSeconds = polled.UptimeSeconds,
+                IspName = _cachedAsn,
+                PublicIpv4 = _cachedPublicIpv4,
+                PublicIpv6 = _cachedPublicIpv6,
             });
         }
+    }
+
+    private async Task FetchExternalWanInfoAsync(string? wanIp, CancellationToken ct)
+    {
+        try
+        {
+            var client = httpClientFactory.CreateClient("WanLookup");
+            client.Timeout = TimeSpan.FromSeconds(10);
+
+            // Fetch ASN info from ip.leardev.de/as (format: "AS12345/NAME")
+            try
+            {
+                var asResponse = await client.GetStringAsync("https://ip.leardev.de/as", ct);
+                var match = AsnResponseRegex().Match(asResponse.Trim());
+                _cachedAsn = match.Success
+                    ? match.Groups[2].Value.Trim()
+                    : asResponse.Trim();
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Failed to fetch ASN from ip.leardev.de/as");
+            }
+
+            // Fetch public IPv4
+            try
+            {
+                var ipv4 = await client.GetStringAsync("https://ip4.leardev.de/ip", ct);
+                _cachedPublicIpv4 = ipv4.Trim();
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Failed to fetch public IPv4 from ip4.leardev.de/ip");
+            }
+
+            // Fetch public IPv6
+            try
+            {
+                var ipv6 = await client.GetStringAsync("https://ip6.leardev.de/ip", ct);
+                _cachedPublicIpv6 = ipv6.Trim();
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Failed to fetch public IPv6 from ip6.leardev.de/ip");
+                // IPv6 may not be available — not an error
+            }
+
+            // If WAN IP is NOT in CGNAT range and matches public IPv4, clear the separate public field
+            if (wanIp != null && _cachedPublicIpv4 != null &&
+                string.Equals(wanIp, _cachedPublicIpv4, StringComparison.OrdinalIgnoreCase) &&
+                !IsCgnatIp(wanIp))
+            {
+                _cachedPublicIpv4 = null; // No need to show separately — WAN IP is already public
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Failed to fetch external WAN info");
+        }
+    }
+
+    private static bool IsCgnatIp(string ip)
+    {
+        if (!System.Net.IPAddress.TryParse(ip, out var addr)) return false;
+        var bytes = addr.GetAddressBytes();
+        // CGNAT range: 100.64.0.0/10 → first byte 100, second byte 64-127
+        return bytes.Length == 4 && bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127;
     }
 
     // ========== Persist ARP entries from poller result ==========

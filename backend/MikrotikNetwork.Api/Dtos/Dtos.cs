@@ -112,9 +112,13 @@ public record WanInfoDto(
     string? Gateway,
     string? Dns1,
     string? Dns2,
+    string? Dns3,
+    string? Dns4,
     string? IspName,
     string? Interface,
-    long? UptimeSeconds
+    long? UptimeSeconds,
+    string? PublicIpv4,
+    string? PublicIpv6
 );
 
 // === Latency DTOs ===
