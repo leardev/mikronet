@@ -150,6 +150,11 @@ namespace MikrotikNetwork.Api.Migrations
                         {
                             Key = "retention.arpEntries.days",
                             Value = "7"
+                        },
+                        new
+                        {
+                            Key = "retention.dnsQueries.days",
+                            Value = "7"
                         });
                 });
 
@@ -553,6 +558,43 @@ namespace MikrotikNetwork.Api.Migrations
                     b.HasIndex("DeviceId", "Timestamp");
 
                     b.ToTable("DeviceMetrics");
+                });
+
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.DnsQuery", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("ClientIp")
+                        .IsRequired()
+                        .HasMaxLength(45)
+                        .HasColumnType("character varying(45)");
+
+                    b.Property<string>("Domain")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("QueryType")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<DateTime>("Timestamp")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClientIp");
+
+                    b.HasIndex("Domain");
+
+                    b.HasIndex("Timestamp");
+
+                    b.ToTable("DnsQueries");
                 });
 
             modelBuilder.Entity("MikrotikNetwork.Api.Models.FirmwareRelease", b =>

@@ -41,16 +41,18 @@ public class DataRetentionService(IServiceScopeFactory scopeFactory, ILogger<Dat
         var trafficCutoff = now.AddDays(-ParseDays(settings, "retention.traffic.days", 14));
         var geoCutoff = now.AddDays(-ParseDays(settings, "retention.geoTraffic.days", 30));
         var arpCutoff = now.AddDays(-ParseDays(settings, "retention.arpEntries.days", 7));
+        var dnsCutoff = now.AddDays(-ParseDays(settings, "retention.dnsQueries.days", 7));
 
         var m = await db.DeviceMetrics.Where(x => x.Timestamp < metricsCutoff).ExecuteDeleteAsync(ct);
         var l = await db.LatencyMeasurements.Where(x => x.Timestamp < latencyCutoff).ExecuteDeleteAsync(ct);
         var t = await db.TrafficEntries.Where(x => x.Timestamp < trafficCutoff).ExecuteDeleteAsync(ct);
         var g = await db.GeoTrafficSummaries.Where(x => x.BucketTime < geoCutoff).ExecuteDeleteAsync(ct);
         var a = await db.ArpEntries.Where(x => x.LastSeenAt < arpCutoff).ExecuteDeleteAsync(ct);
+        var d = await db.DnsQueries.Where(x => x.Timestamp < dnsCutoff).ExecuteDeleteAsync(ct);
 
-        var total = m + l + t + g + a;
+        var total = m + l + t + g + a + d;
         if (total > 0)
-            logger.LogInformation("Data retention purge: deleted {Metrics} metrics, {Latency} latency, {Traffic} traffic, {Geo} geo, {Arp} ARP ({Total} total)",
-                m, l, t, g, a, total);
+            logger.LogInformation("Data retention purge: deleted {Metrics} metrics, {Latency} latency, {Traffic} traffic, {Geo} geo, {Arp} ARP, {Dns} DNS ({Total} total)",
+                m, l, t, g, a, d, total);
     }
 }

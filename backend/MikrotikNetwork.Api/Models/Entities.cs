@@ -286,6 +286,24 @@ public class WanInfo
 
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
+
+// === DNS Query Log ===
+
+public class DnsQuery
+{
+    public long Id { get; set; }
+    public DateTime Timestamp { get; set; }
+
+    [MaxLength(45)]
+    public string ClientIp { get; set; } = string.Empty;
+
+    [MaxLength(255)]
+    public string Domain { get; set; } = string.Empty;
+
+    [MaxLength(10)]
+    public string QueryType { get; set; } = string.Empty;
+}
+
 // === Unified Client ===
 
 public class Client

@@ -121,6 +121,64 @@ public record WanInfoDto(
     string? PublicIpv6
 );
 
+// === DNS DTOs ===
+
+public record DnsStatsDto(
+    long TotalQueries,
+    int UniqueClients,
+    int UniqueDomains,
+    double QueriesPerMinute
+);
+
+public record DnsTopDomainDto(
+    string Domain,
+    long QueryCount,
+    int ClientCount,
+    DateTime LastSeen
+);
+
+public record DnsTopClientDto(
+    string ClientIp,
+    long QueryCount,
+    int DomainCount,
+    DateTime LastSeen
+);
+
+public record DnsQueryDto(
+    long Id,
+    DateTime Timestamp,
+    string ClientIp,
+    string Domain,
+    string QueryType
+);
+
+public record DnsDomainClientDto(
+    string ClientIp,
+    long QueryCount,
+    DateTime LastSeen
+);
+
+public record DnsClientDomainDto(
+    string Domain,
+    long QueryCount,
+    string TopQueryType,
+    DateTime LastSeen
+);
+
+public record DnsPagedResult<T>(
+    IReadOnlyList<T> Items,
+    long TotalCount,
+    int Page,
+    int PageSize
+);
+
+public record DnsDomainInfoDto(
+    string CountryCode,
+    string CountryName,
+    string AsName,
+    string AsDomain
+);
+
 // === Latency DTOs ===
 
 public record MonitoredHostDto(

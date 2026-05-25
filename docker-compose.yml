@@ -25,6 +25,7 @@ services:
       dockerfile: Dockerfile
     ports:
       - "5130:8080"
+      - "5354:5353/udp"
     restart: unless-stopped
     environment:
       ASPNETCORE_ENVIRONMENT: Production

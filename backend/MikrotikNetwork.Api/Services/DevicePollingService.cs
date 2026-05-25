@@ -363,6 +363,8 @@ public partial class DevicePollingService(
     private string? _cachedAsn;
     private string? _cachedPublicIpv4;
     private string? _cachedPublicIpv6;
+    // If IPv6 is unreachable on this host, remember and skip until next service restart
+    private bool _ipv6Unreachable;
     private static readonly TimeSpan WanExternalLookupInterval = TimeSpan.FromMinutes(5);
 
     private async Task PersistWanInfoAsync(
@@ -444,15 +446,24 @@ public partial class DevicePollingService(
             }
 
             // Fetch public IPv6
-            try
+            if (!_ipv6Unreachable)
             {
-                var ipv6 = await client.GetStringAsync("https://ip6.leardev.de/ip", ct);
-                _cachedPublicIpv6 = ipv6.Trim();
-            }
-            catch (Exception ex)
-            {
-                logger.LogDebug(ex, "Failed to fetch public IPv6 from ip6.leardev.de/ip");
-                // IPv6 may not be available — not an error
+                try
+                {
+                    var ipv6 = await client.GetStringAsync("https://ip6.leardev.de/ip", ct);
+                    _cachedPublicIpv6 = ipv6.Trim();
+                }
+                catch (HttpRequestException ex) when (ex.InnerException is System.Net.Sockets.SocketException se
+                    && se.SocketErrorCode == System.Net.Sockets.SocketError.NetworkUnreachable)
+                {
+                    _ipv6Unreachable = true;
+                    logger.LogDebug("IPv6 is not available on this host — skipping public IPv6 lookups");
+                }
+                catch (Exception ex)
+                {
+                    logger.LogDebug(ex, "Failed to fetch public IPv6 from ip6.leardev.de/ip");
+                    // IPv6 may not be available — not an error
+                }
             }
 
             // If WAN IP is NOT in CGNAT range and matches public IPv4, clear the separate public field

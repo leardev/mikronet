@@ -29,6 +29,7 @@ public class AppDbContext : DbContext
     public DbSet<FirmwareRelease> FirmwareReleases => Set<FirmwareRelease>();
     public DbSet<TopologyLink> TopologyLinks => Set<TopologyLink>();
     public DbSet<DashboardLayout> DashboardLayouts => Set<DashboardLayout>();
+    public DbSet<DnsQuery> DnsQueries => Set<DnsQuery>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -198,6 +199,15 @@ public class AppDbContext : DbContext
             e.HasIndex(d => d.Username).IsUnique();
         });
 
+        // DnsQuery
+        modelBuilder.Entity<DnsQuery>(e =>
+        {
+            e.HasKey(q => q.Id);
+            e.HasIndex(q => q.Timestamp);
+            e.HasIndex(q => q.ClientIp);
+            e.HasIndex(q => q.Domain);
+        });
+
         // Seed default app settings
         modelBuilder.Entity<AppSetting>().HasData(
             new AppSetting { Key = "traffic.dnsEnrichment", Value = "true" },
@@ -205,7 +215,8 @@ public class AppDbContext : DbContext
             new AppSetting { Key = "retention.latency.days", Value = "30" },
             new AppSetting { Key = "retention.traffic.days", Value = "14" },
             new AppSetting { Key = "retention.geoTraffic.days", Value = "30" },
-            new AppSetting { Key = "retention.arpEntries.days", Value = "7" }
+            new AppSetting { Key = "retention.arpEntries.days", Value = "7" },
+            new AppSetting { Key = "retention.dnsQueries.days", Value = "7" }
         );
 
         // Seed default monitored hosts

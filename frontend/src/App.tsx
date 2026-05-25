@@ -9,6 +9,7 @@ import { ClientsPage } from './pages/ClientsPage';
 import { TrafficPage } from './pages/TrafficPage';
 import { MapPage } from './pages/MapPage';
 import { TopologyPage } from './pages/TopologyPage';
+import { DnsPage } from './pages/DnsPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 const queryClient = new QueryClient({
@@ -29,6 +30,7 @@ export default function App() {
                   <Route path="traffic" element={<TrafficPage />} />
                   <Route path="map" element={<MapPage />} />
                   <Route path="topology" element={<TopologyPage />} />
+                  <Route path="dns" element={<DnsPage />} />
                   <Route path="settings" element={<SettingsPage />} />
                 </Route>
               </Routes>

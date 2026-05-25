@@ -669,9 +669,93 @@ export const api = {
   getDashboardLayout: () => fetchJson<DashboardLayoutDto>('/dashboard/layout'),
   saveDashboardLayout: (layoutJson: string) => putJson<DashboardLayoutDto>('/dashboard/layout', { layoutJson }),
   resetDashboardLayout: () => deleteReq('/dashboard/layout'),
+
+  // === DNS Analytics ===
+  getDnsStats: (hours?: number) =>
+    fetchJson<DnsStatsDto>(`/dns/stats${hours ? `?hours=${hours}` : ''}`),
+  getDnsTopDomains: (hours?: number, page?: number, pageSize?: number) => {
+    const p = new URLSearchParams();
+    if (hours) p.set('hours', String(hours));
+    if (page) p.set('page', String(page));
+    if (pageSize) p.set('pageSize', String(pageSize));
+    return fetchJson<DnsPagedResult<DnsTopDomainDto>>(`/dns/top-domains?${p.toString()}`);
+  },
+  getDnsTopClients: (hours?: number) =>
+    fetchJson<DnsPagedResult<DnsTopClientDto>>(`/dns/top-clients${hours ? `?hours=${hours}` : ''}`),
+  getDnsQueries: (params: { hours?: number; page?: number; pageSize?: number; client?: string; domain?: string; type?: string }) => {
+    const p = new URLSearchParams();
+    if (params.hours) p.set('hours', String(params.hours));
+    if (params.page) p.set('page', String(params.page));
+    if (params.pageSize) p.set('pageSize', String(params.pageSize));
+    if (params.client) p.set('client', params.client);
+    if (params.domain) p.set('domain', params.domain);
+    if (params.type) p.set('type', params.type);
+    return fetchJson<DnsPagedResult<DnsQueryDto>>(`/dns/queries?${p.toString()}`);
+  },
+  getDnsDomainClients: (domain: string, hours?: number) =>
+    fetchJson<DnsDomainClientDto[]>(`/dns/domain-clients?domain=${encodeURIComponent(domain)}${hours ? `&hours=${hours}` : ''}`),
+  getDnsClientDomains: (client: string, hours?: number) =>
+    fetchJson<DnsClientDomainDto[]>(`/dns/client-domains?client=${encodeURIComponent(client)}${hours ? `&hours=${hours}` : ''}`),
+  getDnsQueryTypes: (hours?: number) =>
+    fetchJson<{ type: string; count: number }[]>(`/dns/query-types${hours ? `?hours=${hours}` : ''}`),
+  getDnsDomainInfo: (domain: string) =>
+    fetchJson<DnsDomainInfoDto | null>(`/dns/domain-info?domain=${encodeURIComponent(domain)}`),
+  getDnsClientNames: () =>
+    fetchJson<Record<string, string>>('/dns/client-names'),
 };
 
 // === New Types ===
+
+// DNS Analytics
+export interface DnsStatsDto {
+  totalQueries: number;
+  uniqueClients: number;
+  uniqueDomains: number;
+  queriesPerMinute: number;
+}
+export interface DnsTopDomainDto {
+  domain: string;
+  queryCount: number;
+  clientCount: number;
+  lastSeen: string;
+}
+export interface DnsTopClientDto {
+  clientIp: string;
+  queryCount: number;
+  domainCount: number;
+  lastSeen: string;
+}
+export interface DnsQueryDto {
+  id: number;
+  timestamp: string;
+  clientIp: string;
+  domain: string;
+  queryType: string;
+}
+export interface DnsDomainClientDto {
+  clientIp: string;
+  queryCount: number;
+  lastSeen: string;
+}
+export interface DnsClientDomainDto {
+  domain: string;
+  queryCount: number;
+  topQueryType: string;
+  lastSeen: string;
+}
+export interface DnsPagedResult<T> {
+  items: T[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface DnsDomainInfoDto {
+  countryCode: string;
+  countryName: string;
+  asName: string;
+  asDomain: string;
+}
 
 export interface AlertRuleDto {
   id: string;
