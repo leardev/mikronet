@@ -1,0 +1,131 @@
+namespace MikrotikNetwork.E2eTests.Infrastructure;
+
+/// <summary>
+/// Base class for all e2e tests. Provides page creation, auth, and common assertions.
+/// </summary>
+public abstract class E2eTestBase : IAsyncLifetime
+{
+    protected readonly AspireAppFixture App;
+    protected IPage Page { get; private set; } = null!;
+    protected IBrowserContext Context { get; private set; } = null!;
+
+    protected E2eTestBase(AspireAppFixture app)
+    {
+        App = app;
+    }
+
+    public virtual async Task InitializeAsync()
+    {
+        Context = await App.Browser.NewContextAsync(GetContextOptions());
+        Page = await Context.NewPageAsync();
+        await Authenticate();
+    }
+
+    public virtual async Task DisposeAsync()
+    {
+        await Page.CloseAsync();
+        await Context.DisposeAsync();
+    }
+
+    protected virtual BrowserNewContextOptions GetContextOptions() => new()
+    {
+        BaseURL = App.FrontendUrl,
+        IgnoreHTTPSErrors = true,
+    };
+
+    protected async Task Authenticate()
+    {
+        // Get a test JWT from the backend
+        var response = await Page.APIRequest.PostAsync(
+            $"{App.BackendUrl}/api/v1/auth/test-token",
+            new APIRequestContextOptions
+            {
+                DataObject = new { username = "e2e-admin", role = "admin" }
+            });
+
+        var body = await response.JsonAsync();
+        var token = body?.GetProperty("token").GetString()
+            ?? throw new InvalidOperationException("Failed to get test token");
+
+        // Navigate to frontend and inject token into localStorage
+        await Page.GotoAsync("/");
+        await Page.EvaluateAsync($"localStorage.setItem('test_jwt_token', '{token}')");
+        await Page.ReloadAsync();
+    }
+
+    protected async Task AuthenticateAsViewer()
+    {
+        var response = await Page.APIRequest.PostAsync(
+            $"{App.BackendUrl}/api/v1/auth/test-token",
+            new APIRequestContextOptions
+            {
+                DataObject = new { username = "e2e-viewer", role = "viewer" }
+            });
+
+        var body = await response.JsonAsync();
+        var token = body?.GetProperty("token").GetString()
+            ?? throw new InvalidOperationException("Failed to get test token");
+
+        await Page.EvaluateAsync($"localStorage.setItem('test_jwt_token', '{token}')");
+        await Page.ReloadAsync();
+    }
+
+    protected async Task WaitForLoading()
+    {
+        // Wait for any spinners/skeletons to disappear
+        await Page.WaitForFunctionAsync(@"() => {
+            const spinners = document.querySelectorAll('[class*=""spinner""], [class*=""skeleton""], [class*=""loading""]');
+            return spinners.length === 0 || [...spinners].every(el => getComputedStyle(el).display === 'none');
+        }", null, new PageWaitForFunctionOptions { Timeout = 15000 });
+    }
+
+    protected async Task NavigateTo(string path)
+    {
+        await Page.GotoAsync(path);
+        await WaitForLoading();
+    }
+
+    protected async Task NavigateMobile(string linkName)
+    {
+        // Open hamburger menu (use Force in case sidebar overlay is covering it)
+        var hamburger = Page.Locator("header button").First;
+        await hamburger.ClickAsync(new() { Force = true });
+        await Page.WaitForTimeoutAsync(300);
+
+        // Ensure sidebar is open
+        var openSidebar = Page.Locator("[class*='sidebarMobileOpen']");
+        if (await openSidebar.CountAsync() == 0)
+        {
+            // Sidebar didn't open, try clicking again
+            await hamburger.ClickAsync(new() { Force = true });
+            await Page.WaitForTimeoutAsync(300);
+        }
+
+        // Click the link
+        await Page.GetByRole(AriaRole.Link, new() { Name = linkName }).ClickAsync();
+        await WaitForLoading();
+        await Page.WaitForTimeoutAsync(300);
+    }
+
+    protected async Task AssertNoHorizontalOverflow()
+    {
+        var hasOverflow = await Page.EvaluateAsync<bool>(@"() => {
+            return document.documentElement.scrollWidth > document.documentElement.clientWidth;
+        }");
+        Assert.False(hasOverflow, "Page has horizontal overflow");
+    }
+
+    protected async Task AssertPageRendered()
+    {
+        var main = Page.Locator("main");
+        await Expect(main).ToBeVisibleAsync();
+        var text = await main.TextContentAsync();
+        Assert.False(string.IsNullOrWhiteSpace(text), "Main element has no text content");
+    }
+
+    protected static ILocatorAssertions Expect(ILocator locator) =>
+        Assertions.Expect(locator);
+
+    protected static IPageAssertions Expect(IPage page) =>
+        Assertions.Expect(page);
+}

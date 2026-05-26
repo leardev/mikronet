@@ -1,4 +1,6 @@
 <Solution>
   <Project Path="MikrotikNetwork.Api/MikrotikNetwork.Api.csproj" />
+  <Project Path="MikrotikNetwork.AppHost/MikrotikNetwork.AppHost.csproj" />
+  <Project Path="MikrotikNetwork.E2eTests/MikrotikNetwork.E2eTests.csproj" />
   <Project Path="MikrotikNetwork.Tests/MikrotikNetwork.Tests.csproj" />
 </Solution>

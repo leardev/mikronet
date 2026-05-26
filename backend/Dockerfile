@@ -1,12 +1,10 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
-COPY MikrotikNetwork.slnx .
 COPY MikrotikNetwork.Api/MikrotikNetwork.Api.csproj MikrotikNetwork.Api/
-COPY MikrotikNetwork.Tests/MikrotikNetwork.Tests.csproj MikrotikNetwork.Tests/
-RUN dotnet restore
+RUN dotnet restore MikrotikNetwork.Api/MikrotikNetwork.Api.csproj
 
-COPY . .
+COPY MikrotikNetwork.Api/ MikrotikNetwork.Api/
 RUN dotnet publish MikrotikNetwork.Api/MikrotikNetwork.Api.csproj -c Release -o /app/publish --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS runtime

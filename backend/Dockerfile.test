@@ -1,10 +1,10 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
-COPY MikrotikNetwork.slnx .
 COPY MikrotikNetwork.Api/MikrotikNetwork.Api.csproj MikrotikNetwork.Api/
 COPY MikrotikNetwork.Tests/MikrotikNetwork.Tests.csproj MikrotikNetwork.Tests/
 RUN dotnet restore MikrotikNetwork.Tests/MikrotikNetwork.Tests.csproj
 
-COPY . .
+COPY MikrotikNetwork.Api/ MikrotikNetwork.Api/
+COPY MikrotikNetwork.Tests/ MikrotikNetwork.Tests/
 ENTRYPOINT ["dotnet", "test", "MikrotikNetwork.Tests/MikrotikNetwork.Tests.csproj", "--no-restore", "--logger", "console;verbosity=normal"]
