@@ -90,17 +90,40 @@ export function MapPage() {
   const [globeWidth, setGlobeWidth] = useState(0);
   const [countries, setCountries] = useState<GlobeFeature[]>([]);
   const [selectedCountry, setSelectedCountry] = useState<string | null>(null);
+  const [isGlobeReady, setIsGlobeReady] = useState(false);
 
   const [sortKey, setSortKey] = useState<GeoSortKey>('total');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [hours, setHours] = useState(DEFAULT_HOURS);
   const [externalOnly, setExternalOnly] = useExternalOnly();
 
-  const { data: geoData, isLoading } = useQuery({
+  const { data: geoData, isLoading: isGeoLoading } = useQuery({
     queryKey: ['geo-traffic', hours],
     queryFn: () => api.getGeoTraffic(hours),
     refetchInterval: 5_000,
   });
+
+  // Live active connections — drives arcs and provides immediate fallback data.
+  const { data: activeGeo } = useQuery({
+    queryKey: ['geo-traffic-active'],
+    queryFn: () => api.getActiveGeoTraffic(),
+    refetchInterval: 5_000,
+  });
+
+  // Historical geo summaries can lag behind live traffic by one poll cycle.
+  // Fall back to active geo so traffic appears immediately on first load.
+  const effectiveGeoData = useMemo<GeoTrafficCountryDto[]>(() => {
+    if (geoData && geoData.length > 0) return geoData;
+    return (activeGeo ?? []).map((g) => ({
+      countryCode: g.countryCode,
+      countryName: g.countryName,
+      txBytes: g.txBytes,
+      rxBytes: g.rxBytes,
+      connectionCount: g.connectionCount,
+    }));
+  }, [geoData, activeGeo]);
+
+  const isLoading = isGeoLoading && effectiveGeoData.length === 0;
 
   // Load world polygons from TopoJSON
   useEffect(() => {
@@ -143,30 +166,23 @@ export function MapPage() {
     const tMap = new Map<string, number>();
     const dMap = new Map<string, GeoTrafficCountryDto>();
     let max = 1;
-    for (const g of geoData ?? []) {
+    for (const g of effectiveGeoData) {
       tMap.set(g.countryCode, g.connectionCount);
       dMap.set(g.countryCode, g);
       if (g.connectionCount > max) max = g.connectionCount;
     }
     return { trafficMap: tMap, dataMap: dMap, maxConns: max };
-  }, [geoData]);
+  }, [effectiveGeoData]);
 
   // Summary stats
   const summary = useMemo(() => {
-    if (!geoData || geoData.length === 0) return null;
-    const totalCountries = geoData.length;
-    const totalConns = geoData.reduce((s, g) => s + g.connectionCount, 0);
-    const totalRx = geoData.reduce((s, g) => s + g.rxBytes, 0);
-    const totalTx = geoData.reduce((s, g) => s + g.txBytes, 0);
+    if (effectiveGeoData.length === 0) return null;
+    const totalCountries = effectiveGeoData.length;
+    const totalConns = effectiveGeoData.reduce((s, g) => s + g.connectionCount, 0);
+    const totalRx = effectiveGeoData.reduce((s, g) => s + g.rxBytes, 0);
+    const totalTx = effectiveGeoData.reduce((s, g) => s + g.txBytes, 0);
     return { totalCountries, totalConns, totalRx, totalTx, totalBytes: totalRx + totalTx };
-  }, [geoData]);
-
-  // Live active connections — drives arcs and dots
-  const { data: activeGeo } = useQuery({
-    queryKey: ['geo-traffic-active'],
-    queryFn: () => api.getActiveGeoTraffic(),
-    refetchInterval: 5_000,
-  });
+  }, [effectiveGeoData]);
 
   // Animated arcs from home to each country with ACTIVE connections
   const arcsData = useMemo<ArcDatum[]>(() => {
@@ -198,7 +214,7 @@ export function MapPage() {
   // Two spheres per arc: upload (home→country, blue) and download (country→home, purple).
   // Period is bandwidth-driven: slowest = 5000ms (refetch interval), fastest ~800ms (at 1Gbit).
   useEffect(() => {
-    if (!globeRef.current || arcsData.length === 0) return;
+    if (!isGlobeReady || !globeRef.current || arcsData.length === 0) return;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const scene = (globeRef.current as any).scene?.() as THREE.Scene | undefined;
     if (!scene) return;
@@ -268,18 +284,28 @@ export function MapPage() {
       const P3 = p2c(arc.endLat, arc.endLng, 0);
       const curve = new THREE.CubicBezierCurve3(P0, P1, P2, P3);
 
+      // Spread initial phases so dots are visible immediately instead of all
+      // starting at endpoints (which can be hidden by the globe/marker overlap).
+      const txPeriod = bytesToPeriod(arc.txBytes);
+      const rxPeriod = bytesToPeriod(arc.rxBytes);
+      const seed = Math.abs(
+        Math.round((arc.endLat + 90) * 1000) ^ Math.round((arc.endLng + 180) * 1000)
+      );
+
       // Upload dot: home → country (t: 0→1), blue
       if (arc.txBytes > 0) {
         const mesh = new THREE.Mesh(geometry, matTx);
         scene.add(mesh);
-        entries.push({ mesh, curve, period: bytesToPeriod(arc.txBytes), startTime: Date.now(), reverse: false });
+        const txPhase = seed % txPeriod;
+        entries.push({ mesh, curve, period: txPeriod, startTime: Date.now() - txPhase, reverse: false });
       }
       // Download dot: country → home (t: 1→0 = curve.getPoint(1-t)), purple
       if (arc.rxBytes > 0) {
         const mesh = new THREE.Mesh(geometry, matRx);
         scene.add(mesh);
-        // Stagger start by half a period so up/down dots don't overlap at endpoints
-        entries.push({ mesh, curve, period: bytesToPeriod(arc.rxBytes), startTime: Date.now() - bytesToPeriod(arc.rxBytes) / 2, reverse: true });
+        // Different deterministic phase for reverse direction to avoid overlap.
+        const rxPhase = (seed * 31) % rxPeriod;
+        entries.push({ mesh, curve, period: rxPeriod, startTime: Date.now() - rxPhase, reverse: true });
       }
     }
 
@@ -303,7 +329,7 @@ export function MapPage() {
       matTx.dispose();
       matRx.dispose();
     };
-  }, [arcsData]);
+  }, [arcsData, isGlobeReady]);
 
   // Polygon color — blue intensity by connection count
   const capColor = useCallback((feat: GlobeFeature) => {
@@ -347,8 +373,8 @@ export function MapPage() {
 
   // Table sorting
   const sorted = useMemo(() => {
-    if (!geoData) return [];
-    return [...geoData].sort((a, b) => {
+    if (effectiveGeoData.length === 0) return [];
+    return [...effectiveGeoData].sort((a, b) => {
       const av = getGeoSortValue(a, sortKey);
       const bv = getGeoSortValue(b, sortKey);
       let cmp = 0;
@@ -356,7 +382,7 @@ export function MapPage() {
       else cmp = String(av).localeCompare(String(bv));
       return sortDir === 'asc' ? cmp : -cmp;
     });
-  }, [geoData, sortKey, sortDir]);
+  }, [effectiveGeoData, sortKey, sortDir]);
 
   function toggleSort(key: GeoSortKey) {
     if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
@@ -376,7 +402,7 @@ export function MapPage() {
           <SkeletonChart height={globeHeight} />
           <SkeletonTable cols={7} rows={6} />
         </>
-      ) : !geoData || geoData.length === 0 ? (
+      ) : effectiveGeoData.length === 0 ? (
         <Card>
           <EmptyState icon={<MdiIcon path={mdiEarth} size={24} />} title="No geo traffic data" description="Country-level traffic data will appear once traffic analysis is running." />
         </Card>
@@ -427,6 +453,8 @@ export function MapPage() {
             <div ref={containerRefCb} className={styles.globeContainer}>
               {globeWidth > 0 && <Globe
                 ref={globeRef}
+                onGlobeReady={() => setIsGlobeReady(true)}
+                animateIn={false}
                 width={globeWidth}
                 height={globeHeight}
                 backgroundColor="rgba(0,0,0,0)"

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
@@ -8,7 +9,6 @@ namespace MikrotikNetwork.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/icons")]
-[AllowAnonymous]
 public partial class IconsController : ControllerBase
 {
     private readonly IHttpClientFactory _httpClientFactory;
@@ -16,6 +16,15 @@ public partial class IconsController : ControllerBase
     private readonly IconService _iconService;
     private static readonly TimeSpan CacheDuration = TimeSpan.FromDays(1);
     private static readonly TimeSpan ResolveCacheDuration = TimeSpan.FromDays(7);
+    private static readonly CachedIcon BuiltInFallbackIcon = new(
+        Encoding.UTF8.GetBytes("""
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+              <rect width="32" height="32" rx="8" fill="#0f172a"/>
+              <circle cx="16" cy="16" r="9" fill="none" stroke="#9ca3af" stroke-width="2"/>
+              <path d="M7 16h18M16 7c3 3.2 3 14.8 0 18M16 7c-3 3.2-3 14.8 0 18" fill="none" stroke="#9ca3af" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            """),
+        "image/svg+xml");
 
     public IconsController(IHttpClientFactory httpClientFactory, IMemoryCache cache, IconService iconService)
     {
@@ -30,6 +39,7 @@ public partial class IconsController : ControllerBase
     /// Usage: GET /api/v1/icons/youtube.com
     /// </summary>
     [HttpGet("{domain}")]
+    [AllowAnonymous]
     [ResponseCache(Duration = 86400)] // 1 day browser cache
     public async Task<IActionResult> GetIcon(string domain)
     {
@@ -53,6 +63,7 @@ public partial class IconsController : ControllerBase
     /// Usage: GET /api/v1/icons/resolve/Proxmox%20Server%20Solutions%20GmbH
     /// </summary>
     [HttpGet("resolve/{*name}")]
+    [AllowAnonymous]
     [ResponseCache(Duration = 604800)] // 7 days browser cache
     public async Task<IActionResult> Resolve(string name)
     {
@@ -63,10 +74,6 @@ public partial class IconsController : ControllerBase
 
         if (_cache.TryGetValue(cacheKey, out CachedIcon? cached) && cached != null)
             return File(cached.Data, cached.ContentType);
-
-        var negCacheKey = $"icon-resolve-miss:{name.ToLowerInvariant()}";
-        if (_cache.TryGetValue(negCacheKey, out bool _))
-            return NotFound();
 
         // 1. Try iconDomains (exact app name match)
         var domain = _iconService.GetIconDomain(name);
@@ -104,7 +111,15 @@ public partial class IconsController : ControllerBase
             }
         }
 
-        _cache.Set(negCacheKey, true, ResolveCacheDuration);
+        // Fallback: return the generic default globe icon so unknown labels
+        // like "Other" / "ICMPV6" don't produce noisy 404s in the UI.
+        var fallback = await FetchDefaultFavicon();
+        if (fallback != null)
+        {
+            _cache.Set(cacheKey, fallback, ResolveCacheDuration);
+            return File(fallback.Data, fallback.ContentType);
+        }
+
         return NotFound();
     }
 
@@ -188,6 +203,20 @@ public partial class IconsController : ControllerBase
     private static bool IsDefaultFavicon(byte[] data)
     {
         return _defaultGlobeData != null && data.AsSpan().SequenceEqual(_defaultGlobeData);
+    }
+
+    private async Task<CachedIcon?> FetchDefaultFavicon()
+    {
+        if (_defaultGlobeData != null && _defaultGlobeData.Length > 0)
+            return new CachedIcon(_defaultGlobeData, "image/png");
+
+        // Triggers lazy default globe loading in FetchFavicon.
+        await FetchFavicon("this-domain-does-not-exist.invalid");
+
+        if (_defaultGlobeData != null && _defaultGlobeData.Length > 0)
+            return new CachedIcon(_defaultGlobeData, "image/png");
+
+        return BuiltInFallbackIcon;
     }
 
     private sealed record CachedIcon(byte[] Data, string ContentType);

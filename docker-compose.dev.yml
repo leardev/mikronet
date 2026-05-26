@@ -13,6 +13,7 @@ services:
       - /src/MikrotikNetwork.Tests/obj
       - /src/MikrotikNetwork.Tests/bin
     environment:
+      ASPNETCORE_ENVIRONMENT: Development
       DOTNET_USE_POLLING_FILE_WATCHER: "true"
       DPAPI_KEYS_PATH: /data/dpkeys
 

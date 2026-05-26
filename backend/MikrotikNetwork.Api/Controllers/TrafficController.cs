@@ -692,8 +692,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         // This avoids loading millions of rows into memory for client-side bucketing.
         var topAppRaw = await query
             .Where(t => topAppSet.Contains(t.Application))
-            .GroupBy(t => t.Application)
-            .SelectMany(g => g.Select(t => new { t.Timestamp, t.Application, t.TxBytes, t.RxBytes }))
+            .Select(t => new { t.Timestamp, t.Application, t.TxBytes, t.RxBytes })
             .ToListAsync();
 
         // Fetch "Other" as a single aggregate stream (sum of all non-top apps per timestamp)

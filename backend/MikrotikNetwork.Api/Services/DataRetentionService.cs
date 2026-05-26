@@ -75,13 +75,16 @@ public class DataRetentionService(IServiceScopeFactory scopeFactory, ILogger<Dat
                 // Query the current retention policy interval for this hypertable
                 var currentInterval = await db.Database
                     .SqlQueryRaw<int>("""
-                        SELECT EXTRACT(DAY FROM config->'drop_after')::int AS "Value"
-                        FROM timescaledb_information.jobs
-                        WHERE hypertable_name = {0}
-                          AND proc_name = 'policy_retention'
-                        LIMIT 1
+                        SELECT COALESCE((
+                            SELECT FLOOR(EXTRACT(EPOCH FROM (config->>'drop_after')::interval) / 86400)::int
+                            FROM timescaledb_information.jobs
+                            WHERE hypertable_name = {0}
+                              AND proc_name = 'policy_retention'
+                            ORDER BY job_id DESC
+                            LIMIT 1
+                        ), 0) AS "Value"
                         """, table)
-                    .FirstOrDefaultAsync(ct);
+                    .SingleAsync(ct);
 
                 if (currentInterval == configuredDays)
                     continue;

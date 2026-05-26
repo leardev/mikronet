@@ -13,6 +13,11 @@ export default defineConfig({
         target: process.env.API_TARGET || 'http://localhost:5130',
         changeOrigin: true,
       },
+      '/hubs': {
+        target: process.env.API_TARGET || 'http://localhost:5130',
+        changeOrigin: true,
+        ws: true,
+      },
     },
   },
 })

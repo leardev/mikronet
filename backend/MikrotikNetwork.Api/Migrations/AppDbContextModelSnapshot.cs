@@ -940,6 +940,8 @@ namespace MikrotikNetwork.Api.Migrations
 
                     b.HasIndex("SourceMac");
 
+                    b.HasIndex("Timestamp");
+
                     b.HasIndex("DeviceId", "Timestamp");
 
                     b.ToTable("TrafficEntries");
