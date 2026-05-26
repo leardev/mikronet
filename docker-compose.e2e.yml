@@ -42,7 +42,7 @@ services:
       backend:
         condition: service_healthy
     # Override the playwright config to not start its own web server
-    command: ["--retries=2", "--reporter=list"]
+    command: ["--retries=2", "--reporter=list", "--workers=${PW_CI_WORKERS:-2}"]
     volumes:
       - ./e2e/test-results:/e2e/test-results
       - ./e2e/playwright-report:/e2e/playwright-report

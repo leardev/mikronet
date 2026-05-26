@@ -1,13 +1,15 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const storageState = './tests/.auth/storage-state.json';
+const ciWorkersRaw = process.env.PW_CI_WORKERS;
+const ciWorkers = Number.parseInt(ciWorkersRaw ?? '', 10);
 
 export default defineConfig({
   testDir: './tests',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI ? 4 : undefined,
+  workers: process.env.CI ? (Number.isFinite(ciWorkers) && ciWorkers > 0 ? ciWorkers : 2) : undefined,
   reporter: 'html',
   timeout: 45_000,
   expect: { timeout: 10_000 },

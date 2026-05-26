@@ -121,6 +121,7 @@ e2e-tests:
       export POSTGRES_DB="${POSTGRES_DB}"
       export POSTGRES_USER="${POSTGRES_USER}"
       export IPINFO_TOKEN=""
+      export PW_CI_WORKERS="2"
 
       docker compose -f docker-compose.yml -f docker-compose.e2e.yml up \
         --no-build \
