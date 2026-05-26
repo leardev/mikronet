@@ -168,6 +168,9 @@ export function Layout() {
             {(!collapsed || isMobile) && <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>}
           </button>
         </div>
+        <div className={styles.version} title={__GIT_HASH__}>
+          {(!collapsed || isMobile) && <span>{__GIT_HASH__}</span>}
+        </div>
         {authEnabled && (
           <div className={styles.authSection}>
             {authenticated ? (

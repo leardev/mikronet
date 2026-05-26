@@ -146,6 +146,17 @@ button.navItem {
   padding: 4px 8px;
 }
 
+.version {
+  padding: 4px 12px;
+  font-size: 11px;
+  color: var(--text-tertiary, #666);
+  opacity: 0.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: all;
+}
+
 /* Auth section */
 .authSection {
   display: flex;

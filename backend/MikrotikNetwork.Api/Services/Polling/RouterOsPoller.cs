@@ -362,7 +362,7 @@ public sealed class RouterOsPoller : IDevicePoller
                 if (NetworkHelpers.IsLocallyAdministeredMac(mac)) continue;
 
                 if (nd.TryGetValue("status", out var ndStatus) &&
-                    (ndStatus == "incomplete" || ndStatus == "failed" || ndStatus == "noarp"))
+                    (ndStatus == "failed" || ndStatus == "noarp"))
                     continue;
 
                 nd.TryGetValue("interface", out var iface);

@@ -1,9 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { assertNoHorizontalOverflow, waitForLoading } from './helpers';
 
-/** Click the "Retention" tab button on the Settings page */
+/** Click the "Data Retention" tab button on the Settings page */
 async function switchToRetentionTab(page: import('@playwright/test').Page) {
-  const tab = page.getByRole('button', { name: 'Retention', exact: true });
+  const tab = page.getByRole('button', { name: 'Data Retention', exact: true });
   await tab.click();
   await waitForLoading(page);
 }
@@ -15,7 +15,7 @@ test.describe('Settings - Log Retention', () => {
   });
 
   test('should show Retention tab button', async ({ page }) => {
-    const tab = page.getByRole('button', { name: 'Retention', exact: true });
+    const tab = page.getByRole('button', { name: 'Data Retention', exact: true });
     await expect(tab).toBeVisible();
   });
 

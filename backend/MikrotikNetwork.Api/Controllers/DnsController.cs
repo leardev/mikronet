@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using MikrotikNetwork.Api.Data;
@@ -13,8 +14,15 @@ namespace MikrotikNetwork.Api.Controllers;
 [ApiController]
 [Route("api/v1/dns")]
 [Authorize(Policy = AuthConstants.ViewerPolicy)]
-public class DnsController(AppDbContext db, GeoIpService geoIp, IMemoryCache cache) : ControllerBase
+public class DnsController(
+    AppDbContext db,
+    GeoIpService geoIp,
+    IMemoryCache cache,
+    CredentialProtectionService credentials,
+    ILogger<DnsController> logger) : ControllerBase
 {
+    private const string LiveNeighborNameCacheKey = "dns:client-names:live-neighbors";
+
     // ── GET /api/v1/dns/stats?hours=24 ────────────────────────────────────────
     [HttpGet("stats")]
     public async Task<ActionResult<DnsStatsDto>> Stats([FromQuery] double hours = 24)
@@ -189,6 +197,7 @@ public class DnsController(AppDbContext db, GeoIpService geoIp, IMemoryCache cac
     // ── GET /api/v1/dns/client-names ──────────────────────────────────
     // Returns a map of known client IP → display name / hostname from the Clients table.
     // Covers IPv4, non-link-local IPv6 (from Ipv6Address), and link-local IPv6 (fe80::).
+    // Also includes fallback names from RouterOS /ip/neighbor entries persisted as TopologyLinks.
     [HttpGet("client-names")]
     public async Task<ActionResult<Dictionary<string, string>>> ClientNames()
     {
@@ -201,14 +210,210 @@ public class DnsController(AppDbContext db, GeoIpService geoIp, IMemoryCache cac
         foreach (var c in clients)
         {
             if (c.Name == null) continue;
-            if (c.IpAddress != null) map.TryAdd(c.IpAddress, c.Name);
-            if (c.LinkLocalIpv6 != null) map.TryAdd(c.LinkLocalIpv6, c.Name);
+            if (TryNormalizeIpKey(c.IpAddress, out var ip4)) map.TryAdd(ip4, c.Name);
+            if (TryNormalizeIpKey(c.LinkLocalIpv6, out var ll6)) map.TryAdd(ll6, c.Name);
             if (c.Ipv6Address != null)
                 foreach (var addr in c.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries))
-                    map.TryAdd(addr.Trim(), c.Name);
+                    if (TryNormalizeIpKey(addr, out var ip6)) map.TryAdd(ip6, c.Name);
         }
 
+        // Fallback for link-local or static endpoints that only appear in /ip/neighbor.
+        // Keep Clients-table entries authoritative via TryAdd (no overwrite).
+        var neighbors = await db.TopologyLinks
+            .Where(t => t.RemoteIp != null && t.RemoteIdentity != null)
+            .Select(t => new { t.RemoteIp, t.RemoteIdentity })
+            .ToListAsync();
+
+        foreach (var n in neighbors)
+        {
+            if (!TryNormalizeIpKey(n.RemoteIp, out var ip)) continue;
+            var identity = n.RemoteIdentity?.Trim();
+            if (string.IsNullOrWhiteSpace(identity)) continue;
+            map.TryAdd(ip, identity);
+        }
+
+        // Last-resort fallback: poll live /ip/neighbor directly.
+        // This covers cases where DNS logs appear before topology/ARP persistence catches up.
+        var liveNeighborMap = await cache.GetOrCreateAsync(LiveNeighborNameCacheKey, async entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(30);
+            return await BuildLiveNeighborNameMapAsync(HttpContext?.RequestAborted ?? CancellationToken.None);
+        }) ?? [];
+
+        foreach (var kv in liveNeighborMap)
+            map.TryAdd(kv.Key, kv.Value);
+
         return Ok(map);
+    }
+
+    private async Task<Dictionary<string, string>> BuildLiveNeighborNameMapAsync(CancellationToken ct)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var knownNamesByMac = await BuildKnownNamesByMacAsync(ct);
+
+        var devices = await db.Devices
+            .Where(d => d.DeviceType == Models.DeviceType.RouterOsRouter || d.DeviceType == Models.DeviceType.RouterOsSwitch)
+            .Select(d => new { d.Host, d.Port, d.Username, d.EncryptedPassword })
+            .ToListAsync(ct);
+
+        foreach (var d in devices)
+        {
+            try
+            {
+                var password = credentials.Unprotect(d.EncryptedPassword);
+                if (string.IsNullOrWhiteSpace(password))
+                    continue;
+
+                using var client = await RouterOsClient.ConnectAsync(d.Host, d.Port, TimeSpan.FromSeconds(5), ct);
+                await client.LoginAsync(d.Username, password, ct);
+                var neighbors = await client.ExecuteAsync("/ip/neighbor/print", ct);
+                var macToName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var n in neighbors)
+                {
+                    var rawIp = GetRowValue(n, "address", "address6", "ip-address", "remote-address");
+                    var mac = GetRowValue(n, "mac-address", "mac", "remote-mac");
+                    var identity = GetRowValue(n, "identity", "host-name", "name");
+                    var platform = GetRowValue(n, "platform", "system-description");
+
+                    var name = !string.IsNullOrWhiteSpace(identity) ? identity!.Trim()
+                        : !string.IsNullOrWhiteSpace(platform) ? platform!.Trim()
+                        : !string.IsNullOrWhiteSpace(mac) && knownNamesByMac.TryGetValue(mac.Trim().ToUpperInvariant(), out var byMacName) ? byMacName
+                        : null;
+
+                    if (string.IsNullOrWhiteSpace(name))
+                        continue;
+
+                    if (TryNormalizeIpKey(rawIp, out var ip))
+                        result.TryAdd(ip, name);
+
+                    if (!string.IsNullOrWhiteSpace(mac))
+                        macToName.TryAdd(mac.Trim().ToUpperInvariant(), name);
+                }
+
+                // Some hosts (especially mobile clients) only expose link-local IPv6 in ND.
+                // Use MAC correlation to project /ip/neighbor identity onto /ipv6/neighbor address.
+                try
+                {
+                    var nd = await client.ExecuteAsync("/ipv6/neighbor/print", ct);
+                    foreach (var row in nd)
+                    {
+                        var ndIpRaw = GetRowValue(row, "address", "address6", "ip-address", "dst-address");
+                        var ndMacRaw = GetRowValue(row, "mac-address", "mac", "lladdr");
+                        var ndHostName = GetRowValue(row, "host-name", "host", "dns-name", "identity", "name");
+                        var ndIdentity = GetRowValue(row, "identity", "name");
+                        var ndStatus = GetRowValue(row, "status", "state");
+
+                        if (ndStatus == "failed" || ndStatus == "noarp")
+                            continue;
+                        if (!TryNormalizeIpKey(ndIpRaw, out var ndIp))
+                            continue;
+
+                        // Prefer direct host name/identity from ND row if present.
+                        var name = !string.IsNullOrWhiteSpace(ndHostName) ? ndHostName!.Trim()
+                            : !string.IsNullOrWhiteSpace(ndIdentity) ? ndIdentity!.Trim()
+                            : null;
+
+                        if (string.IsNullOrWhiteSpace(name))
+                        {
+                            if (string.IsNullOrWhiteSpace(ndMacRaw))
+                                continue;
+                            var ndMac = ndMacRaw.Trim().ToUpperInvariant();
+                            if (!macToName.TryGetValue(ndMac, out name) && !knownNamesByMac.TryGetValue(ndMac, out name))
+                                continue;
+                        }
+
+                        result.TryAdd(ndIp, name);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.LogDebug(ex, "DNS client-name ND correlation failed for {Host}:{Port}", d.Host, d.Port);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "DNS client-name live neighbor lookup failed for {Host}:{Port}", d.Host, d.Port);
+            }
+        }
+
+        return result;
+    }
+
+    private async Task<Dictionary<string, string>> BuildKnownNamesByMacAsync(CancellationToken ct)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        var clients = await db.Clients
+            .Where(c => c.MacAddress != null && (c.DisplayName != null || c.Hostname != null))
+            .Select(c => new { c.MacAddress, Name = c.DisplayName ?? c.Hostname })
+            .ToListAsync(ct);
+
+        foreach (var c in clients)
+        {
+            if (string.IsNullOrWhiteSpace(c.MacAddress) || string.IsNullOrWhiteSpace(c.Name))
+                continue;
+            map.TryAdd(c.MacAddress.Trim().ToUpperInvariant(), c.Name!);
+        }
+
+        var arp = await db.ArpEntries
+            .Where(a => a.MacAddress != null && a.Hostname != null)
+            .Select(a => new { a.MacAddress, a.Hostname })
+            .ToListAsync(ct);
+
+        foreach (var a in arp)
+        {
+            if (string.IsNullOrWhiteSpace(a.MacAddress) || string.IsNullOrWhiteSpace(a.Hostname))
+                continue;
+            map.TryAdd(a.MacAddress.Trim().ToUpperInvariant(), a.Hostname!);
+        }
+
+        return map;
+    }
+
+    private static string? GetRowValue(IReadOnlyDictionary<string, string> row, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (row.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value))
+                return value;
+        }
+
+        foreach (var kv in row)
+        {
+            foreach (var key in keys)
+            {
+                if (string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(kv.Value))
+                    return kv.Value;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool TryNormalizeIpKey(string? rawIp, out string normalized)
+    {
+        normalized = string.Empty;
+        if (string.IsNullOrWhiteSpace(rawIp)) return false;
+
+        var trimmed = rawIp.Trim();
+
+        // RouterOS can return addresses with CIDR or zone suffixes in some tables.
+        var slashIdx = trimmed.IndexOf('/');
+        if (slashIdx > 0)
+            trimmed = trimmed[..slashIdx];
+
+        var scopeIdx = trimmed.IndexOf('%');
+        if (scopeIdx > 0)
+            trimmed = trimmed[..scopeIdx];
+
+        if (trimmed.StartsWith("[") && trimmed.EndsWith("]") && trimmed.Length > 2)
+            trimmed = trimmed[1..^1];
+
+        if (!IPAddress.TryParse(trimmed, out var ip)) return false;
+        normalized = ip.ToString().ToLowerInvariant();
+        return true;
     }
 
     // ── GET /api/v1/dns/domain-info?domain={domain} ───────────────────────────
