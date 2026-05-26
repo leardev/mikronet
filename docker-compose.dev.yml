@@ -29,6 +29,7 @@ services:
       - "5173:5173"
     environment:
       API_TARGET: "http://backend:8080"
+      GIT_HASH: ${GIT_HASH:-dev}
 
 volumes:
   frontend_node_modules:

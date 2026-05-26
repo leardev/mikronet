@@ -11,13 +11,26 @@ namespace MikrotikNetwork.Tests.Controllers;
 
 public class DnsControllerTests
 {
+    private static Device CreateTestDevice() => new()
+    {
+        Id = Guid.NewGuid(),
+        Name = "test-router",
+        Host = "192.168.1.1",
+        Port = 8728,
+        Username = "admin",
+        EncryptedPassword = "",
+        DeviceType = DeviceType.RouterOsRouter,
+    };
+
     [Fact]
     public async Task ClientNames_IncludesNeighborIdentity_ForLinkLocalIpv6()
     {
         var db = TestDbContextFactory.Create();
+        var device = CreateTestDevice();
+        db.Devices.Add(device);
         db.TopologyLinks.Add(new TopologyLink
         {
-            DeviceId = Guid.NewGuid(),
+            DeviceId = device.Id,
             LocalInterface = "ether5",
             RemoteIdentity = "Living-Room-TV",
             RemoteIp = "fe80::d5:103c:440e:809d",
@@ -38,9 +51,11 @@ public class DnsControllerTests
     public async Task ClientNames_NormalizesScopedIpv6Address_FromNeighbor()
     {
         var db = TestDbContextFactory.Create();
+        var device = CreateTestDevice();
+        db.Devices.Add(device);
         db.TopologyLinks.Add(new TopologyLink
         {
-            DeviceId = Guid.NewGuid(),
+            DeviceId = device.Id,
             LocalInterface = "bridge",
             RemoteIdentity = "Desktop-PC",
             RemoteIp = "fe80::abcd%bridge",
@@ -61,6 +76,8 @@ public class DnsControllerTests
     public async Task ClientNames_PrefersClientTableName_OverNeighborIdentity()
     {
         var db = TestDbContextFactory.Create();
+        var device = CreateTestDevice();
+        db.Devices.Add(device);
         db.Clients.Add(new Client
         {
             MacAddress = "AA:BB:CC:DD:EE:FF",
@@ -71,7 +88,7 @@ public class DnsControllerTests
         });
         db.TopologyLinks.Add(new TopologyLink
         {
-            DeviceId = Guid.NewGuid(),
+            DeviceId = device.Id,
             LocalInterface = "ether2",
             RemoteIdentity = "Neighbor-Name",
             RemoteIp = "fe80::1",

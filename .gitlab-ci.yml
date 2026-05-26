@@ -56,7 +56,8 @@ build-frontend:
     - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin
       $CI_REGISTRY
   script:
-    - docker build -t $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA -f
+    - docker build --build-arg GIT_HASH=$CI_COMMIT_SHORT_SHA
+      -t $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA -f
       frontend/Dockerfile frontend/
     - docker push $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
   rules:
