@@ -4,7 +4,7 @@ import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPur
 
 import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, SkeletonChart, Modal, SourceBadge, formatDeviceType, DeviceTypeIcon } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork, mdiLanConnect, mdiCloudSearch } from '@mdi/js';
+import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork, mdiLanConnect, mdiCloudSearch, mdiChevronUp, mdiChevronDown } from '@mdi/js';
 import { formatUptime, formatPercent } from '../utils';
 import { DeviceTypes, type DeviceType, defaultPortForType } from '../deviceTypes';
 import { useResizableColumns } from '../hooks/useResizableColumns';
@@ -732,7 +732,7 @@ function InterfaceListPicker({ queryKey: qk, queryFn, label, placeholder, hint, 
               ))}
             </div>
           )}
-          <span className={styles.ifaceChevron}>{open ? '▲' : '▼'}</span>
+          <span className={styles.ifaceChevron}><MdiIcon path={open ? mdiChevronUp : mdiChevronDown} size={14} /></span>
         </div>
 
         {/* Dropdown */}
@@ -1039,14 +1039,14 @@ function DataRetentionTab() {
                       tabIndex={-1}
                       onClick={() => handleDaysChange(key, String((settings?.[key] ?? 30) + 1))}
                       aria-label="Increase"
-                    >▲</button>
+                    ><MdiIcon path={mdiChevronUp} size={10} /></button>
                     <button
                       type="button"
                       className={styles.spinBtn}
                       tabIndex={-1}
                       onClick={() => handleDaysChange(key, String((settings?.[key] ?? 30) - 1))}
                       aria-label="Decrease"
-                    >▼</button>
+                    ><MdiIcon path={mdiChevronDown} size={10} /></button>
                   </div>
                 </div>
                 <span className={styles.daysLabel}>days</span>
