@@ -41,8 +41,10 @@ public partial class DevicePollingService(
     // Track the last time a poll was actually initiated per device (for per-device interval gating)
     private readonly ConcurrentDictionary<Guid, DateTime> _deviceLastPollStart = new();
 
-    // Track previous connection byte totals per device to compute deltas
-    private readonly ConcurrentDictionary<string, long> _prevConnectionBytes = new();
+    // Track previous connection byte totals per device to compute deltas.
+    // Keyed by device ID → (connection key → cumulative bytes). Per-device structure
+    // avoids O(all-devices) scan during stale key cleanup.
+    private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, long>> _prevConnectionBytes = new();
 
     // Reverse DNS cache: IP → domain name (populated from RouterOS DNS cache + PTR lookups)
     private readonly ConcurrentDictionary<string, string> _dnsReverseMap = new(StringComparer.OrdinalIgnoreCase);
@@ -689,7 +691,6 @@ public partial class DevicePollingService(
 
             var now = DateTime.UtcNow;
             var bucketTime = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc);
-            var deviceKey = device.Id.ToString();
 
             // Build a snapshot of current cumulative bytes keyed by connection identifier
             // and compute per-app / per-geo / per-client aggregates from DELTAS only
@@ -788,10 +789,11 @@ public partial class DevicePollingService(
                 if (dstIp == null) continue;
 
                 // Build a unique key for this connection to track deltas
-                var connKey = $"{deviceKey}:{srcAddrRaw}:{srcPortStr}:{dstAddrRaw}:{dstPortStr}:{proto}";
-                var prevTotal = _prevConnectionBytes.GetValueOrDefault(connKey, 0L);
+                var connKey = $"{srcAddrRaw}:{srcPortStr}:{dstAddrRaw}:{dstPortStr}:{proto}";
+                var deviceConnBytes = _prevConnectionBytes.GetOrAdd(device.Id, _ => new ConcurrentDictionary<string, long>());
+                var prevTotal = deviceConnBytes.GetValueOrDefault(connKey, 0L);
                 var currentTotal = totalTx + totalRx;
-                _prevConnectionBytes[connKey] = currentTotal;
+                deviceConnBytes[connKey] = currentTotal;
 
                 // Delta = new bytes since last poll for this connection
                 var deltaTx = prevTotal == 0 ? 0 : (totalTx + totalRx > prevTotal ? totalTx + totalRx - prevTotal : 0);
@@ -853,26 +855,8 @@ public partial class DevicePollingService(
                 if (geo != null)
                     app = ApplicationClassifier.RefineByAsn(app, geo.AsName, geo.AsDomain);
 
-                // Resolve peer domain from DNS cache, or try reverse DNS
-                if (!_dnsReverseMap.TryGetValue(peerIp, out var dstDomain))
-                {
-                    // Try async reverse DNS for IPs not in RouterOS cache
-                    if (!_ptrAttempted.ContainsKey(peerIp))
-                    {
-                        _ptrAttempted[peerIp] = true;
-                        try
-                        {
-                            var hostEntry = await System.Net.Dns.GetHostEntryAsync(peerIp);
-                            if (hostEntry.HostName != peerIp)
-                            {
-                                var resolved = hostEntry.HostName.ToLowerInvariant();
-                                _dnsReverseMap[peerIp] = resolved;
-                                dstDomain = resolved;
-                            }
-                        }
-                        catch { /* PTR lookup failed — no domain */ }
-                    }
-                }
+                // Resolve peer domain from DNS cache (PTR lookups are batched after the loop)
+                _dnsReverseMap.TryGetValue(peerIp, out var dstDomain);
 
                 // Further refine using resolved domain name (catches CDN-hosted services)
                 app = ApplicationClassifier.RefineByDomain(app, dstDomain, geo?.AsDomain);
@@ -918,13 +902,15 @@ public partial class DevicePollingService(
                 conn.TryGetValue("src-port", out var sp);
                 conn.TryGetValue("dst-port", out var dpp);
                 if (s != null && d != null)
-                    activeKeys.Add($"{deviceKey}:{s}:{sp}:{d}:{dpp}:{p ?? "tcp"}");
+                    activeKeys.Add($"{s}:{sp}:{d}:{dpp}:{p ?? "tcp"}");
             }
-            var prefix = $"{deviceKey}:";
-            foreach (var key in _prevConnectionBytes.Keys)
+            if (_prevConnectionBytes.TryGetValue(device.Id, out var devConnBytes))
             {
-                if (key.StartsWith(prefix) && !activeKeys.Contains(key))
-                    _prevConnectionBytes.TryRemove(key, out _);
+                foreach (var key in devConnBytes.Keys)
+                {
+                    if (!activeKeys.Contains(key))
+                        devConnBytes.TryRemove(key, out _);
+                }
             }
 
             // Publish live geo snapshot — built during the main connection loop above.
@@ -932,6 +918,33 @@ public partial class DevicePollingService(
                 .Select(kv => new ActiveGeoCountryDto(kv.Key, kv.Value.CountryName, kv.Value.Count, kv.Value.TxBytes, kv.Value.RxBytes))
                 .OrderByDescending(c => c.TxBytes + c.RxBytes)
                 .ToList();
+
+            // --- Batched PTR resolution ---
+            // Collect all destination IPs from traffic aggregates that lack DNS mappings,
+            // then resolve them in parallel (up to 50 at a time) outside the hot loop.
+            var unmappedIps = trafficAgg.Values
+                .Where(d => d.DstIp != null && !_dnsReverseMap.ContainsKey(d.DstIp!) && !_ptrAttempted.ContainsKey(d.DstIp!))
+                .Select(d => d.DstIp!)
+                .Distinct()
+                .Take(50)
+                .ToList();
+
+            if (unmappedIps.Count > 0)
+            {
+                var ptrTasks = unmappedIps.Select(async ip =>
+                {
+                    _ptrAttempted[ip] = true;
+                    try
+                    {
+                        var hostEntry = await System.Net.Dns.GetHostEntryAsync(ip);
+                        if (hostEntry.HostName != ip)
+                            _dnsReverseMap[ip] = hostEntry.HostName.ToLowerInvariant();
+                    }
+                    catch { /* PTR lookup failed */ }
+                });
+                await Task.WhenAll(ptrTasks);
+                logger.LogDebug("Batched PTR resolution: resolved {Count} IPs", unmappedIps.Count);
+            }
 
             // --- Second-pass reclassification ---
             // After processing all connections, _dnsReverseMap is more complete
@@ -1002,11 +1015,21 @@ public partial class DevicePollingService(
             if (keysToRemove.Count > 0)
                 logger.LogDebug("Second-pass reclassification: {Count} entries refined", keysToRemove.Count);
 
-            // Save delta traffic entries (only non-zero)
+            // Save delta traffic entries in a single batch (only non-zero)
+            var geoCache = new Dictionary<string, string?>();
+            var trafficBatch = new List<TrafficEntry>(trafficAgg.Count);
             foreach (var ((app, sourceIp, _), data) in trafficAgg)
             {
                 if (data.TxBytes == 0 && data.RxBytes == 0) continue;
-                db.TrafficEntries.Add(new TrafficEntry
+                // Cache geo lookups to avoid redundant MMDB reads for the same IP
+                string? countryCode;
+                var geoKey = data.DstIp ?? "";
+                if (!geoCache.TryGetValue(geoKey, out countryCode))
+                {
+                    countryCode = geoIp.Lookup(geoKey)?.CountryCode;
+                    geoCache[geoKey] = countryCode;
+                }
+                trafficBatch.Add(new TrafficEntry
                 {
                     DeviceId = device.Id,
                     Timestamp = now,
@@ -1020,19 +1043,24 @@ public partial class DevicePollingService(
                     DestinationIp = data.DstIp,
                     DestinationDomain = data.DstDomain?.Length > 255 ? data.DstDomain[..255] : data.DstDomain,
                     DestinationAsn = data.DstAsn?.Length > 200 ? data.DstAsn[..200] : data.DstAsn,
-                    DestinationCountry = geoIp.Lookup(data.DstIp ?? "")?.CountryCode,
+                    DestinationCountry = countryCode,
                     IsRouterOriginated = data.IsRouterOwn
                 });
             }
+            db.TrafficEntries.AddRange(trafficBatch);
 
-            // Upsert DELTA geo traffic summaries (hourly buckets)
-            foreach (var (countryCode, data) in geoAgg)
+            // Upsert DELTA geo traffic summaries (hourly buckets) — pre-load all existing
+            // buckets for this hour in one query instead of N individual lookups.
+            var geoCountryCodes = geoAgg.Keys.ToList();
+            var existingGeoBuckets = await db.GeoTrafficSummaries
+                .Where(g => g.BucketTime == bucketTime && geoCountryCodes.Contains(g.CountryCode))
+                .ToDictionaryAsync(g => g.CountryCode, ct);
+
+            foreach (var (countryCode2, data) in geoAgg)
             {
                 if (data.TxBytes == 0 && data.RxBytes == 0) continue;
-                var existingGeo = await db.GeoTrafficSummaries
-                    .FirstOrDefaultAsync(g => g.BucketTime == bucketTime && g.CountryCode == countryCode, ct);
 
-                if (existingGeo != null)
+                if (existingGeoBuckets.TryGetValue(countryCode2, out var existingGeo))
                 {
                     existingGeo.TxBytes += data.TxBytes;
                     existingGeo.RxBytes += data.RxBytes;
@@ -1043,7 +1071,7 @@ public partial class DevicePollingService(
                     db.GeoTrafficSummaries.Add(new GeoTrafficSummary
                     {
                         BucketTime = bucketTime,
-                        CountryCode = countryCode,
+                        CountryCode = countryCode2,
                         CountryName = data.CountryName,
                         TxBytes = data.TxBytes,
                         RxBytes = data.RxBytes,

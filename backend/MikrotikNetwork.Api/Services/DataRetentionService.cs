@@ -7,6 +7,15 @@ public class DataRetentionService(IServiceScopeFactory scopeFactory, ILogger<Dat
 {
     private static readonly TimeSpan Interval = TimeSpan.FromHours(1);
 
+    // Hypertable name → AppSettings key → default days
+    private static readonly (string Table, string SettingsKey, int DefaultDays)[] HypertablePolicies =
+    [
+        ("TrafficEntries", "retention.traffic.days", 14),
+        ("DeviceMetrics", "retention.deviceMetrics.days", 30),
+        ("LatencyMeasurements", "retention.latency.days", 30),
+        ("DnsQueries", "retention.dnsQueries.days", 30),
+    ];
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // Wait a bit on startup so migrations finish first
@@ -35,24 +44,66 @@ public class DataRetentionService(IServiceScopeFactory scopeFactory, ILogger<Dat
         var settings = await db.AppSettings.ToDictionaryAsync(s => s.Key, s => s.Value, ct);
         static int ParseDays(Dictionary<string, string> s, string key, int def) => int.TryParse(s.GetValueOrDefault(key), out var v) ? v : def;
 
+        // Sync TimescaleDB retention policies with user-configured values
+        await SyncHypertableRetentionPoliciesAsync(db, settings, ct);
+
         var now = DateTime.UtcNow;
-        var metricsCutoff = now.AddDays(-ParseDays(settings, "retention.deviceMetrics.days", 30));
-        var latencyCutoff = now.AddDays(-ParseDays(settings, "retention.latency.days", 30));
-        var trafficCutoff = now.AddDays(-ParseDays(settings, "retention.traffic.days", 14));
         var geoCutoff = now.AddDays(-ParseDays(settings, "retention.geoTraffic.days", 30));
         var arpCutoff = now.AddDays(-ParseDays(settings, "retention.arpEntries.days", 7));
-        var dnsCutoff = now.AddDays(-ParseDays(settings, "retention.dnsQueries.days", 30));
 
-        var m = await db.DeviceMetrics.Where(x => x.Timestamp < metricsCutoff).ExecuteDeleteAsync(ct);
-        var l = await db.LatencyMeasurements.Where(x => x.Timestamp < latencyCutoff).ExecuteDeleteAsync(ct);
-        var t = await db.TrafficEntries.Where(x => x.Timestamp < trafficCutoff).ExecuteDeleteAsync(ct);
+        // Non-hypertable data: purge with row-level DELETE
         var g = await db.GeoTrafficSummaries.Where(x => x.BucketTime < geoCutoff).ExecuteDeleteAsync(ct);
         var a = await db.ArpEntries.Where(x => x.LastSeenAt < arpCutoff).ExecuteDeleteAsync(ct);
-        var d = await db.DnsQueries.Where(x => x.Timestamp < dnsCutoff).ExecuteDeleteAsync(ct);
 
-        var total = m + l + t + g + a + d;
+        var total = g + a;
         if (total > 0)
-            logger.LogInformation("Data retention purge: deleted {Metrics} metrics, {Latency} latency, {Traffic} traffic, {Geo} geo, {Arp} ARP, {Dns} DNS ({Total} total)",
-                m, l, t, g, a, d, total);
+            logger.LogInformation("Data retention purge: deleted {Geo} geo, {Arp} ARP ({Total} total)",
+                g, a, total);
+    }
+
+    private async Task SyncHypertableRetentionPoliciesAsync(
+        AppDbContext db, Dictionary<string, string> settings, CancellationToken ct)
+    {
+        static int ParseDays(Dictionary<string, string> s, string key, int def) => int.TryParse(s.GetValueOrDefault(key), out var v) ? v : def;
+
+        foreach (var (table, settingsKey, defaultDays) in HypertablePolicies)
+        {
+            var configuredDays = ParseDays(settings, settingsKey, defaultDays);
+
+            try
+            {
+                // Query the current retention policy interval for this hypertable
+                var currentInterval = await db.Database
+                    .SqlQueryRaw<int>("""
+                        SELECT EXTRACT(DAY FROM config->'drop_after')::int AS "Value"
+                        FROM timescaledb_information.jobs
+                        WHERE hypertable_name = {0}
+                          AND proc_name = 'policy_retention'
+                        LIMIT 1
+                        """, table)
+                    .FirstOrDefaultAsync(ct);
+
+                if (currentInterval == configuredDays)
+                    continue;
+
+                // Policy exists but with wrong interval, or doesn't exist (0) — reset it.
+                // Table names are from a hardcoded array; configuredDays is int — no injection risk.
+#pragma warning disable EF1002
+                await db.Database.ExecuteSqlRawAsync(
+                    $"""SELECT remove_retention_policy('"{table}"', if_exists => true);""", ct);
+                await db.Database.ExecuteSqlRawAsync(
+                    $"""SELECT add_retention_policy('"{table}"', INTERVAL '{configuredDays} days', if_not_exists => true);""", ct);
+#pragma warning restore EF1002
+
+                logger.LogInformation(
+                    "Updated retention policy for {Table}: {OldDays}d → {NewDays}d",
+                    table, currentInterval, configuredDays);
+            }
+            catch (Exception ex)
+            {
+                // TimescaleDB extension may not be available (e.g. in tests or plain PostgreSQL)
+                logger.LogDebug(ex, "Could not sync retention policy for {Table} — TimescaleDB may not be active", table);
+            }
+        }
     }
 }

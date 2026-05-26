@@ -1,7 +1,7 @@
 services:
-  # --- PostgreSQL ---
+  # --- TimescaleDB (PostgreSQL with time-series extensions) ---
   postgres:
-    image: postgres:18-alpine
+    image: timescale/timescaledb:latest-pg18
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-mikrotik_network}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -12,7 +12,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
       timeout: 3s
       retries: 5

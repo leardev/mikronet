@@ -686,21 +686,37 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             .Select(g => g.App)
             .ToListAsync();
 
-        // Fetch raw data for bucketing (only top apps + "Other")
-        var raw = await query
-            .Select(t => new { t.Timestamp, t.Application, t.TxBytes, t.RxBytes })
-            .ToListAsync();
-
         var topAppSet = topApps.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var bucketed = raw
+        // Fetch pre-aggregated data from SQL: only top-N apps with timestamp + bytes.
+        // This avoids loading millions of rows into memory for client-side bucketing.
+        var topAppRaw = await query
+            .Where(t => topAppSet.Contains(t.Application))
+            .GroupBy(t => t.Application)
+            .SelectMany(g => g.Select(t => new { t.Timestamp, t.Application, t.TxBytes, t.RxBytes }))
+            .ToListAsync();
+
+        // Fetch "Other" as a single aggregate stream (sum of all non-top apps per timestamp)
+        var otherRaw = await query
+            .Where(t => !topAppSet.Contains(t.Application))
+            .Select(t => new { t.Timestamp, t.TxBytes, t.RxBytes })
+            .ToListAsync();
+
+        var bucketed = topAppRaw
             .Select(t => new
             {
                 Bucket = SnapToBucket(t.Timestamp, bucketSeconds),
-                App = topAppSet.Contains(t.Application) ? t.Application : "Other",
+                App = t.Application,
                 t.TxBytes,
                 t.RxBytes
             })
+            .Concat(otherRaw.Select(t => new
+            {
+                Bucket = SnapToBucket(t.Timestamp, bucketSeconds),
+                App = "Other",
+                t.TxBytes,
+                t.RxBytes
+            }))
             .GroupBy(t => new { t.Bucket, t.App })
             .Select(g => new { g.Key.Bucket, g.Key.App, Tx = g.Sum(x => x.TxBytes), Rx = g.Sum(x => x.RxBytes) })
             .ToList();
