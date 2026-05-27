@@ -677,7 +677,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             _ => 3600          // > 7d → 1h buckets
         };
 
-        // Find top N applications by total bytes
+        // Find top N applications by total bytes (GROUP BY aggregation — fast with index)
         var topApps = await query
             .GroupBy(t => t.Application)
             .Select(g => new { App = g.Key, Total = g.Sum(t => t.TxBytes + t.RxBytes) })
@@ -686,52 +686,47 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             .Select(g => g.App)
             .ToListAsync();
 
-        var topAppSet = topApps.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var topAppsArray = topApps.ToArray();
+        var hasDeviceFilter = deviceId.HasValue;
+        var deviceIds = deviceId.HasValue ? new[] { deviceId.Value } : Array.Empty<Guid>();
 
-        // Fetch pre-aggregated data from SQL: only top-N apps with timestamp + bytes.
-        // This avoids loading millions of rows into memory for client-side bucketing.
-        var topAppRaw = await query
-            .Where(t => topAppSet.Contains(t.Application))
-            .Select(t => new { t.Timestamp, t.Application, t.TxBytes, t.RxBytes })
-            .ToListAsync();
-
-        // Fetch "Other" as a single aggregate stream (sum of all non-top apps per timestamp)
-        var otherRaw = await query
-            .Where(t => !topAppSet.Contains(t.Application))
-            .Select(t => new { t.Timestamp, t.TxBytes, t.RxBytes })
-            .ToListAsync();
-
-        var bucketed = topAppRaw
-            .Select(t => new
-            {
-                Bucket = SnapToBucket(t.Timestamp, bucketSeconds),
-                App = t.Application,
-                t.TxBytes,
-                t.RxBytes
-            })
-            .Concat(otherRaw.Select(t => new
-            {
-                Bucket = SnapToBucket(t.Timestamp, bucketSeconds),
-                App = "Other",
-                t.TxBytes,
-                t.RxBytes
-            }))
-            .GroupBy(t => new { t.Bucket, t.App })
-            .Select(g => new { g.Key.Bucket, g.Key.App, Tx = g.Sum(x => x.TxBytes), Rx = g.Sum(x => x.RxBytes) })
-            .ToList();
+        // Bucket in SQL — avoids loading all raw rows into C# memory.
+        // The subquery groups by (bucket_num, app label) server-side, returning at most
+        // ~300 buckets × (topN+1) rows instead of potentially millions of raw entries.
+        var allBuckets = await db.Database.SqlQuery<TimeseriesBucket>($"""
+            SELECT
+                to_timestamp(bucket_num * {bucketSeconds}::bigint) AT TIME ZONE 'UTC' AS "Bucket",
+                app AS "Application",
+                SUM(tx)::bigint / {bucketSeconds} AS "TxBytes",
+                SUM(rx)::bigint / {bucketSeconds} AS "RxBytes"
+            FROM (
+                SELECT
+                    EXTRACT(EPOCH FROM "Timestamp")::bigint / {bucketSeconds} AS bucket_num,
+                    CASE WHEN "Application" = ANY({topAppsArray}) THEN "Application" ELSE 'Other' END AS app,
+                    "TxBytes" AS tx,
+                    "RxBytes" AS rx
+                FROM "TrafficEntries"
+                WHERE "Timestamp" >= {since}
+                  AND "IsRouterOriginated" = false
+                  AND (NOT {hasDeviceFilter}::boolean OR "DeviceId" = ANY({deviceIds}))
+                  AND (NOT {externalOnly}::boolean OR "DestinationCountry" IS NOT NULL)
+            ) sub
+            GROUP BY bucket_num, app
+            ORDER BY bucket_num
+            """).ToListAsync();
 
         // Build series names (top apps + Other if exists)
         var seriesNames = topApps.ToList();
-        if (bucketed.Any(b => b.App == "Other"))
+        if (allBuckets.Any(b => b.Application == "Other"))
             seriesNames.Add("Other");
 
         // Build timeline points
-        var points = bucketed
+        var points = allBuckets
             .GroupBy(b => b.Bucket)
             .OrderBy(g => g.Key)
             .Select(g => new TrafficTimelinePointDto(
                 g.Key,
-                g.Select(x => new TrafficTimelineSeriesDto(x.App, x.Tx / bucketSeconds, x.Rx / bucketSeconds)).ToList()
+                g.Select(x => new TrafficTimelineSeriesDto(x.Application, x.TxBytes, x.RxBytes)).ToList()
             ))
             .ToList();
 
@@ -750,6 +745,8 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
 
         return Ok(new TrafficTimelineDto(points, seriesNames, peakBps, peakTime));
     }
+
+    private record TimeseriesBucket(DateTime Bucket, string Application, long TxBytes, long RxBytes);
 
     [HttpGet("timeseries/talkers")]
     public async Task<ActionResult<TopTalkerTimelineDto>> GetTopTalkersTimeline(

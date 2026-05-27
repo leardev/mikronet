@@ -84,6 +84,11 @@ public class AppDbContext : DbContext
             e.HasIndex(t => t.Application);
             e.HasIndex(t => t.SourceMac);
             e.HasIndex(t => t.DestinationCountry);
+            // Partial covering indexes for the common IsRouterOriginated=false filter
+            e.HasIndex(t => new { t.Timestamp, t.Application })
+                .HasFilter("\"IsRouterOriginated\" = false");
+            e.HasIndex(t => new { t.Timestamp, t.DestinationCountry })
+                .HasFilter("\"IsRouterOriginated\" = false");
             e.HasOne(t => t.Device).WithMany().HasForeignKey(t => t.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });
 
@@ -209,6 +214,9 @@ public class AppDbContext : DbContext
             e.HasIndex(q => q.Timestamp);
             e.HasIndex(q => q.ClientIp);
             e.HasIndex(q => q.Domain);
+            // Covering indexes for stats aggregations
+            e.HasIndex(q => new { q.Timestamp, q.Domain });
+            e.HasIndex(q => new { q.Timestamp, q.ClientIp });
         });
 
         modelBuilder.Entity<DomainCategoryCache>(e =>

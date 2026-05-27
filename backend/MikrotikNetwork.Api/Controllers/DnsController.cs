@@ -27,16 +27,32 @@ public class DnsController(
     [HttpGet("stats")]
     public async Task<ActionResult<DnsStatsDto>> Stats([FromQuery] double hours = 24)
     {
+        // Round hours to nearest int for cache key bucketing
+        var cacheKey = $"dns:stats:{(int)hours}h";
+        if (cache.TryGetValue(cacheKey, out DnsStatsDto? cached))
+            return Ok(cached);
+
         var since = DateTime.UtcNow.AddHours(-hours);
-        var q = db.DnsQueries.Where(x => x.Timestamp >= since);
 
-        var total = await q.LongCountAsync();
-        var clients = await q.Select(x => x.ClientIp).Distinct().CountAsync();
-        var domains = await q.Select(x => x.Domain).Distinct().CountAsync();
+        // Single SQL pass: COUNT(*), COUNT(DISTINCT ClientIp), COUNT(DISTINCT Domain)
+        // avoids 3 separate round-trips and 3 separate table scans.
+        var row = await db.Database
+            .SqlQuery<DnsStatsCounts>($"""
+                SELECT COUNT(*)::bigint AS "Total",
+                       COUNT(DISTINCT "ClientIp")::int AS "Clients",
+                       COUNT(DISTINCT "Domain")::int AS "Domains"
+                FROM "DnsQueries"
+                WHERE "Timestamp" >= {since}
+                """)
+            .FirstAsync();
+
         var minutes = Math.Max(1, hours * 60.0);
-
-        return Ok(new DnsStatsDto(total, clients, domains, total / minutes));
+        var result = new DnsStatsDto(row.Total, row.Clients, row.Domains, row.Total / minutes);
+        cache.Set(cacheKey, result, TimeSpan.FromSeconds(30));
+        return Ok(result);
     }
+
+    private record DnsStatsCounts(long Total, int Clients, int Domains);
 
     // ── GET /api/v1/dns/top-domains?hours=24&page=1&pageSize=20 ───────────────
     [HttpGet("top-domains")]

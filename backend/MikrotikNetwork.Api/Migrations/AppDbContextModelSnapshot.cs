@@ -629,6 +629,10 @@ namespace MikrotikNetwork.Api.Migrations
 
                     b.HasIndex("Timestamp");
 
+                    b.HasIndex("Timestamp", "ClientIp");
+
+                    b.HasIndex("Timestamp", "Domain");
+
                     b.ToTable("DnsQueries");
                 });
 
@@ -943,6 +947,12 @@ namespace MikrotikNetwork.Api.Migrations
                     b.HasIndex("Timestamp");
 
                     b.HasIndex("DeviceId", "Timestamp");
+
+                    b.HasIndex("Timestamp", "Application")
+                        .HasFilter("\"IsRouterOriginated\" = false");
+
+                    b.HasIndex("Timestamp", "DestinationCountry")
+                        .HasFilter("\"IsRouterOriginated\" = false");
 
                     b.ToTable("TrafficEntries");
                 });
