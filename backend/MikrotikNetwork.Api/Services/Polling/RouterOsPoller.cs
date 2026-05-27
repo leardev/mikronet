@@ -544,66 +544,67 @@ public sealed class RouterOsPoller : IDevicePoller
             string? wanIp = null, gateway = null, wanIface = null;
             long? uptimeSeconds = null;
 
-            // Try DHCP client first (most common WAN setup)
+            // Primary: find the 0.0.0.0/0 route with the lowest distance (main route wins)
             try
             {
-                var dhcpClients = await client.ExecuteAsync("/ip/dhcp-client/print", ct);
-                var active = dhcpClients.FirstOrDefault(d =>
-                    d.TryGetValue("status", out var s) && s == "bound");
-                if (active != null)
-                {
-                    if (active.TryGetValue("address", out var addr))
-                    {
-                        var slash = addr.IndexOf('/');
-                        wanIp = slash > 0 ? addr[..slash] : addr;
-                    }
-                    if (active.TryGetValue("gateway", out var gw))
-                        gateway = gw;
-                    if (active.TryGetValue("interface", out var iface))
-                        wanIface = iface;
-                    if (active.TryGetValue("expires-after", out var expires))
-                    {
-                        // expires-after isn't uptime; use DHCP client's own uptime if available
-                    }
-                }
-            }
-            catch { /* No DHCP client configured */ }
-
-            // If no DHCP client, try static: find the route 0.0.0.0/0 and the address on that interface
-            if (wanIp == null)
-            {
-                try
-                {
-                    var routes = await client.ExecuteAsync("/ip/route/print", ct);
-                    var defaultRoute = routes.FirstOrDefault(r =>
+                var routes = await client.ExecuteAsync("/ip/route/print", ct);
+                var defaultRoute = routes
+                    .Where(r =>
                         r.TryGetValue("dst-address", out var dst) && dst == "0.0.0.0/0" &&
-                        r.TryGetValue("active", out var a) && a == "true");
-                    if (defaultRoute != null)
-                    {
-                        if (defaultRoute.TryGetValue("gateway", out var gw))
-                            gateway = gw;
-                        if (defaultRoute.TryGetValue("interface", out var iface))
-                            wanIface = iface;
+                        r.TryGetValue("active", out var a) && a == "true")
+                    .OrderBy(r =>
+                        r.TryGetValue("distance", out var d) && int.TryParse(d, out var dist) ? dist : int.MaxValue)
+                    .FirstOrDefault();
 
-                        // Get the IP on that WAN interface
-                        if (wanIface != null)
+                if (defaultRoute != null)
+                {
+                    if (defaultRoute.TryGetValue("gateway", out var gw))
+                        gateway = gw;
+                    if (defaultRoute.TryGetValue("interface", out var iface))
+                        wanIface = iface;
+
+                    // Get the IP on that WAN interface
+                    if (wanIface != null)
+                    {
+                        var addresses = await client.ExecuteAsync("/ip/address/print", ct);
+                        var wanAddr = addresses.FirstOrDefault(a =>
+                            a.TryGetValue("interface", out var ai) &&
+                            string.Equals(ai, wanIface, StringComparison.OrdinalIgnoreCase));
+                        if (wanAddr != null && wanAddr.TryGetValue("address", out var addr))
                         {
-                            var addresses = await client.ExecuteAsync("/ip/address/print", ct);
-                            var wanAddr = addresses.FirstOrDefault(a =>
-                                a.TryGetValue("interface", out var ai) &&
-                                string.Equals(ai, wanIface, StringComparison.OrdinalIgnoreCase));
-                            if (wanAddr != null && wanAddr.TryGetValue("address", out var addr))
-                            {
-                                var slash = addr.IndexOf('/');
-                                wanIp = slash > 0 ? addr[..slash] : addr;
-                            }
+                            var slash = addr.IndexOf('/');
+                            wanIp = slash > 0 ? addr[..slash] : addr;
                         }
                     }
-                }
-                catch { /* route query failed */ }
-            }
 
-            // If we still don't have a WAN interface, try the WanInterfaceList config
+                    // If no IP from address list, check DHCP client on that interface
+                    if (wanIp == null && wanIface != null)
+                    {
+                        try
+                        {
+                            var dhcpClients = await client.ExecuteAsync("/ip/dhcp-client/print", ct);
+                            var active = dhcpClients.FirstOrDefault(d =>
+                                d.TryGetValue("status", out var s) && s == "bound" &&
+                                d.TryGetValue("interface", out var di) &&
+                                string.Equals(di, wanIface, StringComparison.OrdinalIgnoreCase));
+                            if (active != null)
+                            {
+                                if (active.TryGetValue("address", out var addr))
+                                {
+                                    var slash = addr.IndexOf('/');
+                                    wanIp = slash > 0 ? addr[..slash] : addr;
+                                }
+                                if (gateway == null && active.TryGetValue("gateway", out var dhcpGw))
+                                    gateway = dhcpGw;
+                            }
+                        }
+                        catch { /* No DHCP client configured */ }
+                    }
+                }
+            }
+            catch { /* route query failed */ }
+
+            // Fallback: try the WanInterfaceList config if no route resolved
             if (wanIp == null && !string.IsNullOrWhiteSpace(device.WanInterfaceList))
             {
                 try

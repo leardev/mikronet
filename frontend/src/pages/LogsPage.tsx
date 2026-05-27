@@ -4,6 +4,7 @@ import { Card } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiTextBoxMultiple, mdiMagnify, mdiConnection, mdiLanDisconnect } from '@mdi/js';
+import { api } from '../api';
 import styles from './LogsPage.module.css';
 
 interface RouterLogEntry {
@@ -52,9 +53,7 @@ function getSeverityClass(topics: string): string {
 }
 
 async function fetchLogs(): Promise<LogsResponse> {
-  const res = await fetch('/api/v1/logs');
-  if (!res.ok) throw new Error('Failed to fetch logs');
-  return res.json();
+  return api.getLogs();
 }
 
 export function LogsPage() {

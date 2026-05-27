@@ -501,6 +501,7 @@ export interface OidcConfigUpdateDto {
 // API functions
 export const api = {
   getDashboard: () => fetchJson<DashboardDto>('/dashboard'),
+  getLogs: () => fetchJson<{ entries: { timestamp: string; time: string; topics: string; message: string }[]; connected: boolean }>('/logs'),
   getDevices: () => fetchJson<DeviceDto[]>('/devices'),
   getDevice: (id: string) => fetchJson<DeviceDto>(`/devices/${id}`),
   createDevice: (dto: DeviceCreateDto) => postJson<DeviceDto>('/devices', dto),

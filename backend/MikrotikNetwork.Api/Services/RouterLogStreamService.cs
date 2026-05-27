@@ -23,12 +23,12 @@ public sealed class RouterLogStreamService(
 
     public bool IsConnected => _connected;
 
-    /// <summary>Returns the most recent log entries (newest first, up to BufferSize), filtered by retention.</summary>
+    /// <summary>Returns the most recent log entries (oldest first, newest at bottom), filtered by retention.</summary>
     public IReadOnlyList<RouterLogEntry> GetRecentLogs()
     {
         var retentionDays = GetRetentionDays();
         var cutoff = DateTime.UtcNow.AddDays(-retentionDays);
-        return _buffer.Where(e => e.Timestamp >= cutoff).Reverse().ToList();
+        return _buffer.Where(e => e.Timestamp >= cutoff).ToList();
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
