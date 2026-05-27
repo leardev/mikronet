@@ -8,7 +8,7 @@
  * backend/Data/app-signatures.json and are resolved via the unified
  * GET /api/v1/icons/resolve/{name} endpoint.
  */
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   mdiEarth, mdiLock, mdiShieldOutline, mdiEmail, mdiConsole, mdiMessageText,
   mdiVideo, mdiRadio, mdiServer, mdiWifi, mdiCellphone, mdiHarddisk,
@@ -185,32 +185,80 @@ const APP_COLORS: Record<string, string> = {
 
 /* ------------------------------------------------------------------ */
 /*  FaviconImg — cached <img> with cascading domain fallback          */
+/*  Shows globe icon immediately, swaps to real favicon once loaded.   */
 /*  Tries: domain → each fallbackDomains entry → globe icon           */
 /* ------------------------------------------------------------------ */
+
+// Module-level cache: track URLs that have loaded successfully
+const loadedFavicons = new Set<string>();
+
 export function FaviconImg({ domain, fallbackDomain, fallbackDomains, size = 16, className }: { domain: string; fallbackDomain?: string; fallbackDomains?: string[]; size?: number; className?: string }) {
   // Build ordered list of unique domains to try
   const domains = useMemo(() => {
     const list: string[] = [domain];
     if (fallbackDomains) list.push(...fallbackDomains);
     else if (fallbackDomain) list.push(fallbackDomain);
-    // Dedupe while preserving order
     return [...new Map(list.map(d => [d.toLowerCase(), d])).values()];
   }, [domain, fallbackDomain, fallbackDomains]);
 
   const [level, setLevel] = useState(0);
+  const [loaded, setLoaded] = useState(() => {
+    // If already cached in our set, show immediately
+    if (domains.length > 0) {
+      const url = `/api/v1/icons/${encodeURIComponent(domains[0])}`;
+      return loadedFavicons.has(url);
+    }
+    return false;
+  });
 
-  if (level >= domains.length) return <MdiIcon path={mdiEarth} size={size} style={{ color: '#9ca3af' }} />;
+  const currentDomain = level < domains.length ? domains[level] : null;
+  const src = currentDomain ? `/api/v1/icons/${encodeURIComponent(currentDomain)}` : null;
+
+  const handleLoad = useCallback(() => {
+    if (src) loadedFavicons.add(src);
+    setLoaded(true);
+  }, [src]);
+
+  const handleError = useCallback(() => {
+    setLoaded(false);
+    setLevel(l => l + 1);
+  }, []);
+
+  // When level changes, check if the new URL is already cached
+  useEffect(() => {
+    if (src && loadedFavicons.has(src)) {
+      setLoaded(true);
+    } else {
+      setLoaded(false);
+    }
+  }, [src]);
+
+  // All domains exhausted — show globe permanently
+  if (level >= domains.length) {
+    return <MdiIcon path={mdiEarth} size={size} style={{ color: '#9ca3af' }} />;
+  }
+
   return (
-    <img
-      src={`/api/v1/icons/${encodeURIComponent(domains[level])}`}
-      alt=""
-      width={size}
-      height={size}
-      loading="lazy"
-      onError={() => setLevel(l => l + 1)}
-      className={className}
-      style={{ borderRadius: 3, flexShrink: 0 }}
-    />
+    <span style={{ position: 'relative', display: 'inline-flex', width: size, height: size, flexShrink: 0 }} className={className}>
+      {/* Globe placeholder — visible until image loads */}
+      {!loaded && <MdiIcon path={mdiEarth} size={size} style={{ color: '#9ca3af' }} />}
+      {/* Real favicon — hidden until loaded */}
+      <img
+        src={src!}
+        alt=""
+        width={size}
+        height={size}
+        onLoad={handleLoad}
+        onError={handleError}
+        style={{
+          borderRadius: 3,
+          position: loaded ? 'static' : 'absolute',
+          opacity: loaded ? 1 : 0,
+          top: 0,
+          left: 0,
+        }}
+      />
+    </span>
   );
 }
 

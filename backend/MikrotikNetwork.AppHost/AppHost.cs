@@ -15,7 +15,7 @@ var backend = builder.AddProject<Projects.MikrotikNetwork_Api>("backend")
     .WaitFor(postgres);
 
 var frontend = builder.AddViteApp("frontend", "../../frontend")
-    .WithNpm()
+    .WithNpm(install: false)
     .WithExternalHttpEndpoints()
     .WithEnvironment("API_TARGET", backend.GetEndpoint("http"))
     .WithHttpHealthCheck("/")

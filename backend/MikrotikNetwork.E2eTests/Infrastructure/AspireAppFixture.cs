@@ -19,26 +19,28 @@ public class AspireAppFixture : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+
         // Start the Aspire AppHost
         var appHost = await DistributedApplicationTestingBuilder
-            .CreateAsync<Projects.MikrotikNetwork_AppHost>();
+            .CreateAsync<Projects.MikrotikNetwork_AppHost>(cancellationToken: cts.Token);
 
         appHost.Services.AddLogging(logging =>
         {
-            logging.SetMinimumLevel(LogLevel.Information);
-            logging.AddFilter("Aspire.", LogLevel.Warning);
+            logging.SetMinimumLevel(LogLevel.Debug);
+            logging.AddFilter("Aspire.", LogLevel.Information);
         });
 
-        _app = await appHost.BuildAsync();
-        await _app.StartAsync();
+        _app = await appHost.BuildAsync(cts.Token);
+        await _app.StartAsync(cts.Token);
 
         // Wait for resources to be healthy
         await _app.ResourceNotifications
-            .WaitForResourceHealthyAsync("backend")
+            .WaitForResourceHealthyAsync("backend", cts.Token)
             .WaitAsync(TimeSpan.FromSeconds(120));
 
         await _app.ResourceNotifications
-            .WaitForResourceHealthyAsync("frontend")
+            .WaitForResourceHealthyAsync("frontend", cts.Token)
             .WaitAsync(TimeSpan.FromSeconds(120));
 
         // Resolve URLs

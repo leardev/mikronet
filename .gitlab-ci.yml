@@ -105,7 +105,9 @@ e2e-tests:
   script:
     - dotnet test backend/MikrotikNetwork.E2eTests/MikrotikNetwork.E2eTests.csproj
       --logger "trx;LogFileName=e2e-results.trx"
+      --logger "console;verbosity=normal"
       --results-directory backend/MikrotikNetwork.E2eTests/TestResults
+      --blame-hang-timeout 4m
   artifacts:
     when: always
     paths:
