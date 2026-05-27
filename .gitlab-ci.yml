@@ -90,8 +90,13 @@ e2e-tests:
     DOCKER_HOST: tcp://docker:2375
     DOCKER_TLS_CERTDIR: ""
   before_script:
-    # Install Docker CLI for Aspire container orchestration
+    # Install Docker CLI for Aspire container orchestration (postgres)
     - apt-get update && apt-get install -y docker.io
+    # Install Node.js for Vite frontend dev server
+    - curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+    - apt-get install -y nodejs
+    # Install frontend dependencies
+    - cd frontend && npm ci && cd ..
     # Install Playwright browser dependencies
     - dotnet tool install --global Microsoft.Playwright.CLI || true
     - export PATH="$PATH:$HOME/.dotnet/tools"

@@ -6,8 +6,7 @@ var postgres = builder.AddPostgres("postgres")
 
 var db = postgres.AddDatabase("mikrotik-network", "mikrotik_network");
 
-var backend = builder.AddDockerfile("backend", "../../backend", "Dockerfile")
-    .WithHttpEndpoint(targetPort: 8080)
+var backend = builder.AddProject<Projects.MikrotikNetwork_Api>("backend")
     .WithReference(db, "DefaultConnection")
     .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Production")
     .WithEnvironment("SEED_DEMO_DATA", "true")
@@ -15,8 +14,10 @@ var backend = builder.AddDockerfile("backend", "../../backend", "Dockerfile")
     .WithHttpHealthCheck("/api/v1/auth/status")
     .WaitFor(postgres);
 
-var frontend = builder.AddDockerfile("frontend", "../../frontend", "Dockerfile")
-    .WithHttpEndpoint(targetPort: 80)
+var frontend = builder.AddViteApp("frontend", "../../frontend")
+    .WithNpm()
+    .WithExternalHttpEndpoints()
+    .WithEnvironment("API_TARGET", backend.GetEndpoint("http"))
     .WithHttpHealthCheck("/")
     .WaitFor(backend);
 
