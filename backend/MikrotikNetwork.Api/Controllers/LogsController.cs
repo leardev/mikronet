@@ -5,7 +5,7 @@ namespace MikrotikNetwork.Api.Services;
 
 [ApiController]
 [Route("api/v1/[controller]")]
-[Authorize]
+[Authorize(Policy = AuthConstants.ViewerPolicy)]
 public class LogsController(RouterLogStreamService logStream) : ControllerBase
 {
     /// <summary>Returns the buffered recent router log entries (newest first).</summary>
