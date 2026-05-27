@@ -2,8 +2,21 @@ using MikrotikNetwork.Api.Services;
 
 namespace MikrotikNetwork.Tests.Services;
 
-public class ApplicationClassifierTests
+public class ApplicationClassifierTests : IClassFixture<ApplicationClassifierTests.SignaturesFixture>
 {
+    public class SignaturesFixture
+    {
+        public SignaturesFixture()
+        {
+            // Load actual signatures file once for all tests in this class
+            var path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "MikrotikNetwork.Api", "Data", "app-signatures.json");
+            if (File.Exists(path))
+                ApplicationClassifier.LoadSignatures(path);
+        }
+    }
+
+    public ApplicationClassifierTests(SignaturesFixture _) { }
+
     [Theory]
     [InlineData("TCP", 80, "HTTP")]
     [InlineData("TCP", 443, "HTTPS")]
@@ -168,5 +181,101 @@ public class ApplicationClassifierTests
     {
         var result = ApplicationClassifier.RefineByDomain("SSH", "google.com");
         Assert.Equal("SSH", result);
+    }
+
+    // === Signature-based refinement tests (require loaded signatures) ===
+
+    [Theory]
+    [InlineData("HTTPS", "netflix.com", "Netflix")]
+    [InlineData("HTTPS", "google.com", "Google")]
+    [InlineData("HTTPS", "facebook.com", "Facebook / Meta")]
+    [InlineData("HTTPS", "discord.com", "Discord")]
+    [InlineData("HTTPS", "spotify.com", "Spotify")]
+    [InlineData("HTTPS", "twitch.tv", "Twitch")]
+    [InlineData("HTTPS", "cloudflare.com", "Cloudflare")]
+    [InlineData("HTTPS", "amazon.com", "Amazon / AWS")]
+    [InlineData("HTTPS", "apple.com", "Apple")]
+    [InlineData("QUIC / HTTP3", "youtube.com", "YouTube")]
+    [InlineData("TCP/40800", "valvesoftware.com", "Steam")]
+    public void RefineByAsn_WithSignatures_RefinesByAsDomain(string current, string asDomain, string expected)
+    {
+        var result = ApplicationClassifier.RefineByAsn(current, null, asDomain);
+        Assert.Equal(expected, result);
+    }
+
+    [Theory]
+    [InlineData("HTTPS", "GOOGLE LLC", "Google")]
+    [InlineData("HTTPS", "NETFLIX INC", "Netflix")]
+    [InlineData("HTTPS", "FACEBOOK, INC.", "Facebook / Meta")]
+    [InlineData("HTTPS", "DISCORD INC.", "Discord")]
+    public void RefineByAsn_WithSignatures_RefinesByAsNameKeyword(string current, string asName, string expected)
+    {
+        var result = ApplicationClassifier.RefineByAsn(current, asName, null);
+        Assert.Equal(expected, result);
+    }
+
+    [Theory]
+    [InlineData("HTTPS", "video.netflix.com", "Netflix")]
+    [InlineData("HTTPS", "api.spotify.com", "Spotify")]
+    [InlineData("HTTPS", "cdn.discordapp.com", "Discord")]
+    [InlineData("HTTPS", "static.xx.fbcdn.net", "Facebook / Meta")]
+    [InlineData("HTTPS", "upload.youtube.com", "YouTube")]
+    public void RefineByDomain_WithSignatures_RefinesByDomainPattern(string current, string domain, string expected)
+    {
+        var result = ApplicationClassifier.RefineByDomain(current, domain);
+        Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void RefineByAsn_AsDomainTakesPriorityOverAsName()
+    {
+        // Even if AS name contains "GOOGLE", asDomain "netflix.com" should win
+        var result = ApplicationClassifier.RefineByAsn("HTTPS", "GOOGLE LLC", "netflix.com");
+        Assert.Equal("Netflix", result);
+    }
+
+    [Theory]
+    [InlineData("SSH")]
+    [InlineData("DNS")]
+    [InlineData("NTP")]
+    [InlineData("RDP")]
+    [InlineData("PostgreSQL")]
+    public void RefineByAsn_KnownServices_NotRefinable(string service)
+    {
+        var result = ApplicationClassifier.RefineByAsn(service, "GOOGLE LLC", "google.com");
+        Assert.Equal(service, result);
+    }
+
+    [Theory]
+    [InlineData("TCP/5101")]
+    [InlineData("UDP/8801")]
+    [InlineData("TCP/40800")]
+    public void RefineByAsn_HighPortLabels_AreRefinable(string label)
+    {
+        // High port labels should be refinable (returns different if signatures match)
+        var result = ApplicationClassifier.RefineByAsn(label, "GOOGLE LLC", "google.com");
+        Assert.Equal("Google", result); // refined by asDomain
+    }
+
+    [Fact]
+    public void LoadSignatures_NonExistentFile_DoesNotThrow()
+    {
+        // Should not throw, just prints a warning
+        ApplicationClassifier.LoadSignatures("/nonexistent/path/signatures.json");
+    }
+
+    [Fact]
+    public void Classify_UnknownProtocol_NoPort_ReturnsProtocol()
+    {
+        var result = ApplicationClassifier.Classify("VRRP", null, null);
+        Assert.Equal("VRRP", result);
+    }
+
+    [Fact]
+    public void Classify_LowUnknownPort_ReturnsOther()
+    {
+        // Port < 1024, not recognized → "Other"
+        var result = ApplicationClassifier.Classify("TCP", 7, null);
+        Assert.Equal("Other", result);
     }
 }

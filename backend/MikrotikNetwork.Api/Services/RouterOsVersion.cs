@@ -59,16 +59,34 @@ public static partial class RouterOsVersion
     }
 
     /// <summary>
-    /// Returns true if version <paramref name="installed"/> is older than
-    /// both <paramref name="latestStable"/> and <paramref name="latestLts"/>.
-    /// A device is only outdated if its version is strictly less than both latest releases.
+    /// Returns true if version <paramref name="installed"/> is outdated relative to
+    /// <paramref name="latestStable"/> and <paramref name="latestLts"/>.
+    /// A device is outdated unless:
+    ///   - Its version >= latestStable, OR
+    ///   - It's on the LTS branch (same major.minor) and >= latestLts.
+    /// Pre-release versions (rc/beta/alpha) of the current stable are considered outdated.
     /// </summary>
     public static bool IsOutdated(string installed, string? latestStable, string? latestLts)
     {
-        if (latestStable is not null && Compare(installed, latestStable) >= 0) return false;
-        if (latestLts is not null && Compare(installed, latestLts) >= 0) return false;
-        // If both are null we can't determine — not outdated
         if (latestStable is null && latestLts is null) return false;
+
+        // If installed >= latestStable → not outdated
+        if (latestStable is not null && Compare(installed, latestStable) >= 0) return false;
+
+        // If installed is on the LTS branch (same major.minor) and >= latestLts → not outdated
+        if (latestLts is not null)
+        {
+            var installedParsed = Parse(installed);
+            var ltsParsed = Parse(latestLts);
+            if (installedParsed is not null && ltsParsed is not null &&
+                installedParsed.Value.Major == ltsParsed.Value.Major &&
+                installedParsed.Value.Minor == ltsParsed.Value.Minor &&
+                Compare(installed, latestLts) >= 0)
+            {
+                return false;
+            }
+        }
+
         return true;
     }
 }

@@ -40,13 +40,20 @@ public class RouterOsVersionTests
     }
 
     [Theory]
-    [InlineData("7.23rc2", "7.22.3", "7.21.4", false)]  // rc is ahead of both → not outdated
+    [InlineData("7.23rc2", "7.22.3", "7.21.4", false)]  // rc is ahead of stable → not outdated
     [InlineData("7.22.3", "7.22.3", "7.21.4", false)]    // matches stable → not outdated
-    [InlineData("7.21.4", "7.22.3", "7.21.4", false)]    // matches LTS → not outdated
-    [InlineData("7.20", "7.22.3", "7.21.4", true)]       // older than both → outdated
-    [InlineData("7.22", "7.22.3", "7.21.4", false)]      // >= LTS → not outdated
-    [InlineData("7.15.3", "7.22.3", "7.21.4", true)]     // very old → outdated
-    [InlineData("7.23beta1", "7.22.3", "7.21.4", false)] // beta ahead → not outdated
+    [InlineData("7.21.4", "7.22.3", "7.21.4", false)]    // matches LTS (same branch) → not outdated
+    [InlineData("7.20", "7.22.3", "7.21.4", true)]       // older than both, not on LTS branch → outdated
+    [InlineData("7.22", "7.22.3", "7.21.4", true)]       // below stable, not on LTS branch → outdated
+    [InlineData("7.15.3", "7.22.3", "7.21.4", true)]     // very old, not on LTS branch → outdated
+    [InlineData("7.23beta1", "7.22.3", "7.21.4", false)] // beta ahead of stable → not outdated
+    // User-reported scenarios: stable is 7.23
+    [InlineData("7.23rc2", "7.23", "7.15.3", true)]      // testing track (rc2 < 7.23 stable) → outdated
+    [InlineData("7.22.1", "7.23", "7.15.3", true)]       // stable track but behind → outdated
+    [InlineData("7.23", "7.23", "7.15.3", false)]        // matches stable → not outdated
+    [InlineData("7.15.3", "7.23", "7.15.3", false)]      // matches LTS branch → not outdated
+    [InlineData("7.15.2", "7.23", "7.15.3", true)]       // on LTS branch but behind → outdated
+    [InlineData("7.24rc1", "7.23", "7.15.3", false)]     // testing ahead of stable → not outdated
     public void IsOutdated_DetectsCorrectly(string installed, string? stable, string? lts, bool expected)
     {
         Assert.Equal(expected, RouterOsVersion.IsOutdated(installed, stable, lts));
