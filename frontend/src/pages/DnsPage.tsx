@@ -13,6 +13,7 @@ import { PageHeader } from '../components/PageHeader';
 import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelector';
 import { MdiIcon } from '../components/MdiIcon';
 import { FaviconImg } from '../components/AppIcons';
+import { DeviceIcon, guessIcon } from '../components/DeviceIcon';
 import { buildFaviconDomains } from '../utils';
 import { getDomainCategory, getActiveCategories, CATEGORIES } from '../domainCategories';
 import { mdiMagnify, mdiAccount, mdiEarth, mdiChevronRight, mdiChevronLeft, mdiTag } from '@mdi/js';
@@ -114,6 +115,22 @@ export function DnsPage() {
     queryFn: () => api.getDnsClientNames(),
     staleTime: 60_000,
   });
+
+  const { data: clients } = useQuery({
+    queryKey: ['clients'],
+    queryFn: () => api.getClients(),
+    staleTime: 60_000,
+  });
+
+  const clientIconMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    if (!clients) return map;
+    for (const c of clients) {
+      const icon = (c.icon && c.icon !== 'unknown') ? c.icon : guessIcon(c.hostname, c.macVendor);
+      if (c.ipAddress) map[c.ipAddress] = icon;
+    }
+    return map;
+  }, [clients]);
 
   const { data: queries, isLoading: queriesLoading } = useQuery({
     queryKey: ['dns-queries', hours, queryPage, debouncedFilter, selectedClient?.clientIp],
@@ -386,6 +403,7 @@ export function DnsPage() {
                         }}
                       >
                         <span className={styles.rankNum}>{i + 1}</span>
+                        {clientIconMap[c.clientIp] && <DeviceIcon icon={clientIconMap[c.clientIp]} size={14} />}
                         <div className={styles.rankInfo}>
                           <div className={`${styles.rankName} mono`}>{c.clientIp}{clientNames[c.clientIp] && <><span className={styles.clientNameSep}>·</span><span className={styles.clientName}>{clientNames[c.clientIp]}</span></>}</div>
                           <div className={styles.rankMeta}>{c.domainCount} domain{c.domainCount !== 1 ? 's' : ''} · {formatRelative(c.lastSeen)}</div>
