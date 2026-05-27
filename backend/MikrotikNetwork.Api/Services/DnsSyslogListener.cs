@@ -22,6 +22,7 @@ namespace MikrotikNetwork.Api.Services;
 /// </summary>
 public partial class DnsSyslogListener(
     IServiceScopeFactory scopeFactory,
+    IConfiguration configuration,
     ILogger<DnsSyslogListener> logger) : BackgroundService
 {
     private const int DefaultPort = 5353;
@@ -40,7 +41,7 @@ public partial class DnsSyslogListener(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        int port = DefaultPort;
+        int port = configuration.GetValue<int?>("Dns:SyslogPort") ?? DefaultPort;
 
         using var udp = new UdpClient(new IPEndPoint(IPAddress.Any, port));
         logger.LogInformation("DNS syslog listener started on UDP :{Port}", port);
