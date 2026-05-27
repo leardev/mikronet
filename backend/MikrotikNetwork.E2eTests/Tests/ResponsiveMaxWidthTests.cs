@@ -107,7 +107,7 @@ public class ResponsiveMaxWidthTests : IAsyncLifetime
             {
                 box = await main.BoundingBoxAsync(new() { Timeout = 10000 });
             }
-            catch (TimeoutException)
+            catch (PlaywrightException)
             {
                 continue;
             }

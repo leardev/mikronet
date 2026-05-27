@@ -43,11 +43,12 @@ public class MobileNavigationTests : MobileTestBase
             await Expect(navLink).ToBeVisibleAsync();
         }
 
-        // Click overlay to close
+        // Click overlay to close — use Force because the sidebar (z-index 100)
+        // overlaps the overlay (z-index 99) at the center on narrow viewports
         var overlay = Page.Locator("[class*='overlay']");
         if (await overlay.CountAsync() > 0)
         {
-            await overlay.ClickAsync();
+            await overlay.ClickAsync(new() { Force = true });
         }
         else
         {
