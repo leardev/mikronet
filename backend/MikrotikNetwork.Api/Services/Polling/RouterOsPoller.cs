@@ -554,6 +554,8 @@ public sealed class RouterOsPoller : IDevicePoller
                         r.TryGetValue("active", out var a) && a == "true")
                     .OrderBy(r =>
                         r.TryGetValue("distance", out var d) && int.TryParse(d, out var dist) ? dist : int.MaxValue)
+                    .ThenBy(r =>
+                        r.TryGetValue("routing-table", out var rt) && rt == "main" ? 0 : 1)
                     .FirstOrDefault();
 
                 if (defaultRoute != null)
@@ -563,22 +565,17 @@ public sealed class RouterOsPoller : IDevicePoller
                     if (defaultRoute.TryGetValue("interface", out var iface))
                         wanIface = iface;
 
-                    // Get the IP on that WAN interface
-                    if (wanIface != null)
+                    // If interface is empty but gateway is an interface name (not an IP),
+                    // use it as wanIface — common for PPPoE routes (gateway=pppoe-out1)
+                    if (string.IsNullOrEmpty(wanIface) && !string.IsNullOrEmpty(gateway) &&
+                        !System.Net.IPAddress.TryParse(gateway, out _))
                     {
-                        var addresses = await client.ExecuteAsync("/ip/address/print", ct);
-                        var wanAddr = addresses.FirstOrDefault(a =>
-                            a.TryGetValue("interface", out var ai) &&
-                            string.Equals(ai, wanIface, StringComparison.OrdinalIgnoreCase));
-                        if (wanAddr != null && wanAddr.TryGetValue("address", out var addr))
-                        {
-                            var slash = addr.IndexOf('/');
-                            wanIp = slash > 0 ? addr[..slash] : addr;
-                        }
+                        wanIface = gateway;
                     }
 
-                    // If no IP from address list, check DHCP client on that interface
-                    if (wanIp == null && wanIface != null)
+                    // Get the IP on that WAN interface
+                    // Prefer DHCP client address on the WAN interface (most reliable for dynamic WAN)
+                    if (wanIface != null)
                     {
                         try
                         {
@@ -599,6 +596,21 @@ public sealed class RouterOsPoller : IDevicePoller
                             }
                         }
                         catch { /* No DHCP client configured */ }
+                    }
+
+                    // Fallback: get IP from address list (skip disabled entries)
+                    if (wanIp == null && wanIface != null)
+                    {
+                        var addresses = await client.ExecuteAsync("/ip/address/print", ct);
+                        var wanAddr = addresses.FirstOrDefault(a =>
+                            a.TryGetValue("interface", out var ai) &&
+                            string.Equals(ai, wanIface, StringComparison.OrdinalIgnoreCase) &&
+                            !(a.TryGetValue("disabled", out var dis) && dis == "true"));
+                        if (wanAddr != null && wanAddr.TryGetValue("address", out var addrFallback))
+                        {
+                            var slash = addrFallback.IndexOf('/');
+                            wanIp = slash > 0 ? addrFallback[..slash] : addrFallback;
+                        }
                     }
                 }
             }
