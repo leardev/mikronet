@@ -35,17 +35,7 @@ public abstract class E2eTestBase : IAsyncLifetime
 
     protected async Task Authenticate()
     {
-        // Get a test JWT from the backend
-        var response = await Page.APIRequest.PostAsync(
-            $"{App.BackendUrl}/api/v1/auth/test-token",
-            new APIRequestContextOptions
-            {
-                DataObject = new { username = "e2e-admin", role = "admin" }
-            });
-
-        var body = await response.JsonAsync();
-        var token = body?.GetProperty("token").GetString()
-            ?? throw new InvalidOperationException("Failed to get test token");
+        var token = await FetchTestToken("e2e-admin", "admin");
 
         // Navigate to frontend and inject token into localStorage
         await Page.GotoAsync("/");
@@ -55,19 +45,47 @@ public abstract class E2eTestBase : IAsyncLifetime
 
     protected async Task AuthenticateAsViewer()
     {
-        var response = await Page.APIRequest.PostAsync(
-            $"{App.BackendUrl}/api/v1/auth/test-token",
-            new APIRequestContextOptions
-            {
-                DataObject = new { username = "e2e-viewer", role = "viewer" }
-            });
-
-        var body = await response.JsonAsync();
-        var token = body?.GetProperty("token").GetString()
-            ?? throw new InvalidOperationException("Failed to get test token");
-
+        var token = await FetchTestToken("e2e-viewer", "viewer");
         await Page.EvaluateAsync($"localStorage.setItem('test_jwt_token', '{token}')");
         await Page.ReloadAsync();
+    }
+
+    private async Task<string> FetchTestToken(string username, string role)
+    {
+        const int maxAttempts = 3;
+        Exception? lastEx = null;
+
+        for (int attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            try
+            {
+                var response = await Page.APIRequest.PostAsync(
+                    $"{App.BackendUrl}/api/v1/auth/test-token",
+                    new APIRequestContextOptions
+                    {
+                        DataObject = new { username, role }
+                    });
+
+                if (!response.Ok)
+                {
+                    var text = await response.TextAsync();
+                    throw new InvalidOperationException(
+                        $"test-token returned HTTP {response.Status}: {text}");
+                }
+
+                var body = await response.JsonAsync();
+                return body?.GetProperty("token").GetString()
+                    ?? throw new InvalidOperationException("test-token response had no 'token' field");
+            }
+            catch (Exception ex) when (attempt < maxAttempts)
+            {
+                lastEx = ex;
+                await Task.Delay(TimeSpan.FromSeconds(2 * attempt));
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"Failed to obtain test token after {maxAttempts} attempts", lastEx);
     }
 
     protected async Task WaitForLoading()

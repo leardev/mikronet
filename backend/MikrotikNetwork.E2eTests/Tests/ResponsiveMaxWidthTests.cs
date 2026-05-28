@@ -25,19 +25,42 @@ public class ResponsiveMaxWidthTests : IAsyncLifetime
         _page = await _context.NewPageAsync();
 
         // Authenticate
-        var response = await _page.APIRequest.PostAsync(
-            $"{_app.BackendUrl}/api/v1/auth/test-token",
-            new APIRequestContextOptions
-            {
-                DataObject = new { username = "e2e-admin", role = "admin" }
-            });
-        var body = await response.JsonAsync();
-        var token = body?.GetProperty("token").GetString()
-            ?? throw new InvalidOperationException("Failed to get test token");
-
+        var token = await FetchTestTokenAsync("e2e-admin", "admin");
         await _page.GotoAsync("/");
         await _page.EvaluateAsync($"localStorage.setItem('test_jwt_token', '{token}')");
         await _page.ReloadAsync();
+    }
+
+    private async Task<string> FetchTestTokenAsync(string username, string role)
+    {
+        const int maxAttempts = 3;
+        Exception? lastEx = null;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            try
+            {
+                var response = await _page.APIRequest.PostAsync(
+                    $"{_app.BackendUrl}/api/v1/auth/test-token",
+                    new APIRequestContextOptions
+                    {
+                        DataObject = new { username, role }
+                    });
+                if (!response.Ok)
+                {
+                    var text = await response.TextAsync();
+                    throw new InvalidOperationException($"test-token returned HTTP {response.Status}: {text}");
+                }
+                var body = await response.JsonAsync();
+                return body?.GetProperty("token").GetString()
+                    ?? throw new InvalidOperationException("test-token response had no 'token' field");
+            }
+            catch (Exception ex) when (attempt < maxAttempts)
+            {
+                lastEx = ex;
+                await Task.Delay(TimeSpan.FromSeconds(2 * attempt));
+            }
+        }
+        throw new InvalidOperationException($"Failed to obtain test token after {maxAttempts} attempts", lastEx);
     }
 
     public async Task DisposeAsync()
