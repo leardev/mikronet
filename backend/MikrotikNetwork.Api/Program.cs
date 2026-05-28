@@ -84,28 +84,36 @@ builder.Services.AddControllers();
 // OpenAPI / Swagger
 builder.Services.AddOpenApi();
 
-// Rate limiting — per-client IP
+// Rate limiting — per-client IP (disabled in test mode to allow E2E test throughput)
+var isTestMode = !string.IsNullOrEmpty(
+    builder.Configuration["TestJwtKey"] ?? Environment.GetEnvironmentVariable("TEST_JWT_KEY"));
+
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.AddPolicy("PerClient", httpContext =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            factory: _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 200,
-                Window = TimeSpan.FromMinutes(1),
-                QueueLimit = 0,
-            }));
-    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            factory: _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = 600,
-                Window = TimeSpan.FromMinutes(1),
-                QueueLimit = 0,
-            }));
+        isTestMode
+            ? RateLimitPartition.GetNoLimiter<string>("test")
+            : RateLimitPartition.GetFixedWindowLimiter(
+                partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                factory: _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 200,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                }));
+    options.GlobalLimiter = isTestMode
+        ? PartitionedRateLimiter.Create<HttpContext, string>(
+            _ => RateLimitPartition.GetNoLimiter<string>("test"))
+        : PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+            RateLimitPartition.GetFixedWindowLimiter(
+                partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                factory: _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 600,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                }));
 });
 
 // CORS — configurable origin (defaults to dev server)
