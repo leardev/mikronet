@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { execSync } from 'child_process'
+import { resolve } from 'path'
 
 const gitHash = process.env.GIT_HASH
   || (() => { try { return execSync('git rev-parse --short HEAD').toString().trim(); } catch { return 'dev'; } })();
@@ -13,6 +14,12 @@ export default defineConfig({
   },
   build: {
     chunkSizeWarningLimit: 3000,
+    rollupOptions: {
+      input: {
+        main: resolve(__dirname, 'index.html'),
+        silentRenew: resolve(__dirname, 'silent-renew.html'),
+      },
+    },
   },
   server: {
     proxy: {

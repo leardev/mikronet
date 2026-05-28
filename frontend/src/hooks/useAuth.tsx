@@ -95,10 +95,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             client_id: oidcConfig.clientId,
             redirect_uri: `${window.location.origin}/`,
             post_logout_redirect_uri: `${window.location.origin}/`,
+            silent_redirect_uri: `${window.location.origin}/silent-renew.html`,
             response_type: 'code',
-            scope: 'openid profile email groups',
+            // offline_access requests a refresh token so sessions survive past access token expiry
+            scope: 'openid profile email groups offline_access',
             userStore: new WebStorageStateStore({ store: window.localStorage }),
             automaticSilentRenew: true,
+            // Attempt renewal 5 minutes before expiry
+            accessTokenExpiringNotificationTimeInSeconds: 300,
+          });
+
+          // Log silent renew failures instead of silently dropping them
+          mgr.events.addSilentRenewError((err) => {
+            console.warn('[Auth] Silent renew failed:', err);
           });
 
           if (!cancelled) setUserManager(mgr);
@@ -124,6 +133,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
           } else {
             currentUser = await mgr.getUser();
+          }
+
+          // If user exists but token is expired, attempt a silent renew using the refresh token
+          if (currentUser && currentUser.expired) {
+            try {
+              currentUser = await mgr.signinSilent();
+            } catch (err) {
+              console.warn('[Auth] Silent renew on load failed:', err);
+              currentUser = null;
+            }
           }
 
           if (!cancelled) setUser(currentUser);

@@ -174,7 +174,7 @@ public class AuthController(AppDbContext db, IConfiguration configuration) : Con
             issuer: "test-issuer",
             audience: "test-audience",
             claims: claims,
-            expires: DateTime.UtcNow.AddHours(1),
+            expires: DateTime.UtcNow.AddDays(7),
             signingCredentials: creds
         );
 
