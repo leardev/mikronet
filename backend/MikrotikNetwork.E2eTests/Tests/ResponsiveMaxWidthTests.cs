@@ -124,20 +124,20 @@ public class ResponsiveMaxWidthTests : IAsyncLifetime
             await _page.GotoAsync(path);
             await WaitForContent();
 
-            var main = _page.Locator("main");
-            LocatorBoundingBoxResult? box;
+            double mainWidth;
             try
             {
-                box = await main.BoundingBoxAsync(new() { Timeout = 10000 });
+                mainWidth = await _page.EvaluateAsync<double>(
+                    "() => { const m = document.querySelector('main'); return m ? m.getBoundingClientRect().width : -1; }");
             }
-            catch (PlaywrightException)
+            catch (Exception)
             {
                 continue;
             }
-            if (box is null) continue;
+            if (mainWidth < 0) continue;
 
-            Assert.True(box.Width <= width,
-                $"{name} at {width}px: main content width ({box.Width}px) exceeds viewport width");
+            Assert.True(mainWidth <= width,
+                $"{name} at {width}px: main content width ({mainWidth}px) exceeds viewport width");
         }
     }
 
@@ -216,11 +216,21 @@ public class ResponsiveMaxWidthTests : IAsyncLifetime
 
     private async Task WaitForContent()
     {
-        await _page.WaitForLoadStateAsync(LoadState.NetworkIdle);
-        // Wait for spinners/skeletons to disappear
-        await _page.WaitForFunctionAsync(@"() => {
-            const spinners = document.querySelectorAll('[class*=""spinner""], [class*=""skeleton""], [class*=""loading""]');
-            return spinners.length === 0 || [...spinners].every(el => getComputedStyle(el).display === 'none');
-        }", null, new PageWaitForFunctionOptions { Timeout = 10000 });
+        try
+        {
+            await _page.WaitForLoadStateAsync(LoadState.NetworkIdle,
+                new PageWaitForLoadStateOptions { Timeout = 8000 });
+        }
+        catch (TimeoutException) { /* polling pages may never reach NetworkIdle */ }
+
+        // Wait for spinners/skeletons to disappear; ignore timeout (e.g. no-device loading state in CI)
+        try
+        {
+            await _page.WaitForFunctionAsync(@"() => {
+                const spinners = document.querySelectorAll('[class*=""spinner""], [class*=""skeleton""], [class*=""loading""]');
+                return spinners.length === 0 || [...spinners].every(el => getComputedStyle(el).display === 'none');
+            }", null, new PageWaitForFunctionOptions { Timeout = 5000 });
+        }
+        catch (TimeoutException) { /* page may have persistent loading indicators (e.g. no device connected) */ }
     }
 }

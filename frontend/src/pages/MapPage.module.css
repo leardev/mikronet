@@ -25,7 +25,7 @@
 /* Summary stat cards */
 .statsRow {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -49,6 +49,8 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
   border-radius: 8px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .statIcon {
@@ -63,12 +65,20 @@
   flex-shrink: 0;
 }
 
+.statCard > div:last-child {
+  min-width: 0;
+  flex: 1;
+}
+
 .statValue {
   font-size: 20px;
   font-weight: 600;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .statLabel {
