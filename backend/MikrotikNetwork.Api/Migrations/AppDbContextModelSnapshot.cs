@@ -17,7 +17,7 @@ namespace MikrotikNetwork.Api.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.8")
+                .HasAnnotation("ProductVersion", "10.0.9")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -953,6 +953,10 @@ namespace MikrotikNetwork.Api.Migrations
 
                     b.HasIndex("Timestamp", "DestinationCountry")
                         .HasFilter("\"IsRouterOriginated\" = false");
+
+                    b.HasIndex("Port", "Protocol", "Application")
+                        .HasDatabaseName("IX_TrafficEntries_Port_Protocol_Application")
+                        .HasFilter("\"Port\" IS NOT NULL");
 
                     b.ToTable("TrafficEntries");
                 });

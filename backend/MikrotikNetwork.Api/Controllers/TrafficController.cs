@@ -29,25 +29,11 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             query = query.Where(t => t.DeviceId == deviceId.Value);
         query = ApplyExternalFilter(query, externalOnly);
 
-        var grouped = await query
-            .GroupBy(t => t.Application)
-            .Select(g => new
-            {
-                Application = g.Key,
-                TxBytes = g.Sum(t => t.TxBytes),
-                RxBytes = g.Sum(t => t.RxBytes)
-            })
-            .OrderByDescending(g => g.TxBytes + g.RxBytes)
-            .ToListAsync();
-
-        var totalTx = grouped.Sum(g => g.TxBytes);
-        var totalRx = grouped.Sum(g => g.RxBytes);
-        var grandTotal = totalTx + totalRx;
-
-        // Fetch top destinations per application (top 5 each)
-        var appNames = grouped.Select(g => g.Application).ToList();
+        // Single grouped scan of the time window (this table is tens of millions of rows /
+        // ~20GB, so avoid a second pass over the same rows). Per-application totals are
+        // derived in-memory from this result instead of issuing a separate GroupBy(Application)
+        // query — the destination-level grouping already contains every row in `query`.
         var destQuery = await query
-            .Where(t => appNames.Contains(t.Application))
             .GroupBy(t => new { t.Application, t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Port, t.Protocol })
             .Select(g => new
             {
@@ -61,6 +47,21 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                 RxBytes = g.Sum(t => t.RxBytes)
             })
             .ToListAsync();
+
+        var grouped = destQuery
+            .GroupBy(d => d.Application)
+            .Select(g => new
+            {
+                Application = g.Key,
+                TxBytes = g.Sum(d => d.TxBytes),
+                RxBytes = g.Sum(d => d.RxBytes)
+            })
+            .OrderByDescending(g => g.TxBytes + g.RxBytes)
+            .ToList();
+
+        var totalTx = grouped.Sum(g => g.TxBytes);
+        var totalRx = grouped.Sum(g => g.RxBytes);
+        var grandTotal = totalTx + totalRx;
 
         var destByApp = destQuery
             .GroupBy(d => d.Application)

@@ -7,6 +7,26 @@
     <AllowMissingPrunePackageData>true</AllowMissingPrunePackageData>
   </PropertyGroup>
 
+  <!-- GC tuning for the constrained production container (1Gi memory limit — see
+       backend.resources in the leehman-k3s helm chart). The ASP.NET Core SDK defaults to
+       Server GC, which uses large per-core heap segments sized for throughput, not for a
+       1-CPU/1Gi container. Workstation GC (non-concurrent) has a much smaller footprint,
+       and GCHeapHardLimitPercent caps the managed heap to a fraction of the container's
+       cgroup memory limit so it can't grow to consume all of it — leaving headroom for
+       non-GC memory (native allocations, thread stacks, Npgsql/Kestrel buffers, the GeoIP
+       MMDB mapping) instead of the process getting OOMKilled. -->
+  <PropertyGroup>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+
+  <!-- GCHeapHardLimitPercent has no dedicated MSBuild property shortcut (unlike
+       Server/ConcurrentGarbageCollection above), so it must be added as a raw
+       runtimeconfig.json knob. -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimitPercent" Value="60" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="MaxMind.Db" Version="5.1.0" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.9" />

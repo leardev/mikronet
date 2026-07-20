@@ -89,6 +89,13 @@ public class AppDbContext : DbContext
                 .HasFilter("\"IsRouterOriginated\" = false");
             e.HasIndex(t => new { t.Timestamp, t.DestinationCountry })
                 .HasFilter("\"IsRouterOriginated\" = false");
+            // Covering index for the startup "unresolved application" reclassification scan
+            // in Program.cs (WHERE Port IS NOT NULL AND Application = Protocol || '/' || Port).
+            // Without this, Postgres does a full sequential scan of TrafficEntries, which
+            // times out once the table reaches tens of millions of rows.
+            e.HasIndex(t => new { t.Port, t.Protocol, t.Application })
+                .HasFilter("\"Port\" IS NOT NULL")
+                .HasDatabaseName("IX_TrafficEntries_Port_Protocol_Application");
             e.HasOne(t => t.Device).WithMany().HasForeignKey(t => t.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });
 

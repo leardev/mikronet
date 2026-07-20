@@ -155,35 +155,51 @@ using (var scope = app.Services.CreateScope())
     {
         DemoSeedService.Seed(db);
     }
+}
 
-    // Reclassify traffic entries that still have raw protocol/port labels (e.g. "TCP/3260")
-    // Use distinct protocol/port combos + server-side ExecuteUpdate to avoid loading all rows into memory
-    var unresolvedCombos = db.TrafficEntries
-        .Where(t => t.Port != null && t.Application == t.Protocol + "/" + t.Port)
-        .Select(t => new { t.Protocol, t.Port })
-        .Distinct()
-        .ToList();
-    if (unresolvedCombos.Count > 0)
+// Reclassify traffic entries that still have raw protocol/port labels (e.g. "TCP/3260").
+// Runs in the background instead of blocking startup: TrafficEntries has grown to tens of
+// millions of rows (~20GB+), and this reclassification is a data-quality touch-up that isn't
+// required before the app can start accepting requests. Use distinct protocol/port combos +
+// server-side ExecuteUpdate to avoid loading all rows into memory.
+_ = Task.Run(async () =>
+{
+    try
     {
-        var updated = 0;
-        foreach (var combo in unresolvedCombos)
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        var unresolvedCombos = await db.TrafficEntries
+            .Where(t => t.Port != null && t.Application == t.Protocol + "/" + t.Port)
+            .Select(t => new { t.Protocol, t.Port })
+            .Distinct()
+            .ToListAsync();
+        if (unresolvedCombos.Count > 0)
         {
-            var oldApp = combo.Protocol + "/" + combo.Port;
-            var newApp = ApplicationClassifier.Classify(combo.Protocol, combo.Port, null);
-            if (newApp != oldApp)
+            var updated = 0;
+            foreach (var combo in unresolvedCombos)
             {
-                var count = db.TrafficEntries
-                    .Where(t => t.Application == oldApp)
-                    .ExecuteUpdate(s => s.SetProperty(t => t.Application, newApp));
-                updated += count;
+                var oldApp = combo.Protocol + "/" + combo.Port;
+                var newApp = ApplicationClassifier.Classify(combo.Protocol, combo.Port, null);
+                if (newApp != oldApp)
+                {
+                    var count = await db.TrafficEntries
+                        .Where(t => t.Application == oldApp)
+                        .ExecuteUpdateAsync(s => s.SetProperty(t => t.Application, newApp));
+                    updated += count;
+                }
+            }
+            if (updated > 0)
+            {
+                Console.WriteLine($"[Startup] Reclassified {updated} traffic entries with updated port mappings");
             }
         }
-        if (updated > 0)
-        {
-            Console.WriteLine($"[Startup] Reclassified {updated} traffic entries with updated port mappings");
-        }
     }
-}
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[Startup] Background traffic reclassification failed: {ex.Message}");
+    }
+});
 
 app.UseCors();
 
