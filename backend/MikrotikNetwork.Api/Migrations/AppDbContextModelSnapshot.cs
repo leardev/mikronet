@@ -627,11 +627,11 @@ namespace MikrotikNetwork.Api.Migrations
 
                     b.HasIndex("Domain");
 
-                    b.HasIndex("Timestamp");
+                    b.HasIndex(new[] { "Timestamp" }, "IX_DnsQueries_Timestamp");
 
-                    b.HasIndex("Timestamp", "ClientIp");
+                    b.HasIndex(new[] { "Timestamp" }, "IX_DnsQueries_Timestamp_Covering");
 
-                    b.HasIndex("Timestamp", "Domain");
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Timestamp" }, "IX_DnsQueries_Timestamp_Covering"), new[] { "ClientIp", "Domain" });
 
                     b.ToTable("DnsQueries");
                 });

@@ -18,20 +18,27 @@ namespace MikrotikNetwork.Api.Migrations
                 name: "IX_TrafficEntries_Timestamp_DestinationCountry",
                 table: "TrafficEntries");
 
-            migrationBuilder.CreateIndex(
-                name: "IX_TrafficEntries_Timestamp_Covering",
-                table: "TrafficEntries",
-                column: "Timestamp",
-                filter: "\"IsRouterOriginated\" = false")
-                .Annotation("Npgsql:IndexInclude", new[] { "DeviceId", "Application", "Protocol", "Port", "TxBytes", "RxBytes", "SourceIp", "SourceMac", "DestinationIp", "DestinationDomain", "DestinationAsn", "DestinationCountry" });
+            // TrafficEntries has grown to tens of millions of rows, so a plain CreateIndex
+            // would hold a lock that blocks writes for the duration of the build. CONCURRENTLY
+            // avoids that but cannot run inside a transaction, hence suppressTransaction below.
+            migrationBuilder.Sql(
+                """
+                CREATE INDEX CONCURRENTLY IF NOT EXISTS "IX_TrafficEntries_Timestamp_Covering"
+                ON "TrafficEntries" ("Timestamp")
+                INCLUDE ("DeviceId", "Application", "Protocol", "Port", "TxBytes", "RxBytes", "SourceIp", "SourceMac", "DestinationIp", "DestinationDomain", "DestinationAsn", "DestinationCountry")
+                WHERE "IsRouterOriginated" = false;
+                """,
+                suppressTransaction: true);
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.DropIndex(
-                name: "IX_TrafficEntries_Timestamp_Covering",
-                table: "TrafficEntries");
+            migrationBuilder.Sql(
+                """
+                DROP INDEX CONCURRENTLY IF EXISTS "IX_TrafficEntries_Timestamp_Covering";
+                """,
+                suppressTransaction: true);
 
             migrationBuilder.CreateIndex(
                 name: "IX_TrafficEntries_Timestamp_Application",

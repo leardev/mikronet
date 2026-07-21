@@ -239,12 +239,18 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<DnsQuery>(e =>
         {
             e.HasKey(q => q.Id);
-            e.HasIndex(q => q.Timestamp);
+            e.HasIndex(q => q.Timestamp, "IX_DnsQueries_Timestamp");
             e.HasIndex(q => q.ClientIp);
             e.HasIndex(q => q.Domain);
-            // Covering indexes for stats aggregations
-            e.HasIndex(q => new { q.Timestamp, q.Domain });
-            e.HasIndex(q => new { q.Timestamp, q.ClientIp });
+            // Wide covering index for the near-universal "Timestamp >= since" filter used by
+            // /api/v1/dns/stats, /top-domains, and /top-clients. Including ClientIp and Domain
+            // lets Postgres satisfy the COUNT(DISTINCT ...) / GroupBy + distinct-count aggregates
+            // with an index-only scan instead of a range scan followed by a random heap fetch per
+            // row for every matching DNS query — the latter is what made those endpoints slow on
+            // large tables. Supersedes the narrower (Timestamp, Domain) / (Timestamp, ClientIp)
+            // composite indexes previously added, which are now redundant subsets of this one.
+            e.HasIndex(q => q.Timestamp, "IX_DnsQueries_Timestamp_Covering")
+                .IncludeProperties(q => new { q.ClientIp, q.Domain });
         });
 
         modelBuilder.Entity<DomainCategoryCache>(e =>
