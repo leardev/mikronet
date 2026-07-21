@@ -80,15 +80,12 @@ public class AppDbContext : DbContext
         {
             e.HasKey(t => t.Id);
             e.HasIndex(t => new { t.DeviceId, t.Timestamp });
-            e.HasIndex(t => t.Timestamp); // Most queries filter by time range without DeviceId
+            // Plain (unfiltered) time-range index — used by the few queries that don't filter on
+            // IsRouterOriginated (e.g. per-client traffic lookups, retention purges).
+            e.HasIndex(t => t.Timestamp, "IX_TrafficEntries_Timestamp");
             e.HasIndex(t => t.Application);
             e.HasIndex(t => t.SourceMac);
             e.HasIndex(t => t.DestinationCountry);
-            // Partial covering indexes for the common IsRouterOriginated=false filter
-            e.HasIndex(t => new { t.Timestamp, t.Application })
-                .HasFilter("\"IsRouterOriginated\" = false");
-            e.HasIndex(t => new { t.Timestamp, t.DestinationCountry })
-                .HasFilter("\"IsRouterOriginated\" = false");
             // Covering index for the startup "unresolved application" reclassification scan
             // in Program.cs (WHERE Port IS NOT NULL AND Application = Protocol || '/' || Port).
             // Without this, Postgres does a full sequential scan of TrafficEntries, which
@@ -96,6 +93,30 @@ public class AppDbContext : DbContext
             e.HasIndex(t => new { t.Port, t.Protocol, t.Application })
                 .HasFilter("\"Port\" IS NOT NULL")
                 .HasDatabaseName("IX_TrafficEntries_Port_Protocol_Application");
+            // Wide covering index for the near-universal "Timestamp >= since AND IsRouterOriginated = false"
+            // filter used by every traffic aggregation endpoint (by application, by destination, by client,
+            // geo, search). Including every column those queries GROUP BY / SUM lets Postgres satisfy them
+            // with an index-only scan instead of a range scan followed by a random heap fetch per row — the
+            // latter is what made large-table queries like /api/v1/traffic/applications slow. Supersedes the
+            // narrower (Timestamp, Application) / (Timestamp, DestinationCountry) partial indexes previously
+            // added, which are now redundant subsets of this one.
+            e.HasIndex(t => t.Timestamp, "IX_TrafficEntries_Timestamp_Covering")
+                .HasFilter("\"IsRouterOriginated\" = false")
+                .IncludeProperties(t => new
+                {
+                    t.DeviceId,
+                    t.Application,
+                    t.Protocol,
+                    t.Port,
+                    t.TxBytes,
+                    t.RxBytes,
+                    t.SourceIp,
+                    t.SourceMac,
+                    t.DestinationIp,
+                    t.DestinationDomain,
+                    t.DestinationAsn,
+                    t.DestinationCountry
+                });
             e.HasOne(t => t.Device).WithMany().HasForeignKey(t => t.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });
 

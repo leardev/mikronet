@@ -944,19 +944,18 @@ namespace MikrotikNetwork.Api.Migrations
 
                     b.HasIndex("SourceMac");
 
-                    b.HasIndex("Timestamp");
-
                     b.HasIndex("DeviceId", "Timestamp");
-
-                    b.HasIndex("Timestamp", "Application")
-                        .HasFilter("\"IsRouterOriginated\" = false");
-
-                    b.HasIndex("Timestamp", "DestinationCountry")
-                        .HasFilter("\"IsRouterOriginated\" = false");
 
                     b.HasIndex("Port", "Protocol", "Application")
                         .HasDatabaseName("IX_TrafficEntries_Port_Protocol_Application")
                         .HasFilter("\"Port\" IS NOT NULL");
+
+                    b.HasIndex(new[] { "Timestamp" }, "IX_TrafficEntries_Timestamp");
+
+                    b.HasIndex(new[] { "Timestamp" }, "IX_TrafficEntries_Timestamp_Covering")
+                        .HasFilter("\"IsRouterOriginated\" = false");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Timestamp" }, "IX_TrafficEntries_Timestamp_Covering"), new[] { "DeviceId", "Application", "Protocol", "Port", "TxBytes", "RxBytes", "SourceIp", "SourceMac", "DestinationIp", "DestinationDomain", "DestinationAsn", "DestinationCountry" });
 
                     b.ToTable("TrafficEntries");
                 });
