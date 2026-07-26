@@ -51,27 +51,6 @@ function macSuffix(mac: string): string {
 
 type DetailTab = 'overview' | 'traffic' | 'destinations' | 'sessions';
 
-type TrafficInsightTone = 'info' | 'warn' | 'ok';
-
-type TrafficInsight = {
-  label: string;
-  tone: TrafficInsightTone;
-};
-
-const INFRA_APPS = new Set([
-  'HTTPS', 'HTTP', 'QUIC / HTTP3',
-  'Cloudflare', 'Akamai CDN', 'Fastly CDN',
-  'Amazon / AWS', 'Microsoft / Azure', 'Google',
-  'Hetzner', 'OVHcloud', 'DigitalOcean', 'Linode / Akamai',
-]);
-
-const SOCIAL_MEDIA_APPS = new Set([
-  'YouTube', 'TikTok', 'Snapchat', 'X / Twitter', 'Instagram',
-  'Facebook / Meta', 'WhatsApp', 'Telegram', 'Spotify',
-]);
-
-const TRACKING_DOMAIN_RX = /(outbrain|rubiconproject|adform|servenobid|richaudience|3lift|proxyhog|pixel\.|track\.)/i;
-
 /** Format a duration from firstSeen to lastSeen as a human-readable string */
 function formatConnectionDuration(firstSeen: string, lastSeen: string): string {
   const ms = new Date(lastSeen).getTime() - new Date(firstSeen).getTime();
@@ -354,56 +333,6 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
     refetchInterval: 5000,
   });
 
-  const trafficInsights = useMemo<TrafficInsight[]>(() => {
-    if (!trafficData?.applications?.length) return [];
-
-    const insights: TrafficInsight[] = [];
-    const apps = trafficData.applications;
-    const top = apps[0];
-
-    if (top && top.percentage >= 70) {
-      insights.push({ label: `Dominant usage: ${top.application} (${top.percentage.toFixed(1)}%)`, tone: 'ok' });
-    }
-
-    const applePushSeen = apps.some(a =>
-      a.topDestinations?.some(d => {
-        const host = (d.domain ?? '').toLowerCase();
-        return host.includes('push-apple') || host.includes('push.apple') || d.port === 5223;
-      })
-    );
-    if (applePushSeen) {
-      insights.push({ label: 'Apple Push Notifications (APN) detected', tone: 'info' });
-    }
-
-    const infraShare = apps
-      .filter(a => INFRA_APPS.has(a.application))
-      .reduce((sum, a) => sum + a.percentage, 0);
-    if (infraShare >= 20) {
-      insights.push({ label: `Infra/CDN share is high (${infraShare.toFixed(1)}%)`, tone: 'info' });
-    }
-
-    const genericHttps = apps.find(a => a.application === 'HTTPS');
-    if (genericHttps && genericHttps.percentage >= 5) {
-      insights.push({ label: `Generic HTTPS remains notable (${genericHttps.percentage.toFixed(1)}%)`, tone: 'warn' });
-    }
-
-    const adTrackingSeen = apps.some(a =>
-      a.topDestinations?.some(d => TRACKING_DOMAIN_RX.test(d.domain ?? ''))
-    );
-    if (adTrackingSeen) {
-      insights.push({ label: 'Ad/tracker endpoints observed', tone: 'warn' });
-    }
-
-    const socialShare = apps
-      .filter(a => SOCIAL_MEDIA_APPS.has(a.application))
-      .reduce((sum, a) => sum + a.percentage, 0);
-    if (socialShare >= 80) {
-      insights.push({ label: `Social/video usage is dominant (${socialShare.toFixed(1)}%)`, tone: 'ok' });
-    }
-
-    return insights.slice(0, 4);
-  }, [trafficData]);
-
   return (
     <DetailPanel
       expanded={expanded}
@@ -638,19 +567,6 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                 {' '}
                 <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={9} />{formatBytes(trafficData.totalTxBytes)}</span>
               </div>
-              {trafficInsights.length > 0 && (
-                <div className={styles.insightStrip}>
-                  {trafficInsights.map((insight) => (
-                    <span
-                      key={insight.label}
-                      className={`${styles.insightPill} ${insight.tone === 'warn' ? styles.insightWarn : insight.tone === 'ok' ? styles.insightOk : styles.insightInfo}`}
-                      title={insight.label}
-                    >
-                      {insight.label}
-                    </span>
-                  ))}
-                </div>
-              )}
               <div className={styles.detailList}>
                 {trafficData.applications.map((a) => (
                   <div key={a.application} className={styles.trafficAppBlock}>
