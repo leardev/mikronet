@@ -164,6 +164,7 @@
     "stackexchange.com": "Stack Exchange",
     "ui.com": "UniFi",
     "ubnt.com": "UniFi",
+    "mikrotik.com": "MikroTik",
     "flightradar24.com": "Flightradar24",
     "automattic.com": "Automattic / WordPress",
     "mozilla.org": "Mozilla / Firefox",
@@ -264,7 +265,8 @@
     "MULLVAD": "Mullvad VPN",
     "TEAMVIEWER": "TeamViewer",
     "ANEXIA": "TeamViewer",
-    "ANYDESK": "AnyDesk"
+    "ANYDESK": "AnyDesk",
+    "MIKROTIK": "MikroTik"
   },
   "domainPatterns": {
     "_comment": "Substring match (case-insensitive) on resolved DNS hostname / reverse DNS. Grouped by application; each entry lists domain fragments. Checked in order; first match wins.",
@@ -527,6 +529,13 @@
       "mail.me.com",
       "mail.icloud.com"
     ],
+    "Apple Push Notifications": [
+      "push.apple.com",
+      "push-apple.com",
+      "courier.push.apple.com",
+      "courier.push-apple.com",
+      "api.push.apple.com"
+    ],
     "Apple": [
       "apple.com",
       "apple-dns.net",
@@ -767,6 +776,13 @@
     "RustDesk": [
       "rustdesk.com"
     ],
+    "MikroTik": [
+      "mikrotik.com",
+      "mikrotikls.com",
+      "help.mikrotik.com",
+      "download.mikrotik.com",
+      "forum.mikrotik.com"
+    ],
     "Internet Radio": [
       "streamabc.net",
       "radio.de",
@@ -979,6 +995,24 @@
           "akamai.com",
           "akamaized.net",
           "apple.com"
+        ]
+      },
+      {
+        "keyword": "push-apple",
+        "app": "Apple Push Notifications",
+        "asDomains": [
+          "apple.com",
+          "akamai.com",
+          "akamaized.net"
+        ]
+      },
+      {
+        "keyword": "push.apple",
+        "app": "Apple Push Notifications",
+        "asDomains": [
+          "apple.com",
+          "akamai.com",
+          "akamaized.net"
         ]
       },
       {
@@ -1226,6 +1260,8 @@
       "HTTP Proxy",
       "IMAP",
       "SMTP",
+      "TCP",
+      "UDP",
       "XMPP / Game Chat",
       "Amazon / AWS",
       "Google Cloud",
@@ -1320,6 +1356,7 @@
     "Windows Update": "microsoft.com",
     "Microsoft Copilot": "copilot.microsoft.com",
     "Apple": "apple.com",
+    "Apple Push Notifications": "apple.com",
     "Apple Updates": "apple.com",
     "Apple Mail": "apple.com",
     "iCloud": "icloud.com",
@@ -1420,6 +1457,7 @@
     "Synology DSM (HTTPS)": "synology.com",
     "Flightradar24": "flightradar24.com",
     "UniFi": "ui.com",
+    "MikroTik": "mikrotik.com",
     "Ubiquiti Cloud": "ui.com",
     "Home Assistant": "home-assistant.io",
     "HomeKit Bridge": "home-assistant.io",
