@@ -564,6 +564,41 @@
   padding-left: 6px;
 }
 
+.insightStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 8px 0;
+}
+
+.insightPill {
+  font-size: 10px;
+  line-height: 1;
+  padding: 4px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.insightInfo {
+  color: #7fc3ff;
+  background: rgba(77, 166, 255, 0.13);
+  border-color: rgba(77, 166, 255, 0.28);
+}
+
+.insightWarn {
+  color: #ffbf7a;
+  background: rgba(245, 166, 35, 0.13);
+  border-color: rgba(245, 166, 35, 0.28);
+}
+
+.insightOk {
+  color: #7fd6b6;
+  background: rgba(0, 179, 115, 0.13);
+  border-color: rgba(0, 179, 115, 0.28);
+}
+
 /* Empty tab state */
 .emptyTab {
   display: flex;

@@ -108,6 +108,9 @@
     "mistral.ai": "Mistral AI",
     "perplexity.ai": "Perplexity",
     "deepseek.com": "DeepSeek",
+    "mapbox.com": "Mapbox",
+    "ipify.org": "IPify",
+    "rndfnk.com": "RNDFNK",
     "cohere.com": "Cohere",
     "mailgun.com": "Mailgun",
     "sendgrid.com": "SendGrid",
@@ -302,6 +305,12 @@
       "anydesk.com",
       "anydesk.de"
     ],
+    "IPify": [
+      "ipify.org"
+    ],
+    "RNDFNK": [
+      "rndfnk.com"
+    ],
     "Spotify": [
       "spotify.com",
       "scdn.co",
@@ -383,7 +392,8 @@
       "snap.com",
       "snapkit.co",
       "sc-cdn.net",
-      "sc-static.net"
+      "sc-static.net",
+      "sc-gw.com"
     ],
     "Reddit": [
       "reddit.com",
@@ -762,6 +772,9 @@
     ],
     "Cloudinary": [
       "cloudinary.com"
+    ],
+    "Mapbox": [
+      "mapbox.com"
     ],
     "Easybell VoIP": [
       "voip.easybell",
@@ -1465,6 +1478,9 @@
     "Automattic / WordPress": "wordpress.com",
     "Gravatar": "gravatar.com",
     "Cloudinary": "cloudinary.com",
+    "Mapbox": "mapbox.com",
+    "IPify": "ipify.org",
+    "RNDFNK": "rndfnk.com",
     "Easybell VoIP": "easybell.de",
     "RustDesk": "rustdesk.com",
     "Internet Radio": "radio.de",
