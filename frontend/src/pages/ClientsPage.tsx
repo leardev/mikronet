@@ -14,6 +14,7 @@ import { SortableHeader } from '../components/SortableHeader';
 import { ClientTrafficGraph } from '../components/ClientTrafficGraph';
 import { ExportButton } from '../components/ExportButton';
 import { PageHeader } from '../components/PageHeader';
+import { getDomainCategory } from '../domainCategories';
 import styles from './ClientsPage.module.css';
 
 /** Live-updating relative time — ticks every second for recent, slows for older timestamps */
@@ -47,6 +48,10 @@ type SortDir = 'asc' | 'desc';
 /** Last 5 chars of MAC: "bc:22" */
 function macSuffix(mac: string): string {
   return mac.length >= 5 ? mac.slice(-5) : mac;
+}
+
+function macTail(mac: string, length = 10): string {
+  return mac.length > length ? mac.slice(-length) : mac;
 }
 
 type DetailTab = 'overview' | 'traffic' | 'destinations' | 'sessions';
@@ -104,6 +109,29 @@ function formatChannel(ch: number | null): string | null {
   if (ch >= 32 && ch <= 177) band = '5 GHz';
   else if (ch > 177) band = '6 GHz';
   return `${ch} (${band})`;
+}
+
+function formatPortLabel(port: number | null, protocol: string | null): string | null {
+  if (port === null || port <= 0) return null;
+  const normalizedProtocol = protocol?.toLowerCase();
+  if (normalizedProtocol === 'icmp' || normalizedProtocol === 'icmpv6') return null;
+  return `${port}`;
+}
+
+function getPortBadgeClass(protocol: string | null): string {
+  const normalizedProtocol = protocol?.toLowerCase();
+  if (normalizedProtocol?.includes('tcp') && normalizedProtocol.includes('udp')) return styles.portBadgeMixed;
+  if (normalizedProtocol === 'tcp') return styles.portBadgeTcp;
+  if (normalizedProtocol === 'udp') return styles.portBadgeUdp;
+  return styles.portBadgeNeutral;
+}
+
+function formatProtocolLabel(protocol: string | null): string | null {
+  if (!protocol) return null;
+  const normalizedProtocol = protocol.trim().toLowerCase();
+  if (!normalizedProtocol) return null;
+  if (normalizedProtocol.includes('tcp') && normalizedProtocol.includes('udp')) return 'TCP/UDP';
+  return normalizedProtocol.toUpperCase();
 }
 
 /** True when any wireless indicator is present; null isWired without WiFi metadata → wired. */
@@ -312,6 +340,7 @@ export function ClientsPage() {
 
 function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expanded, onToggleExpand }: { client: ClientDto; onClose: () => void; onSaved: () => void; hours: number; externalOnly: boolean; expanded: boolean; onToggleExpand: () => void }) {
   const name = client.displayName || client.hostname || client.macAddress;
+  const macTailValue = macTail(client.macAddress);
   const [editName, setEditName] = useState(client.displayName ?? '');
   const [editIcon, setEditIcon] = useState(effectiveIcon(client));
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
@@ -333,6 +362,22 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
     refetchInterval: 5000,
   });
 
+  const portBreakdown = useMemo(() => {
+    const ports = new Map<string, { port: number; protocol: string | null; totalBytes: number; rxBytes: number; txBytes: number }>();
+    for (const dest of trafficData?.topDestinations ?? []) {
+      if (dest.port === null) continue;
+      const key = `${dest.port}:${dest.protocol ?? ''}`;
+      const entry = ports.get(key) ?? { port: dest.port, protocol: dest.protocol, totalBytes: 0, rxBytes: 0, txBytes: 0 };
+      entry.totalBytes += dest.totalBytes;
+      entry.rxBytes += dest.rxBytes;
+      entry.txBytes += dest.txBytes;
+      ports.set(key, entry);
+    }
+    return [...ports.values()].sort((a, b) => b.totalBytes - a.totalBytes).slice(0, 8);
+  }, [trafficData]);
+
+  const activeSessionsCount = useMemo(() => sessions?.filter(s => !s.disconnectedAt).length ?? 0, [sessions]);
+
   return (
     <DetailPanel
       expanded={expanded}
@@ -345,7 +390,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
         <DeviceIcon icon={effectiveIcon(client)} size={24} />
         <div className={styles.detailHeaderInfo}>
           <span className={styles.detailHeaderName} title={name}>{name}</span>
-          <span className={styles.detailHeaderMac}>{client.macAddress}</span>
+          <span className={styles.detailHeaderMac} title={client.macAddress}>{macTailValue}</span>
         </div>
       </div>
 
@@ -394,11 +439,45 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
       {/* Overview Tab */}
       {activeTab === 'overview' && (
         <>
+          <div className={styles.identityStrip}>
+            <div className={styles.identityCard}>
+              <span className={styles.identityLabel}>Identifier</span>
+              <span className={`${styles.identityValuePrimary} mono`} title={client.macAddress}>{macTailValue}</span>
+            </div>
+            <div className={styles.identityCard}>
+              <span className={styles.identityLabel}>Hostname</span>
+              <span className={styles.identityValueMuted} title={client.hostname ?? '—'}>{client.hostname ?? '—'}</span>
+            </div>
+            <div className={styles.identityCard}>
+              <span className={styles.identityLabel}>Address</span>
+              <span className={`${styles.identityValueMuted} mono`} title={client.ipAddress ?? '—'}>{client.ipAddress ?? '—'}</span>
+            </div>
+          </div>
+
+          <div className={styles.summaryStrip}>
+            <div className={styles.summaryCard}>
+              <span className={styles.summaryLabel}>Download</span>
+              <span className={`${styles.summaryValue} ${styles.download}`}>{formatBitsPerSec(client.rxRate)}</span>
+            </div>
+            <div className={styles.summaryCard}>
+              <span className={styles.summaryLabel}>Upload</span>
+              <span className={`${styles.summaryValue} ${styles.upload}`}>{formatBitsPerSec(client.txRate)}</span>
+            </div>
+            <div className={styles.summaryCard}>
+              <span className={styles.summaryLabel}>Total Usage</span>
+              <span className={styles.summaryValue}>{formatBytes(client.txBytes + client.rxBytes)}</span>
+            </div>
+            <div className={styles.summaryCard}>
+              <span className={styles.summaryLabel}>Known Duration</span>
+              <span className={styles.summaryValue}>{formatConnectionDuration(client.firstSeenAt, client.lastSeenAt)}</span>
+            </div>
+          </div>
+
           <div className={styles.detailSection}>
             <div className={styles.detailGrid}>
               <div className={styles.detailGridItem}>
-                <span className={styles.detailGridLabel}>IP Address</span>
-                <span className={`${styles.detailGridValue} mono`}>{client.ipAddress ?? '—'}</span>
+                <span className={styles.detailGridLabel}>Full MAC Address</span>
+                <span className={`${styles.detailGridValue} mono`} title={client.macAddress}>{client.macAddress}</span>
               </div>
               {client.ipv6Address && (() => {
                 const addrs = client.ipv6Address!.split(',');
@@ -474,20 +553,23 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
           </div>
 
           {/* Live bandwidth */}
-          <div className={styles.detailBandwidth}>
-            <div className={styles.bandwidthItem}>
-              <span className={styles.bandwidthLabel}>Download</span>
-              <span className={`${styles.bandwidthValue} ${styles.download}`}>
-                <MdiIcon path={mdiArrowDown} size={12} />
-                {formatBitsPerSec(client.rxRate)}
-              </span>
-            </div>
-            <div className={styles.bandwidthItem}>
-              <span className={styles.bandwidthLabel}>Upload</span>
-              <span className={`${styles.bandwidthValue} ${styles.upload}`}>
-                <MdiIcon path={mdiArrowUp} size={12} />
-                {formatBitsPerSec(client.txRate)}
-              </span>
+          <div className={styles.detailSection}>
+            <div className={styles.detailSectionTitle}>Live Bandwidth</div>
+            <div className={styles.detailBandwidth}>
+              <div className={styles.bandwidthItem}>
+                <span className={styles.bandwidthLabel}>Download</span>
+                <span className={`${styles.bandwidthValue} ${styles.download}`}>
+                  <MdiIcon path={mdiArrowDown} size={12} />
+                  {formatBitsPerSec(client.rxRate)}
+                </span>
+              </div>
+              <div className={styles.bandwidthItem}>
+                <span className={styles.bandwidthLabel}>Upload</span>
+                <span className={`${styles.bandwidthValue} ${styles.upload}`}>
+                  <MdiIcon path={mdiArrowUp} size={12} />
+                  {formatBitsPerSec(client.txRate)}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -567,45 +649,80 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                 {' '}
                 <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={9} />{formatBytes(trafficData.totalTxBytes)}</span>
               </div>
-              <div className={styles.detailList}>
-                {trafficData.applications.map((a) => (
-                  <div key={a.application} className={styles.trafficAppBlock}>
-                    <div className={styles.detailItem}>
-                      <div className={styles.detailItemName}>
-                        <AppIcon name={a.application} size={14} />
-                        <span>{a.application}</span>
-                        <span className={styles.trafficPercent}>{a.percentage.toFixed(1)}%</span>
+              <div className={styles.trafficServiceGrid}>
+                {trafficData.applications.map((a) => {
+                  const primaryCategory = a.topDestinations
+                    ?.map(dest => dest.domain ? getDomainCategory(dest.domain) : null)
+                    .find(Boolean) ?? null;
+
+                  return (
+                    <div key={a.application} className={styles.trafficServiceCard}>
+                      <div className={styles.trafficServiceHeader}>
+                        <div className={styles.trafficServiceIdentity}>
+                          <AppIcon name={a.application} size={16} />
+                          <div className={styles.trafficServiceTitleWrap}>
+                            <span className={styles.trafficServiceTitle}>{a.application}</span>
+                            <div className={styles.trafficServiceMetaRow}>
+                              <span className={styles.trafficServiceMeta}>{a.percentage.toFixed(1)}% of traffic</span>
+                              {primaryCategory && (
+                                <span
+                                  className={styles.trafficServiceCategory}
+                                  style={{ borderColor: `${primaryCategory.color}55`, color: primaryCategory.color }}
+                                >
+                                  {primaryCategory.name}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div className={styles.trafficServiceStats}>
+                          <span className={styles.trafficServiceTotal}>{formatBytes(a.totalBytes)}</span>
+                          <div className={styles.detailItemStats}>
+                            <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(a.rxBytes)}</span>
+                            <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} />{formatBytes(a.txBytes)}</span>
+                          </div>
+                        </div>
                       </div>
-                      <div className={styles.detailItemStats}>
-                        <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(a.rxBytes)}</span>
-                        <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} />{formatBytes(a.txBytes)}</span>
+
+                      {a.topDestinations && a.topDestinations.length > 0 && (
+                        <div className={styles.destListCompact}>
+                          {a.topDestinations.slice(0, 4).map((d, i) => {
+                            const domain = d.domain;
+                            const faviconDomains = buildFaviconDomains(domain, d.asn);
+                            const portLabel = formatPortLabel(d.port, d.protocol);
+                            const protocolLabel = formatProtocolLabel(d.protocol);
+                            return (
+                              <div key={i} className={styles.destRowCompact}>
+                                <div className={styles.destRowInfo}>
+                                  {faviconDomains.length > 0 && (
+                                    <FaviconImg
+                                      domain={faviconDomains[0]}
+                                      fallbackDomains={faviconDomains.slice(1)}
+                                      size={14}
+                                    />
+                                  )}
+                                  <span className={styles.destRowDomain} title={domain || d.ip || 'Unknown'}>{domain || d.ip || 'Unknown'}</span>
+                                  {protocolLabel && <span className={`${styles.protocolBadge} ${getPortBadgeClass(d.protocol)}`}>{protocolLabel}</span>}
+                                  {portLabel && <span className={`${styles.portBadge} ${getPortBadgeClass(d.protocol)}`}>{portLabel}</span>}
+                                </div>
+                                {d.ip && <div className={styles.destRowIpCompact} title={d.ip}>{d.ip}</div>}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className={styles.trafficServiceFooter}>
+                        <span className={styles.trafficServiceHint}>
+                          {a.topDestinations?.length ?? 0} destinations
+                        </span>
+                        <span className={styles.trafficServiceHint}>
+                          {(a.rxBytes + a.txBytes) > 0 ? `${a.percentage.toFixed(1)}% share` : 'No usage'}
+                        </span>
                       </div>
                     </div>
-                    {a.topDestinations && a.topDestinations.length > 0 && (
-                      <div className={styles.destList}>
-                        {a.topDestinations.map((d, i) => {
-                          const domain = d.domain;
-                          const faviconDomains = buildFaviconDomains(domain, d.asn);
-                          return (
-                            <div key={i} className={styles.destRow}>
-                              <div className={styles.destRowInfo}>
-                                {faviconDomains.length > 0 && (
-                                  <FaviconImg
-                                    domain={faviconDomains[0]}
-                                    fallbackDomains={faviconDomains.slice(1)}
-                                    size={14}
-                                  />
-                                )}
-                                <span className={styles.destRowDomain} title={domain || d.ip || 'Unknown'}>{domain || d.ip || 'Unknown'}</span>
-                              </div>
-                              {d.ip && <div className={styles.destRowIp} title={d.ip}>{d.ip}{d.protocol ? `/${d.protocol}` : ''}</div>}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           ) : (
@@ -629,14 +746,35 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                 {' '}
                 <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={9} />{formatBytes(trafficData.totalTxBytes)}</span>
               </div>
+              {portBreakdown.length > 0 && (
+                <div className={styles.portSummary}>
+                  <div className={styles.portSummaryTitle}>Ports</div>
+                  <div className={styles.portSummaryList}>
+                    {portBreakdown.map((port) => (
+                      <div key={`${port.port}:${port.protocol ?? ''}`} className={styles.portSummaryItem}>
+                        {formatProtocolLabel(port.protocol) && (
+                          <span className={`${styles.protocolBadge} ${getPortBadgeClass(port.protocol)}`}>
+                            {formatProtocolLabel(port.protocol)}
+                          </span>
+                        )}
+                        <span className={`${styles.portBadge} ${getPortBadgeClass(port.protocol)}`}>{formatPortLabel(port.port, port.protocol)}</span>
+                        <span className={styles.portSummaryBytes}>{formatBytes(port.totalBytes)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className={styles.destCards}>
                 {trafficData.topDestinations.map((d, i) => {
                   const domain = d.domain;
+                  const category = domain ? getDomainCategory(domain) : null;
                   const faviconDomains = buildFaviconDomains(domain, d.asn);
                   const total = d.rxBytes + d.txBytes;
                   const maxTotal = trafficData.topDestinations[0].rxBytes + trafficData.topDestinations[0].txBytes;
                   const pct = maxTotal > 0 ? (total / maxTotal) * 100 : 0;
                   const rxPct = total > 0 ? (d.rxBytes / total) * 100 : 50;
+                  const portLabel = formatPortLabel(d.port, d.protocol);
+                  const protocolLabel = formatProtocolLabel(d.protocol);
                   return (
                     <div key={i} className={styles.destCard}>
                       <div className={styles.destCardHeader}>
@@ -649,11 +787,13 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                           />
                         )}
                         <div className={styles.destCardName}>
-                          <span className={styles.destCardDomain} title={domain || d.ip || 'Unknown'}>
-                            {domain || d.ip || 'Unknown'}
-                          </span>
-                          {domain && d.ip && (
-                            <span className={`${styles.destCardIp} mono`}>{d.ip}{d.port ? `:${d.port}` : ''}{d.protocol ? `/${d.protocol}` : ''}</span>
+                          <div className={styles.destCardTitleRow}>
+                            <span className={styles.destCardDomain} title={domain || d.ip || 'Unknown'}>
+                              {domain || d.ip || 'Unknown'}
+                            </span>
+                          </div>
+                          {d.ip && (
+                            <span className={`${styles.destCardIp} mono`} title={d.ip}>{d.ip}</span>
                           )}
                         </div>
                         <span className={styles.destCardTotal}>{formatBytes(total)}</span>
@@ -669,6 +809,17 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                             style={{ width: `${pct * ((100 - rxPct) / 100)}%` }}
                           />
                         </div>
+                      </div>
+                      <div className={styles.destCardMetaRow}>
+                        <span className={styles.destMetaChip}>Rank #{i + 1}</span>
+                        {category && (
+                          <span className={styles.destMetaChip} style={{ borderColor: `${category.color}55`, color: category.color }}>
+                            {category.name}
+                          </span>
+                        )}
+                        {protocolLabel && <span className={`${styles.protocolBadge} ${getPortBadgeClass(d.protocol)}`}>{protocolLabel}</span>}
+                        {portLabel && <span className={`${styles.portBadge} ${getPortBadgeClass(d.protocol)}`}>Port {portLabel}</span>}
+                        {d.asn && <span className={styles.destMetaChip} title={d.asn}>{d.asn}</span>}
                       </div>
                       <div className={styles.destCardStats}>
                         <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(d.rxBytes)}</span>
@@ -693,7 +844,11 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
         <>
           {sessions && sessions.length > 0 ? (
             <div className={styles.detailSection}>
-              <div className={styles.detailSectionTitle}>Connection History</div>
+              <div className={styles.detailSectionTitle}>
+                Connection History
+                {' — '}
+                <span className={styles.sessionSummaryText}>{activeSessionsCount} active / {sessions.length} total</span>
+              </div>
               <div className={styles.sessionList}>
                 {sessions.map((s) => {
                   const duration = s.disconnectedAt
@@ -703,16 +858,31 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                   return (
                     <div key={s.id} className={styles.sessionItem}>
                       <div className={styles.sessionHeader}>
-                        <span className={`${styles.sessionDot} ${isActive ? styles.online : styles.offline}`} />
-                        <span className={styles.sessionTime}>
-                          {new Date(s.connectedAt).toLocaleString()}
-                        </span>
+                        <div className={styles.sessionHeaderLeft}>
+                          <span className={`${styles.sessionDot} ${isActive ? styles.online : styles.offline}`} />
+                          <span className={styles.sessionTime}>
+                            {new Date(s.connectedAt).toLocaleString()}
+                          </span>
+                        </div>
                         <span className={styles.sessionDuration}>{duration}</span>
                       </div>
-                      <div className={styles.sessionDetails}>
-                        {s.ipAddress && <span className={`${styles.sessionMeta} mono`}>{s.ipAddress}</span>}
-                        {s.interface && <span className={styles.sessionMeta}>{s.interface}</span>}
-                        {s.signal != null && <span className={styles.sessionMeta}>{s.signal} dBm</span>}
+                      <div className={styles.sessionMetaGrid}>
+                        <div className={styles.sessionMetaItem}>
+                          <span className={styles.sessionMetaLabel}>IP Address</span>
+                          <span className={`${styles.sessionMetaValue} mono`}>{s.ipAddress ?? '—'}</span>
+                        </div>
+                        <div className={styles.sessionMetaItem}>
+                          <span className={styles.sessionMetaLabel}>Interface</span>
+                          <span className={styles.sessionMetaValue}>{s.interface ?? '—'}</span>
+                        </div>
+                        <div className={styles.sessionMetaItem}>
+                          <span className={styles.sessionMetaLabel}>Signal</span>
+                          <span className={styles.sessionMetaValue}>{s.signal != null ? `${s.signal} dBm` : '—'}</span>
+                        </div>
+                        <div className={styles.sessionMetaItem}>
+                          <span className={styles.sessionMetaLabel}>State</span>
+                          <span className={styles.sessionMetaValue}>{isActive ? 'Active' : 'Ended'}</span>
+                        </div>
                       </div>
                       {(s.txBytes > 0 || s.rxBytes > 0) && (
                         <div className={styles.sessionTraffic}>
@@ -721,11 +891,16 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                           <span className={styles.sessionTotal}>{formatBytes(s.txBytes + s.rxBytes)}</span>
                         </div>
                       )}
-                      {s.disconnectedAt && (
-                        <div className={styles.sessionDisconnect}>
-                          Disconnected {new Date(s.disconnectedAt).toLocaleString()}
-                        </div>
-                      )}
+                      <div className={styles.sessionFooter}>
+                        {s.disconnectedAt ? (
+                          <span className={styles.sessionDisconnect}>
+                            Disconnected {new Date(s.disconnectedAt).toLocaleString()}
+                          </span>
+                        ) : (
+                          <span className={styles.sessionDisconnect}>Still connected</span>
+                        )}
+                        <span className={styles.sessionKnownDuration}>Known for {duration}</span>
+                      </div>
                     </div>
                   );
                 })}
