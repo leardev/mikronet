@@ -702,10 +702,16 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                                     />
                                   )}
                                   <span className={styles.destRowDomain} title={domain || d.ip || 'Unknown'}>{domain || d.ip || 'Unknown'}</span>
-                                  {protocolLabel && <span className={`${styles.protocolBadge} ${getPortBadgeClass(d.protocol)}`}>{protocolLabel}</span>}
-                                  {portLabel && <span className={`${styles.portBadge} ${getPortBadgeClass(d.protocol)}`}>{portLabel}</span>}
                                 </div>
-                                {d.ip && <div className={styles.destRowIpCompact} title={d.ip}>{d.ip}</div>}
+                                <div className={styles.destRowDetail}>
+                                  {d.ip && <span className={styles.destRowIpInline} title={d.ip}>{d.ip}</span>}
+                                  <span className={styles.destRowBytes}>
+                                    {protocolLabel && <span className={`${styles.protocolBadge} ${getPortBadgeClass(d.protocol)}`}>{protocolLabel}</span>}
+                                    {portLabel && <span className={`${styles.portBadge} ${getPortBadgeClass(d.protocol)}`}>{portLabel}</span>}
+                                    <span className={styles.download}>↓{formatBytes(d.rxBytes)}</span>
+                                    <span className={styles.upload}>↑{formatBytes(d.txBytes)}</span>
+                                  </span>
+                                </div>
                               </div>
                             );
                           })}

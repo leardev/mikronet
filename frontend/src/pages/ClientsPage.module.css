@@ -980,6 +980,35 @@
   font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', Consolas, monospace);
 }
 
+.destRowBytes {
+  flex-shrink: 0;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.destRowDetail {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 19px;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.destRowIpInline {
+  font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', Consolas, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
 .destRowIpCompact {
   font-size: 11px;
   color: var(--text-tertiary);
