@@ -105,6 +105,93 @@ public class DnsControllerTests
         Assert.Equal("Known-Client", name);
     }
 
+    [Fact]
+    public async Task TopClients_ComputesDistinctDomainCountAndTotal_AcrossOverlappingDomains()
+    {
+        var db = TestDbContextFactory.Create();
+        var now = DateTime.UtcNow;
+        // client A: 3 queries, 2 distinct domains (one repeated)
+        db.DnsQueries.AddRange(
+            new DnsQuery { ClientIp = "10.0.0.1", Domain = "a.example.com", QueryType = "A", Timestamp = now.AddMinutes(-30) },
+            new DnsQuery { ClientIp = "10.0.0.1", Domain = "a.example.com", QueryType = "A", Timestamp = now.AddMinutes(-20) },
+            new DnsQuery { ClientIp = "10.0.0.1", Domain = "b.example.com", QueryType = "A", Timestamp = now.AddMinutes(-10) },
+            // client B: 1 query, 1 distinct domain
+            new DnsQuery { ClientIp = "10.0.0.2", Domain = "c.example.com", QueryType = "AAAA", Timestamp = now.AddMinutes(-5) });
+        await db.SaveChangesAsync();
+
+        var controller = CreateController(db);
+        var result = await controller.TopClients(hours: 1, page: 1, pageSize: 20);
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var page = Assert.IsType<Api.Dtos.DnsPagedResult<Api.Dtos.DnsTopClientDto>>(ok.Value);
+        Assert.Equal(2, page.TotalCount);
+        Assert.Equal(2, page.Items.Count);
+
+        var clientA = page.Items.Single(x => x.ClientIp == "10.0.0.1");
+        Assert.Equal(3, clientA.QueryCount);
+        Assert.Equal(2, clientA.DomainCount);
+
+        var clientB = page.Items.Single(x => x.ClientIp == "10.0.0.2");
+        Assert.Equal(1, clientB.QueryCount);
+        Assert.Equal(1, clientB.DomainCount);
+    }
+
+    [Fact]
+    public async Task TopDomains_ComputesDistinctClientCountAndTotal_AcrossOverlappingClients()
+    {
+        var db = TestDbContextFactory.Create();
+        var now = DateTime.UtcNow;
+        // domain X: 3 queries from 2 distinct clients (one repeated)
+        db.DnsQueries.AddRange(
+            new DnsQuery { ClientIp = "10.0.0.1", Domain = "x.example.com", QueryType = "A", Timestamp = now.AddMinutes(-30) },
+            new DnsQuery { ClientIp = "10.0.0.1", Domain = "x.example.com", QueryType = "A", Timestamp = now.AddMinutes(-20) },
+            new DnsQuery { ClientIp = "10.0.0.2", Domain = "x.example.com", QueryType = "A", Timestamp = now.AddMinutes(-10) },
+            // domain Y: 1 query, 1 distinct client
+            new DnsQuery { ClientIp = "10.0.0.3", Domain = "y.example.com", QueryType = "AAAA", Timestamp = now.AddMinutes(-5) });
+        await db.SaveChangesAsync();
+
+        var controller = CreateController(db);
+        var result = await controller.TopDomains(hours: 1, page: 1, pageSize: 50);
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var page = Assert.IsType<Api.Dtos.DnsPagedResult<Api.Dtos.DnsTopDomainDto>>(ok.Value);
+        Assert.Equal(2, page.TotalCount);
+        Assert.Equal(2, page.Items.Count);
+
+        var domainX = page.Items.Single(x => x.Domain == "x.example.com");
+        Assert.Equal(3, domainX.QueryCount);
+        Assert.Equal(2, domainX.ClientCount);
+
+        var domainY = page.Items.Single(x => x.Domain == "y.example.com");
+        Assert.Equal(1, domainY.QueryCount);
+        Assert.Equal(1, domainY.ClientCount);
+    }
+
+    [Fact]
+    public async Task ClientDomains_ReturnsTopQueryTypePerDomain_AndTotalQueryCountAcrossTypes()
+    {
+        var db = TestDbContextFactory.Create();
+        var now = DateTime.UtcNow;
+        // domain a.example.com: 2 A queries + 1 AAAA query for this client -> top type A, count 3
+        db.DnsQueries.AddRange(
+            new DnsQuery { ClientIp = "10.0.0.1", Domain = "a.example.com", QueryType = "A", Timestamp = now.AddMinutes(-30) },
+            new DnsQuery { ClientIp = "10.0.0.1", Domain = "a.example.com", QueryType = "A", Timestamp = now.AddMinutes(-20) },
+            new DnsQuery { ClientIp = "10.0.0.1", Domain = "a.example.com", QueryType = "AAAA", Timestamp = now.AddMinutes(-10) },
+            // domain b.example.com: 1 query from a different client — must be excluded
+            new DnsQuery { ClientIp = "10.0.0.2", Domain = "b.example.com", QueryType = "A", Timestamp = now.AddMinutes(-5) });
+        await db.SaveChangesAsync();
+
+        var controller = CreateController(db);
+        var result = await controller.ClientDomains(client: "10.0.0.1", hours: 1, pageSize: 50);
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var items = Assert.IsAssignableFrom<IReadOnlyList<Api.Dtos.DnsClientDomainDto>>(ok.Value);
+        var domain = Assert.Single(items);
+        Assert.Equal("a.example.com", domain.Domain);
+        Assert.Equal(3, domain.QueryCount);
+        Assert.Equal("A", domain.TopQueryType);
+    }
+
     private static DnsController CreateController(MikrotikNetwork.Api.Data.AppDbContext db)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection().Build();

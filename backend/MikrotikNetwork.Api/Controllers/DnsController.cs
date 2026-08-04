@@ -62,30 +62,42 @@ public class DnsController(
         [FromQuery] int pageSize = 50)
     {
         var since = DateTime.UtcNow.AddHours(-hours);
+        var offset = (page - 1) * pageSize;
 
-        // Project to anonymous type — EF Core can translate this; record constructors
-        // with complex aggregates (LongCount, Distinct.Count) cannot be translated directly.
-        var grouped = db.DnsQueries
-            .Where(x => x.Timestamp >= since)
-            .GroupBy(x => x.Domain)
-            .Select(g => new
-            {
-                Domain = g.Key,
-                QueryCount = g.LongCount(),
-                ClientCount = g.Select(x => x.ClientIp).Distinct().Count(),
-                LastSeen = g.Max(x => x.Timestamp),
-            });
-
-        var total = await grouped.LongCountAsync();
-        var raw = await grouped
-            .OrderByDescending(x => x.QueryCount)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
+        // COUNT(DISTINCT "ClientIp") directly under GROUP BY "Domain" forces Postgres into a
+        // disk-spilling per-group sort (measured: 352ms -> 115ms on prod after this rewrite).
+        // Aggregating to the (Domain, ClientIp) grain first lets it use two cheap HashAggregates
+        // instead. COUNT(*) OVER() folds the pagination total into the same scan.
+        var rows = await db.Database
+            .SqlQuery<TopDomainRow>($"""
+                WITH pairs AS (
+                    SELECT "Domain", "ClientIp", COUNT(*) AS cnt, MAX("Timestamp") AS last_seen
+                    FROM "DnsQueries"
+                    WHERE "Timestamp" >= {since}
+                    GROUP BY "Domain", "ClientIp"
+                ),
+                per_domain AS (
+                    SELECT "Domain",
+                           CAST(SUM(cnt) AS BIGINT) AS "QueryCount",
+                           CAST(COUNT(*) AS INTEGER) AS "ClientCount",
+                           MAX(last_seen) AS "LastSeen"
+                    FROM pairs
+                    GROUP BY "Domain"
+                )
+                SELECT "Domain", "QueryCount", "ClientCount", "LastSeen",
+                       CAST(COUNT(*) OVER () AS BIGINT) AS "TotalCount"
+                FROM per_domain
+                ORDER BY "QueryCount" DESC
+                LIMIT {pageSize} OFFSET {offset}
+                """)
             .ToListAsync();
 
-        var items = raw.Select(x => new DnsTopDomainDto(x.Domain, x.QueryCount, x.ClientCount, x.LastSeen)).ToList();
+        var total = rows.Count > 0 ? rows[0].TotalCount : 0;
+        var items = rows.Select(r => new DnsTopDomainDto(r.Domain, r.QueryCount, r.ClientCount, r.LastSeen)).ToList();
         return Ok(new DnsPagedResult<DnsTopDomainDto>(items, total, page, pageSize));
     }
+
+    private record TopDomainRow(string Domain, long QueryCount, int ClientCount, DateTime LastSeen, long TotalCount);
 
     // ── GET /api/v1/dns/top-clients?hours=24 ─────────────────────────────────
     [HttpGet("top-clients")]
@@ -95,27 +107,41 @@ public class DnsController(
         [FromQuery] int pageSize = 20)
     {
         var since = DateTime.UtcNow.AddHours(-hours);
-        var grouped = db.DnsQueries
-            .Where(x => x.Timestamp >= since)
-            .GroupBy(x => x.ClientIp)
-            .Select(g => new
-            {
-                ClientIp = g.Key,
-                QueryCount = g.LongCount(),
-                DomainCount = g.Select(x => x.Domain).Distinct().Count(),
-                LastSeen = g.Max(x => x.Timestamp),
-            });
+        var offset = (page - 1) * pageSize;
 
-        var total = await grouped.LongCountAsync();
-        var raw = await grouped
-            .OrderByDescending(x => x.QueryCount)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
+        // Same fix as TopDomains: aggregate to (ClientIp, Domain) first instead of
+        // COUNT(DISTINCT "Domain") under GROUP BY "ClientIp", and fold the total count in
+        // via COUNT(*) OVER() instead of a second full scan.
+        var rows = await db.Database
+            .SqlQuery<TopClientRow>($"""
+                WITH pairs AS (
+                    SELECT "ClientIp", "Domain", COUNT(*) AS cnt, MAX("Timestamp") AS last_seen
+                    FROM "DnsQueries"
+                    WHERE "Timestamp" >= {since}
+                    GROUP BY "ClientIp", "Domain"
+                ),
+                per_client AS (
+                    SELECT "ClientIp",
+                           CAST(SUM(cnt) AS BIGINT) AS "QueryCount",
+                           CAST(COUNT(*) AS INTEGER) AS "DomainCount",
+                           MAX(last_seen) AS "LastSeen"
+                    FROM pairs
+                    GROUP BY "ClientIp"
+                )
+                SELECT "ClientIp", "QueryCount", "DomainCount", "LastSeen",
+                       CAST(COUNT(*) OVER () AS BIGINT) AS "TotalCount"
+                FROM per_client
+                ORDER BY "QueryCount" DESC
+                LIMIT {pageSize} OFFSET {offset}
+                """)
             .ToListAsync();
 
-        var items = raw.Select(x => new DnsTopClientDto(x.ClientIp, x.QueryCount, x.DomainCount, x.LastSeen)).ToList();
+        var total = rows.Count > 0 ? rows[0].TotalCount : 0;
+        var items = rows.Select(r => new DnsTopClientDto(r.ClientIp, r.QueryCount, r.DomainCount, r.LastSeen)).ToList();
         return Ok(new DnsPagedResult<DnsTopClientDto>(items, total, page, pageSize));
     }
+
+    private record TopClientRow(string ClientIp, long QueryCount, int DomainCount, DateTime LastSeen, long TotalCount);
 
     // ── GET /api/v1/dns/queries?hours=24&page=1&pageSize=50&client=x&domain=x ─
     [HttpGet("queries")]
@@ -175,25 +201,38 @@ public class DnsController(
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
-        // Pull raw rows first — nested GroupBy inside GroupBy projection cannot be SQL-translated.
-        var rows = await db.DnsQueries
-            .Where(x => x.Timestamp >= since && x.ClientIp == client)
-            .Select(x => new { x.Domain, x.QueryType, x.Timestamp })
+        // Aggregate to (Domain, QueryType) in Postgres and rank the top query type per domain
+        // via a window function, instead of pulling every raw row for the client into app memory
+        // just to compute this in C# — a busy client can have 90k+ rows in a 24h window.
+        var rows = await db.Database
+            .SqlQuery<ClientDomainRow>($"""
+                WITH pairs AS (
+                    SELECT "Domain", "QueryType", COUNT(*) AS cnt, MAX("Timestamp") AS last_seen
+                    FROM "DnsQueries"
+                    WHERE "Timestamp" >= {since} AND "ClientIp" = {client}
+                    GROUP BY "Domain", "QueryType"
+                ),
+                ranked AS (
+                    SELECT *, ROW_NUMBER() OVER (PARTITION BY "Domain" ORDER BY cnt DESC, "QueryType") AS "Rank"
+                    FROM pairs
+                ),
+                domain_totals AS (
+                    SELECT "Domain", CAST(SUM(cnt) AS BIGINT) AS "QueryCount", MAX(last_seen) AS "LastSeen"
+                    FROM pairs GROUP BY "Domain"
+                )
+                SELECT d."Domain", d."QueryCount", r."QueryType" AS "TopQueryType", d."LastSeen"
+                FROM domain_totals d
+                JOIN ranked r ON r."Domain" = d."Domain" AND r."Rank" = 1
+                ORDER BY d."QueryCount" DESC
+                LIMIT {pageSize}
+                """)
             .ToListAsync();
 
-        var items = rows
-            .GroupBy(x => x.Domain)
-            .Select(g => new DnsClientDomainDto(
-                g.Key,
-                g.LongCount(),
-                g.GroupBy(x => x.QueryType).OrderByDescending(t => t.LongCount()).Select(t => t.Key).First(),
-                g.Max(x => x.Timestamp)))
-            .OrderByDescending(x => x.QueryCount)
-            .Take(pageSize)
-            .ToList();
-
+        var items = rows.Select(r => new DnsClientDomainDto(r.Domain, r.QueryCount, r.TopQueryType, r.LastSeen)).ToList();
         return Ok(items);
     }
+
+    private record ClientDomainRow(string Domain, long QueryCount, string TopQueryType, DateTime LastSeen);
 
     // ── GET /api/v1/dns/query-types?hours=24 ─────────────────────────────────
     [HttpGet("query-types")]

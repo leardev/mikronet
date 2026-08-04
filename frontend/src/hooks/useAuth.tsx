@@ -101,8 +101,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             scope: 'openid profile email groups offline_access',
             userStore: new WebStorageStateStore({ store: window.localStorage }),
             automaticSilentRenew: true,
-            // Attempt renewal 5 minutes before expiry
-            accessTokenExpiringNotificationTimeInSeconds: 300,
+            // Must be well below the IdP's actual access token lifetime — oidc-client-ts
+            // schedules the renew timer as (expires_in - this value). Authentik's default
+            // access token validity is 5 minutes, so 300s here made the timer fire instantly
+            // on every renewal, causing a tight refresh loop hitting /application/o/token/
+            // every few seconds instead of once per token lifetime.
+            accessTokenExpiringNotificationTimeInSeconds: 60,
           });
 
           // Log silent renew failures instead of silently dropping them
