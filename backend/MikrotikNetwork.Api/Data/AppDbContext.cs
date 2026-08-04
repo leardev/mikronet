@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.ValueGeneration;
 using MikrotikNetwork.Api.Models;
 
 namespace MikrotikNetwork.Api.Data;
@@ -6,6 +8,18 @@ namespace MikrotikNetwork.Api.Data;
 public class AppDbContext : DbContext
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
+
+    // SQLite (used only by the test suite) has no native auto-increment support for an integer
+    // column that's part of a composite primary key (unlike Postgres identity columns, which work
+    // fine with TrafficEntry/DnsQuery/DeviceMetric/LatencyMeasurement's composite (Id, Timestamp)
+    // key). This client-side generator fills that gap for SQLite only; Postgres always uses its
+    // own DB-generated identity value and ignores this.
+    private sealed class SequentialLongValueGenerator : ValueGenerator<long>
+    {
+        private static long _next;
+        public override long Next(EntityEntry entry) => System.Threading.Interlocked.Increment(ref _next);
+        public override bool GeneratesTemporaryValues => false;
+    }
 
     public DbSet<Device> Devices => Set<Device>();
     public DbSet<DeviceMetric> DeviceMetrics => Set<DeviceMetric>();
@@ -35,6 +49,8 @@ public class AppDbContext : DbContext
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        var isSqlite = Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite";
+
         // Device
         modelBuilder.Entity<Device>(e =>
         {
@@ -47,7 +63,13 @@ public class AppDbContext : DbContext
         // DeviceMetric
         modelBuilder.Entity<DeviceMetric>(e =>
         {
-            e.HasKey(m => m.Id);
+            // Composite key (Id, Timestamp) — required by TimescaleDB: a hypertable's unique
+            // indexes/PK must include the partitioning column (Timestamp). EF Core disables
+            // value-generation by convention for properties in a composite key, so it must be
+            // re-enabled explicitly to keep Id as an auto-incrementing identity column.
+            e.HasKey(m => new { m.Id, m.Timestamp });
+            e.Property(m => m.Id).ValueGeneratedOnAdd();
+            if (isSqlite) e.Property(m => m.Id).HasValueGenerator<SequentialLongValueGenerator>();
             e.HasIndex(m => new { m.DeviceId, m.Timestamp });
             e.HasOne(m => m.Device).WithMany(d => d.Metrics).HasForeignKey(m => m.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });
@@ -62,7 +84,13 @@ public class AppDbContext : DbContext
         // LatencyMeasurement
         modelBuilder.Entity<LatencyMeasurement>(e =>
         {
-            e.HasKey(l => l.Id);
+            // Composite key (Id, Timestamp) — required by TimescaleDB: a hypertable's unique
+            // indexes/PK must include the partitioning column (Timestamp). EF Core disables
+            // value-generation by convention for properties in a composite key, so it must be
+            // re-enabled explicitly to keep Id as an auto-incrementing identity column.
+            e.HasKey(l => new { l.Id, l.Timestamp });
+            e.Property(l => l.Id).ValueGeneratedOnAdd();
+            if (isSqlite) e.Property(l => l.Id).HasValueGenerator<SequentialLongValueGenerator>();
             e.HasIndex(l => new { l.MonitoredHostId, l.Timestamp });
             e.HasOne(l => l.MonitoredHost).WithMany().HasForeignKey(l => l.MonitoredHostId).OnDelete(DeleteBehavior.Cascade);
         });
@@ -78,7 +106,13 @@ public class AppDbContext : DbContext
         // TrafficEntry
         modelBuilder.Entity<TrafficEntry>(e =>
         {
-            e.HasKey(t => t.Id);
+            // Composite key (Id, Timestamp) — required by TimescaleDB: a hypertable's unique
+            // indexes/PK must include the partitioning column (Timestamp). EF Core disables
+            // value-generation by convention for properties in a composite key, so it must be
+            // re-enabled explicitly to keep Id as an auto-incrementing identity column.
+            e.HasKey(t => new { t.Id, t.Timestamp });
+            e.Property(t => t.Id).ValueGeneratedOnAdd();
+            if (isSqlite) e.Property(t => t.Id).HasValueGenerator<SequentialLongValueGenerator>();
             e.HasIndex(t => new { t.DeviceId, t.Timestamp });
             // Plain (unfiltered) time-range index — used by the few queries that don't filter on
             // IsRouterOriginated (e.g. per-client traffic lookups, retention purges).
@@ -238,7 +272,13 @@ public class AppDbContext : DbContext
         // DnsQuery
         modelBuilder.Entity<DnsQuery>(e =>
         {
-            e.HasKey(q => q.Id);
+            // Composite key (Id, Timestamp) — required by TimescaleDB: a hypertable's unique
+            // indexes/PK must include the partitioning column (Timestamp). EF Core disables
+            // value-generation by convention for properties in a composite key, so it must be
+            // re-enabled explicitly to keep Id as an auto-incrementing identity column.
+            e.HasKey(q => new { q.Id, q.Timestamp });
+            e.Property(q => q.Id).ValueGeneratedOnAdd();
+            if (isSqlite) e.Property(q => q.Id).HasValueGenerator<SequentialLongValueGenerator>();
             e.HasIndex(q => q.Timestamp, "IX_DnsQueries_Timestamp");
             e.HasIndex(q => q.ClientIp);
             e.HasIndex(q => q.Domain);

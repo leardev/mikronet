@@ -17,7 +17,7 @@ namespace MikrotikNetwork.Api.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.9")
+                .HasAnnotation("ProductVersion", "10.0.10")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -564,6 +564,9 @@ namespace MikrotikNetwork.Api.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<DateTime>("Timestamp")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<double?>("CpuUsage")
                         .HasColumnType("double precision");
 
@@ -579,16 +582,13 @@ namespace MikrotikNetwork.Api.Migrations
                     b.Property<double?>("RxRate")
                         .HasColumnType("double precision");
 
-                    b.Property<DateTime>("Timestamp")
-                        .HasColumnType("timestamp with time zone");
-
                     b.Property<long?>("TxBytes")
                         .HasColumnType("bigint");
 
                     b.Property<double?>("TxRate")
                         .HasColumnType("double precision");
 
-                    b.HasKey("Id");
+                    b.HasKey("Id", "Timestamp");
 
                     b.HasIndex("DeviceId", "Timestamp");
 
@@ -602,6 +602,9 @@ namespace MikrotikNetwork.Api.Migrations
                         .HasColumnType("bigint");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("Timestamp")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("ClientIp")
                         .IsRequired()
@@ -618,10 +621,7 @@ namespace MikrotikNetwork.Api.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
 
-                    b.Property<DateTime>("Timestamp")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
+                    b.HasKey("Id", "Timestamp");
 
                     b.HasIndex("ClientIp");
 
@@ -756,6 +756,9 @@ namespace MikrotikNetwork.Api.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<DateTime>("Timestamp")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<bool>("IsTimeout")
                         .HasColumnType("boolean");
 
@@ -765,10 +768,7 @@ namespace MikrotikNetwork.Api.Migrations
                     b.Property<Guid>("MonitoredHostId")
                         .HasColumnType("uuid");
 
-                    b.Property<DateTime>("Timestamp")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
+                    b.HasKey("Id", "Timestamp");
 
                     b.HasIndex("MonitoredHostId", "Timestamp");
 
@@ -884,6 +884,9 @@ namespace MikrotikNetwork.Api.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<DateTime>("Timestamp")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Application")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -930,13 +933,10 @@ namespace MikrotikNetwork.Api.Migrations
                         .HasMaxLength(17)
                         .HasColumnType("character varying(17)");
 
-                    b.Property<DateTime>("Timestamp")
-                        .HasColumnType("timestamp with time zone");
-
                     b.Property<long>("TxBytes")
                         .HasColumnType("bigint");
 
-                    b.HasKey("Id");
+                    b.HasKey("Id", "Timestamp");
 
                     b.HasIndex("Application");
 
