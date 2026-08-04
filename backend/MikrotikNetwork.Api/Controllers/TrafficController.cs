@@ -42,7 +42,12 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                 FROM "TrafficEntries"
                 WHERE "Timestamp" >= {since}
                   AND "IsRouterOriginated" = false
-                  AND ({deviceId} IS NULL OR "DeviceId" = {deviceId})
+                  -- Explicit casts avoid Npgsql error 42P18 "could not determine data type of
+                  -- parameter": the IS NULL check alone gives Postgres no type context for a
+                  -- null Guid? parameter, since it's a separate placeholder from the "= " usage.
+                  -- Cast to TEXT (not uuid) so SQLite's type-affinity rules don't mangle it too
+                  -- (SQLite has no "uuid" affinity keyword and would fall back to NUMERIC).
+                  AND (CAST({deviceId} AS TEXT) IS NULL OR CAST("DeviceId" AS TEXT) = CAST({deviceId} AS TEXT))
                   AND ({externalOnly} = false OR "DestinationCountry" IS NOT NULL)
                 GROUP BY "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol"
             ),
