@@ -119,6 +119,41 @@ public class TrafficControllerTests
     }
 
     [Fact]
+    public async Task GetByApplication_TopDestinations_RankedAndLimitedToFivePerApp()
+    {
+        var db = TestDbContextFactory.Create();
+        var deviceId = Guid.NewGuid();
+        db.Devices.Add(new Device { Id = deviceId, Name = "R1", Host = "10.0.0.1", Port = 8728, Username = "admin", EncryptedPassword = "x", DeviceType = DeviceType.RouterOsRouter, Status = DeviceStatus.Online });
+        // 6 distinct destinations for "HTTPS" (one with a null domain) — only the top 5 by bytes should come back.
+        for (var i = 0; i < 6; i++)
+        {
+            db.TrafficEntries.Add(new TrafficEntry
+            {
+                DeviceId = deviceId,
+                Timestamp = DateTime.UtcNow.AddMinutes(-1),
+                Application = "HTTPS",
+                Protocol = "TCP",
+                DestinationDomain = i == 0 ? null : $"dest{i}.example.com",
+                DestinationIp = $"10.0.1.{i}",
+                TxBytes = (i + 1) * 100,
+                RxBytes = (i + 1) * 100
+            });
+        }
+        await db.SaveChangesAsync();
+
+        var controller = new TrafficController(db, null!);
+        var result = await controller.GetByApplication(hours: 1);
+        var okResult = Assert.IsType<OkObjectResult>(result.Result);
+        var summary = Assert.IsType<TrafficSummaryDto>(okResult.Value);
+        var https = Assert.Single(summary.Applications);
+        Assert.NotNull(https.TopDestinations);
+        Assert.Equal(5, https.TopDestinations!.Count);
+        // Highest-byte destination (i=5, dest5.example.com) must rank first; lowest (i=0, null domain) is dropped.
+        Assert.Equal("dest5.example.com", https.TopDestinations[0].Domain);
+        Assert.DoesNotContain(https.TopDestinations, d => d.Domain == null);
+    }
+
+    [Fact]
     public async Task SearchTraffic_ShortQuery_ReturnsEmpty()
     {
         var db = TestDbContextFactory.Create();
