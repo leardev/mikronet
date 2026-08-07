@@ -6,14 +6,43 @@
     ],
     "vulnerabilityAlerts": {
         "enabled": true,
+        "automerge": true,
+        "minimumReleaseAge": null,
         "labels": [
             "security"
         ]
     },
+    "osvVulnerabilityAlerts": true,
+    "automerge": true,
+    "automergeType": "pr",
+    "platformAutomerge": true,
+    "rangeStrategy": "bump",
+    "minimumReleaseAge": "3 days",
+    "prConcurrentLimit": 0,
+    "prHourlyLimit": 0,
+    "lockFileMaintenance": {
+        "enabled": true,
+        "automerge": true,
+        "schedule": [
+            "before 5am on monday"
+        ]
+    },
     "packageRules": [
         {
+            "description": "Batch every non-major update into a single MR",
             "matchUpdateTypes": [
-                "patch"
+                "minor",
+                "patch",
+                "pin",
+                "digest"
+            ],
+            "groupName": "all non-major dependencies",
+            "automerge": true
+        },
+        {
+            "description": "Majors get their own MR so a failing pipeline is easy to attribute",
+            "matchUpdateTypes": [
+                "major"
             ],
             "automerge": true
         }

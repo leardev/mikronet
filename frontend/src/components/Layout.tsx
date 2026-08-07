@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo, type TouchEvent } from 'react';
-import { Outlet, NavLink, useLocation } from 'react-router-dom';
+import { Outlet, NavLink, useLocation } from 'react-router';
 import {
   mdiViewDashboard, mdiAccountMultiple, mdiSwapVertical, mdiEarth,
   mdiCog, mdiServer, mdiBackburger, mdiMenu,

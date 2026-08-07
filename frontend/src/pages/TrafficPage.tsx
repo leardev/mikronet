@@ -146,17 +146,22 @@ export function TrafficPage() {
     enabled: isSearchMode,
   });
 
-  const { data: appClients, isPending: clientsPending } = useQuery({
+  // Responses carry the app they belong to so a late/cached payload for a previously
+  // selected app can never be rendered against the current selection.
+  const { data: appClients } = useQuery({
     queryKey: ['traffic-app-clients', selectedApp, hours, externalOnly],
-    queryFn: () => api.getTrafficAppClients(selectedApp!, hours, externalOnly),
+    queryFn: async () => ({ app: selectedApp!, rows: await api.getTrafficAppClients(selectedApp!, hours, externalOnly) }),
     enabled: !!selectedApp && !isSearchMode,
   });
 
-  const { data: appDestinations, isPending: destinationsPending } = useQuery({
+  const { data: appDestinations } = useQuery({
     queryKey: ['traffic-app-destinations', selectedApp, hours, externalOnly],
-    queryFn: () => api.getTrafficAppDestinations(selectedApp!, hours, externalOnly),
+    queryFn: async () => ({ app: selectedApp!, rows: await api.getTrafficAppDestinations(selectedApp!, hours, externalOnly) }),
     enabled: !!selectedApp && !isSearchMode,
   });
+
+  const clientsReady = !!selectedApp && appClients?.app === selectedApp;
+  const destinationsReady = !!selectedApp && appDestinations?.app === selectedApp;
 
   // In search mode, get destinations/clients from the search response directly
   const searchSelectedApp = useMemo(() => {
@@ -204,13 +209,13 @@ export function TrafficPage() {
   }, [selectedApp, isSearchMode, searchSelectedApp, data]);
 
   const selectedDestinations = useMemo<TrafficDestinationDto[]>(
-    () => (isSearchMode ? searchSelectedApp?.destinations ?? [] : appDestinations ?? []),
-    [isSearchMode, searchSelectedApp, appDestinations],
+    () => (isSearchMode ? searchSelectedApp?.destinations ?? [] : destinationsReady ? appDestinations!.rows : []),
+    [isSearchMode, searchSelectedApp, destinationsReady, appDestinations],
   );
 
   const selectedClients = useMemo<TrafficByClientDto[]>(
-    () => (isSearchMode ? searchSelectedApp?.clients ?? [] : appClients ?? []),
-    [isSearchMode, searchSelectedApp, appClients],
+    () => (isSearchMode ? searchSelectedApp?.clients ?? [] : clientsReady ? appClients!.rows : []),
+    [isSearchMode, searchSelectedApp, clientsReady, appClients],
   );
 
   // Ports derived from destinations keep protocol context; fall back to the API breakdown.
@@ -422,13 +427,14 @@ export function TrafficPage() {
             {selectedApp && (
               <div className={styles.splitSide}>
                 <AppDetailPanel
+                  key={selectedApp}
                   appName={selectedApp}
                   summary={selectedSummary}
                   destinations={selectedDestinations}
                   clients={selectedClients}
                   ports={selectedPorts}
-                  destinationsLoading={!isSearchMode && destinationsPending}
-                  clientsLoading={!isSearchMode && clientsPending}
+                  destinationsLoading={!isSearchMode && !destinationsReady}
+                  clientsLoading={!isSearchMode && !clientsReady}
                   hours={hours}
                   expanded={detailExpanded}
                   onToggleExpand={() => setDetailExpanded(e => !e)}
@@ -595,7 +601,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
       onClose={onClose}
     >
       <div className={styles.detailHeaderMeta}>
-        {formatTimeRange(hours)} · {destinations.length} destinations · {clients.length} clients
+        {formatTimeRange(hours)} · {destinationsLoading ? '…' : destinations.length} destinations · {clientsLoading ? '…' : clients.length} clients
       </div>
 
       <div className={styles.summaryStrip}>
@@ -741,8 +747,8 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
                 <div className={styles.emptyDetail}>No client data available.</div>
               ) : (
                 <div className={styles.clientBars}>
-                  {clientsSorted.slice(0, 5).map(c => (
-                    <ClientBar key={c.sourceIp} client={c} maxBytes={maxClientBytes} />
+                  {clientsSorted.slice(0, 5).map((c, i) => (
+                    <ClientBar key={`${c.sourceIp}-${i}`} client={c} maxBytes={maxClientBytes} />
                   ))}
                 </div>
               )}
@@ -784,7 +790,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
         ) : (
           <div className={styles.clientCards}>
             {clientsSorted.map((c, i) => (
-              <ClientCard key={c.sourceIp} client={c} rank={i + 1} maxBytes={maxClientBytes} appTotal={total} />
+              <ClientCard key={`${c.sourceIp}-${i}`} client={c} rank={i + 1} maxBytes={maxClientBytes} appTotal={total} />
             ))}
           </div>
         )
