@@ -7,7 +7,7 @@ import { getDomainCategory } from '../domainCategories';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiPulse, mdiArrowDown, mdiArrowUp, mdiChevronRight, mdiEarth, mdiAccountMultiple, mdiMagnify, mdiLan, mdiServerNetwork, mdiMapMarker } from '@mdi/js';
 import { AppIcon, getAppColor, FaviconImg, useFaviconColors } from '../components/AppIcons';
-import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange, ExternalTrafficToggle, useExternalOnly } from '../components/TimeRangeSelector';
+import { TimeRangeSelector, formatTimeRange, ExternalTrafficToggle, useExternalOnly, useTimeRange } from '../components/TimeRangeSelector';
 import { TrafficTimeline } from '../components/TrafficTimeline';
 import { DetailPanel } from '../components/DetailPanel';
 import { useResizableColumns } from '../hooks/useResizableColumns';
@@ -15,6 +15,8 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import { SortableHeader } from '../components/SortableHeader';
 import { ExportButton } from '../components/ExportButton';
 import { PageHeader } from '../components/PageHeader';
+import { RefreshButton } from '../components/RefreshButton';
+import { useUrlState, useSetUrlState } from '../hooks/useUrlState';
 import styles from './TrafficPage.module.css';
 
 /* ------------------------------------------------------------------ */
@@ -119,11 +121,14 @@ export function TrafficPage() {
   const isMobile = useIsMobile();
   const [sortKey, setSortKey] = useState<SortKey>('totalBytes');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
-  const [selectedApp, setSelectedApp] = useState<string | null>(null);
+  const [selectedApp] = useUrlState('app');
+  const setUrlState = useSetUrlState();
+  // Selecting a different app resets the detail panel back to its first tab.
+  const selectApp = useCallback((app: string | null) => setUrlState({ app, tab: null }), [setUrlState]);
   const [detailExpanded, setDetailExpanded] = useState(false);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [hours, setHours] = useState(DEFAULT_HOURS);
+  const [hours, setHours] = useTimeRange();
   const [externalOnly, setExternalOnly] = useExternalOnly();
 
   // Debounce search input (400ms)
@@ -152,12 +157,14 @@ export function TrafficPage() {
     queryKey: ['traffic-app-clients', selectedApp, hours, externalOnly],
     queryFn: async () => ({ app: selectedApp!, rows: await api.getTrafficAppClients(selectedApp!, hours, externalOnly) }),
     enabled: !!selectedApp && !isSearchMode,
+    refetchInterval: 10_000,
   });
 
   const { data: appDestinations } = useQuery({
     queryKey: ['traffic-app-destinations', selectedApp, hours, externalOnly],
     queryFn: async () => ({ app: selectedApp!, rows: await api.getTrafficAppDestinations(selectedApp!, hours, externalOnly) }),
     enabled: !!selectedApp && !isSearchMode,
+    refetchInterval: 10_000,
   });
 
   const clientsReady = !!selectedApp && appClients?.app === selectedApp;
@@ -283,6 +290,7 @@ export function TrafficPage() {
   return (
     <div className={styles.page}>
       <PageHeader title="Traffic by Application">
+        <RefreshButton queryKeys={['traffic', 'traffic-search', 'traffic-app-clients', 'traffic-app-destinations', 'traffic-timeline', 'traffic-timeline-talkers']} />
         <ExportButton csvUrl={api.exportTrafficCsv(hours)} jsonUrl={api.exportTrafficJson(hours)} />
         <TimeRangeSelector value={hours} onChange={setHours} />
         <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
@@ -328,7 +336,7 @@ export function TrafficPage() {
                     borderColor: selectedApp === b.name ? '#f0f1f2' : `${b.color}50`,
                     boxShadow: selectedApp === b.name ? `0 0 16px ${b.color}50` : 'none',
                   }}
-                  onClick={() => setSelectedApp(prev => prev === b.name ? null : b.name)}
+                  onClick={() => selectApp(selectedApp === b.name ? null : b.name)}
                   onMouseEnter={() => setHoveredBubble(b.name)}
                   onMouseLeave={() => setHoveredBubble(null)}
                 >
@@ -401,7 +409,7 @@ export function TrafficPage() {
                         <tr
                           key={a.application}
                           className={`${styles.clickableRow} ${selectedApp === a.application ? styles.activeRow : ''}`}
-                          onClick={() => setSelectedApp(selectedApp === a.application ? null : a.application)}
+                          onClick={() => selectApp(selectedApp === a.application ? null : a.application)}
                         >
                           <td className={styles.appName} title={a.application}>
                             <MdiIcon path={mdiChevronRight} size={12} className={`${styles.rowChevron} ${selectedApp === a.application ? styles.rowChevronActive : ''}`} />
@@ -438,7 +446,7 @@ export function TrafficPage() {
                   hours={hours}
                   expanded={detailExpanded}
                   onToggleExpand={() => setDetailExpanded(e => !e)}
-                  onClose={() => { setSelectedApp(null); setDetailExpanded(false); }}
+                  onClose={() => { selectApp(null); setDetailExpanded(false); }}
                 />
               </div>
             )}
@@ -543,9 +551,7 @@ interface AppDetailPanelProps {
 }
 
 function AppDetailPanel({ appName, summary, destinations, clients, ports, destinationsLoading, clientsLoading, hours, expanded, onToggleExpand, onClose }: AppDetailPanelProps) {
-  const [tab, setTab] = useState<AppDetailTab>('overview');
-
-  useEffect(() => { setTab('overview'); }, [appName]);
+  const [tab, setTab] = useUrlState<AppDetailTab>('tab', 'overview');
 
   const total = summary?.totalBytes ?? 0;
   const rxShare = total > 0 ? ((summary?.rxBytes ?? 0) / total) * 100 : 50;

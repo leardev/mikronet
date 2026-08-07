@@ -7,13 +7,15 @@ import { formatBytes, formatBitsPerSec, formatUptime, buildFaviconDomains } from
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiAccountMultiple, mdiMagnify, mdiArrowDown, mdiArrowUp, mdiEthernet, mdiWifi, mdiClock, mdiPulse, mdiEarth, mdiHistory } from '@mdi/js';
 import { AppIcon, FaviconImg, VendorIcon } from '../components/AppIcons';
-import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange, ExternalTrafficToggle, useExternalOnly } from '../components/TimeRangeSelector';
+import { TimeRangeSelector, formatTimeRange, ExternalTrafficToggle, useExternalOnly, useTimeRange } from '../components/TimeRangeSelector';
 import { DetailPanel } from '../components/DetailPanel';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { SortableHeader } from '../components/SortableHeader';
 import { ClientTrafficGraph } from '../components/ClientTrafficGraph';
 import { ExportButton } from '../components/ExportButton';
 import { PageHeader } from '../components/PageHeader';
+import { RefreshButton } from '../components/RefreshButton';
+import { useUrlState, useUrlNumberState, useSetUrlState } from '../hooks/useUrlState';
 import { getDomainCategory } from '../domainCategories';
 import styles from './ClientsPage.module.css';
 
@@ -178,11 +180,14 @@ export function ClientsPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState<string>('');
-  const [selectedClientId, setSelectedClientId] = useState<number | null>(null);
+  const [selectedClientId] = useUrlNumberState('client');
+  const setUrlState = useSetUrlState();
+  // Selecting a different client resets the detail panel back to its first tab.
+  const selectClient = (id: number | null) => setUrlState({ client: id === null ? null : String(id), tab: null });
   const [detailExpanded, setDetailExpanded] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
-  const [hours, setHours] = useState(DEFAULT_HOURS);
+  const [hours, setHours] = useTimeRange();
   const [externalOnly, setExternalOnly] = useExternalOnly();
 
   const { data: clients, isLoading } = useQuery({
@@ -223,6 +228,7 @@ export function ClientsPage() {
   return (
     <div className={styles.page}>
       <PageHeader title="Clients">
+        <RefreshButton queryKeys={['clients', 'client-traffic', 'client-sessions']} />
         <ExportButton csvUrl={api.exportClientsCsv()} jsonUrl={api.exportClientsJson()} />
         <TimeRangeSelector value={hours} onChange={setHours} />
         <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
@@ -305,7 +311,7 @@ export function ClientsPage() {
                         key={c.id}
                         client={c}
                         active={selectedClientId === c.id}
-                        onClick={() => setSelectedClientId(selectedClientId === c.id ? null : c.id)}
+                        onClick={() => selectClient(selectedClientId === c.id ? null : c.id)}
                       />
                     ))}
                   </tbody>
@@ -324,9 +330,9 @@ export function ClientsPage() {
               externalOnly={externalOnly}
               expanded={detailExpanded}
               onToggleExpand={() => setDetailExpanded(e => !e)}
-              onClose={() => { setSelectedClientId(null); setDetailExpanded(false); }}
+              onClose={() => { selectClient(null); setDetailExpanded(false); }}
               onSaved={() => {
-                setSelectedClientId(null);
+                selectClient(null);
                 setDetailExpanded(false);
                 queryClient.invalidateQueries({ queryKey: ['clients'] });
               }}
@@ -343,7 +349,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
   const macTailValue = macTail(client.macAddress);
   const [editName, setEditName] = useState(client.displayName ?? '');
   const [editIcon, setEditIcon] = useState(effectiveIcon(client));
-  const [activeTab, setActiveTab] = useState<DetailTab>('overview');
+  const [activeTab, setActiveTab] = useUrlState<DetailTab>('tab', 'overview');
 
   const updateMut = useMutation({
     mutationFn: (dto: ClientUpdateDto) => api.updateClient(client.id, dto),

@@ -10,11 +10,13 @@ import { AppIcon, FaviconImg } from '../components/AppIcons';
 import { formatBytes, buildFaviconDomains } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiEarth, mdiChevronRight, mdiArrowBottomRight, mdiArrowTopRight, mdiFlash, mdiMapMarker, mdiPulse, mdiLoading } from '@mdi/js';
-import { TimeRangeSelector, DEFAULT_HOURS, ExternalTrafficToggle, useExternalOnly } from '../components/TimeRangeSelector';
+import { TimeRangeSelector, ExternalTrafficToggle, useExternalOnly, useTimeRange } from '../components/TimeRangeSelector';
 import { numericToAlpha2 } from '../countryCodeMap';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { SortableHeader } from '../components/SortableHeader';
 import { PageHeader } from '../components/PageHeader';
+import { RefreshButton } from '../components/RefreshButton';
+import { useUrlState } from '../hooks/useUrlState';
 import { useTheme } from '../hooks/useTheme';
 import styles from './MapPage.module.css';
 
@@ -89,12 +91,12 @@ export function MapPage() {
   const containerRef = useRef<HTMLDivElement>(null);
   const [globeWidth, setGlobeWidth] = useState(0);
   const [countries, setCountries] = useState<GlobeFeature[]>([]);
-  const [selectedCountry, setSelectedCountry] = useState<string | null>(null);
+  const [selectedCountry, setSelectedCountry] = useUrlState('country');
   const [isGlobeReady, setIsGlobeReady] = useState(false);
 
   const [sortKey, setSortKey] = useState<GeoSortKey>('total');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
-  const [hours, setHours] = useState(DEFAULT_HOURS);
+  const [hours, setHours] = useTimeRange();
   const [externalOnly, setExternalOnly] = useExternalOnly();
 
   const { data: geoData, isLoading: isGeoLoading } = useQuery({
@@ -392,6 +394,7 @@ export function MapPage() {
   return (
     <div className={styles.page}>
       <PageHeader title="Traffic Map">
+        <RefreshButton queryKeys={['geo-traffic', 'geo-traffic-active', 'geo-country-detail']} />
         <TimeRangeSelector value={hours} onChange={setHours} />
         <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
       </PageHeader>

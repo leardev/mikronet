@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
+import { RefreshButton } from '../components/RefreshButton';
+import { useUrlState } from '../hooks/useUrlState';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiTextBoxMultiple, mdiMagnify, mdiConnection, mdiLanDisconnect } from '@mdi/js';
 import { api } from '../api';
@@ -59,7 +61,7 @@ async function fetchLogs(): Promise<LogsResponse> {
 export function LogsPage() {
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState('');
-  const [topicFilter, setTopicFilter] = useState<string | null>(null);
+  const [topicFilter, setTopicFilter] = useUrlState('topic');
   const [autoScroll, setAutoScroll] = useState(true);
   const logEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -143,7 +145,9 @@ export function LogsPage() {
         connected
           ? `Live stream · ${entries.length} entries`
           : 'Disconnected — waiting for router'
-      } />
+      }>
+        <RefreshButton queryKeys={['router-logs']} />
+      </PageHeader>
 
       <Card title="Log Stream">
         <div className={styles.toolbar}>

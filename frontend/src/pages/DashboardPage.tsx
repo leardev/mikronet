@@ -8,7 +8,7 @@ import { MdiIcon } from '../components/MdiIcon';
 import { TargetIcon } from '../components/TargetIcons';
 import { FirmwareCard } from '../components/FirmwareCard';
 import { LineChart, Line, ResponsiveContainer, YAxis, Tooltip, CartesianGrid } from 'recharts';
-import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelector';
+import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector';
 import { SortableHeader } from '../components/SortableHeader';
 import styles from './DashboardPage.module.css';
 
@@ -29,7 +29,7 @@ function getDashDevSort(d: DeviceDto, key: DashDevSortKey): string | number {
 }
 
 export function DashboardPage() {
-  const [hours, setHours] = useState(DEFAULT_HOURS);
+  const [hours, setHours] = useTimeRange();
   const { data, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: api.getDashboard, refetchInterval: 5_000 });
 
   if (isLoading) return (
@@ -140,7 +140,7 @@ function LatencyCard({ target, hours }: { target: DashboardLatencyDto; hours: nu
     data?.measurements.map((m) => ({
       ms: m.latencyMs ?? 0,
     })) ?? []
-  , [data]);
+    , [data]);
 
   return (
     <div className={styles.latencyItem}>

@@ -8,6 +8,7 @@ import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline,
 import { formatUptime, formatPercent } from '../utils';
 import { DeviceTypes, type DeviceType, defaultPortForType } from '../deviceTypes';
 import { useResizableColumns } from '../hooks/useResizableColumns';
+import { useUrlState } from '../hooks/useUrlState';
 import { useAuth } from '../hooks/useAuth';
 import { SortableHeader, ColHeader } from '../components/SortableHeader';
 import { AlertsTab } from '../components/AlertsTab';
@@ -17,7 +18,7 @@ import styles from './SettingsPage.module.css';
 type SettingsTab = 'devices' | 'traffic' | 'retention' | 'auth' | 'alerts' | 'audit';
 
 export function SettingsPage() {
-  const [tab, setTab] = useState<SettingsTab>('devices');
+  const [tab, setTab] = useUrlState<SettingsTab>('tab', 'devices');
 
   return (
     <div className={styles.page}>
@@ -99,7 +100,7 @@ function DevicesTab() {
 
   // UniFi controller config
   const { data: unifiConfig } = useQuery({ queryKey: ['unifi-config'], queryFn: api.getUnifiConfig, staleTime: 60_000 });
-  const [unifiSubTab, setUnifiSubTab] = useState<'clients' | 'networks' | 'wifi'>('clients');
+  const [unifiSubTab, setUnifiSubTab] = useUrlState<'clients' | 'networks' | 'wifi'>('unifi', 'clients');
   const [editUnifi, setEditUnifi] = useState(false);
   const { data: unifiClients } = useQuery({ queryKey: ['unifi-clients'], queryFn: api.getUnifiClients, enabled: !!unifiConfig, staleTime: 60_000 });
   const { data: unifiNetworks } = useQuery({ queryKey: ['unifi-networks'], queryFn: api.getUnifiNetworks, enabled: !!unifiConfig, staleTime: 60_000 });
@@ -270,89 +271,89 @@ function DevicesTab() {
           <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No devices" description="Add a Mikrotik device or connect a UniFi controller." />
         ) : (
           <>
-          <div className={styles.tableWrap}>
-            <table className={`${styles.table} ${styles.devicesTable}`} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
-              <colgroup>
-                {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
-              </colgroup>
-              <thead>
-                <tr>
-                  <SortableHeader label="Status" sortId="status" colIndex={0} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Name" sortId="name" colIndex={1} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Source" sortId="source" colIndex={2} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Type" sortId="type" colIndex={3} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="IP Address" sortId="host" colIndex={4} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="MAC Address" sortId="mac" colIndex={5} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Model" sortId="model" colIndex={6} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Firmware" sortId="firmware" colIndex={7} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="CPU" sortId="cpu" align="right" colIndex={8} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Uptime" sortId="uptime" colIndex={9} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {/* UniFi Controller row */}
-                {unifiConfig && (
-                  <>
-                    <tr>
-                      <td><StatusBadge status={unifiConfig.connectionStatus === 'Connected' ? 'Online' : unifiConfig.connectionStatus === 'Error' ? 'Offline' : unifiConfig.connectionStatus} /></td>
-                      <td className={styles.name} title="UniFi Controller">
-                        <MdiIcon path={mdiLanConnect} size={14} className={styles.deviceIcon} />
-                        UniFi Controller
+            <div className={styles.tableWrap}>
+              <table className={`${styles.table} ${styles.devicesTable}`} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
+                <colgroup>
+                  {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
+                </colgroup>
+                <thead>
+                  <tr>
+                    <SortableHeader label="Status" sortId="status" colIndex={0} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <SortableHeader label="Name" sortId="name" colIndex={1} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <SortableHeader label="Source" sortId="source" colIndex={2} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <SortableHeader label="Type" sortId="type" colIndex={3} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <SortableHeader label="IP Address" sortId="host" colIndex={4} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <SortableHeader label="MAC Address" sortId="mac" colIndex={5} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <SortableHeader label="Model" sortId="model" colIndex={6} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <SortableHeader label="Firmware" sortId="firmware" colIndex={7} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <SortableHeader label="CPU" sortId="cpu" align="right" colIndex={8} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <SortableHeader label="Uptime" sortId="uptime" colIndex={9} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {/* UniFi Controller row */}
+                  {unifiConfig && (
+                    <>
+                      <tr>
+                        <td><StatusBadge status={unifiConfig.connectionStatus === 'Connected' ? 'Online' : unifiConfig.connectionStatus === 'Error' ? 'Offline' : unifiConfig.connectionStatus} /></td>
+                        <td className={styles.name} title="UniFi Controller">
+                          <MdiIcon path={mdiLanConnect} size={14} className={styles.deviceIcon} />
+                          UniFi Controller
+                        </td>
+                        <td><SourceBadge source="UniFi" /></td>
+                        <td title="UniFi Controller">Controller</td>
+                        <td className="mono" title={unifiConfig.apiHost}>{unifiConfig.apiHost}</td>
+                        <td>—</td>
+                        <td>—</td>
+                        <td>—</td>
+                        <td className={styles.thRight}>—</td>
+                        <td>—</td>
+                        <td>
+                          <div className={styles.rowActions}>
+                            <button className={styles.iconBtn} onClick={() => setEditUnifi(true)} title="Edit">
+                              <MdiIcon path={mdiPencil} size={14} />
+                            </button>
+                            <button className={styles.iconBtn} onClick={() => deleteUnifiMut.mutate()} title="Delete">
+                              <MdiIcon path={mdiDelete} size={14} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    </>
+                  )}
+                  {sorted.map((d) => (
+                    <tr key={d.id}>
+                      <td><StatusBadge status={d.status} /></td>
+                      <td className={styles.name} title={d.name}>
+                        <DeviceTypeIcon deviceType={d.deviceType} size={14} className={styles.deviceIcon} />
+                        {d.name}
                       </td>
-                      <td><SourceBadge source="UniFi" /></td>
-                      <td title="UniFi Controller">Controller</td>
-                      <td className="mono" title={unifiConfig.apiHost}>{unifiConfig.apiHost}</td>
-                      <td>—</td>
-                      <td>—</td>
-                      <td>—</td>
-                      <td className={styles.thRight}>—</td>
-                      <td>—</td>
+                      <td><SourceBadge source={d.source} /></td>
+                      <td title={formatDeviceType(d.deviceType)}>{formatDeviceType(d.deviceType)}</td>
+                      <td className="mono" title={d.host ? `${d.host}${d.port ? `:${d.port}` : ''}` : ''}>{d.host ? `${d.host}${d.port ? `:${d.port}` : ''}` : '—'}</td>
+                      <td className="mono" title={d.macAddress ?? ''}>{d.macAddress ?? '—'}</td>
+                      <td title={d.model ?? ''}>{d.model ?? '—'}</td>
+                      <td title={d.firmwareVersion ?? ''}>{d.firmwareVersion ?? '—'}</td>
+                      <td className={styles.thRight}>{formatPercent(d.cpuUsage)}</td>
+                      <td>{formatUptime(d.uptimeSeconds)}</td>
                       <td>
-                        <div className={styles.rowActions}>
-                          <button className={styles.iconBtn} onClick={() => setEditUnifi(true)} title="Edit">
-                            <MdiIcon path={mdiPencil} size={14} />
-                          </button>
-                          <button className={styles.iconBtn} onClick={() => deleteUnifiMut.mutate()} title="Delete">
-                            <MdiIcon path={mdiDelete} size={14} />
-                          </button>
-                        </div>
+                        {d.source !== 'UniFi' && (
+                          <div className={styles.rowActions}>
+                            <button className={styles.iconBtn} onClick={() => openEdit(d)} title="Edit">
+                              <MdiIcon path={mdiPencil} size={14} />
+                            </button>
+                            <button className={styles.iconBtn} onClick={() => deleteMut.mutate(d.id)} title="Delete">
+                              <MdiIcon path={mdiDelete} size={14} />
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
-                  </>
-                )}
-                {sorted.map((d) => (
-                  <tr key={d.id}>
-                    <td><StatusBadge status={d.status} /></td>
-                    <td className={styles.name} title={d.name}>
-                      <DeviceTypeIcon deviceType={d.deviceType} size={14} className={styles.deviceIcon} />
-                      {d.name}
-                    </td>
-                    <td><SourceBadge source={d.source} /></td>
-                    <td title={formatDeviceType(d.deviceType)}>{formatDeviceType(d.deviceType)}</td>
-                    <td className="mono" title={d.host ? `${d.host}${d.port ? `:${d.port}` : ''}` : ''}>{d.host ? `${d.host}${d.port ? `:${d.port}` : ''}` : '—'}</td>
-                    <td className="mono" title={d.macAddress ?? ''}>{d.macAddress ?? '—'}</td>
-                    <td title={d.model ?? ''}>{d.model ?? '—'}</td>
-                    <td title={d.firmwareVersion ?? ''}>{d.firmwareVersion ?? '—'}</td>
-                    <td className={styles.thRight}>{formatPercent(d.cpuUsage)}</td>
-                    <td>{formatUptime(d.uptimeSeconds)}</td>
-                    <td>
-                      {d.source !== 'UniFi' && (
-                        <div className={styles.rowActions}>
-                          <button className={styles.iconBtn} onClick={() => openEdit(d)} title="Edit">
-                            <MdiIcon path={mdiPencil} size={14} />
-                          </button>
-                          <button className={styles.iconBtn} onClick={() => deleteMut.mutate(d.id)} title="Delete">
-                            <MdiIcon path={mdiDelete} size={14} />
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </>
         )}
       </Card>
@@ -772,37 +773,37 @@ function TrafficSettingsTab() {
 
   return (
     <>
-    <Card title="Traffic Classification">
-      <div className={styles.settingsList}>
-        <div className={styles.settingItem}>
-          <div className={styles.settingInfo}>
-            <div className={styles.settingHeader}>
-              <MdiIcon path={mdiPulse} size={15} className={styles.settingIcon} />
-              <span className={styles.settingLabel}>DNS Enrichment</span>
-              <span className={`${styles.settingStatus} ${settings?.dnsEnrichment ? styles.enabled : styles.disabled}`}>
-                {settings?.dnsEnrichment ? 'Active' : 'Disabled'}
-              </span>
+      <Card title="Traffic Classification">
+        <div className={styles.settingsList}>
+          <div className={styles.settingItem}>
+            <div className={styles.settingInfo}>
+              <div className={styles.settingHeader}>
+                <MdiIcon path={mdiPulse} size={15} className={styles.settingIcon} />
+                <span className={styles.settingLabel}>DNS Enrichment</span>
+                <span className={`${styles.settingStatus} ${settings?.dnsEnrichment ? styles.enabled : styles.disabled}`}>
+                  {settings?.dnsEnrichment ? 'Active' : 'Disabled'}
+                </span>
+              </div>
+              <p className={styles.settingDesc}>
+                Query the RouterOS DNS cache to resolve destination IPs to domain names. Enables accurate application classification
+                for traffic routed through CDNs (e.g. Spotify via Fastly, YouTube via Google).
+                Requires that clients use the router as their DNS server.
+              </p>
             </div>
-            <p className={styles.settingDesc}>
-              Query the RouterOS DNS cache to resolve destination IPs to domain names. Enables accurate application classification
-              for traffic routed through CDNs (e.g. Spotify via Fastly, YouTube via Google).
-              Requires that clients use the router as their DNS server.
-            </p>
+            <label className={styles.switch}>
+              <input
+                type="checkbox"
+                checked={settings?.dnsEnrichment ?? true}
+                onChange={(e) => updateMut.mutate({ dnsEnrichment: e.target.checked })}
+              />
+              <span className={styles.slider} />
+            </label>
           </div>
-          <label className={styles.switch}>
-            <input
-              type="checkbox"
-              checked={settings?.dnsEnrichment ?? true}
-              onChange={(e) => updateMut.mutate({ dnsEnrichment: e.target.checked })}
-            />
-            <span className={styles.slider} />
-          </label>
         </div>
-      </div>
-    </Card>
+      </Card>
 
-    <CloudflareConfigSection />
-  </>
+      <CloudflareConfigSection />
+    </>
   );
 }
 
@@ -1319,25 +1320,25 @@ function ConfigSetup({ onSuccess }: { onSuccess?: () => void } = {}) {
 
   return (
     <div className={styles.form}>
-        <Input label="API Host" placeholder="https://192.168.1.1:8443" value={form.apiHost} onChange={e => setForm({ ...form, apiHost: e.target.value })} />
-        <Input label="API Key" type="password" placeholder="your-api-key" value={form.apiKey} onChange={e => setForm({ ...form, apiKey: e.target.value })} />
-        <div className={styles.siteRow}>
-          <div className={styles.siteSelect}>
-            <Select label="Site" value={form.siteName ?? ''} onChange={e => setForm({ ...form, siteName: e.target.value })} disabled={sites.length === 0}>
-              <option value="">Select a site...</option>
-              {sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </Select>
-          </div>
-          <Button variant="secondary" onClick={handleFetchSites} disabled={!form.apiHost || !form.apiKey || fetchingSites}>
-            {fetchingSites ? '...' : 'Fetch'}
-          </Button>
+      <Input label="API Host" placeholder="https://192.168.1.1:8443" value={form.apiHost} onChange={e => setForm({ ...form, apiHost: e.target.value })} />
+      <Input label="API Key" type="password" placeholder="your-api-key" value={form.apiKey} onChange={e => setForm({ ...form, apiKey: e.target.value })} />
+      <div className={styles.siteRow}>
+        <div className={styles.siteSelect}>
+          <Select label="Site" value={form.siteName ?? ''} onChange={e => setForm({ ...form, siteName: e.target.value })} disabled={sites.length === 0}>
+            <option value="">Select a site...</option>
+            {sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </Select>
         </div>
-        {createMut.isError && <div className={styles.error}>Failed to save configuration.</div>}
-        <div className={styles.formActions}>
-          <Button onClick={() => createMut.mutate(form)} disabled={!form.apiHost || !form.apiKey || createMut.isPending}>
-            {createMut.isPending ? 'Saving...' : 'Save & Connect'}
-          </Button>
-        </div>
+        <Button variant="secondary" onClick={handleFetchSites} disabled={!form.apiHost || !form.apiKey || fetchingSites}>
+          {fetchingSites ? '...' : 'Fetch'}
+        </Button>
+      </div>
+      {createMut.isError && <div className={styles.error}>Failed to save configuration.</div>}
+      <div className={styles.formActions}>
+        <Button onClick={() => createMut.mutate(form)} disabled={!form.apiHost || !form.apiKey || createMut.isPending}>
+          {createMut.isPending ? 'Saving...' : 'Save & Connect'}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -1414,31 +1415,31 @@ function UnifiClientsSubTable() {
 
   return (
     <div className={styles.tableWrap}>
-        <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
-          <colgroup>
-            {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
-          </colgroup>
-          <thead>
-            <tr>
-              <ColHeader label="Name" colIndex={0} activeCol={activeCol} onStartResize={startResize} />
-              <ColHeader label="IP" colIndex={1} activeCol={activeCol} onStartResize={startResize} />
-              <ColHeader label="MAC" colIndex={2} activeCol={activeCol} onStartResize={startResize} />
-              <ColHeader label="Type" colIndex={3} activeCol={activeCol} onStartResize={startResize} />
-              <ColHeader label="Connected At" colIndex={4} activeCol={activeCol} onStartResize={startResize} />
+      <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
+        <colgroup>
+          {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
+        </colgroup>
+        <thead>
+          <tr>
+            <ColHeader label="Name" colIndex={0} activeCol={activeCol} onStartResize={startResize} />
+            <ColHeader label="IP" colIndex={1} activeCol={activeCol} onStartResize={startResize} />
+            <ColHeader label="MAC" colIndex={2} activeCol={activeCol} onStartResize={startResize} />
+            <ColHeader label="Type" colIndex={3} activeCol={activeCol} onStartResize={startResize} />
+            <ColHeader label="Connected At" colIndex={4} activeCol={activeCol} onStartResize={startResize} />
+          </tr>
+        </thead>
+        <tbody>
+          {clients.map(c => (
+            <tr key={c.id}>
+              <td className={styles.name} title={c.name ?? ''}>{c.name ?? '—'}</td>
+              <td className="mono" title={c.ipAddress ?? ''}>{c.ipAddress ?? '—'}</td>
+              <td className="mono" title={c.macAddress ?? ''}>{c.macAddress ?? '—'}</td>
+              <td>{c.type ?? '—'}</td>
+              <td>{c.connectedAt ? new Date(c.connectedAt).toLocaleString() : '—'}</td>
             </tr>
-          </thead>
-          <tbody>
-            {clients.map(c => (
-              <tr key={c.id}>
-                <td className={styles.name} title={c.name ?? ''}>{c.name ?? '—'}</td>
-                <td className="mono" title={c.ipAddress ?? ''}>{c.ipAddress ?? '—'}</td>
-                <td className="mono" title={c.macAddress ?? ''}>{c.macAddress ?? '—'}</td>
-                <td>{c.type ?? '—'}</td>
-                <td>{c.connectedAt ? new Date(c.connectedAt).toLocaleString() : '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -1454,31 +1455,31 @@ function UnifiNetworksSubTable() {
 
   return (
     <div className={styles.tableWrap}>
-        <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
-          <colgroup>
-            {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
-          </colgroup>
-          <thead>
-            <tr>
-              <ColHeader label="Name" colIndex={0} activeCol={activeCol} onStartResize={startResize} />
-              <ColHeader label="VLAN" colIndex={1} activeCol={activeCol} onStartResize={startResize} />
-              <ColHeader label="Management" colIndex={2} activeCol={activeCol} onStartResize={startResize} />
-              <ColHeader label="Enabled" colIndex={3} activeCol={activeCol} onStartResize={startResize} />
-              <ColHeader label="Default" colIndex={4} activeCol={activeCol} onStartResize={startResize} />
+      <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
+        <colgroup>
+          {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
+        </colgroup>
+        <thead>
+          <tr>
+            <ColHeader label="Name" colIndex={0} activeCol={activeCol} onStartResize={startResize} />
+            <ColHeader label="VLAN" colIndex={1} activeCol={activeCol} onStartResize={startResize} />
+            <ColHeader label="Management" colIndex={2} activeCol={activeCol} onStartResize={startResize} />
+            <ColHeader label="Enabled" colIndex={3} activeCol={activeCol} onStartResize={startResize} />
+            <ColHeader label="Default" colIndex={4} activeCol={activeCol} onStartResize={startResize} />
+          </tr>
+        </thead>
+        <tbody>
+          {networks.map(n => (
+            <tr key={n.id}>
+              <td className={styles.name} title={n.name}>{n.name}</td>
+              <td>{n.vlanId ?? '—'}</td>
+              <td>{n.management ?? '—'}</td>
+              <td>{n.enabled ? 'Yes' : 'No'}</td>
+              <td>{n.isDefault ? 'Yes' : '—'}</td>
             </tr>
-          </thead>
-          <tbody>
-            {networks.map(n => (
-              <tr key={n.id}>
-                <td className={styles.name} title={n.name}>{n.name}</td>
-                <td>{n.vlanId ?? '—'}</td>
-                <td>{n.management ?? '—'}</td>
-                <td>{n.enabled ? 'Yes' : 'No'}</td>
-                <td>{n.isDefault ? 'Yes' : '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -1511,35 +1512,35 @@ function UnifiWifiSubTable() {
 
   return (
     <div className={styles.tableWrap}>
-        <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
-          <colgroup>
-            {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
-          </colgroup>
-          <thead>
-            <tr>
-              <ColHeader label="SSID" colIndex={0} activeCol={activeCol} onStartResize={startResize} />
-              <ColHeader label="Type" colIndex={1} activeCol={activeCol} onStartResize={startResize} />
-              <ColHeader label="Security" colIndex={2} activeCol={activeCol} onStartResize={startResize} />
-              <ColHeader label="Bands" colIndex={3} activeCol={activeCol} onStartResize={startResize} />
-              <ColHeader label="Enabled" colIndex={4} activeCol={activeCol} onStartResize={startResize} />
-              <ColHeader label="Hidden" colIndex={5} activeCol={activeCol} onStartResize={startResize} />
-              <ColHeader label="Isolation" colIndex={6} activeCol={activeCol} onStartResize={startResize} />
+      <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
+        <colgroup>
+          {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
+        </colgroup>
+        <thead>
+          <tr>
+            <ColHeader label="SSID" colIndex={0} activeCol={activeCol} onStartResize={startResize} />
+            <ColHeader label="Type" colIndex={1} activeCol={activeCol} onStartResize={startResize} />
+            <ColHeader label="Security" colIndex={2} activeCol={activeCol} onStartResize={startResize} />
+            <ColHeader label="Bands" colIndex={3} activeCol={activeCol} onStartResize={startResize} />
+            <ColHeader label="Enabled" colIndex={4} activeCol={activeCol} onStartResize={startResize} />
+            <ColHeader label="Hidden" colIndex={5} activeCol={activeCol} onStartResize={startResize} />
+            <ColHeader label="Isolation" colIndex={6} activeCol={activeCol} onStartResize={startResize} />
+          </tr>
+        </thead>
+        <tbody>
+          {broadcasts.map(b => (
+            <tr key={b.id}>
+              <td className={styles.name} title={b.name}>{b.name}</td>
+              <td>{b.wifiType ?? '—'}</td>
+              <td>{formatSecurity(b.securityType)}</td>
+              <td>{formatFrequencies(b.broadcastingFrequencies)}</td>
+              <td>{b.enabled ? <span className={styles.enabled}>Yes</span> : <span className={styles.disabled}>No</span>}</td>
+              <td>{b.hideName ? 'Yes' : '—'}</td>
+              <td>{b.clientIsolationEnabled ? 'Yes' : '—'}</td>
             </tr>
-          </thead>
-          <tbody>
-            {broadcasts.map(b => (
-              <tr key={b.id}>
-                <td className={styles.name} title={b.name}>{b.name}</td>
-                <td>{b.wifiType ?? '—'}</td>
-                <td>{formatSecurity(b.securityType)}</td>
-                <td>{formatFrequencies(b.broadcastingFrequencies)}</td>
-                <td>{b.enabled ? <span className={styles.enabled}>Yes</span> : <span className={styles.disabled}>No</span>}</td>
-                <td>{b.hideName ? 'Yes' : '—'}</td>
-                <td>{b.clientIsolationEnabled ? 'Yes' : '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

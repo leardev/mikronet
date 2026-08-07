@@ -146,6 +146,31 @@ export function formatTimeRange(hours: number): string {
     return parts.length > 0 ? parts.join(' ') : '0m';
 }
 
+const TIME_RANGE_KEY = 'timeRangeHours';
+
+/** Read the shared time range from localStorage, falling back to the default. */
+export function getPersistedHours(): number {
+    try {
+        const raw = localStorage.getItem(TIME_RANGE_KEY);
+        const parsed = raw === null ? NaN : Number(raw);
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_HOURS;
+    } catch {
+        return DEFAULT_HOURS;
+    }
+}
+
+/** Shared time range across all pages — persisted so it survives navigation and reloads. */
+export function useTimeRange(): [number, (hours: number) => void] {
+    const [hours, setHoursState] = useState(getPersistedHours);
+    const setHours = (h: number) => {
+        setHoursState(h);
+        try {
+            localStorage.setItem(TIME_RANGE_KEY, String(h));
+        } catch { /* ignore */ }
+    };
+    return [hours, setHours];
+}
+
 const EXTERNAL_ONLY_KEY = 'externalTrafficOnly';
 
 /** Read the persisted external-only toggle state from localStorage */

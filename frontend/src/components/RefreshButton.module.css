@@ -1,0 +1,9 @@
+@keyframes refreshSpin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.spin {
+    animation: refreshSpin 0.8s linear infinite;
+}

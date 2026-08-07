@@ -2,15 +2,15 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import {
   api,
-  type DnsTopDomainDto,
-  type DnsTopClientDto,
   type DnsDomainClientDto,
   type DnsClientDomainDto,
   type DomainIntelResultDto,
 } from '../api';
 import { Card, StatCard, SkeletonStatRow } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
-import { TimeRangeSelector, DEFAULT_HOURS } from '../components/TimeRangeSelector';
+import { RefreshButton } from '../components/RefreshButton';
+import { useUrlState, useSetUrlState } from '../hooks/useUrlState';
+import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector';
 import { MdiIcon } from '../components/MdiIcon';
 import { FaviconImg } from '../components/AppIcons';
 import { DeviceIcon, guessIcon } from '../components/DeviceIcon';
@@ -25,9 +25,9 @@ const DOMAINS_PAGE_SIZE = 30;
 function QueryTypeBadge({ type }: { type: string }) {
   const cls = type === 'A' ? styles.badgeA
     : type === 'AAAA' ? styles.badgeAAAA
-    : type === 'MX' ? styles.badgeMX
-    : type === 'TXT' ? styles.badgeTXT
-    : '';
+      : type === 'MX' ? styles.badgeMX
+        : type === 'TXT' ? styles.badgeTXT
+          : '';
   return <span className={`${styles.badge} ${cls}`}>{type}</span>;
 }
 
@@ -67,15 +67,19 @@ function DomainInfoBadge({ domain }: { domain: string }) {
 }
 
 export function DnsPage() {
-  const [hours, setHours] = useState(DEFAULT_HOURS);
-  const [selectedDomain, setSelectedDomain] = useState<DnsTopDomainDto | null>(null);
-  const [selectedClient, setSelectedClient] = useState<DnsTopClientDto | null>(null);
+  const [hours, setHours] = useTimeRange();
+  const [selectedDomain] = useUrlState('domain');
+  const [selectedClient] = useUrlState('client');
+  const setUrlState = useSetUrlState();
+  // Domain and client drill-downs are mutually exclusive.
+  const selectDomain = (domain: string | null) => setUrlState({ domain, client: null });
+  const selectClient = (client: string | null) => setUrlState({ client, domain: null });
   const [queryPage, setQueryPage] = useState(1);
   const [domainPage, setDomainPage] = useState(1);
   const queryLogRef = useRef<HTMLDivElement>(null);
   const [queryFilter, setQueryFilter] = useState('');
   const [debouncedFilter, setDebouncedFilter] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
+  const [categoryFilter, setCategoryFilter] = useUrlState('category');
 
   // Debounce search input
   useEffect(() => {
@@ -133,26 +137,26 @@ export function DnsPage() {
   }, [clients]);
 
   const { data: queries, isLoading: queriesLoading } = useQuery({
-    queryKey: ['dns-queries', hours, queryPage, debouncedFilter, selectedClient?.clientIp],
+    queryKey: ['dns-queries', hours, queryPage, debouncedFilter, selectedClient],
     queryFn: () => api.getDnsQueries({
       hours,
       page: queryPage,
       pageSize: PAGE_SIZE,
       domain: debouncedFilter || undefined,
-      client: selectedClient?.clientIp,
+      client: selectedClient ?? undefined,
     }),
     refetchInterval: 15_000,
   });
 
   const { data: domainClients } = useQuery({
-    queryKey: ['dns-domain-clients', selectedDomain?.domain, hours],
-    queryFn: () => selectedDomain ? api.getDnsDomainClients(selectedDomain.domain, hours) : null,
+    queryKey: ['dns-domain-clients', selectedDomain, hours],
+    queryFn: () => selectedDomain ? api.getDnsDomainClients(selectedDomain, hours) : null,
     enabled: !!selectedDomain,
   });
 
   const { data: clientDomains } = useQuery({
-    queryKey: ['dns-client-domains', selectedClient?.clientIp, hours],
-    queryFn: () => selectedClient ? api.getDnsClientDomains(selectedClient.clientIp, hours) : null,
+    queryKey: ['dns-client-domains', selectedClient, hours],
+    queryFn: () => selectedClient ? api.getDnsClientDomains(selectedClient, hours) : null,
     enabled: !!selectedClient,
   });
 
@@ -230,6 +234,7 @@ export function DnsPage() {
   return (
     <div className={styles.page}>
       <PageHeader title="DNS Analytics">
+        <RefreshButton queryKeys={['dns-stats', 'dns-top-domains', 'dns-top-clients', 'dns-queries', 'dns-domain-clients', 'dns-client-domains']} />
         <TimeRangeSelector value={hours} onChange={setHours} />
       </PageHeader>
 
@@ -308,45 +313,42 @@ export function DnsPage() {
                 <>
                   <div className={styles.rankList}>
                     {filteredDomains.map((d, i) => {
-                        const faviconDomains = buildFaviconDomains(d.domain, null);
-                        const domainCat = resolveCategory(d.domain);
-                        return (
-                      <div
-                        key={d.domain}
-                        className={`${styles.rankItem} ${selectedDomain?.domain === d.domain ? styles.selected : ''}`}
-                        onClick={() => {
-                          setSelectedDomain(prev => prev?.domain === d.domain ? null : d);
-                          setSelectedClient(null);
-                        }}
-                      >
-                        <span className={styles.rankNum}>{(domainPage - 1) * DOMAINS_PAGE_SIZE + i + 1}</span>
-                        {faviconDomains.length > 0 && (
-                          <FaviconImg
-                            domain={faviconDomains[0]}
-                            fallbackDomains={faviconDomains.slice(1)}
-                            size={14}
-                            className={styles.favicon}
-                          />
-                        )}
-                        <div className={styles.rankInfo}>
-                          <div className={styles.rankName}>
-                            {d.domain}
-                            {domainCat && (
-                              <span className={styles.categoryBadge} style={{ background: domainCat.color + '22', color: domainCat.color, borderColor: domainCat.color + '44' }}>
-                                {domainCat.name}
-                              </span>
-                            )}
+                      const faviconDomains = buildFaviconDomains(d.domain, null);
+                      const domainCat = resolveCategory(d.domain);
+                      return (
+                        <div
+                          key={d.domain}
+                          className={`${styles.rankItem} ${selectedDomain === d.domain ? styles.selected : ''}`}
+                          onClick={() => selectDomain(selectedDomain === d.domain ? null : d.domain)}
+                        >
+                          <span className={styles.rankNum}>{(domainPage - 1) * DOMAINS_PAGE_SIZE + i + 1}</span>
+                          {faviconDomains.length > 0 && (
+                            <FaviconImg
+                              domain={faviconDomains[0]}
+                              fallbackDomains={faviconDomains.slice(1)}
+                              size={14}
+                              className={styles.favicon}
+                            />
+                          )}
+                          <div className={styles.rankInfo}>
+                            <div className={styles.rankName}>
+                              {d.domain}
+                              {domainCat && (
+                                <span className={styles.categoryBadge} style={{ background: domainCat.color + '22', color: domainCat.color, borderColor: domainCat.color + '44' }}>
+                                  {domainCat.name}
+                                </span>
+                              )}
+                            </div>
+                            <div className={styles.rankMeta}>
+                              {d.clientCount} client{d.clientCount !== 1 ? 's' : ''} · {formatRelative(d.lastSeen)} <DomainInfoBadge domain={d.domain} />
+                            </div>
                           </div>
-                          <div className={styles.rankMeta}>
-                            {d.clientCount} client{d.clientCount !== 1 ? 's' : ''} · {formatRelative(d.lastSeen)} <DomainInfoBadge domain={d.domain} />
+                          <div className={styles.rankBar}>
+                            <div className={styles.rankBarFill} style={{ width: `${Math.round((d.queryCount / maxDomainCount) * 100)}%` }} />
                           </div>
+                          <span className={styles.rankCount}>{d.queryCount.toLocaleString()}</span>
                         </div>
-                        <div className={styles.rankBar}>
-                          <div className={styles.rankBarFill} style={{ width: `${Math.round((d.queryCount / maxDomainCount) * 100)}%` }} />
-                        </div>
-                        <span className={styles.rankCount}>{d.queryCount.toLocaleString()}</span>
-                      </div>
-                        );
+                      );
                     })}
                   </div>
 
@@ -355,7 +357,7 @@ export function DnsPage() {
                     <div style={{ marginTop: 16, borderTop: '1px solid var(--border-default)', paddingTop: 12 }}>
                       <div className={styles.detailHeader}>
                         <MdiIcon path={mdiEarth} size={14} />
-                        Clients querying <span className={styles.detailTitle}>{selectedDomain.domain}</span>
+                        Clients querying <span className={styles.detailTitle}>{selectedDomain}</span>
                       </div>
                       {domainClients.length === 0 ? (
                         <div className={styles.noData}>No client data</div>
@@ -363,10 +365,7 @@ export function DnsPage() {
                         <div className={styles.rankList}>
                           {(domainClients as DnsDomainClientDto[]).map(c => (
                             <div key={c.clientIp} className={styles.rankItem}
-                              onClick={() => {
-                                setSelectedClient({ clientIp: c.clientIp, queryCount: c.queryCount, domainCount: 0, lastSeen: c.lastSeen });
-                                setSelectedDomain(null);
-                              }}
+                              onClick={() => selectClient(c.clientIp)}
                             >
                               <div className={styles.rankInfo}>
                                 <div className={`${styles.rankName} mono`}>
@@ -396,11 +395,8 @@ export function DnsPage() {
                     {topClients.items.map((c, i) => (
                       <div
                         key={c.clientIp}
-                        className={`${styles.rankItem} ${selectedClient?.clientIp === c.clientIp ? styles.selected : ''}`}
-                        onClick={() => {
-                          setSelectedClient(prev => prev?.clientIp === c.clientIp ? null : c);
-                          setSelectedDomain(null);
-                        }}
+                        className={`${styles.rankItem} ${selectedClient === c.clientIp ? styles.selected : ''}`}
+                        onClick={() => selectClient(selectedClient === c.clientIp ? null : c.clientIp)}
                       >
                         <span className={styles.rankNum}>{i + 1}</span>
                         {clientIconMap[c.clientIp] && <DeviceIcon icon={clientIconMap[c.clientIp]} size={14} />}
@@ -421,7 +417,7 @@ export function DnsPage() {
                     <div style={{ marginTop: 16, borderTop: '1px solid var(--border-default)', paddingTop: 12 }}>
                       <div className={styles.detailHeader}>
                         <MdiIcon path={mdiAccount} size={14} />
-                        Domains queried by <span className={styles.detailTitle}>{clientNames[selectedClient.clientIp] ?? selectedClient.clientIp}</span>
+                        Domains queried by <span className={styles.detailTitle}>{clientNames[selectedClient] ?? selectedClient}</span>
                       </div>
                       {clientDomains.length === 0 ? (
                         <div className={styles.noData}>No domain data</div>
@@ -430,28 +426,25 @@ export function DnsPage() {
                           {(clientDomains as DnsClientDomainDto[]).map(d => {
                             const faviconDomains = buildFaviconDomains(d.domain, null);
                             return (
-                            <div key={d.domain} className={styles.rankItem}
-                              onClick={() => {
-                                setSelectedDomain({ domain: d.domain, queryCount: d.queryCount, clientCount: 0, lastSeen: d.lastSeen });
-                                setSelectedClient(null);
-                              }}
-                            >
-                              {faviconDomains.length > 0 && (
-                                <FaviconImg
-                                  domain={faviconDomains[0]}
-                                  fallbackDomains={faviconDomains.slice(1)}
-                                  size={14}
-                                  className={styles.favicon}
-                                />
-                              )}
-                              <div className={styles.rankInfo}>
-                                <div className={styles.rankName}>{d.domain}</div>
-                                <div className={styles.rankMeta}>
-                                  <QueryTypeBadge type={d.topQueryType} /> · {formatRelative(d.lastSeen)} <DomainInfoBadge domain={d.domain} />
+                              <div key={d.domain} className={styles.rankItem}
+                                onClick={() => selectDomain(d.domain)}
+                              >
+                                {faviconDomains.length > 0 && (
+                                  <FaviconImg
+                                    domain={faviconDomains[0]}
+                                    fallbackDomains={faviconDomains.slice(1)}
+                                    size={14}
+                                    className={styles.favicon}
+                                  />
+                                )}
+                                <div className={styles.rankInfo}>
+                                  <div className={styles.rankName}>{d.domain}</div>
+                                  <div className={styles.rankMeta}>
+                                    <QueryTypeBadge type={d.topQueryType} /> · {formatRelative(d.lastSeen)} <DomainInfoBadge domain={d.domain} />
+                                  </div>
                                 </div>
+                                <span className={styles.rankCount}>{d.queryCount.toLocaleString()}</span>
                               </div>
-                              <span className={styles.rankCount}>{d.queryCount.toLocaleString()}</span>
-                            </div>
                             );
                           })}
                         </div>
@@ -464,7 +457,7 @@ export function DnsPage() {
           </div>
 
           {/* ── Query Log ── */}
-          <div ref={queryLogRef}><Card title={selectedClient ? `Query log — ${clientNames[selectedClient.clientIp] ?? selectedClient.clientIp}` : 'Query Log'}>
+          <div ref={queryLogRef}><Card title={selectedClient ? `Query log — ${clientNames[selectedClient] ?? selectedClient}` : 'Query Log'}>
             <div className={styles.toolbar}>
               <div className={styles.searchWrap}>
                 <MdiIcon path={mdiMagnify} size={14} className={styles.searchIcon} />
@@ -476,10 +469,10 @@ export function DnsPage() {
                 />
               </div>
               {selectedClient && (
-                <button className={styles.pageBtn} onClick={() => setSelectedClient(null)}>
-                  {clientNames[selectedClient.clientIp]
-                    ? <>× {clientNames[selectedClient.clientIp]} <span className={styles.filterIp}>({selectedClient.clientIp})</span></>
-                    : <>× {selectedClient.clientIp}</>}
+                <button className={styles.pageBtn} onClick={() => selectClient(null)}>
+                  {clientNames[selectedClient]
+                    ? <>× {clientNames[selectedClient]} <span className={styles.filterIp}>({selectedClient})</span></>
+                    : <>× {selectedClient}</>}
                 </button>
               )}
             </div>
@@ -505,50 +498,44 @@ export function DnsPage() {
                       const faviconDomains = buildFaviconDomains(q.domain, null);
                       const qCat = resolveCategory(q.domain);
                       return (
-                      <tr key={q.id}>
-                        <td className={styles.mono}>{formatRelative(q.timestamp)}</td>
-                        <td>
-                          <span
-                            className={`${styles.mono} ${styles.clickable}`}
-                            onClick={() => {
-                              setSelectedClient({ clientIp: q.clientIp, queryCount: 0, domainCount: 0, lastSeen: q.timestamp });
-                              setSelectedDomain(null);
-                            }}
-                          >
-                            {q.clientIp}
-                            {clientNames[q.clientIp] && <><span className={styles.clientNameSep}>·</span><span className={styles.clientName}>{clientNames[q.clientIp]}</span></>}
-                          </span>
-                        </td>
-                        <td>
-                          <span className={styles.domainCell}>
-                            {faviconDomains.length > 0 && (
-                              <FaviconImg
-                                domain={faviconDomains[0]}
-                                fallbackDomains={faviconDomains.slice(1)}
-                                size={14}
-                                className={styles.favicon}
-                              />
-                            )}
+                        <tr key={q.id}>
+                          <td className={styles.mono}>{formatRelative(q.timestamp)}</td>
+                          <td>
                             <span
-                              className={styles.clickable}
-                              onClick={() => {
-                                setSelectedDomain({ domain: q.domain, queryCount: 0, clientCount: 0, lastSeen: q.timestamp });
-                                setSelectedClient(null);
-                              }}
-                            >{q.domain}</span>
-                          </span>
-                        </td>
-                        <td>
-                          {qCat ? (
-                            <span className={styles.categoryBadgeCell} style={{ background: qCat.color + '22', color: qCat.color, borderColor: qCat.color + '44' }}>
-                              {qCat.name}
+                              className={`${styles.mono} ${styles.clickable}`}
+                              onClick={() => selectClient(q.clientIp)}
+                            >
+                              {q.clientIp}
+                              {clientNames[q.clientIp] && <><span className={styles.clientNameSep}>·</span><span className={styles.clientName}>{clientNames[q.clientIp]}</span></>}
                             </span>
-                          ) : (
-                            <span className={styles.uncategorized}>—</span>
-                          )}
-                        </td>
-                        <td><QueryTypeBadge type={q.queryType} /></td>
-                      </tr>
+                          </td>
+                          <td>
+                            <span className={styles.domainCell}>
+                              {faviconDomains.length > 0 && (
+                                <FaviconImg
+                                  domain={faviconDomains[0]}
+                                  fallbackDomains={faviconDomains.slice(1)}
+                                  size={14}
+                                  className={styles.favicon}
+                                />
+                              )}
+                              <span
+                                className={styles.clickable}
+                                onClick={() => selectDomain(q.domain)}
+                              >{q.domain}</span>
+                            </span>
+                          </td>
+                          <td>
+                            {qCat ? (
+                              <span className={styles.categoryBadgeCell} style={{ background: qCat.color + '22', color: qCat.color, borderColor: qCat.color + '44' }}>
+                                {qCat.name}
+                              </span>
+                            ) : (
+                              <span className={styles.uncategorized}>—</span>
+                            )}
+                          </td>
+                          <td><QueryTypeBadge type={q.queryType} /></td>
+                        </tr>
                       );
                     })}
                   </tbody>
