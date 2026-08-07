@@ -15,8 +15,11 @@ public static class ApplicationClassifier
     private static List<KeyValuePair<string, string>> _asNameKeywords = [];
     private static List<(string App, string[] Fragments)> _domainPatterns = [];
     private static HashSet<string> _refinableTags = new(StringComparer.OrdinalIgnoreCase);
-    private static List<(string Keyword, string App, HashSet<string> AsDomains)> _hostnameKeywords = [];
+    private static List<(string Keyword, string App, HashSet<string> AsDomains, string[] HostDomains)> _hostnameKeywords = [];
     private static string[] _cdnSuffixes = [];
+
+    /// <summary>Shortest brand label accepted when matching a CDN-embedded origin domain.</summary>
+    private const int MinOriginLabelLength = 4;
 
     /// <summary>
     /// Load application signatures from the JSON mapping file.
@@ -87,15 +90,25 @@ public static class ApplicationClassifier
         if (root.TryGetProperty("hostnameKeywords", out var hkSection) &&
             hkSection.TryGetProperty("rules", out var hkRules))
         {
-            var list = new List<(string Keyword, string App, HashSet<string> AsDomains)>();
+            var list = new List<(string Keyword, string App, HashSet<string> AsDomains, string[] HostDomains)>();
             foreach (var rule in hkRules.EnumerateArray())
             {
                 var keyword = rule.GetProperty("keyword").GetString()!.ToLowerInvariant();
                 var app = rule.GetProperty("app").GetString()!;
                 var domains = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var d in rule.GetProperty("asDomains").EnumerateArray())
-                    domains.Add(d.GetString()!);
-                list.Add((keyword, app, domains));
+                if (rule.TryGetProperty("asDomains", out var ruleAsDomains))
+                {
+                    foreach (var d in ruleAsDomains.EnumerateArray())
+                        domains.Add(d.GetString()!);
+                }
+                string[] hostDomains = [];
+                if (rule.TryGetProperty("hostDomains", out var ruleHostDomains))
+                {
+                    hostDomains = ruleHostDomains.EnumerateArray()
+                        .Select(e => e.GetString()!.ToLowerInvariant())
+                        .ToArray();
+                }
+                list.Add((keyword, app, domains, hostDomains));
             }
             _hostnameKeywords = list;
         }
@@ -181,6 +194,8 @@ public static class ApplicationClassifier
             22 => "SSH",
             23 => "Telnet",
             3389 => "RDP",
+            5938 => "TeamViewer",
+            >= 21115 and <= 21119 => "RustDesk",
             >= 5900 and <= 5909 => "VNC",
 
             // File Transfer / Storage
@@ -346,15 +361,9 @@ public static class ApplicationClassifier
 
         var d = dstDomain.ToLowerInvariant();
 
-        // ASN-scoped hostname keyword check — highest priority
-        if (asDomain != null)
-        {
-            foreach (var (keyword, app, asDomains) in _hostnameKeywords)
-            {
-                if (d.Contains(keyword) && asDomains.Contains(asDomain))
-                    return app;
-            }
-        }
+        // Hostname keyword check — highest priority
+        var byKeyword = MatchHostnameKeywords(d, asDomain);
+        if (byKeyword != null) return byKeyword;
 
         // Try matching the full hostname first
         var result = MatchDomainPatterns(d);
@@ -365,17 +374,14 @@ public static class ApplicationClassifier
         var origin = ExtractCdnOriginDomain(d);
         if (origin != null)
         {
-            // Try hostname keywords with the origin domain too
-            if (asDomain != null)
-            {
-                foreach (var (keyword, app, asDomains) in _hostnameKeywords)
-                {
-                    if (origin.Contains(keyword) && asDomains.Contains(asDomain))
-                        return app;
-                }
-            }
+            byKeyword = MatchHostnameKeywords(origin, asDomain);
+            if (byKeyword != null) return byKeyword;
 
             result = MatchDomainPatterns(origin);
+            if (result != null) return result;
+
+            // The origin has its TLD stripped by the CDN (e.g. "media.amazon"), so match on the brand label.
+            result = MatchOriginBrandLabel(origin);
             if (result != null) return result;
         }
 
@@ -383,20 +389,84 @@ public static class ApplicationClassifier
     }
 
     /// <summary>
-    /// Try matching a hostname against all loaded domain patterns.
-    /// Returns the matched application name, or null if no match.
+    /// Apply hostname keyword rules. A rule fires when the hostname contains the keyword AND either
+    /// the AS domain is one of the rule's asDomains, or the hostname sits under one of its hostDomains.
+    /// The hostDomains variant catches ISP-hosted caches where the ASN belongs to the ISP, not the service
+    /// (e.g. instagram.fbre2-2.fna.fbcdn.net announced by an ISP AS).
     /// </summary>
-    private static string? MatchDomainPatterns(string hostname)
+    private static string? MatchHostnameKeywords(string hostname, string? asDomain)
     {
-        foreach (var (app, fragments) in _domainPatterns)
+        foreach (var (keyword, app, asDomains, hostDomains) in _hostnameKeywords)
         {
-            foreach (var fragment in fragments)
+            if (!hostname.Contains(keyword, StringComparison.Ordinal)) continue;
+
+            if (asDomain != null && asDomains.Contains(asDomain))
+                return app;
+
+            foreach (var hostDomain in hostDomains)
             {
-                if (MatchesDomain(hostname, fragment))
+                if (MatchesDomain(hostname, hostDomain))
                     return app;
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// Try matching a hostname against all loaded domain patterns.
+    /// The longest matching fragment wins so that specific patterns (e.g. "threads.instagram.com")
+    /// beat broader ones (e.g. "instagram.com") regardless of declaration order.
+    /// Returns the matched application name, or null if no match.
+    /// </summary>
+    private static string? MatchDomainPatterns(string hostname)
+    {
+        string? best = null;
+        var bestLength = 0;
+        foreach (var (app, fragments) in _domainPatterns)
+        {
+            foreach (var fragment in fragments)
+            {
+                if (fragment.Length > bestLength && MatchesDomain(hostname, fragment))
+                {
+                    best = app;
+                    bestLength = fragment.Length;
+                }
+            }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// Match a CDN-embedded origin domain (TLD already consumed by the CDN suffix) against the
+    /// brand part of known domain patterns. E.g. origin "media.amazon" matches pattern "amazon.com"
+    /// and "bytedance" matches "bytedance.com".
+    /// </summary>
+    private static string? MatchOriginBrandLabel(string origin)
+    {
+        string? best = null;
+        var bestLength = 0;
+        foreach (var (app, fragments) in _domainPatterns)
+        {
+            foreach (var fragment in fragments)
+            {
+                if (fragment.Length == 0 || fragment[0] == '*') continue;
+                var dot = fragment.LastIndexOf('.');
+                if (dot <= 0) continue;
+
+                var brand = fragment[..dot];
+                if (brand.Length < MinOriginLabelLength || brand.Length <= bestLength) continue;
+
+                if (origin.Equals(brand, StringComparison.Ordinal) ||
+                    (origin.Length > brand.Length &&
+                     origin[origin.Length - brand.Length - 1] == '.' &&
+                     origin.EndsWith(brand, StringComparison.Ordinal)))
+                {
+                    best = app;
+                    bestLength = brand.Length;
+                }
+            }
+        }
+        return best;
     }
 
     /// <summary>

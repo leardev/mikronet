@@ -260,8 +260,8 @@
 
 /* Side panel sections */
 .sideSection {
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: 20px;
+  padding-top: 16px;
   border-top: 1px solid var(--border-subtle);
 }
 
@@ -277,7 +277,7 @@
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-tertiary);
-  margin-bottom: 8px;
+  margin-bottom: 10px;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -364,6 +364,9 @@
 }
 
 .destAsn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   font-size: 10px;
   color: var(--text-tertiary);
   white-space: nowrap;
@@ -517,7 +520,8 @@
     width: 100%;
     position: static;
     max-height: none;
-    order: -1; /* Show detail panel above table on mobile */
+    order: -1;
+    /* Show detail panel above table on mobile */
   }
 
   .expandBtn {
@@ -618,10 +622,407 @@
   }
 }
 
+/* ── Application detail panel ── */
+.detailTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.detailTitleText {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.detailHeaderMeta {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.categoryChip {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  white-space: nowrap;
+}
+
+.summaryStrip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.summaryCard {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  min-width: 0;
+}
+
+.summaryLabel {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+}
+
+.summaryValue {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ratioBar {
+  display: flex;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--border-subtle);
+  margin-top: 10px;
+}
+
+.ratioRx {
+  background: var(--accent-blue, #2b8cff);
+}
+
+.ratioTx {
+  background: var(--accent-green, #3ecf8e);
+}
+
+.detailTabs {
+  display: flex;
+  gap: 2px;
+  margin-top: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.detailTab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.detailTab:hover {
+  color: var(--text-primary);
+}
+
+.detailTabActive {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent-blue, #2b8cff);
+}
+
+.tabCount {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 5px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.overviewCols {
+  display: grid;
+  grid-template-columns: 1fr;
+}
+
+.splitExpanded .overviewCols {
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+
+/* Overrides the .sideSection:first-of-type reset — these columns are never the panel's first section. */
+.overviewCols>.sideSection:first-of-type {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.countryFlag {
+  border-radius: 2px;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.emptyHint {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.emptyHint code {
+  font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', Consolas, monospace);
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+}
+
+.asnName {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.moreLink {
+  margin-top: 8px;
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent-blue, #2b8cff);
+  cursor: pointer;
+}
+
+.moreLink:hover {
+  text-decoration: underline;
+}
+
+.emptyTab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.emptyTabIcon {
+  opacity: 0.5;
+}
+
+/* Destination / client cards */
+.destCards,
+.clientCards {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.splitExpanded .destCards,
+.splitExpanded .clientCards {
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+}
+
+.destCard {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  min-width: 0;
+}
+
+.destCardHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.destCardRank {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.destCardName {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.destCardDomain {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.destCardIp {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', Consolas, monospace);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.destCardTotal {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.destCardBarTrack {
+  display: flex;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--border-subtle);
+}
+
+.destCardBarRx {
+  background: var(--accent-blue, #2b8cff);
+}
+
+.destCardBarTx {
+  background: var(--accent-green, #3ecf8e);
+}
+
+.destCardMetaRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.destMetaChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.destCardStats {
+  display: flex;
+  gap: 12px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.portBadge,
+.protocolBadge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-default);
+  font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', Consolas, monospace);
+  white-space: nowrap;
+}
+
+.portBadgeTcp {
+  border-color: rgba(43, 140, 255, 0.35);
+  color: var(--accent-blue, #2b8cff);
+}
+
+.portBadgeUdp {
+  border-color: rgba(155, 110, 255, 0.35);
+  color: var(--accent-purple, #9b6eff);
+}
+
+.portBadgeMixed {
+  border-color: rgba(245, 166, 35, 0.35);
+  color: var(--accent-orange, #f5a623);
+}
+
+.portBadgeNeutral {
+  color: var(--text-secondary);
+}
+
+/* Compact client bars (overview tab) */
+.clientBars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.clientBar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.clientBarTop {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.clientBarName {
+  font-size: 12px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.clientBarTotal {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
 /* ── Mobile ── */
 @media (max-width: 767px) {
   .page {
     gap: 16px;
+  }
+
+  .summaryStrip {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .detailTabs {
+    overflow-x: auto;
   }
 
   .pageHeader {

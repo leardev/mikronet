@@ -288,6 +288,28 @@
       "yt3.ggpht.com",
       "youtu.be"
     ],
+    "Google Update": [
+      "edgedl.me.gvt1.com",
+      "redirector.gvt1.com",
+      "dl.google.com",
+      "update.googleapis.com"
+    ],
+    "Firebase": [
+      "firebaseio.com",
+      "firebasedatabase.app",
+      "firebasestorage.googleapis.com",
+      "firebaselogging.googleapis.com",
+      "firebaselogging-pa.googleapis.com",
+      "firebaseinstallations.googleapis.com",
+      "firebaseremoteconfig.googleapis.com",
+      "crashlytics.com",
+      "crashlyticsreports-pa.googleapis.com"
+    ],
+    "AppLovin": [
+      "applovin.com",
+      "applvn.com",
+      "applovin-cdn.com"
+    ],
     "Twitch": [
       "twitch.tv",
       "twitchcdn.net",
@@ -384,9 +406,17 @@
       "tiktokcdn.com",
       "musical.ly",
       "byteoversea.com",
+      "byteoversea.net",
+      "bytedance.com",
+      "bytedance.net",
+      "byteglb.com",
+      "bytecdn.cn",
       "ibytedtos.com",
+      "ibyteimg.com",
       "tiktokv.com",
-      "tiktokcdn-us.com"
+      "tiktokcdn-us.com",
+      "tiktokcdn-eu.com",
+      "*bytefcdn"
     ],
     "Snapchat": [
       "snapchat.com",
@@ -655,6 +685,9 @@
     "Apple Updates": [
       "swscan.apple.com",
       "mesu.apple.com",
+      "mesu.g.aaplimg.com",
+      "swcdn.apple.com",
+      "swdist.apple.com",
       "updates.cdn-apple.com",
       "gdmf.apple.com"
     ],
@@ -730,6 +763,8 @@
       "ookla.com",
       "speedtestcustom.com",
       "*speedtest.",
+      "*speedtest-",
+      "*net-speed",
       "*ookla."
     ],
     "Flightradar24": [
@@ -805,10 +840,26 @@
     ],
     "Kleinanzeigen": [
       "kleinanzeigen.de"
+    ],
+    "AliExpress": [
+      "aliexpress.com",
+      "aliexpress.us",
+      "alicdn.com",
+      "*aliexpress."
+    ],
+    "CDN77": [
+      "cdn77.org",
+      "cdn77.com",
+      "cdn77-storage.com"
+    ],
+    "BIGO Live": [
+      "bigo.sg",
+      "bigolive.tv",
+      "*bigoulive"
     ]
   },
   "hostnameKeywords": {
-    "_comment": "ASN-scoped hostname keyword rules. If a resolved hostname contains the keyword AND the AS domain matches one of the listed asDomains, classify as the given app. Checked before domainPatterns. Solves parent-company hosting (e.g. whatsapp-*.facebook.com → WhatsApp).",
+    "_comment": "Hostname keyword rules. A rule fires when the resolved hostname contains the keyword AND either the AS domain matches one of 'asDomains', or the hostname sits under one of the optional 'hostDomains'. Checked before domainPatterns. Solves parent-company hosting (whatsapp-*.facebook.com \u2192 WhatsApp) and ISP-hosted caches where the ASN belongs to the ISP (instagram.*.fna.fbcdn.net \u2192 Instagram).",
     "rules": [
       {
         "keyword": "whatsapp",
@@ -818,23 +869,12 @@
           "meta.com",
           "whatsapp.com",
           "whatsapp.net"
-        ]
-      },
-      {
-        "keyword": "instagram",
-        "app": "Instagram",
-        "asDomains": [
+        ],
+        "hostDomains": [
           "facebook.com",
-          "meta.com",
-          "instagram.com"
-        ]
-      },
-      {
-        "keyword": "messenger",
-        "app": "Messenger",
-        "asDomains": [
-          "facebook.com",
-          "meta.com"
+          "fbcdn.net",
+          "whatsapp.com",
+          "whatsapp.net"
         ]
       },
       {
@@ -844,6 +884,53 @@
           "facebook.com",
           "meta.com",
           "threads.net"
+        ],
+        "hostDomains": [
+          "facebook.com",
+          "fbcdn.net",
+          "instagram.com",
+          "threads.net"
+        ]
+      },
+      {
+        "keyword": "instagram",
+        "app": "Instagram",
+        "asDomains": [
+          "facebook.com",
+          "meta.com",
+          "instagram.com"
+        ],
+        "hostDomains": [
+          "facebook.com",
+          "fbcdn.net",
+          "fbsbx.com",
+          "instagram.com",
+          "cdninstagram.com"
+        ]
+      },
+      {
+        "keyword": "dgw-ig.",
+        "app": "Instagram",
+        "asDomains": [
+          "facebook.com",
+          "meta.com",
+          "instagram.com"
+        ],
+        "hostDomains": [
+          "facebook.com",
+          "fbcdn.net"
+        ]
+      },
+      {
+        "keyword": "messenger",
+        "app": "Messenger",
+        "asDomains": [
+          "facebook.com",
+          "meta.com"
+        ],
+        "hostDomains": [
+          "facebook.com",
+          "fbcdn.net"
         ]
       },
       {
@@ -852,6 +939,10 @@
         "asDomains": [
           "facebook.com",
           "meta.com"
+        ],
+        "hostDomains": [
+          "facebook.com",
+          "fbcdn.net"
         ]
       },
       {
@@ -1362,6 +1453,9 @@
     "Google Play": "play.google.com",
     "Google Search": "google.com",
     "Google Gemini": "gemini.google.com",
+    "Google Update": "google.com",
+    "Firebase": "firebase.google.com",
+    "AppLovin": "applovin.com",
     "Gmail": "gmail.com",
     "Microsoft / Azure": "microsoft.com",
     "Microsoft 365": "microsoft365.com",
@@ -1486,7 +1580,10 @@
     "Easybell VoIP": "easybell.de",
     "RustDesk": "rustdesk.com",
     "Internet Radio": "radio.de",
-    "Kleinanzeigen": "kleinanzeigen.de"
+    "Kleinanzeigen": "kleinanzeigen.de",
+    "AliExpress": "aliexpress.com",
+    "CDN77": "cdn77.com",
+    "BIGO Live": "bigo.tv"
   },
   "vendorDomains": {
     "_comment": "Keyword (lowercase substring match) → domain for MAC vendor favicon lookup. Checked in order; first match wins.",

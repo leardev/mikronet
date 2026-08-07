@@ -233,7 +233,8 @@ public record TrafficDestinationDto(
     string? Protocol,
     long TxBytes,
     long RxBytes,
-    long TotalBytes
+    long TotalBytes,
+    string? CountryCode = null
 );
 
 public record TrafficSummaryDto(

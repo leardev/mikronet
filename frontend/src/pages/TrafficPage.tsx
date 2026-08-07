@@ -1,10 +1,11 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
-import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
+import { api, type TrafficByClientDto, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
+import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
 import { formatBytes, buildFaviconDomains } from '../utils';
+import { getDomainCategory } from '../domainCategories';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiPulse, mdiArrowDown, mdiArrowUp, mdiChevronRight, mdiEarth, mdiAccountMultiple, mdiMagnify } from '@mdi/js';
+import { mdiPulse, mdiArrowDown, mdiArrowUp, mdiChevronRight, mdiEarth, mdiAccountMultiple, mdiMagnify, mdiLan, mdiServerNetwork, mdiMapMarker } from '@mdi/js';
 import { AppIcon, getAppColor, FaviconImg, useFaviconColors } from '../components/AppIcons';
 import { TimeRangeSelector, DEFAULT_HOURS, formatTimeRange, ExternalTrafficToggle, useExternalOnly } from '../components/TimeRangeSelector';
 import { TrafficTimeline } from '../components/TrafficTimeline';
@@ -98,6 +99,10 @@ const CLOUD_HEIGHT_MOBILE = 280;
 
 type SortKey = 'application' | 'txBytes' | 'rxBytes' | 'totalBytes' | 'percentage';
 type SortDir = 'asc' | 'desc';
+type AppDetailTab = 'overview' | 'destinations' | 'clients';
+
+interface AppSummary { txBytes: number; rxBytes: number; totalBytes: number; percentage: number }
+interface PortRow { port: number; protocol: string | null; rxBytes: number; txBytes: number; totalBytes: number }
 
 function getSortValue(a: { application: string; txBytes: number; rxBytes: number; totalBytes: number; percentage: number }, key: SortKey): string | number {
   switch (key) {
@@ -141,13 +146,13 @@ export function TrafficPage() {
     enabled: isSearchMode,
   });
 
-  const { data: appClients } = useQuery({
+  const { data: appClients, isPending: clientsPending } = useQuery({
     queryKey: ['traffic-app-clients', selectedApp, hours, externalOnly],
     queryFn: () => api.getTrafficAppClients(selectedApp!, hours, externalOnly),
     enabled: !!selectedApp && !isSearchMode,
   });
 
-  const { data: appDestinations } = useQuery({
+  const { data: appDestinations, isPending: destinationsPending } = useQuery({
     queryKey: ['traffic-app-destinations', selectedApp, hours, externalOnly],
     queryFn: () => api.getTrafficAppDestinations(selectedApp!, hours, externalOnly),
     enabled: !!selectedApp && !isSearchMode,
@@ -188,6 +193,45 @@ export function TrafficPage() {
     const app = data.applications.find(a => a.application === selectedApp);
     return app?.portBreakdown ?? [];
   }, [selectedApp, data]);
+
+  const selectedSummary = useMemo<AppSummary | null>(() => {
+    if (!selectedApp) return null;
+    const app = isSearchMode
+      ? searchSelectedApp
+      : data?.applications.find(a => a.application === selectedApp);
+    if (!app) return null;
+    return { txBytes: app.txBytes, rxBytes: app.rxBytes, totalBytes: app.totalBytes, percentage: app.percentage };
+  }, [selectedApp, isSearchMode, searchSelectedApp, data]);
+
+  const selectedDestinations = useMemo<TrafficDestinationDto[]>(
+    () => (isSearchMode ? searchSelectedApp?.destinations ?? [] : appDestinations ?? []),
+    [isSearchMode, searchSelectedApp, appDestinations],
+  );
+
+  const selectedClients = useMemo<TrafficByClientDto[]>(
+    () => (isSearchMode ? searchSelectedApp?.clients ?? [] : appClients ?? []),
+    [isSearchMode, searchSelectedApp, appClients],
+  );
+
+  // Ports derived from destinations keep protocol context; fall back to the API breakdown.
+  const selectedPorts = useMemo<PortRow[]>(() => {
+    const map = new Map<string, PortRow>();
+    for (const d of selectedDestinations) {
+      if (!d.port) continue;
+      const key = `${d.port}:${d.protocol ?? ''}`;
+      const row = map.get(key) ?? { port: d.port, protocol: d.protocol, rxBytes: 0, txBytes: 0, totalBytes: 0 };
+      row.rxBytes += d.rxBytes;
+      row.txBytes += d.txBytes;
+      row.totalBytes += d.totalBytes;
+      map.set(key, row);
+    }
+    if (map.size === 0) {
+      for (const p of selectedPortBreakdown) {
+        map.set(String(p.port), { port: p.port, protocol: null, rxBytes: p.rxBytes, txBytes: p.txBytes, totalBytes: p.totalBytes });
+      }
+    }
+    return [...map.values()].sort((a, b) => b.totalBytes - a.totalBytes).slice(0, 12);
+  }, [selectedDestinations, selectedPortBreakdown]);
 
   function toggleSort(key: SortKey) {
     if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
@@ -377,94 +421,474 @@ export function TrafficPage() {
 
             {selectedApp && (
               <div className={styles.splitSide}>
-                <DetailPanel
-                  title={selectedApp}
+                <AppDetailPanel
+                  appName={selectedApp}
+                  summary={selectedSummary}
+                  destinations={selectedDestinations}
+                  clients={selectedClients}
+                  ports={selectedPorts}
+                  destinationsLoading={!isSearchMode && destinationsPending}
+                  clientsLoading={!isSearchMode && clientsPending}
+                  hours={hours}
                   expanded={detailExpanded}
                   onToggleExpand={() => setDetailExpanded(e => !e)}
                   onClose={() => { setSelectedApp(null); setDetailExpanded(false); }}
-                >
-
-                  {selectedPortBreakdown.length > 0 && (
-                    <div className={styles.sideSection}>
-                      <div className={styles.sideSectionTitle}>Ports</div>
-                      <div className={styles.portGrid}>
-                        {selectedPortBreakdown.map(p => (
-                          <div key={p.port} className={styles.portChip}>
-                            <span className={styles.portNum}>:{p.port}</span>
-                            <span className={styles.portBytes}>{formatBytes(p.totalBytes)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className={styles.sideSection}>
-                    <div className={styles.sideSectionTitle}><MdiIcon path={mdiEarth} size={13} /> Destinations</div>
-                    {isSearchMode ? (
-                      !searchSelectedApp?.destinations.length ? (
-                        <div className={styles.emptyDetail}>No destination data.</div>
-                      ) : (
-                        <div className={styles.detailList}>
-                          {searchSelectedApp.destinations.map((d, i) => (
-                            <DestinationRow key={i} dest={d} />
-                          ))}
-                        </div>
-                      )
-                    ) : (
-                      !appDestinations || appDestinations.length === 0 ? (
-                        <div className={styles.emptyDetail}>No destination data yet.</div>
-                      ) : (
-                        <div className={styles.detailList}>
-                          {appDestinations.map((d, i) => (
-                            <DestinationRow key={i} dest={d} />
-                          ))}
-                        </div>
-                      )
-                    )}
-                  </div>
-
-                  <div className={styles.sideSection}>
-                    <div className={styles.sideSectionTitle}><MdiIcon path={mdiAccountMultiple} size={13} /> Clients</div>
-                    {isSearchMode ? (
-                      !searchSelectedApp?.clients.length ? (
-                        <div className={styles.emptyDetail}>No client data.</div>
-                      ) : (
-                        <div className={styles.detailList}>
-                          {searchSelectedApp.clients.map((c) => (
-                            <div key={c.sourceIp} className={styles.detailItem}>
-                              <div className={styles.detailName} title={c.hostname || c.sourceIp}>{c.hostname || c.sourceIp}</div>
-                              <div className={styles.detailStats}>
-                                <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(c.rxBytes)}</span>
-                                <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} />{formatBytes(c.txBytes)}</span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )
-                    ) : (
-                      !appClients || appClients.length === 0 ? (
-                        <div className={styles.emptyDetail}>No client data available.</div>
-                      ) : (
-                        <div className={styles.detailList}>
-                          {appClients.map((c) => (
-                            <div key={c.sourceIp} className={styles.detailItem}>
-                              <div className={styles.detailName} title={c.hostname || c.sourceIp}>{c.hostname || c.sourceIp}</div>
-                              <div className={styles.detailStats}>
-                                <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(c.rxBytes)}</span>
-                                <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} />{formatBytes(c.txBytes)}</span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )
-                    )}
-                  </div>
-                </DetailPanel>
+                />
               </div>
             )}
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Application detail panel                                           */
+/* ------------------------------------------------------------------ */
+
+function formatPortLabel(port: number | null, protocol: string | null): string | null {
+  if (port === null || port <= 0) return null;
+  const p = protocol?.toLowerCase();
+  if (p === 'icmp' || p === 'icmpv6') return null;
+  return String(port);
+}
+
+function formatProtocolLabel(protocol: string | null): string | null {
+  const p = protocol?.trim().toLowerCase();
+  if (!p) return null;
+  if (p.includes('tcp') && p.includes('udp')) return 'TCP/UDP';
+  return p.toUpperCase();
+}
+
+function getPortBadgeClass(protocol: string | null): string {
+  const p = protocol?.toLowerCase();
+  if (p?.includes('tcp') && p.includes('udp')) return styles.portBadgeMixed;
+  if (p === 'tcp') return styles.portBadgeTcp;
+  if (p === 'udp') return styles.portBadgeUdp;
+  return styles.portBadgeNeutral;
+}
+
+function clientLabel(c: TrafficByClientDto): string {
+  return c.hostname || c.sourceIp;
+}
+
+function CountryFlag({ code, size = 16 }: { code: string; size?: number }) {
+  return (
+    <img
+      className={styles.countryFlag}
+      src={`https://flagcdn.com/w20/${code.toLowerCase()}.png`}
+      alt={code}
+      title={code}
+      width={size}
+      height={Math.round((size / 20) * 14)}
+      loading="lazy"
+    />
+  );
+}
+
+function CardSkeletons({ count }: { count: number }) {
+  return (
+    <div className={styles.destCards}>
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className={styles.destCard}>
+          <div className={styles.destCardHeader}>
+            <Skeleton width={16} height={16} />
+            <div className={styles.destCardName}>
+              <Skeleton width="70%" height={12} />
+              <Skeleton width="45%" height={9} />
+            </div>
+            <Skeleton width={52} height={12} />
+          </div>
+          <Skeleton width="100%" height={4} />
+          <div className={styles.destCardMetaRow}>
+            <Skeleton width={64} height={14} />
+            <Skeleton width={44} height={14} />
+            <Skeleton width={80} height={14} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ChipSkeletons({ count }: { count: number }) {
+  return (
+    <div className={styles.portGrid}>
+      {Array.from({ length: count }, (_, i) => (
+        <Skeleton key={i} width={96} height={26} style={{ borderRadius: 6 }} />
+      ))}
+    </div>
+  );
+}
+
+interface AppDetailPanelProps {
+  appName: string;
+  summary: AppSummary | null;
+  destinations: TrafficDestinationDto[];
+  clients: TrafficByClientDto[];
+  ports: PortRow[];
+  destinationsLoading: boolean;
+  clientsLoading: boolean;
+  hours: number;
+  expanded: boolean;
+  onToggleExpand: () => void;
+  onClose: () => void;
+}
+
+function AppDetailPanel({ appName, summary, destinations, clients, ports, destinationsLoading, clientsLoading, hours, expanded, onToggleExpand, onClose }: AppDetailPanelProps) {
+  const [tab, setTab] = useState<AppDetailTab>('overview');
+
+  useEffect(() => { setTab('overview'); }, [appName]);
+
+  const total = summary?.totalBytes ?? 0;
+  const rxShare = total > 0 ? ((summary?.rxBytes ?? 0) / total) * 100 : 50;
+
+  const category = useMemo(
+    () => destinations.map(d => (d.domain ? getDomainCategory(d.domain) : null)).find(Boolean) ?? null,
+    [destinations],
+  );
+
+  const asnRollup = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const d of destinations) {
+      if (!d.asn) continue;
+      map.set(d.asn, (map.get(d.asn) ?? 0) + d.totalBytes);
+    }
+    return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  }, [destinations]);
+
+  const countryRollup = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const d of destinations) {
+      if (!d.countryCode) continue;
+      map.set(d.countryCode, (map.get(d.countryCode) ?? 0) + d.totalBytes);
+    }
+    return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+  }, [destinations]);
+
+  const maxDestBytes = destinations.length > 0 ? Math.max(...destinations.map(d => d.totalBytes)) : 0;
+  const clientsSorted = useMemo(
+    () => [...clients].sort((a, b) => (b.rxBytes + b.txBytes) - (a.rxBytes + a.txBytes)),
+    [clients],
+  );
+  const maxClientBytes = clientsSorted.length > 0 ? clientsSorted[0].rxBytes + clientsSorted[0].txBytes : 0;
+
+  return (
+    <DetailPanel
+      title={
+        <span className={styles.detailTitle}>
+          <AppIcon name={appName} size={20} />
+          <span className={styles.detailTitleText} title={appName}>{appName}</span>
+          {category && (
+            <span
+              className={styles.categoryChip}
+              style={{ borderColor: `${category.color}55`, color: category.color }}
+            >
+              {category.name}
+            </span>
+          )}
+        </span>
+      }
+      expanded={expanded}
+      onToggleExpand={onToggleExpand}
+      onClose={onClose}
+    >
+      <div className={styles.detailHeaderMeta}>
+        {formatTimeRange(hours)} · {destinations.length} destinations · {clients.length} clients
+      </div>
+
+      <div className={styles.summaryStrip}>
+        <div className={styles.summaryCard}>
+          <span className={styles.summaryLabel}>Download</span>
+          <span className={`${styles.summaryValue} ${styles.download}`}>{formatBytes(summary?.rxBytes ?? 0)}</span>
+        </div>
+        <div className={styles.summaryCard}>
+          <span className={styles.summaryLabel}>Upload</span>
+          <span className={`${styles.summaryValue} ${styles.upload}`}>{formatBytes(summary?.txBytes ?? 0)}</span>
+        </div>
+        <div className={styles.summaryCard}>
+          <span className={styles.summaryLabel}>Total</span>
+          <span className={styles.summaryValue}>{formatBytes(total)}</span>
+        </div>
+        <div className={styles.summaryCard}>
+          <span className={styles.summaryLabel}>Share</span>
+          <span className={styles.summaryValue}>{(summary?.percentage ?? 0).toFixed(1)}%</span>
+        </div>
+      </div>
+
+      <div className={styles.ratioBar} title={`${rxShare.toFixed(0)}% down / ${(100 - rxShare).toFixed(0)}% up`}>
+        <div className={styles.ratioRx} style={{ width: `${rxShare}%` }} />
+        <div className={styles.ratioTx} style={{ width: `${100 - rxShare}%` }} />
+      </div>
+
+      <div className={styles.detailTabs}>
+        <button className={`${styles.detailTab} ${tab === 'overview' ? styles.detailTabActive : ''}`} onClick={() => setTab('overview')}>
+          <MdiIcon path={mdiPulse} size={13} />Overview
+        </button>
+        <button className={`${styles.detailTab} ${tab === 'destinations' ? styles.detailTabActive : ''}`} onClick={() => setTab('destinations')}>
+          <MdiIcon path={mdiEarth} size={13} />Destinations
+          <span className={styles.tabCount}>{destinations.length}</span>
+        </button>
+        <button className={`${styles.detailTab} ${tab === 'clients' ? styles.detailTabActive : ''}`} onClick={() => setTab('clients')}>
+          <MdiIcon path={mdiAccountMultiple} size={13} />Clients
+          <span className={styles.tabCount}>{clients.length}</span>
+        </button>
+      </div>
+
+      {tab === 'overview' && (
+        <>
+          {(destinationsLoading || ports.length > 0) && (
+            <div className={styles.sideSection}>
+              <div className={styles.sideSectionTitle}><MdiIcon path={mdiLan} size={13} /> Ports & Protocols</div>
+              {destinationsLoading ? <ChipSkeletons count={3} /> : (
+                <div className={styles.portGrid}>
+                  {ports.map(p => (
+                    <div key={`${p.port}:${p.protocol ?? ''}`} className={styles.portChip}>
+                      {formatProtocolLabel(p.protocol) && (
+                        <span className={`${styles.protocolBadge} ${getPortBadgeClass(p.protocol)}`}>{formatProtocolLabel(p.protocol)}</span>
+                      )}
+                      <span className={styles.portNum}>:{p.port}</span>
+                      <span className={styles.portBytes}>{formatBytes(p.totalBytes)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {(destinationsLoading || destinations.length > 0) && (
+            <div className={styles.sideSection}>
+              <div className={styles.sideSectionTitle}><MdiIcon path={mdiServerNetwork} size={13} /> Networks (ASN)</div>
+              {destinationsLoading ? <ChipSkeletons count={4} /> : asnRollup.length === 0 ? (
+                <div className={styles.emptyHint}>No ASN data — the GeoIP database is not loaded (set <code>IPINFO_TOKEN</code>).</div>
+              ) : (
+                <div className={styles.portGrid}>
+                  {asnRollup.map(([asn, bytes]) => (
+                    <div key={asn} className={styles.portChip} title={asn}>
+                      <span className={styles.asnName}>{asn}</span>
+                      <span className={styles.portBytes}>{formatBytes(bytes)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {(destinationsLoading || destinations.length > 0) && (
+            <div className={styles.sideSection}>
+              <div className={styles.sideSectionTitle}><MdiIcon path={mdiMapMarker} size={13} /> Countries</div>
+              {destinationsLoading ? <ChipSkeletons count={4} /> : countryRollup.length === 0 ? (
+                <div className={styles.emptyHint}>No geo data — the GeoIP database is not loaded (set <code>IPINFO_TOKEN</code>).</div>
+              ) : (
+                <div className={styles.portGrid}>
+                  {countryRollup.map(([code, bytes]) => (
+                    <div key={code} className={styles.portChip} title={code}>
+                      <CountryFlag code={code} />
+                      <span className={styles.portNum}>{code}</span>
+                      <span className={styles.portBytes}>{formatBytes(bytes)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className={styles.overviewCols}>
+            <div className={styles.sideSection}>
+              <div className={styles.sideSectionTitle}><MdiIcon path={mdiEarth} size={13} /> Top Destinations</div>
+              {destinationsLoading ? (
+                <div className={styles.detailList}>
+                  {Array.from({ length: 5 }, (_, i) => (
+                    <div key={i} className={styles.detailItem}>
+                      <div className={styles.destInfo}>
+                        <Skeleton width="60%" height={12} />
+                        <Skeleton width="40%" height={10} />
+                      </div>
+                      <Skeleton width={80} height={12} />
+                    </div>
+                  ))}
+                </div>
+              ) : destinations.length === 0 ? (
+                <div className={styles.emptyDetail}>No destination data yet.</div>
+              ) : (
+                <div className={styles.detailList}>
+                  {destinations.slice(0, 5).map((d, i) => <DestinationRow key={i} dest={d} />)}
+                </div>
+              )}
+              {destinations.length > 5 && (
+                <button className={styles.moreLink} onClick={() => setTab('destinations')}>
+                  View all {destinations.length} destinations
+                </button>
+              )}
+            </div>
+
+            <div className={styles.sideSection}>
+              <div className={styles.sideSectionTitle}><MdiIcon path={mdiAccountMultiple} size={13} /> Top Clients</div>
+              {clientsLoading ? (
+                <div className={styles.clientBars}>
+                  {Array.from({ length: 5 }, (_, i) => (
+                    <div key={i} className={styles.clientBar}>
+                      <div className={styles.clientBarTop}>
+                        <Skeleton width="55%" height={12} />
+                        <Skeleton width={54} height={11} />
+                      </div>
+                      <Skeleton width="100%" height={4} />
+                    </div>
+                  ))}
+                </div>
+              ) : clientsSorted.length === 0 ? (
+                <div className={styles.emptyDetail}>No client data available.</div>
+              ) : (
+                <div className={styles.clientBars}>
+                  {clientsSorted.slice(0, 5).map(c => (
+                    <ClientBar key={c.sourceIp} client={c} maxBytes={maxClientBytes} />
+                  ))}
+                </div>
+              )}
+              {clientsSorted.length > 5 && (
+                <button className={styles.moreLink} onClick={() => setTab('clients')}>
+                  View all {clientsSorted.length} clients
+                </button>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {tab === 'destinations' && (
+        destinationsLoading ? (
+          <CardSkeletons count={6} />
+        ) : destinations.length === 0 ? (
+          <div className={styles.emptyTab}>
+            <MdiIcon path={mdiEarth} size={20} className={styles.emptyTabIcon} />
+            <span>No destination data for {formatTimeRange(hours)}</span>
+          </div>
+        ) : (
+          <div className={styles.destCards}>
+            {destinations.map((d, i) => (
+              <DestinationCard key={i} dest={d} rank={i + 1} maxBytes={maxDestBytes} />
+            ))}
+          </div>
+        )
+      )}
+
+      {tab === 'clients' && (
+        clientsLoading ? (
+          <CardSkeletons count={4} />
+        ) : clientsSorted.length === 0 ? (
+          <div className={styles.emptyTab}>
+            <MdiIcon path={mdiAccountMultiple} size={20} className={styles.emptyTabIcon} />
+            <span>No client data for {formatTimeRange(hours)}</span>
+          </div>
+        ) : (
+          <div className={styles.clientCards}>
+            {clientsSorted.map((c, i) => (
+              <ClientCard key={c.sourceIp} client={c} rank={i + 1} maxBytes={maxClientBytes} appTotal={total} />
+            ))}
+          </div>
+        )
+      )}
+    </DetailPanel>
+  );
+}
+
+function DestinationCard({ dest, rank, maxBytes }: { dest: TrafficDestinationDto; rank: number; maxBytes: number }) {
+  const label = dest.domain || dest.ip || 'Unknown';
+  const faviconDomains = buildFaviconDomains(dest.domain, dest.asn);
+  const category = dest.domain ? getDomainCategory(dest.domain) : null;
+  const pct = maxBytes > 0 ? (dest.totalBytes / maxBytes) * 100 : 0;
+  const rxShare = dest.totalBytes > 0 ? (dest.rxBytes / dest.totalBytes) * 100 : 50;
+  const portLabel = formatPortLabel(dest.port, dest.protocol);
+  const protocolLabel = formatProtocolLabel(dest.protocol);
+
+  return (
+    <div className={styles.destCard}>
+      <div className={styles.destCardHeader}>
+        <span className={styles.destCardRank}>#{rank}</span>
+        {faviconDomains.length > 0 && (
+          <FaviconImg domain={faviconDomains[0]} fallbackDomains={faviconDomains.slice(1)} size={16} className={styles.favicon} />
+        )}
+        <div className={styles.destCardName}>
+          <span className={styles.destCardDomain} title={label}>{label}</span>
+          {dest.ip && dest.domain && <span className={styles.destCardIp} title={dest.ip}>{dest.ip}</span>}
+        </div>
+        <span className={styles.destCardTotal}>{formatBytes(dest.totalBytes)}</span>
+      </div>
+
+      <div className={styles.destCardBarTrack}>
+        <div className={styles.destCardBarRx} style={{ width: `${pct * (rxShare / 100)}%` }} />
+        <div className={styles.destCardBarTx} style={{ width: `${pct * ((100 - rxShare) / 100)}%` }} />
+      </div>
+
+      <div className={styles.destCardMetaRow}>
+        {dest.countryCode && (
+          <span className={styles.destMetaChip}>
+            <CountryFlag code={dest.countryCode} size={14} />
+            {dest.countryCode}
+          </span>
+        )}
+        {category && (
+          <span className={styles.destMetaChip} style={{ borderColor: `${category.color}55`, color: category.color }}>{category.name}</span>
+        )}
+        {protocolLabel && <span className={`${styles.protocolBadge} ${getPortBadgeClass(dest.protocol)}`}>{protocolLabel}</span>}
+        {portLabel && <span className={`${styles.portBadge} ${getPortBadgeClass(dest.protocol)}`}>Port {portLabel}</span>}
+        {dest.asn && <span className={styles.destMetaChip} title={dest.asn}>{dest.asn}</span>}
+      </div>
+
+      <div className={styles.destCardStats}>
+        <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(dest.rxBytes)}</span>
+        <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} />{formatBytes(dest.txBytes)}</span>
+      </div>
+    </div>
+  );
+}
+
+function ClientBar({ client, maxBytes }: { client: TrafficByClientDto; maxBytes: number }) {
+  const total = client.rxBytes + client.txBytes;
+  const pct = maxBytes > 0 ? (total / maxBytes) * 100 : 0;
+  const rxShare = total > 0 ? (client.rxBytes / total) * 100 : 50;
+  return (
+    <div className={styles.clientBar}>
+      <div className={styles.clientBarTop}>
+        <span className={styles.clientBarName} title={`${clientLabel(client)} (${client.sourceIp})`}>{clientLabel(client)}</span>
+        <span className={styles.clientBarTotal}>{formatBytes(total)}</span>
+      </div>
+      <div className={styles.destCardBarTrack}>
+        <div className={styles.destCardBarRx} style={{ width: `${pct * (rxShare / 100)}%` }} />
+        <div className={styles.destCardBarTx} style={{ width: `${pct * ((100 - rxShare) / 100)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function ClientCard({ client, rank, maxBytes, appTotal }: { client: TrafficByClientDto; rank: number; maxBytes: number; appTotal: number }) {
+  const total = client.rxBytes + client.txBytes;
+  const pct = maxBytes > 0 ? (total / maxBytes) * 100 : 0;
+  const rxShare = total > 0 ? (client.rxBytes / total) * 100 : 50;
+  const share = appTotal > 0 ? (total / appTotal) * 100 : 0;
+  return (
+    <div className={styles.destCard}>
+      <div className={styles.destCardHeader}>
+        <span className={styles.destCardRank}>#{rank}</span>
+        <div className={styles.destCardName}>
+          <span className={styles.destCardDomain} title={clientLabel(client)}>{clientLabel(client)}</span>
+          <span className={styles.destCardIp} title={client.sourceIp}>{client.sourceIp}</span>
+        </div>
+        <span className={styles.destCardTotal}>{formatBytes(total)}</span>
+      </div>
+      <div className={styles.destCardBarTrack}>
+        <div className={styles.destCardBarRx} style={{ width: `${pct * (rxShare / 100)}%` }} />
+        <div className={styles.destCardBarTx} style={{ width: `${pct * ((100 - rxShare) / 100)}%` }} />
+      </div>
+      <div className={styles.destCardMetaRow}>
+        <span className={styles.destMetaChip}>{share.toFixed(1)}% of app</span>
+        <span className={styles.destMetaChip}>{rxShare.toFixed(0)}% down</span>
+      </div>
+      <div className={styles.destCardStats}>
+        <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(client.rxBytes)}</span>
+        <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} />{formatBytes(client.txBytes)}</span>
+      </div>
     </div>
   );
 }
@@ -488,7 +912,12 @@ function DestinationRow({ dest }: { dest: TrafficDestinationDto }) {
           {domain || ip || 'Unknown'}
         </div>
         {ip && <div className={styles.destIp} title={ip}>{ip}{dest.port ? `:${dest.port}` : ''}{dest.protocol ? `/${dest.protocol}` : ''}</div>}
-        {dest.asn && <div className={styles.destAsn} title={dest.asn}>{dest.asn}</div>}
+        {(dest.asn || dest.countryCode) && (
+          <div className={styles.destAsn} title={dest.asn ?? dest.countryCode ?? ''}>
+            {dest.countryCode && <CountryFlag code={dest.countryCode} size={14} />}
+            {dest.asn}
+          </div>
+        )}
       </div>
       <div className={styles.detailStats}>
         <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(dest.rxBytes)}</span>

@@ -138,6 +138,7 @@ export interface TrafficDestinationDto {
   txBytes: number;
   rxBytes: number;
   totalBytes: number;
+  countryCode: string | null;
 }
 
 export interface TrafficPortBreakdownDto {
