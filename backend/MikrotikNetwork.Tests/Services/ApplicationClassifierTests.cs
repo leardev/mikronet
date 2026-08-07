@@ -94,7 +94,6 @@ public class ApplicationClassifierTests : IClassFixture<ApplicationClassifierTes
     [InlineData("TCP", 27036, "Steam")]
     [InlineData("TCP", 1119, "Battle.net")]
     [InlineData("TCP", 1120, "Battle.net")]
-    [InlineData("TCP", 6672, "Epic Games")]
     [InlineData("TCP", 3074, "Xbox Live")]
     public void Classify_GamingPorts_ReturnsGame(string proto, int port, string expected)
     {

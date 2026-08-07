@@ -253,7 +253,6 @@ public static class ApplicationClassifier
             >= 27015 and <= 27030 => "Steam",
             >= 27036 and <= 27037 => "Steam",
             4380 => "Steam",
-            6672 or 14242 or 14243 => "Epic Games",
             9339 or 9345 => "Supercell",
             5222 or 5223 => "XMPP / Game Chat",
             3074 => "Xbox Live",
