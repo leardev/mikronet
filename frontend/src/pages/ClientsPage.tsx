@@ -7,7 +7,7 @@ import { formatBytes, formatBitsPerSec, formatUptime, buildFaviconDomains } from
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiAccountMultiple, mdiMagnify, mdiArrowDown, mdiArrowUp, mdiEthernet, mdiWifi, mdiClock, mdiPulse, mdiEarth, mdiHistory } from '@mdi/js';
 import { AppIcon, FaviconImg, VendorIcon } from '../components/AppIcons';
-import { TimeRangeSelector, formatTimeRange, ExternalTrafficToggle, useExternalOnly, useTimeRange } from '../components/TimeRangeSelector';
+import { TimeRangeSelector, formatTimeRange, ExternalTrafficToggle, useExternalOnly, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { DetailPanel } from '../components/DetailPanel';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { SortableHeader } from '../components/SortableHeader';
@@ -359,7 +359,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
   const { data: trafficData } = useQuery({
     queryKey: ['client-traffic', client.id, hours, externalOnly],
     queryFn: () => api.getClientTraffic(client.id, hours, externalOnly),
-    refetchInterval: 5_000,
+    refetchInterval: pollIntervalFor(hours),
   });
 
   const { data: sessions } = useQuery({

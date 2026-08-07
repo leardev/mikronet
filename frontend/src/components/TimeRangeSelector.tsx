@@ -148,6 +148,17 @@ export function formatTimeRange(hours: number): string {
 
 const TIME_RANGE_KEY = 'timeRangeHours';
 
+/**
+ * Polling cadence for range-dependent queries. Wide ranges return far more data and
+ * barely change between polls, so they refresh less often to keep the UI responsive.
+ */
+export function pollIntervalFor(hours: number): number {
+    if (hours <= 1) return 5_000;
+    if (hours <= 6) return 15_000;
+    if (hours <= 24) return 30_000;
+    return 60_000;
+}
+
 /** Read the shared time range from localStorage, falling back to the default. */
 export function getPersistedHours(): number {
     try {

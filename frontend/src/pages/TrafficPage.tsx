@@ -7,7 +7,7 @@ import { getDomainCategory } from '../domainCategories';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiPulse, mdiArrowDown, mdiArrowUp, mdiChevronRight, mdiEarth, mdiAccountMultiple, mdiMagnify, mdiLan, mdiServerNetwork, mdiMapMarker } from '@mdi/js';
 import { AppIcon, getAppColor, FaviconImg, useFaviconColors } from '../components/AppIcons';
-import { TimeRangeSelector, formatTimeRange, ExternalTrafficToggle, useExternalOnly, useTimeRange } from '../components/TimeRangeSelector';
+import { TimeRangeSelector, formatTimeRange, ExternalTrafficToggle, useExternalOnly, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { TrafficTimeline } from '../components/TrafficTimeline';
 import { DetailPanel } from '../components/DetailPanel';
 import { useResizableColumns } from '../hooks/useResizableColumns';
@@ -142,7 +142,7 @@ export function TrafficPage() {
   const { data, isLoading } = useQuery({
     queryKey: ['traffic', hours, externalOnly],
     queryFn: () => api.getTrafficApplications(hours, undefined, externalOnly),
-    refetchInterval: 5_000,
+    refetchInterval: pollIntervalFor(hours),
   });
 
   const { data: searchData, isFetching: isSearching } = useQuery({
@@ -157,14 +157,14 @@ export function TrafficPage() {
     queryKey: ['traffic-app-clients', selectedApp, hours, externalOnly],
     queryFn: async () => ({ app: selectedApp!, rows: await api.getTrafficAppClients(selectedApp!, hours, externalOnly) }),
     enabled: !!selectedApp && !isSearchMode,
-    refetchInterval: 10_000,
+    refetchInterval: pollIntervalFor(hours),
   });
 
   const { data: appDestinations } = useQuery({
     queryKey: ['traffic-app-destinations', selectedApp, hours, externalOnly],
     queryFn: async () => ({ app: selectedApp!, rows: await api.getTrafficAppDestinations(selectedApp!, hours, externalOnly) }),
     enabled: !!selectedApp && !isSearchMode,
-    refetchInterval: 10_000,
+    refetchInterval: pollIntervalFor(hours),
   });
 
   const clientsReady = !!selectedApp && appClients?.app === selectedApp;

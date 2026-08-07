@@ -10,7 +10,7 @@ import { AppIcon, FaviconImg } from '../components/AppIcons';
 import { formatBytes, buildFaviconDomains } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiEarth, mdiChevronRight, mdiArrowBottomRight, mdiArrowTopRight, mdiFlash, mdiMapMarker, mdiPulse, mdiLoading } from '@mdi/js';
-import { TimeRangeSelector, ExternalTrafficToggle, useExternalOnly, useTimeRange } from '../components/TimeRangeSelector';
+import { TimeRangeSelector, ExternalTrafficToggle, useExternalOnly, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { numericToAlpha2 } from '../countryCodeMap';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { SortableHeader } from '../components/SortableHeader';
@@ -102,7 +102,7 @@ export function MapPage() {
   const { data: geoData, isLoading: isGeoLoading } = useQuery({
     queryKey: ['geo-traffic', hours],
     queryFn: () => api.getGeoTraffic(hours),
-    refetchInterval: 5_000,
+    refetchInterval: pollIntervalFor(hours),
   });
 
   // Live active connections — drives arcs and provides immediate fallback data.

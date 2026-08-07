@@ -8,7 +8,7 @@ import { MdiIcon } from '../components/MdiIcon';
 import { TargetIcon } from '../components/TargetIcons';
 import { FirmwareCard } from '../components/FirmwareCard';
 import { LineChart, Line, ResponsiveContainer, YAxis, Tooltip, CartesianGrid } from 'recharts';
-import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector';
+import { TimeRangeSelector, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { SortableHeader } from '../components/SortableHeader';
 import styles from './DashboardPage.module.css';
 
@@ -133,7 +133,7 @@ function LatencyCard({ target, hours }: { target: DashboardLatencyDto; hours: nu
   const { data } = useQuery({
     queryKey: ['latency-detail', target.id, hours],
     queryFn: () => api.getLatencyDetail(target.id, hours),
-    refetchInterval: 5_000,
+    refetchInterval: pollIntervalFor(hours),
   });
 
   const chartData = useMemo(() =>

@@ -4,6 +4,7 @@ import { api, type TrafficTimelineDto, type TopTalkerTimelineDto } from '../api'
 import { formatBytes, formatBitsPerSec } from '../utils';
 import { getAppColor, useFaviconColors, AppIcon } from './AppIcons';
 import { DeviceIcon, guessIcon } from './DeviceIcon';
+import { pollIntervalFor } from './TimeRangeSelector';
 import {
     ResponsiveContainer,
     LineChart,
@@ -94,14 +95,14 @@ export function TrafficTimeline({ hours, deviceId, externalOnly }: Props) {
     const { data: appData } = useQuery({
         queryKey: ['traffic-timeline', hours, deviceId, externalOnly],
         queryFn: () => api.getTrafficTimeline(hours, 10, deviceId, externalOnly),
-        refetchInterval: 10_000,
+        refetchInterval: pollIntervalFor(hours),
         enabled: mode === 'applications',
     });
 
     const { data: talkerData } = useQuery({
         queryKey: ['traffic-timeline-talkers', hours, deviceId, externalOnly],
         queryFn: () => api.getTopTalkersTimeline(hours, 10, deviceId, externalOnly),
-        refetchInterval: 10_000,
+        refetchInterval: pollIntervalFor(hours),
         enabled: mode === 'talkers',
     });
 
