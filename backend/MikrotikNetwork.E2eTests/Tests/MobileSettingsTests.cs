@@ -102,7 +102,7 @@ public class MobileSettingsTests : MobileTestBase
         await ClickSettingsTab("Data Retention");
 
         var inputs = Page.Locator("input[type='number']");
-        await Expect(inputs.First).ToBeVisibleAsync();
+        await Expect(inputs.First).ToHaveValueAsync(new Regex(@"^\d+$"));
     }
 
     [Fact]

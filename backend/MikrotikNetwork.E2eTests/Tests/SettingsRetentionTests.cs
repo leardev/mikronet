@@ -15,6 +15,14 @@ public class SettingsRetentionTests : DesktopTestBase
 
     private Task SwitchToRetentionTab() => ClickSettingsTab("Data Retention");
 
+    /// <summary>Returns the first retention input once the settings query has populated it.</summary>
+    private async Task<ILocator> LoadedRetentionInput()
+    {
+        var input = Page.Locator("input[type='number']").First;
+        await Expect(input).ToHaveValueAsync(new Regex(@"^\d+$"));
+        return input;
+    }
+
     [Fact]
     public async Task ShouldShowRetentionTabButton()
     {
@@ -40,10 +48,9 @@ public class SettingsRetentionTests : DesktopTestBase
     public async Task ShouldDisplayRetentionInputWithNumericValue()
     {
         await SwitchToRetentionTab();
-        var inputs = Page.Locator("input[type='number']");
-        await Expect(inputs.First).ToBeVisibleAsync();
+        var input = await LoadedRetentionInput();
 
-        var value = await inputs.First.InputValueAsync();
+        var value = await input.InputValueAsync();
         Assert.True(int.TryParse(value, out var num) && num > 0,
             $"Expected positive number, got '{value}'");
     }
@@ -60,29 +67,19 @@ public class SettingsRetentionTests : DesktopTestBase
     public async Task ShouldIncrementValueWithUpSpinner()
     {
         await SwitchToRetentionTab();
-        var input = Page.Locator("input[type='number']").First;
-        await Expect(input).ToBeVisibleAsync();
-        var valueStr = await input.InputValueAsync();
-        if (!int.TryParse(valueStr, out var before)) return; // Skip if no value loaded
+        var input = await LoadedRetentionInput();
+        var before = int.Parse(await input.InputValueAsync());
 
-        var upBtn = Page.Locator("button[aria-label='Increase']").First;
-        if (await upBtn.CountAsync() == 0) return; // No spinner button found
-        await upBtn.ClickAsync();
-        await Page.WaitForTimeoutAsync(200);
+        await Page.Locator("button[aria-label='Increase']").First.ClickAsync();
 
-        var afterStr = await input.InputValueAsync();
-        if (int.TryParse(afterStr, out var after))
-        {
-            Assert.Equal(before + 1, after);
-        }
+        await Expect(input).ToHaveValueAsync((before + 1).ToString());
     }
 
     [Fact]
     public async Task ShouldPersistRetentionValueAfterSave()
     {
         await SwitchToRetentionTab();
-        var input = Page.Locator("input[type='number']").First;
-        await Expect(input).ToBeVisibleAsync();
+        var input = await LoadedRetentionInput();
 
         // Set to 45
         await input.FillAsync("45");
