@@ -13,11 +13,7 @@ public class SettingsAlertsTests : DesktopTestBase
         await NavigateTo("/settings");
     }
 
-    private async Task SwitchToAlertsTab()
-    {
-        var tab = Page.GetByRole(AriaRole.Button, new() { Name = "Alerts", Exact = true });
-        await tab.ClickAsync();
-    }
+    private Task SwitchToAlertsTab() => ClickSettingsTab("Alerts");
 
     [Fact]
     public async Task ShouldShowAlertsTabButton()
@@ -37,9 +33,7 @@ public class SettingsAlertsTests : DesktopTestBase
     public async Task ShouldShowAlertRulesSection()
     {
         await SwitchToAlertsTab();
-        var main = Page.Locator("main");
-        var text = await main.TextContentAsync();
-        Assert.Matches(@"(?i)alert|rules|notifications", text ?? "");
+        await Expect(Page.Locator("main")).ToContainTextAsync(new Regex("alert|rules|notifications", RegexOptions.IgnoreCase));
     }
 
     [Fact]

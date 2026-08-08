@@ -108,6 +108,18 @@ public abstract class E2eTestBase : IAsyncLifetime
         await WaitForLoading();
     }
 
+    /// <summary>
+    /// Clicks a Settings tab button and waits until it is actually active. The tab lives in the URL
+    /// query string, so the router update is applied asynchronously and the new panel is not in the
+    /// DOM immediately after the click returns.
+    /// </summary>
+    protected async Task ClickSettingsTab(string name)
+    {
+        var tab = Page.GetByRole(AriaRole.Button, new() { Name = name, Exact = true });
+        await tab.ClickAsync();
+        await Expect(tab).ToHaveClassAsync(new Regex("tabActive"));
+    }
+
     protected async Task NavigateMobile(string linkName)
     {
         // Open hamburger menu (use Force in case sidebar overlay is covering it)

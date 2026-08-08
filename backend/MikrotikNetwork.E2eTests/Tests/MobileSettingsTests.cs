@@ -50,7 +50,7 @@ public class MobileSettingsTests : MobileTestBase
             var tab = Page.GetByRole(AriaRole.Button, new() { Name = name, Exact = true });
             if (await tab.CountAsync() > 0)
             {
-                await tab.ClickAsync();
+                await ClickSettingsTab(name);
                 await AssertPageRendered();
             }
         }
@@ -61,7 +61,7 @@ public class MobileSettingsTests : MobileTestBase
     {
         var devicesTab = Page.GetByRole(AriaRole.Button, new() { Name = "Devices", Exact = true });
         if (await devicesTab.CountAsync() > 0)
-            await devicesTab.ClickAsync();
+            await ClickSettingsTab("Devices");
 
         var main = Page.Locator("main");
         var text = await main.TextContentAsync();
@@ -73,7 +73,7 @@ public class MobileSettingsTests : MobileTestBase
     {
         var devicesTab = Page.GetByRole(AriaRole.Button, new() { Name = "Devices", Exact = true });
         if (await devicesTab.CountAsync() > 0)
-            await devicesTab.ClickAsync();
+            await ClickSettingsTab("Devices");
 
         var addBtn = Page.Locator("button").Filter(new() { HasTextRegex = new("add", RegexOptions.IgnoreCase) });
         if (await addBtn.CountAsync() == 0) return;
@@ -99,18 +99,16 @@ public class MobileSettingsTests : MobileTestBase
     [Fact]
     public async Task DataRetentionTabShouldShowRetentionInputs()
     {
-        var tab = Page.GetByRole(AriaRole.Button, new() { Name = "Data Retention", Exact = true });
-        await tab.ClickAsync();
+        await ClickSettingsTab("Data Retention");
 
         var inputs = Page.Locator("input[type='number']");
-        Assert.True(await inputs.CountAsync() > 0);
+        await Expect(inputs.First).ToBeVisibleAsync();
     }
 
     [Fact]
     public async Task DataRetentionTabShouldShowPurgeButtons()
     {
-        var tab = Page.GetByRole(AriaRole.Button, new() { Name = "Data Retention", Exact = true });
-        await tab.ClickAsync();
+        await ClickSettingsTab("Data Retention");
 
         var purgeBtn = Page.Locator("button").Filter(new() { HasTextRegex = new("purge|reset", RegexOptions.IgnoreCase) });
         await Expect(purgeBtn.First).ToBeVisibleAsync();
@@ -119,8 +117,7 @@ public class MobileSettingsTests : MobileTestBase
     [Fact]
     public async Task TrafficTabShouldShowDnsEnrichmentToggle()
     {
-        var tab = Page.GetByRole(AriaRole.Button, new() { Name = "Traffic", Exact = true });
-        await tab.ClickAsync();
+        await ClickSettingsTab("Traffic");
 
         var toggle = Page.Locator("[class*='switch'], [role='switch'], input[type='checkbox']");
         await Expect(toggle.First).ToBeVisibleAsync();
@@ -132,7 +129,7 @@ public class MobileSettingsTests : MobileTestBase
         var tab = Page.GetByRole(AriaRole.Button, new() { Name = "UniFi Integration", Exact = true });
         if (await tab.CountAsync() > 0)
         {
-            await tab.ClickAsync();
+            await ClickSettingsTab("UniFi Integration");
 
             var formElements = Page.Locator("form, [class*='config'], [class*='status']");
             await Expect(formElements.First).ToBeVisibleAsync();

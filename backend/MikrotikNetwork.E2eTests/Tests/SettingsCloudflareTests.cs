@@ -13,11 +13,7 @@ public class SettingsCloudflareTests : DesktopTestBase
         await NavigateTo("/settings");
     }
 
-    private async Task SwitchToTrafficTab()
-    {
-        var tab = Page.GetByRole(AriaRole.Button, new() { Name = "Traffic", Exact = true });
-        await tab.ClickAsync();
-    }
+    private Task SwitchToTrafficTab() => ClickSettingsTab("Traffic");
 
     [Fact]
     public async Task ShouldShowTrafficTabButton()

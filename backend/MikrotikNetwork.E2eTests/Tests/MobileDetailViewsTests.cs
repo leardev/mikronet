@@ -209,8 +209,7 @@ public class MobileDetailViewsTests : MobileTestBase
     public async Task DataRetentionPurgeConfirmationOnMobile()
     {
         await NavigateTo("/settings");
-        var tab = Page.GetByRole(AriaRole.Button, new() { Name = "Data Retention", Exact = true });
-        await tab.ClickAsync();
+        await ClickSettingsTab("Data Retention");
 
         var purgeBtn = Page.Locator("button").Filter(new() { HasTextRegex = new("purge", RegexOptions.IgnoreCase) });
         if (await purgeBtn.CountAsync() > 0)
@@ -227,7 +226,7 @@ public class MobileDetailViewsTests : MobileTestBase
         var tab = Page.GetByRole(AriaRole.Button, new() { Name = "UniFi Integration", Exact = true });
         if (await tab.CountAsync() > 0)
         {
-            await tab.ClickAsync();
+            await ClickSettingsTab("UniFi Integration");
             var inputs = Page.Locator("input, select");
             var viewport = Page.ViewportSize!;
             var count = await inputs.CountAsync();

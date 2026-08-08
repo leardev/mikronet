@@ -13,11 +13,7 @@ public class SettingsAuditTests : DesktopTestBase
         await NavigateTo("/settings");
     }
 
-    private async Task SwitchToAuditTab()
-    {
-        var tab = Page.GetByRole(AriaRole.Button, new() { Name = "Audit Log", Exact = true });
-        await tab.ClickAsync();
-    }
+    private Task SwitchToAuditTab() => ClickSettingsTab("Audit Log");
 
     [Fact]
     public async Task ShouldShowAuditLogTabButton()
@@ -37,9 +33,7 @@ public class SettingsAuditTests : DesktopTestBase
     public async Task ShouldRenderContent()
     {
         await SwitchToAuditTab();
-        var main = Page.Locator("main");
-        var text = await main.TextContentAsync();
-        Assert.Matches(@"(?i)audit|log|entries|no audit", text ?? "");
+        await Expect(Page.Locator("main")).ToContainTextAsync(new Regex("audit|log|entries|no audit", RegexOptions.IgnoreCase));
     }
 
     [Fact]
