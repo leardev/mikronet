@@ -279,6 +279,37 @@ export interface ActiveGeoCountryDto {
   rxBytes: number;
 }
 
+export interface ActiveConnectionDto {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  protocol: string;
+  clientIp: string;
+  clientMac: string | null;
+  clientName: string | null;
+  clientIcon: string | null;
+  clientId: number | null;
+  peerIp: string;
+  port: number | null;
+  sourcePort: number | null;
+  domain: string | null;
+  application: string;
+  asName: string | null;
+  asDomain: string | null;
+  countryCode: string | null;
+  countryName: string | null;
+  txBytes: number;
+  rxBytes: number;
+  totalBytes: number;
+  txRate: number;
+  rxRate: number;
+  connectionCount: number;
+  tcpState: string | null;
+  isRouterOriginated: boolean;
+  isActive: boolean;
+  idleSeconds: number | null;
+}
+
 export interface ArpEntryDto {
   macAddress: string;
   interface: string | null;
@@ -567,6 +598,14 @@ export const api = {
     fetchJson<GeoCountryDetailDto>(`/traffic/geo/${encodeURIComponent(countryCode)}${hours ? `?hours=${hours}` : ''}`),
   getActiveGeoTraffic: () =>
     fetchJson<ActiveGeoCountryDto[]>('/traffic/geo/active'),
+
+  getActiveConnections: (limit?: number, maxIdleSeconds?: number) => {
+    const params = new URLSearchParams();
+    if (limit) params.set('limit', String(limit));
+    if (maxIdleSeconds !== undefined) params.set('maxIdleSeconds', String(maxIdleSeconds));
+    const qs = params.toString();
+    return fetchJson<ActiveConnectionDto[]>(`/connections/active${qs ? `?${qs}` : ''}`);
+  },
 
   getTrafficTimeline: (hours?: number, topN?: number, deviceId?: string, externalOnly?: boolean) => {
     const params = new URLSearchParams();

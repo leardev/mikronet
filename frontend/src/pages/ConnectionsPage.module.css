@@ -1,0 +1,291 @@
+.page {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+/* ── Filters ── */
+.filters {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.searchWrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.searchIcon {
+    position: absolute;
+    left: 12px;
+    color: var(--text-tertiary);
+    pointer-events: none;
+}
+
+.searchInput {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: 6px;
+    padding: 0 12px 0 34px;
+    height: 28px;
+    font-size: 12px;
+    color: var(--text-primary);
+    font-family: inherit;
+    outline: none;
+    min-width: 240px;
+    transition: border-color 120ms;
+}
+
+.searchInput:focus {
+    border-color: var(--color-primary);
+    background: var(--bg-elevated);
+}
+
+.searchInput::placeholder {
+    color: var(--text-tertiary);
+}
+
+.filterSelect,
+.portInput {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: 6px;
+    padding: 0 10px;
+    height: 28px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    font-family: inherit;
+    outline: none;
+    flex-shrink: 0;
+}
+
+.filterSelect {
+    cursor: pointer;
+    max-width: 220px;
+}
+
+.portInput {
+    width: 90px;
+}
+
+.filterSelect:focus,
+.portInput:focus {
+    border-color: var(--color-primary);
+}
+
+.clearBtn {
+    background: transparent;
+    border: 1px solid var(--border-default);
+    border-radius: 6px;
+    height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
+    font-family: inherit;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.clearBtn:hover {
+    color: var(--text-primary);
+    border-color: var(--color-primary);
+}
+
+.idleLabel {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-tertiary);
+}
+
+/* ── Stats ── */
+.stats {
+    display: flex;
+    gap: 24px;
+    padding: 12px 16px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-default);
+    border-radius: 8px;
+    flex-wrap: wrap;
+}
+
+.statItem {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    min-width: 90px;
+}
+
+.statValue {
+    font-size: 20px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+}
+
+.statLabel {
+    font-size: 11px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-tertiary);
+}
+
+/* ── Table ── */
+.tableWrap {
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+.table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+}
+
+.table thead th {
+    height: 30px;
+    font-size: 11px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-tertiary);
+    text-align: left;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--border-default);
+    white-space: nowrap;
+    position: relative;
+}
+
+.table tbody td {
+    height: 34px;
+    padding: 0 10px;
+    font-size: 13px;
+    color: var(--text-primary);
+    border-bottom: 1px solid var(--border-subtle);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.table tbody tr:hover {
+    background: var(--bg-hover);
+}
+
+/* Connections with no traffic in the last poll */
+.idleRow td {
+    color: var(--text-tertiary);
+}
+
+.idleRow .clientName,
+.idleRow .activeRate,
+.idleRow .download,
+.idleRow .upload {
+    color: var(--text-tertiary);
+    font-weight: 400;
+}
+
+.idleRow img,
+.idleRow svg {
+    opacity: 0.5;
+}
+
+.thRight {
+    text-align: right;
+}
+
+/* ── Cells ── */
+/* Flex must live inside the cell — setting it on <td> breaks table row layout. */
+.cellInner {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.cellText {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.rowIcon {
+    color: var(--text-tertiary);
+    flex-shrink: 0;
+}
+
+.clientName {
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The secondary IP gives up space first so the client name stays readable. */
+.subtle {
+    color: var(--text-tertiary);
+    font-size: 11px;
+    flex-shrink: 1000;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.subtleCell {
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+
+.flag {
+    border-radius: 2px;
+    flex-shrink: 0;
+}
+
+.download {
+    color: var(--color-download, #3b82f6);
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    justify-content: flex-end;
+}
+
+.upload {
+    color: var(--color-upload, #a855f7);
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    justify-content: flex-end;
+}
+
+.activeRate {
+    color: var(--color-success, #00b373);
+    font-weight: 500;
+}
+
+/* ── Mobile ── */
+@media (max-width: 767px) {
+    .filters {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .searchInput,
+    .filterSelect,
+    .portInput {
+        width: 100%;
+        max-width: none;
+    }
+}

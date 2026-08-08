@@ -369,6 +369,44 @@ public record ActiveGeoCountryDto(
     long RxBytes
 );
 
+/// <summary>
+/// A live entry from the router connection table, aggregated per client/peer/port/protocol.
+/// Byte counters are the connection lifetime totals; rates are derived from the last poll delta.
+/// </summary>
+public record ActiveConnectionDto(
+    string Id,
+    Guid DeviceId,
+    string DeviceName,
+    string Protocol,
+    string ClientIp,
+    string? ClientMac,
+    string? ClientName,
+    string? ClientIcon,
+    long? ClientId,
+    string PeerIp,
+    int? Port,
+    // Client-side (initiator) port; null when the aggregated flow spans several source ports
+    int? SourcePort,
+    string? Domain,
+    string Application,
+    string? AsName,
+    string? AsDomain,
+    string? CountryCode,
+    string? CountryName,
+    long TxBytes,
+    long RxBytes,
+    long TotalBytes,
+    long TxRate,
+    long RxRate,
+    int ConnectionCount,
+    string? TcpState,
+    bool IsRouterOriginated,
+    // Whether the connection transferred data during the last poll
+    bool IsActive,
+    // Seconds since the connection last transferred data; null if it never has
+    double? IdleSeconds
+);
+
 // === ARP / Clients DTOs ===
 
 public record ArpEntryDto(
