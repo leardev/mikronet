@@ -33,7 +33,7 @@ public class SettingsAuditTests : DesktopTestBase
     public async Task ShouldRenderContent()
     {
         await SwitchToAuditTab();
-        await Expect(Page.Locator("main")).ToContainTextAsync(new Regex("audit|log|entries|no audit", RegexOptions.IgnoreCase));
+        await ExpectToContainTextIgnoreCase(Page.Locator("main"), "audit|log|entries|no audit");
     }
 
     [Fact]

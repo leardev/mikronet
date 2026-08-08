@@ -41,7 +41,7 @@ public class SettingsRetentionTests : DesktopTestBase
     public async Task ShouldShowRouterLogsRetentionField()
     {
         await SwitchToRetentionTab();
-        await Expect(Page.Locator("main")).ToContainTextAsync(new Regex("router logs|log", RegexOptions.IgnoreCase));
+        await ExpectToContainTextIgnoreCase(Page.Locator("main"), "router logs|log");
     }
 
     [Fact]
@@ -98,7 +98,7 @@ public class SettingsRetentionTests : DesktopTestBase
     public async Task ShouldShowDaysLabel()
     {
         await SwitchToRetentionTab();
-        await Expect(Page.Locator("main")).ToContainTextAsync(new Regex("days", RegexOptions.IgnoreCase));
+        await ExpectToContainTextIgnoreCase(Page.Locator("main"), "days");
     }
 
     [Fact]

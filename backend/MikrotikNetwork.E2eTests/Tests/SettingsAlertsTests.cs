@@ -33,7 +33,7 @@ public class SettingsAlertsTests : DesktopTestBase
     public async Task ShouldShowAlertRulesSection()
     {
         await SwitchToAlertsTab();
-        await Expect(Page.Locator("main")).ToContainTextAsync(new Regex("alert|rules|notifications", RegexOptions.IgnoreCase));
+        await ExpectToContainTextIgnoreCase(Page.Locator("main"), "alert|rules|notifications");
     }
 
     [Fact]

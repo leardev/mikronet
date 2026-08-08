@@ -158,6 +158,17 @@ public abstract class E2eTestBase : IAsyncLifetime
         Assert.False(string.IsNullOrWhiteSpace(text), "Main element has no text content");
     }
 
+    /// <summary>
+    /// Case-insensitive substring assertion. Passing a <see cref="Regex"/> with
+    /// <see cref="RegexOptions.IgnoreCase"/> alone is not enough: the .NET client always sends
+    /// <c>ignoreCase: false</c> when no options object is supplied, and the browser-side matcher
+    /// then strips the "i" flag again. The assertion option must be set explicitly.
+    /// </summary>
+    protected static Task ExpectToContainTextIgnoreCase(ILocator locator, string pattern) =>
+        Expect(locator).ToContainTextAsync(
+            new Regex(pattern, RegexOptions.IgnoreCase),
+            new() { IgnoreCase = true });
+
     protected static ILocatorAssertions Expect(ILocator locator) =>
         Assertions.Expect(locator);
 
