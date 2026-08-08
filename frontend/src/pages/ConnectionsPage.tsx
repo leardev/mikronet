@@ -3,7 +3,7 @@ import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { api, type ActiveConnectionDto } from '../api';
 import { Card, EmptyState, SkeletonTable } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiSwapHorizontal, mdiMagnify, mdiArrowDown, mdiArrowUp, mdiRouter } from '@mdi/js';
+import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiRouter, mdiEarth, mdiFlagOffOutline } from '@mdi/js';
 import { AppIcon, FaviconImg } from '../components/AppIcons';
 import { DeviceIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec, buildFaviconDomains } from '../utils';
@@ -42,6 +42,14 @@ function formatSeconds(seconds: number | null): string {
 
 function clientLabel(c: ActiveConnectionDto): string {
   return c.clientName ?? c.clientIp;
+}
+
+/**
+ * Stable identity for a client across all of its addresses. MAC is the merge key used
+ * throughout the backend, so a dual-stack host collapses into a single entry.
+ */
+function clientKey(c: ActiveConnectionDto): string {
+  return c.clientMac?.toUpperCase() ?? c.clientIp;
 }
 
 function destinationLabel(c: ActiveConnectionDto): string {
@@ -84,6 +92,27 @@ export function ConnectionsPage() {
 
   const connections = useMemo(() => data ?? [], [data]);
 
+  // Options for the client picker — keyed by MAC so every address of a host shares one entry.
+  const clients = useMemo(() => {
+    const map = new Map<string, { label: string; addresses: Set<string> }>();
+    for (const c of connections) {
+      const key = clientKey(c);
+      let entry = map.get(key);
+      if (!entry) {
+        entry = { label: c.clientName ?? c.clientMac ?? c.clientIp, addresses: new Set() };
+        map.set(key, entry);
+      }
+      entry.addresses.add(c.clientIp);
+    }
+    const options = [...map].map(([key, { label, addresses }]) => ({
+      key,
+      label: addresses.size > 1 ? `${label} (${addresses.size} addresses)` : `${label} (${[...addresses][0]})`,
+    }));
+    // Keep a filtered-out client selectable even once its last flow expires
+    if (clientFilter && !map.has(clientFilter)) options.push({ key: clientFilter, label: clientFilter });
+    return options.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+  }, [connections, clientFilter]);
+
   const protocols = useMemo(
     () => [...new Set(connections.map(c => c.protocol))].sort((a, b) => a.localeCompare(b)),
     [connections],
@@ -95,16 +124,12 @@ export function ConnectionsPage() {
   );
 
   const filtered = useMemo(() => {
-    const clientTerm = clientFilter?.toLowerCase() ?? '';
     const portValue = portFilter ? Number(portFilter) : null;
     return connections.filter(c => {
       if (protocolFilter && c.protocol !== protocolFilter) return false;
       if (portValue !== null && !Number.isNaN(portValue) && c.port !== portValue && c.sourcePort !== portValue) return false;
       if (asnFilter && c.asName !== asnFilter) return false;
-      if (clientTerm) {
-        const haystack = `${c.clientName ?? ''} ${c.clientIp} ${c.clientMac ?? ''}`.toLowerCase();
-        if (!haystack.includes(clientTerm)) return false;
-      }
+      if (clientFilter && clientKey(c) !== clientFilter) return false;
       return true;
     });
   }, [connections, clientFilter, protocolFilter, portFilter, asnFilter]);
@@ -113,15 +138,15 @@ export function ConnectionsPage() {
     return [...filtered].sort((a, b) => {
       const av = getSortValue(a, sortKey);
       const bv = getSortValue(b, sortKey);
-      let cmp = 0;
-      if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
-      else cmp = String(av).localeCompare(String(bv));
+      const cmp = typeof av === 'number' && typeof bv === 'number'
+        ? av - bv
+        : String(av).localeCompare(String(bv));
       return sortDir === 'asc' ? cmp : -cmp;
     });
   }, [filtered, sortKey, sortDir]);
 
   const totals = useMemo(() => ({
-    clients: new Set(filtered.map(c => c.clientIp)).size,
+    clients: new Set(filtered.map(clientKey)).size,
     connections: filtered.reduce((sum, c) => sum + c.connectionCount, 0),
     rxRate: filtered.reduce((sum, c) => sum + c.rxRate, 0),
     txRate: filtered.reduce((sum, c) => sum + c.txRate, 0),
@@ -175,15 +200,14 @@ export function ConnectionsPage() {
       </PageHeader>
 
       <div className={styles.filters}>
-        <div className={styles.searchWrap}>
-          <MdiIcon path={mdiMagnify} size={14} className={styles.searchIcon} />
-          <input
-            className={styles.searchInput}
-            placeholder="Filter by client name, IP or MAC…"
-            value={clientFilter ?? ''}
-            onChange={e => setClientFilter(e.target.value || null)}
-          />
-        </div>
+        <select
+          className={`${styles.filterSelect} ${styles.clientSelect}`}
+          value={clientFilter ?? ''}
+          onChange={e => setClientFilter(e.target.value || null)}
+        >
+          <option value="">All clients</option>
+          {clients.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
+        </select>
         <select className={styles.filterSelect} value={protocolFilter ?? ''} onChange={e => setProtocolFilter(e.target.value || null)}>
           <option value="">All protocols</option>
           {protocols.map(p => <option key={p} value={p}>{p}</option>)}
@@ -266,7 +290,14 @@ export function ConnectionsPage() {
                 </tr>
               </thead>
               <tbody>
-                {sorted.map(c => <ConnectionRow key={c.id} conn={c} />)}
+                {sorted.map(c => (
+                  <ConnectionRow
+                    key={c.id}
+                    conn={c}
+                    isClientFiltered={clientFilter === clientKey(c)}
+                    onSelectClient={key => setClientFilter(clientFilter === key ? null : key)}
+                  />
+                ))}
               </tbody>
             </table>
           </div>
@@ -276,24 +307,40 @@ export function ConnectionsPage() {
   );
 }
 
-function ConnectionRow({ conn }: { conn: ActiveConnectionDto }) {
-  const faviconDomains = conn.domain ? buildFaviconDomains(conn.domain, null) : [];
+function ConnectionRow({ conn, isClientFiltered, onSelectClient }: {
+  conn: ActiveConnectionDto;
+  isClientFiltered: boolean;
+  onSelectClient: (clientKey: string) => void;
+}) {
+  // asDomain is the exact ASN owner domain, so it is the last favicon fallback before the globe
+  const faviconDomains = useMemo(() => {
+    const list = buildFaviconDomains(conn.domain, conn.asName);
+    if (conn.asDomain && !list.some(d => d.toLowerCase() === conn.asDomain!.toLowerCase())) list.push(conn.asDomain);
+    return list;
+  }, [conn.domain, conn.asName, conn.asDomain]);
   const rate = conn.txRate + conn.rxRate;
 
   return (
     <tr className={conn.isActive ? undefined : styles.idleRow} title={conn.isActive ? undefined : `Idle for ${formatSeconds(conn.idleSeconds)}`}>
-      <td title={`${conn.clientIp}${conn.clientMac ? ` · ${conn.clientMac}` : ''}`}>
-        <div className={styles.cellInner}>
+      <td>
+        <button
+          type="button"
+          className={`${styles.clientBtn} ${isClientFiltered ? styles.clientBtnActive : ''}`}
+          onClick={() => onSelectClient(clientKey(conn))}
+          title={isClientFiltered
+            ? 'Clear client filter'
+            : `Show only ${clientLabel(conn)}${conn.clientMac ? ` · ${conn.clientMac}` : ''}`}
+        >
           {conn.isRouterOriginated
             ? <MdiIcon path={mdiRouter} size={14} className={styles.rowIcon} />
             : <DeviceIcon icon={conn.clientIcon ?? 'unknown'} size={14} className={styles.rowIcon} />}
           <span className={styles.clientName}>{conn.clientName ?? conn.clientIp}</span>
           {conn.clientName && <span className={styles.subtle}>{conn.clientIp}</span>}
-        </div>
+        </button>
       </td>
-      <td title={`${conn.peerIp}${conn.countryName ? ` · ${conn.countryName}` : ''}`}>
+      <td title={`${conn.peerIp} · ${conn.countryName ?? 'Unknown country'}`}>
         <div className={styles.cellInner}>
-          {conn.countryCode && (
+          {conn.countryCode ? (
             <img
               className={styles.flag}
               src={`https://flagcdn.com/w20/${conn.countryCode.toLowerCase()}.png`}
@@ -302,9 +349,13 @@ function ConnectionRow({ conn }: { conn: ActiveConnectionDto }) {
               height={11}
               loading="lazy"
             />
+          ) : (
+            <MdiIcon path={mdiFlagOffOutline} size={14} className={styles.unknownFlag} title="Unknown country" />
           )}
-          {faviconDomains.length > 0 && (
+          {faviconDomains.length > 0 ? (
             <FaviconImg domain={faviconDomains[0]} fallbackDomains={faviconDomains.slice(1)} size={14} className={styles.rowIcon} />
+          ) : (
+            <MdiIcon path={mdiEarth} size={14} className={styles.rowIcon} />
           )}
           <span className={styles.cellText}>{conn.domain ?? conn.peerIp}</span>
         </div>
