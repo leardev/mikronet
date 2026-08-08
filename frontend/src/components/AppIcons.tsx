@@ -102,6 +102,7 @@ const PROTOCOL_ICONS: Record<string, ProtocolIconEntry> = {
   'HTTP': { icon: <MdiIcon path={mdiEarth} size={SIZE} />, color: '#4da6ff' },
   'DNS': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#f5a623' },
   'DNS over TLS': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#f5a623' },
+  'DNS over QUIC': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#f5a623' },
   'mDNS': { icon: <MdiIcon path={mdiWifi} size={SIZE} />, color: '#f5a623' },
   'Email (SMTP)': { icon: <MdiIcon path={mdiEmail} size={SIZE} />, color: '#4da6ff' },
   'Email (POP3)': { icon: <MdiIcon path={mdiEmail} size={SIZE} />, color: '#4da6ff' },

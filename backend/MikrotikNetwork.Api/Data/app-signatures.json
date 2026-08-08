@@ -1356,6 +1356,872 @@
       }
     ]
   },
+  "portRules": {
+    "_comment": "Ordered destination port/protocol → application rules, evaluated top to bottom; the first match wins, so place more specific rules first. 'protocols' restricts the rule to those transport protocols (omit it to match any protocol). 'ports' lists exact destination ports, 'ranges' lists inclusive [from, to] pairs. Ports not matched here fall back to '<PROTO>/<port>' for ports >= 1024, otherwise 'Other'.",
+    "rules": [
+      {
+        "app": "QUIC / HTTP3",
+        "protocols": [
+          "UDP"
+        ],
+        "ports": [
+          443
+        ]
+      },
+      {
+        "app": "HTTP",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          80
+        ]
+      },
+      {
+        "app": "HTTPS",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          443
+        ]
+      },
+      {
+        "app": "HTTPS (Alt)",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          8443
+        ]
+      },
+      {
+        "app": "HTTP Proxy",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          8080,
+          8081,
+          8888
+        ]
+      },
+      {
+        "app": "Proxmox VE",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          8006
+        ]
+      },
+      {
+        "app": "Proxmox Backup Server",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          8007
+        ]
+      },
+      {
+        "app": "Synology DSM",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          5000
+        ]
+      },
+      {
+        "app": "Synology DSM (HTTPS)",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          5001
+        ]
+      },
+      {
+        "app": "CheckMK Agent",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          6556
+        ]
+      },
+      {
+        "app": "DNS",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          53
+        ]
+      },
+      {
+        "app": "DNS over TLS",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          853
+        ]
+      },
+      {
+        "app": "DNS over QUIC",
+        "protocols": [
+          "UDP"
+        ],
+        "ports": [
+          853
+        ]
+      },
+      {
+        "app": "mDNS",
+        "protocols": [
+          "UDP"
+        ],
+        "ports": [
+          5353,
+          5354
+        ]
+      },
+      {
+        "app": "LLMNR",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          5355
+        ]
+      },
+      {
+        "app": "SSH",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          22
+        ]
+      },
+      {
+        "app": "Telnet",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          23
+        ]
+      },
+      {
+        "app": "RDP",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          3389
+        ]
+      },
+      {
+        "app": "TeamViewer",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          5938
+        ]
+      },
+      {
+        "app": "RustDesk",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ranges": [
+          [
+            21115,
+            21119
+          ]
+        ]
+      },
+      {
+        "app": "VNC",
+        "protocols": [
+          "TCP"
+        ],
+        "ranges": [
+          [
+            5900,
+            5909
+          ]
+        ]
+      },
+      {
+        "app": "FTP",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          20,
+          21
+        ]
+      },
+      {
+        "app": "TFTP",
+        "protocols": [
+          "UDP"
+        ],
+        "ports": [
+          69
+        ]
+      },
+      {
+        "app": "SFTP",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          115
+        ]
+      },
+      {
+        "app": "rsync",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          873
+        ]
+      },
+      {
+        "app": "NFS",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          2049
+        ]
+      },
+      {
+        "app": "SMB / CIFS",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          445
+        ]
+      },
+      {
+        "app": "NetBIOS / SMB",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          137,
+          138,
+          139
+        ]
+      },
+      {
+        "app": "iSCSI",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          3260
+        ]
+      },
+      {
+        "app": "Email (SMTP)",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          25,
+          465,
+          587
+        ]
+      },
+      {
+        "app": "Email (POP3)",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          110,
+          995
+        ]
+      },
+      {
+        "app": "Email (IMAP)",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          143,
+          993
+        ]
+      },
+      {
+        "app": "OpenVPN",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          1194
+        ]
+      },
+      {
+        "app": "IPSec VPN",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          500,
+          4500,
+          4501
+        ]
+      },
+      {
+        "app": "L2TP VPN",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          1701
+        ]
+      },
+      {
+        "app": "PPTP VPN",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          1723
+        ]
+      },
+      {
+        "app": "WireGuard",
+        "protocols": [
+          "UDP"
+        ],
+        "ports": [
+          51820
+        ]
+      },
+      {
+        "app": "MySQL",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          3306
+        ]
+      },
+      {
+        "app": "PostgreSQL",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          5432
+        ]
+      },
+      {
+        "app": "MSSQL",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          1433,
+          1434
+        ]
+      },
+      {
+        "app": "MongoDB",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          27017
+        ]
+      },
+      {
+        "app": "Redis",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          6379
+        ]
+      },
+      {
+        "app": "Memcached",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          11211
+        ]
+      },
+      {
+        "app": "Elasticsearch",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          9200,
+          9300
+        ]
+      },
+      {
+        "app": "AMQP / RabbitMQ",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          5671,
+          5672
+        ]
+      },
+      {
+        "app": "Kafka",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          9092
+        ]
+      },
+      {
+        "app": "MQTT",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          1883,
+          8883
+        ]
+      },
+      {
+        "app": "LDAP",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          389,
+          636,
+          3268,
+          3269
+        ]
+      },
+      {
+        "app": "Kerberos",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          88
+        ]
+      },
+      {
+        "app": "Kerberos Admin",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          749
+        ]
+      },
+      {
+        "app": "IPP (Printing)",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          631
+        ]
+      },
+      {
+        "app": "RAW Print",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          9100
+        ]
+      },
+      {
+        "app": "STUN / TURN",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          3478
+        ]
+      },
+      {
+        "app": "TeamSpeak (Voice)",
+        "protocols": [
+          "UDP"
+        ],
+        "ranges": [
+          [
+            50000,
+            50100
+          ]
+        ]
+      },
+      {
+        "app": "RTP (VoIP)",
+        "protocols": [
+          "UDP"
+        ],
+        "ranges": [
+          [
+            16384,
+            16487
+          ]
+        ]
+      },
+      {
+        "app": "Battle.net",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          1119,
+          1120
+        ]
+      },
+      {
+        "app": "Steam",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          4380
+        ],
+        "ranges": [
+          [
+            27015,
+            27030
+          ],
+          [
+            27036,
+            27037
+          ]
+        ]
+      },
+      {
+        "app": "Supercell",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          9339,
+          9345
+        ]
+      },
+      {
+        "app": "XMPP / Game Chat",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          5222,
+          5223
+        ]
+      },
+      {
+        "app": "Xbox Live",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          3074
+        ]
+      },
+      {
+        "app": "PlayStation Network",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ranges": [
+          [
+            3658,
+            3659
+          ]
+        ]
+      },
+      {
+        "app": "Minecraft",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          25565
+        ]
+      },
+      {
+        "app": "TeamSpeak",
+        "protocols": [
+          "UDP"
+        ],
+        "ports": [
+          9987
+        ]
+      },
+      {
+        "app": "Mumble",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          64738
+        ]
+      },
+      {
+        "app": "SIP (VoIP)",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          5060,
+          5061
+        ]
+      },
+      {
+        "app": "RTMP (Streaming)",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          1935
+        ]
+      },
+      {
+        "app": "RTSP (Streaming)",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          554
+        ]
+      },
+      {
+        "app": "RTSP (Alt)",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          8554
+        ]
+      },
+      {
+        "app": "NTP",
+        "protocols": [
+          "UDP"
+        ],
+        "ports": [
+          123
+        ]
+      },
+      {
+        "app": "SNMP",
+        "protocols": [
+          "UDP"
+        ],
+        "ports": [
+          161,
+          162
+        ]
+      },
+      {
+        "app": "Syslog",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          514
+        ]
+      },
+      {
+        "app": "DHCP",
+        "protocols": [
+          "UDP"
+        ],
+        "ports": [
+          67,
+          68
+        ]
+      },
+      {
+        "app": "DHCPv6",
+        "protocols": [
+          "UDP"
+        ],
+        "ports": [
+          546,
+          547
+        ]
+      },
+      {
+        "app": "BGP",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          179
+        ]
+      },
+      {
+        "app": "RIP",
+        "protocols": [
+          "UDP"
+        ],
+        "ports": [
+          520,
+          521
+        ]
+      },
+      {
+        "app": "Traceroute",
+        "protocols": [
+          "UDP"
+        ],
+        "ranges": [
+          [
+            33434,
+            33534
+          ]
+        ]
+      },
+      {
+        "app": "Docker",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          2375,
+          2376
+        ]
+      },
+      {
+        "app": "Kubernetes API",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          6443
+        ]
+      },
+      {
+        "app": "etcd",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          2379,
+          2380
+        ]
+      },
+      {
+        "app": "Consul",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          8500,
+          8501
+        ]
+      },
+      {
+        "app": "Windows Update",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          7680
+        ]
+      },
+      {
+        "app": "Winbox",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          8291
+        ]
+      },
+      {
+        "app": "RouterOS API",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          8728,
+          8729
+        ]
+      },
+      {
+        "app": "Home Assistant",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          8123
+        ]
+      },
+      {
+        "app": "HomeKit Bridge",
+        "protocols": [
+          "TCP"
+        ],
+        "ports": [
+          21064
+        ]
+      }
+    ]
+  },
+  "portlessProtocols": {
+    "_comment": "Protocols that carry no port number → application name. Matched on the uppercase RouterOS protocol name when the destination port is absent or 0. Unlisted protocols fall back to the protocol name itself.",
+    "map": {
+      "ICMP": "ICMP",
+      "ICMPV6": "ICMP",
+      "IPV6-ICMP": "ICMP",
+      "GRE": "GRE / VPN",
+      "ESP": "IPSec VPN",
+      "AH": "IPSec VPN",
+      "OSPF": "OSPF",
+      "IGMP": "IGMP"
+    }
+  },
   "refinableTags": {
     "_comment": "Application labels that can be further refined by domain patterns. If traffic is classified as one of these, domainPatterns will attempt to re-classify it to a more specific service.",
     "tags": [

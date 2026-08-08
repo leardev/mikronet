@@ -6,11 +6,16 @@ namespace MikrotikNetwork.Api.Services;
 /// <summary>
 /// Classifies network traffic into application categories based on
 /// destination port, protocol, and known IP ranges / SNI patterns.
-/// Mappings for ASN and domain classification are loaded from Data/app-signatures.json.
+/// All mappings (port rules, ASN and domain signatures) are loaded from Data/app-signatures.json.
 /// </summary>
 public static class ApplicationClassifier
 {
+    /// <summary>A port/protocol rule. Empty <paramref name="Protocols"/> matches any protocol.</summary>
+    private readonly record struct PortRule(string[] Protocols, int[] Ports, (int From, int To)[] Ranges, string App);
+
     // --- Loaded from app-signatures.json at startup ---
+    private static List<PortRule> _portRules = [];
+    private static Dictionary<string, string> _portlessProtocols = new(StringComparer.OrdinalIgnoreCase);
     private static Dictionary<string, string> _asDomains = new(StringComparer.OrdinalIgnoreCase);
     private static List<KeyValuePair<string, string>> _asNameKeywords = [];
     private static List<(string App, string[] Fragments)> _domainPatterns = [];
@@ -36,6 +41,43 @@ public static class ApplicationClassifier
         var json = File.ReadAllText(jsonPath);
         using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip });
         var root = doc.RootElement;
+
+        // Port/protocol rules → app (ordered, first match wins)
+        if (root.TryGetProperty("portRules", out var portSection) &&
+            portSection.TryGetProperty("rules", out var portRules))
+        {
+            var list = new List<PortRule>();
+            foreach (var rule in portRules.EnumerateArray())
+            {
+                var protocols = rule.TryGetProperty("protocols", out var protoArr)
+                    ? protoArr.EnumerateArray().Select(e => e.GetString()!.ToUpperInvariant()).ToArray()
+                    : [];
+                var ports = rule.TryGetProperty("ports", out var portsArr)
+                    ? portsArr.EnumerateArray().Select(e => e.GetInt32()).ToArray()
+                    : [];
+                (int From, int To)[] ranges = rule.TryGetProperty("ranges", out var rangesArr)
+                    ? rangesArr.EnumerateArray()
+                        .Select(r => r.EnumerateArray().Select(e => e.GetInt32()).ToArray())
+                        .Select(r => (r[0], r[1]))
+                        .ToArray()
+                    : [];
+                list.Add(new PortRule(protocols, ports, ranges, rule.GetProperty("app").GetString()!));
+            }
+            _portRules = list;
+        }
+
+        // Portless protocol → app
+        if (root.TryGetProperty("portlessProtocols", out var portlessSection) &&
+            portlessSection.TryGetProperty("map", out var portlessMap))
+        {
+            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var prop in portlessMap.EnumerateObject())
+            {
+                if (prop.Name.StartsWith("_")) continue;
+                dict[prop.Name] = prop.Value.GetString()!;
+            }
+            _portlessProtocols = dict;
+        }
 
         // AS domain → app (exact match)
         if (root.TryGetProperty("asDomains", out var asDomains))
@@ -122,7 +164,7 @@ public static class ApplicationClassifier
                 .ToArray();
         }
 
-        Console.WriteLine($"[ApplicationClassifier] Loaded {_asDomains.Count} AS domains, " +
+        Console.WriteLine($"[ApplicationClassifier] Loaded {_portRules.Count} port rules, {_asDomains.Count} AS domains, " +
                           $"{_asNameKeywords.Count} AS name keywords, {_domainPatterns.Count} domain patterns, " +
                           $"{_hostnameKeywords.Count} hostname keyword rules, {_cdnSuffixes.Length} CDN suffixes");
     }
@@ -136,17 +178,7 @@ public static class ApplicationClassifier
 
         if (dstPort is null or 0)
         {
-            // Protocols without ports
-            return proto switch
-            {
-                "ICMP" => "ICMP",
-                "GRE" => "GRE / VPN",
-                "ESP" => "IPSec VPN",
-                "AH" => "IPSec VPN",
-                "OSPF" => "OSPF",
-                "IGMP" => "IGMP",
-                _ => proto
-            };
+            return _portlessProtocols.TryGetValue(proto, out var byProto) ? byProto : proto;
         }
 
         var port = dstPort.Value;
@@ -162,142 +194,28 @@ public static class ApplicationClassifier
         return "Other";
     }
 
+    /// <summary>
+    /// Match a destination protocol/port against the ordered port rules from app-signatures.json.
+    /// Returns null when no rule matches.
+    /// </summary>
     internal static string? ClassifyByPort(string proto, int port)
     {
-        return port switch
+        foreach (var rule in _portRules)
         {
-            // QUIC/HTTP3 must come before generic 443
-            443 when proto == "UDP" => "QUIC / HTTP3",
+            if (rule.Protocols.Length > 0 && Array.IndexOf(rule.Protocols, proto) < 0)
+                continue;
 
-            // Web
-            80 => "HTTP",
-            443 => "HTTPS",
-            8443 => "HTTPS (Alt)",
-            8080 or 8081 or 8888 => "HTTP Proxy",
+            if (Array.IndexOf(rule.Ports, port) >= 0)
+                return rule.App;
 
-            // Proxmox
-            8006 => "Proxmox VE",
-            8007 => "Proxmox Backup Server",
+            foreach (var (from, to) in rule.Ranges)
+            {
+                if (port >= from && port <= to)
+                    return rule.App;
+            }
+        }
 
-            // Synology DSM
-            5000 when proto == "TCP" => "Synology DSM",
-            5001 when proto == "TCP" => "Synology DSM (HTTPS)",
-            6556 when proto == "TCP" => "CheckMK Agent",
-
-            // DNS
-            53 => "DNS",
-            853 => "DNS over TLS",
-            5353 or 5354 => "mDNS",
-            5355 => "LLMNR",
-
-            // Remote Access
-            22 => "SSH",
-            23 => "Telnet",
-            3389 => "RDP",
-            5938 => "TeamViewer",
-            >= 21115 and <= 21119 => "RustDesk",
-            >= 5900 and <= 5909 => "VNC",
-
-            // File Transfer / Storage
-            21 or 20 => "FTP",
-            69 => "TFTP",
-            115 => "SFTP",
-            873 => "rsync",
-            2049 => "NFS",
-            445 => "SMB / CIFS",
-            137 or 138 or 139 => "NetBIOS / SMB",
-            3260 => "iSCSI",
-
-            // Email
-            25 or 465 or 587 => "Email (SMTP)",
-            110 or 995 => "Email (POP3)",
-            143 or 993 => "Email (IMAP)",
-
-            // VPN
-            1194 => "OpenVPN",
-            500 or 4500 or 4501 => "IPSec VPN",
-            1701 => "L2TP VPN",
-            1723 => "PPTP VPN",
-            51820 => "WireGuard",
-
-            // Database
-            3306 => "MySQL",
-            5432 => "PostgreSQL",
-            1433 or 1434 => "MSSQL",
-            27017 => "MongoDB",
-            6379 => "Redis",
-            11211 => "Memcached",
-            9200 or 9300 => "Elasticsearch",
-
-            // Message Queues / Middleware
-            5672 or 5671 => "AMQP / RabbitMQ",
-            9092 => "Kafka",
-            1883 or 8883 => "MQTT",
-
-            // Directory / Auth
-            389 or 636 or 3268 or 3269 => "LDAP",
-            88 => "Kerberos",
-            749 => "Kerberos Admin",
-
-            // Printing
-            631 => "IPP (Printing)",
-            9100 => "RAW Print",
-
-            // Voice / Chat (guarded patterns first)
-            3478 => "STUN / TURN",
-            >= 50000 and <= 50100 when proto == "UDP" => "TeamSpeak (Voice)",
-            >= 16384 and <= 16487 when proto == "UDP" => "RTP (VoIP)",
-
-            // Gaming
-            1119 or 1120 => "Battle.net",
-            >= 27015 and <= 27030 => "Steam",
-            >= 27036 and <= 27037 => "Steam",
-            4380 => "Steam",
-            9339 or 9345 => "Supercell",
-            5222 or 5223 => "XMPP / Game Chat",
-            3074 => "Xbox Live",
-            >= 3658 and <= 3659 => "PlayStation Network",
-            25565 => "Minecraft",
-
-            // Voice / Chat
-            9987 => "TeamSpeak",
-            64738 => "Mumble",
-            5060 or 5061 => "SIP (VoIP)",
-
-            // Streaming
-            1935 => "RTMP (Streaming)",
-            554 => "RTSP (Streaming)",
-            8554 => "RTSP (Alt)",
-
-            // Infrastructure
-            123 => "NTP",
-            161 or 162 => "SNMP",
-            514 => "Syslog",
-            67 or 68 => "DHCP",
-            546 or 547 => "DHCPv6",
-            179 => "BGP",
-            520 or 521 => "RIP",
-            >= 33434 and <= 33534 when proto == "UDP" => "Traceroute",
-
-            // Container / Orchestration
-            2375 or 2376 => "Docker",
-            6443 => "Kubernetes API",
-            2379 or 2380 => "etcd",
-            8500 or 8501 => "Consul",
-
-            // Windows Update Delivery Optimization (peer-to-peer)
-            7680 when proto == "TCP" => "Windows Update",
-
-            // Mikrotik
-            8291 => "Winbox",
-            8728 or 8729 => "RouterOS API",
-
-            // Home Automation
-            8123 => "Home Assistant",
-            21064 => "HomeKit Bridge",
-
-            _ => null
-        };
+        return null;
     }
 
     /// <summary>
