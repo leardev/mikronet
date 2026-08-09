@@ -6,7 +6,7 @@ import { DeviceIcon, ALL_ICONS, guessIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec, formatUptime, buildFaviconDomains } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiAccountMultiple, mdiMagnify, mdiArrowDown, mdiArrowUp, mdiEthernet, mdiWifi, mdiClock, mdiPulse, mdiEarth, mdiHistory } from '@mdi/js';
-import { AppIcon, FaviconImg, VendorIcon } from '../components/AppIcons';
+import { AppIcon, FaviconImg, VendorIcon, AsnIcon } from '../components/AppIcons';
 import { TimeRangeSelector, formatTimeRange, ExternalTrafficToggle, useExternalOnly, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { DetailPanel } from '../components/DetailPanel';
 import { useResizableColumns } from '../hooks/useResizableColumns';
@@ -831,7 +831,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                         )}
                         {protocolLabel && <span className={`${styles.protocolBadge} ${getPortBadgeClass(d.protocol)}`}>{protocolLabel}</span>}
                         {portLabel && <span className={`${styles.portBadge} ${getPortBadgeClass(d.protocol)}`}>Port {portLabel}</span>}
-                        {d.asn && <span className={styles.destMetaChip} title={d.asn}>{d.asn}</span>}
+                        {d.asn && <span className={styles.destMetaChip} title={d.asn}><AsnIcon asName={d.asn} size={11} />{d.asn}</span>}
                       </div>
                       <div className={styles.destCardStats}>
                         <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(d.rxBytes)}</span>

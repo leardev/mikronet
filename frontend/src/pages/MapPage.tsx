@@ -6,7 +6,7 @@ import { feature } from 'topojson-client';
 import type { Topology } from 'topojson-specification';
 import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto } from '../api';
 import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
-import { AppIcon, FaviconImg } from '../components/AppIcons';
+import { AppIcon, FaviconImg, AsnIcon } from '../components/AppIcons';
 import { formatBytes, buildFaviconDomains } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiEarth, mdiChevronRight, mdiArrowBottomRight, mdiArrowTopRight, mdiFlash, mdiMapMarker, mdiPulse, mdiLoading } from '@mdi/js';
@@ -766,7 +766,7 @@ function CountryDetail({ detail, totalBytes }: { detail: GeoCountryDetailDto; to
                     <div className={styles.destIpSub} title={d.ip ?? undefined}>{d.ip}</div>
                   )}
                   {d.asn && (
-                    <div className={styles.destAsn} title={d.asn}>{d.asn}</div>
+                    <div className={styles.destAsn} title={d.asn}><AsnIcon asName={d.asn} size={12} />{d.asn}</div>
                   )}
                   <div className={styles.detailItemMeta}>
                     <span className={styles.dlValue}>↓ {formatBytes(d.rxBytes)}</span>

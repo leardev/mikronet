@@ -1,11 +1,12 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { api, type ActiveConnectionDto, type ClassificationExplainDto } from '../api';
 import { Card, EmptyState, SkeletonTable, NumberStepper } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiRouter, mdiEarth, mdiFlagOffOutline, mdiBug } from '@mdi/js';
-import { AppIcon, FaviconImg } from '../components/AppIcons';
+import { AppIcon, FaviconImg, AsnIcon } from '../components/AppIcons';
 import { DeviceIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec, buildFaviconDomains } from '../utils';
 import { PageHeader } from '../components/PageHeader';
@@ -19,15 +20,8 @@ import styles from './ConnectionsPage.module.css';
 type SortKey = 'client' | 'destination' | 'application' | 'protocol' | 'port' | 'sourcePort' | 'asn' | 'connections' | 'rxBytes' | 'txBytes' | 'totalBytes' | 'rate';
 type SortDir = 'asc' | 'desc';
 
-const REFRESH_OPTIONS = [
-  { label: '1s', value: '1' },
-  { label: '2s', value: '2' },
-  { label: '5s', value: '5' },
-  { label: '10s', value: '10' },
-  { label: '30s', value: '30' },
-  { label: 'Off', value: '0' },
-];
-const DEFAULT_REFRESH = '5';
+/** Fixed auto-refresh interval — the manual refresh button covers the rest. */
+const REFRESH_SECONDS = 5;
 
 /** How long a connection stays listed after the router has torn it down. */
 const CLOSED_LIMITS = [
@@ -90,19 +84,17 @@ export function ConnectionsPage() {
   const [clientFilter, setClientFilter] = useUrlArrayState('client');
   const [destinationFilter, setDestinationFilter] = useUrlState('destination');
   const [protocolFilter, setProtocolFilter] = useUrlArrayState('protocol');
+  const [applicationFilter, setApplicationFilter] = useUrlArrayState('application');
   const [srcPortFilter, setSrcPortFilter] = useUrlState('srcPort');
   const [dstPortFilter, setDstPortFilter] = useUrlState('dstPort');
   const [asnFilter, setAsnFilter] = useUrlArrayState('asn');
   const [closedLimit, setClosedLimit] = useUrlState<string>('closed', DEFAULT_CLOSED_LIMIT);
-  const [refreshRate, setRefreshRate] = useUrlState<string>('refresh', DEFAULT_REFRESH);
   const [hideIdle, setHideIdle] = useUrlState<string>('hideIdle');
-
-  const refreshSeconds = Number(refreshRate ?? DEFAULT_REFRESH);
 
   const { data, isLoading } = useQuery({
     queryKey: ['connections-active', closedLimit],
     queryFn: () => api.getActiveConnections(2000, Number(closedLimit ?? DEFAULT_CLOSED_LIMIT)),
-    refetchInterval: refreshSeconds > 0 ? refreshSeconds * 1000 : false,
+    refetchInterval: REFRESH_SECONDS * 1000,
     placeholderData: keepPreviousData,
   });
 
@@ -110,20 +102,24 @@ export function ConnectionsPage() {
 
   // Options for the client picker — keyed by MAC so every address of a host shares one entry.
   const clients = useMemo(() => {
-    const map = new Map<string, { label: string; addresses: Set<string> }>();
+    const map = new Map<string, { label: string; addresses: Set<string>; icon: ReactNode }>();
     for (const c of connections) {
       const key = clientKey(c);
       let entry = map.get(key);
       if (!entry) {
-        entry = { label: c.clientName ?? c.clientMac ?? c.clientIp, addresses: new Set() };
+        const icon = c.isRouterOriginated
+          ? <MdiIcon path={mdiRouter} size={14} />
+          : <DeviceIcon icon={c.clientIcon ?? 'unknown'} size={14} />;
+        entry = { label: c.clientName ?? c.clientMac ?? c.clientIp, addresses: new Set(), icon };
         map.set(key, entry);
       }
       entry.addresses.add(c.clientIp);
     }
-    const options: FilterComboboxOption[] = [...map].map(([key, { label, addresses }]) => ({
+    const options: FilterComboboxOption[] = [...map].map(([key, { label, addresses, icon }]) => ({
       value: key,
       label,
       sublabel: [...addresses].join(', '),
+      icon,
     }));
     // Keep a filtered-out client selectable even once its last flow expires
     for (const key of clientFilter) {
@@ -137,10 +133,20 @@ export function ConnectionsPage() {
     [connections],
   );
 
-  const asns = useMemo(
-    () => [...new Set(connections.map(c => c.asName).filter((a): a is string => !!a))].sort((a, b) => a.localeCompare(b)).map(a => ({ value: a, label: a })),
+  const applications = useMemo(
+    () => [...new Set(connections.map(c => c.application))].sort((a, b) => a.localeCompare(b)).map(a => ({ value: a, label: a })),
     [connections],
   );
+
+  const asns = useMemo(() => {
+    const map = new Map<string, string | null>();
+    for (const c of connections) {
+      if (c.asName && !map.has(c.asName)) map.set(c.asName, c.asDomain ?? null);
+    }
+    return [...map]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([asName, asDomain]) => ({ value: asName, label: asName, icon: <AsnIcon asName={asName} asDomain={asDomain} size={14} /> }));
+  }, [connections]);
 
   const filtered = useMemo(() => {
     const srcPort = srcPortFilter ? Number(srcPortFilter) : null;
@@ -149,6 +155,7 @@ export function ConnectionsPage() {
     return connections.filter(c => {
       if (hideIdle && !c.isActive) return false;
       if (protocolFilter.size > 0 && !protocolFilter.has(c.protocol)) return false;
+      if (applicationFilter.size > 0 && !applicationFilter.has(c.application)) return false;
       if (srcPort !== null && !Number.isNaN(srcPort) && c.sourcePort !== srcPort) return false;
       if (dstPort !== null && !Number.isNaN(dstPort) && c.port !== dstPort) return false;
       if (destination && !`${c.domain ?? ''} ${c.peerIp}`.toLowerCase().includes(destination)) return false;
@@ -156,7 +163,7 @@ export function ConnectionsPage() {
       if (clientFilter.size > 0 && !clientFilter.has(clientKey(c))) return false;
       return true;
     });
-  }, [connections, clientFilter, destinationFilter, protocolFilter, srcPortFilter, dstPortFilter, asnFilter, hideIdle]);
+  }, [connections, clientFilter, destinationFilter, protocolFilter, applicationFilter, srcPortFilter, dstPortFilter, asnFilter, hideIdle]);
 
   const sorted = useMemo(() => {
     return [...filtered].sort((a, b) => {
@@ -181,12 +188,13 @@ export function ConnectionsPage() {
     else { setSortKey(key); setSortDir(key === 'client' || key === 'destination' || key === 'application' || key === 'asn' ? 'asc' : 'desc'); }
   }
 
-  const hasFilters = clientFilter.size > 0 || !!destinationFilter || protocolFilter.size > 0 || !!srcPortFilter || !!dstPortFilter || asnFilter.size > 0 || !!hideIdle;
+  const hasFilters = clientFilter.size > 0 || !!destinationFilter || protocolFilter.size > 0 || applicationFilter.size > 0 || !!srcPortFilter || !!dstPortFilter || asnFilter.size > 0 || !!hideIdle;
 
   function clearFilters() {
     setClientFilter(new Set());
     setDestinationFilter(null);
     setProtocolFilter(new Set());
+    setApplicationFilter(new Set());
     setSrcPortFilter(null);
     setDstPortFilter(null);
     setAsnFilter(new Set());
@@ -224,7 +232,7 @@ export function ConnectionsPage() {
     <div className={styles.page}>
       <PageHeader
         title="Live Connections"
-        subtitle={refreshSeconds > 0 ? `Updated every ${refreshSeconds}s` : 'Auto-refresh off'}
+        subtitle={`Updated every ${REFRESH_SECONDS}s`}
       >
         <RefreshButton queryKeys={['connections-active']} />
       </PageHeader>
@@ -232,6 +240,7 @@ export function ConnectionsPage() {
       <div className={styles.filters}>
         <FilterCombobox label="Clients" options={clients} selected={clientFilter} onChange={setClientFilter} />
         <FilterCombobox label="Protocols" options={protocols} selected={protocolFilter} onChange={setProtocolFilter} />
+        <FilterCombobox label="Applications" options={applications} selected={applicationFilter} onChange={setApplicationFilter} />
         <input
           className={styles.destinationInput}
           type="search"
@@ -262,12 +271,6 @@ export function ConnectionsPage() {
           Keep closed
           <select className={styles.filterSelect} value={closedLimit ?? DEFAULT_CLOSED_LIMIT} onChange={e => setClosedLimit(e.target.value)}>
             {CLOSED_LIMITS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-        </label>
-        <label className={styles.idleLabel}>
-          Refresh
-          <select className={styles.filterSelect} value={refreshRate ?? DEFAULT_REFRESH} onChange={e => setRefreshRate(e.target.value)}>
-            {REFRESH_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </label>
         <label className={styles.idleLabel}>
@@ -431,7 +434,14 @@ function ConnectionRow({ conn, isClientFiltered, onSelectClient }: {
         {conn.sourcePort ?? '∗'}
       </td>
       <td className={styles.thRight}>{conn.port ?? '—'}</td>
-      <td className={styles.subtleCell} title={conn.asName ?? undefined}>{conn.asName ?? '—'}</td>
+      <td className={styles.subtleCell} title={conn.asName ?? undefined}>
+        {conn.asName ? (
+          <div className={styles.cellInner}>
+            <AsnIcon asName={conn.asName} asDomain={conn.asDomain} size={13} />
+            <span className={styles.cellText}>{conn.asName}</span>
+          </div>
+        ) : '—'}
+      </td>
       <td className={styles.thRight}>{conn.connectionCount}</td>
       <td className={styles.thRight}>
         <span className={styles.download}><MdiIcon path={mdiArrowDown} size={11} />{formatBytes(conn.rxBytes)}</span>

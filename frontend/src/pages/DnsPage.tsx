@@ -12,7 +12,7 @@ import { RefreshButton } from '../components/RefreshButton';
 import { useUrlState, useSetUrlState } from '../hooks/useUrlState';
 import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector';
 import { MdiIcon } from '../components/MdiIcon';
-import { FaviconImg } from '../components/AppIcons';
+import { FaviconImg, AsnIcon } from '../components/AppIcons';
 import { DeviceIcon, guessIcon } from '../components/DeviceIcon';
 import { buildFaviconDomains } from '../utils';
 import { getDomainCategory, getActiveCategories, CATEGORIES } from '../domainCategories';
@@ -61,7 +61,12 @@ function DomainInfoBadge({ domain }: { domain: string }) {
           height={11}
         />
       )}
-      {data.asName && <span className={styles.asnName}>{data.asName}</span>}
+      {data.asName && (
+        <span className={styles.asnName}>
+          <AsnIcon asName={data.asName} asDomain={data.asDomain} size={12} />
+          {data.asName}
+        </span>
+      )}
     </span>
   );
 }

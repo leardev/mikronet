@@ -12,9 +12,10 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   mdiEarth, mdiLock, mdiShieldOutline, mdiEmail, mdiConsole, mdiMessageText,
   mdiVideo, mdiRadio, mdiServer, mdiWifi, mdiCellphone, mdiHarddisk,
-  mdiClock, mdiEye, mdiLan,
+  mdiClock, mdiEye, mdiLan, mdiServerNetwork,
 } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
+import { asnToFaviconDomain } from '../utils';
 import type { ReactNode } from 'react';
 
 /* ------------------------------------------------------------------ */
@@ -261,6 +262,29 @@ export function FaviconImg({ domain, fallbackDomain, fallbackDomains, size = 16,
       />
     </span>
   );
+}
+
+/* ------------------------------------------------------------------ */
+/*  AsnIcon — favicon for the network/organization behind an ASN      */
+/*  Prefers the exact AS domain (from GeoIP data); falls back to a    */
+/*  best-effort domain guessed from the AS org name; shows a server-  */
+/*  network glyph when neither yields a usable domain.                */
+/* ------------------------------------------------------------------ */
+export function AsnIcon({ asName, asDomain, size = 14, className }: { asName?: string | null; asDomain?: string | null; size?: number; className?: string }) {
+  const domains = useMemo(() => {
+    const list: string[] = [];
+    if (asDomain) list.push(asDomain);
+    if (asName) {
+      const guess = asnToFaviconDomain(asName);
+      if (guess) list.push(guess);
+    }
+    return [...new Map(list.map(d => [d.toLowerCase(), d])).values()];
+  }, [asName, asDomain]);
+
+  if (domains.length === 0) {
+    return <MdiIcon path={mdiServerNetwork} size={size} className={className} style={{ color: '#9ca3af' }} />;
+  }
+  return <FaviconImg domain={domains[0]} fallbackDomains={domains.slice(1)} size={size} className={className} />;
 }
 
 /* ------------------------------------------------------------------ */

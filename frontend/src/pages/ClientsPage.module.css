@@ -1241,6 +1241,7 @@
 .destMetaChip {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   min-height: 20px;
   padding: 0 8px;
   border-radius: 999px;

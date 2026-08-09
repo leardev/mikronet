@@ -6,7 +6,7 @@ import { formatBytes, buildFaviconDomains } from '../utils';
 import { getDomainCategory } from '../domainCategories';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiPulse, mdiArrowDown, mdiArrowUp, mdiChevronRight, mdiEarth, mdiAccountMultiple, mdiMagnify, mdiLan, mdiServerNetwork, mdiMapMarker } from '@mdi/js';
-import { AppIcon, getAppColor, FaviconImg, useFaviconColors } from '../components/AppIcons';
+import { AppIcon, getAppColor, FaviconImg, useFaviconColors, AsnIcon } from '../components/AppIcons';
 import { TimeRangeSelector, formatTimeRange, ExternalTrafficToggle, useExternalOnly, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { TrafficTimeline } from '../components/TrafficTimeline';
 import { DetailPanel } from '../components/DetailPanel';
@@ -678,7 +678,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
                 <div className={styles.portGrid}>
                   {asnRollup.map(([asn, bytes]) => (
                     <div key={asn} className={styles.portChip} title={asn}>
-                      <span className={styles.asnName}>{asn}</span>
+                      <span className={styles.asnName}><AsnIcon asName={asn} size={12} />{asn}</span>
                       <span className={styles.portBytes}>{formatBytes(bytes)}</span>
                     </div>
                   ))}
@@ -845,7 +845,7 @@ function DestinationCard({ dest, rank, maxBytes }: { dest: TrafficDestinationDto
         )}
         {protocolLabel && <span className={`${styles.protocolBadge} ${getPortBadgeClass(dest.protocol)}`}>{protocolLabel}</span>}
         {portLabel && <span className={`${styles.portBadge} ${getPortBadgeClass(dest.protocol)}`}>Port {portLabel}</span>}
-        {dest.asn && <span className={styles.destMetaChip} title={dest.asn}>{dest.asn}</span>}
+        {dest.asn && <span className={styles.destMetaChip} title={dest.asn}><AsnIcon asName={dest.asn} size={12} />{dest.asn}</span>}
       </div>
 
       <div className={styles.destCardStats}>
@@ -927,6 +927,7 @@ function DestinationRow({ dest }: { dest: TrafficDestinationDto }) {
         {(dest.asn || dest.countryCode) && (
           <div className={styles.destAsn} title={dest.asn ?? dest.countryCode ?? ''}>
             {dest.countryCode && <CountryFlag code={dest.countryCode} size={14} />}
+            {dest.asn && <AsnIcon asName={dest.asn} size={12} />}
             {dest.asn}
           </div>
         )}

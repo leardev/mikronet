@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { mdiMagnify, mdiChevronDown, mdiCheck } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
+import type { ReactNode } from 'react';
 import styles from './FilterCombobox.module.css';
 
 export interface FilterComboboxOption {
   value: string;
   label: string;
   sublabel?: string;
+  icon?: ReactNode;
 }
 
 interface FilterComboboxProps {
@@ -122,6 +124,7 @@ function FilterOption({ option, checked, onToggle }: { option: FilterComboboxOpt
         <span className={`${styles.checkbox} ${checked ? styles.checkboxChecked : ''}`}>
           {checked && <MdiIcon path={mdiCheck} size={11} />}
         </span>
+        {option.icon && <span className={styles.optionIcon}>{option.icon}</span>}
         <span className={styles.optionText}>
           <span className={styles.optionLabel}>{option.label}</span>
           {option.sublabel && <span className={styles.optionSublabel}>{option.sublabel}</span>}

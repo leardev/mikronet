@@ -196,6 +196,13 @@
   min-width: 0;
 }
 
+.optionIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .optionLabel {
   font-size: 12px;
   color: var(--text-primary);
