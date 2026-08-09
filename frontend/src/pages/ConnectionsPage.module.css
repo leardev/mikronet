@@ -288,6 +288,129 @@
     font-weight: 500;
 }
 
+/* ── Classification debug ── */
+.debugBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    margin-left: 2px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-tertiary);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+
+tr:hover .debugBtn,
+.debugBtn:focus-visible {
+    opacity: 1;
+}
+
+.debugBtn:hover,
+.debugBtn:focus-visible {
+    color: var(--color-primary);
+    background: var(--color-primary-subtle);
+    outline: none;
+}
+
+.classifyPopover {
+    position: fixed;
+    z-index: 1000;
+    width: 320px;
+    max-height: 360px;
+    overflow-y: auto;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-default);
+    border-radius: 8px;
+    padding: 12px 14px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+    font-size: 12px;
+    color: var(--text-primary);
+}
+
+.classifyLoading {
+    color: var(--text-tertiary);
+    font-size: 12px;
+}
+
+.classifyHeader {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.classifyWinner {
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--text-primary);
+}
+
+.classifySource {
+    margin-left: auto;
+    font-size: 10px;
+    color: var(--text-tertiary);
+    background: var(--bg-hover);
+    border-radius: 4px;
+    padding: 1px 6px;
+}
+
+.classifyMeta {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--text-secondary);
+    word-break: break-word;
+}
+
+.classifyCandidates {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.classifyCandidate {
+    border-radius: 6px;
+    padding: 4px 6px;
+}
+
+.classifyCandidateWinner {
+    background: var(--color-primary-subtle);
+}
+
+.classifyCandidateHeader {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.classifyCandidateApp {
+    font-weight: 500;
+    font-size: 12px;
+    color: var(--text-primary);
+}
+
+.classifyCandidateScore {
+    font-variant-numeric: tabular-nums;
+    font-size: 11px;
+    color: var(--text-tertiary);
+}
+
+.classifyEvidence {
+    margin-top: 2px;
+    font-size: 10.5px;
+    color: var(--text-tertiary);
+    word-break: break-word;
+}
+
 /* ── Mobile ── */
 @media (max-width: 767px) {
     .filters {

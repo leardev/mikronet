@@ -1,9 +1,10 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
-import { api, type ActiveConnectionDto } from '../api';
+import { api, type ActiveConnectionDto, type ClassificationExplainDto } from '../api';
 import { Card, EmptyState, SkeletonTable, NumberStepper } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiRouter, mdiEarth, mdiFlagOffOutline } from '@mdi/js';
+import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiRouter, mdiEarth, mdiFlagOffOutline, mdiBug } from '@mdi/js';
 import { AppIcon, FaviconImg } from '../components/AppIcons';
 import { DeviceIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec, buildFaviconDomains } from '../utils';
@@ -422,6 +423,7 @@ function ConnectionRow({ conn, isClientFiltered, onSelectClient }: {
         <div className={styles.cellInner}>
           <AppIcon name={conn.application} />
           <span className={styles.cellText}>{conn.application}</span>
+          <ClassifyDebugButton conn={conn} />
         </div>
       </td>
       <td className={styles.subtleCell}>{conn.protocol}</td>
@@ -442,5 +444,128 @@ function ConnectionRow({ conn, isClientFiltered, onSelectClient }: {
         {rate > 0 ? formatBitsPerSec(rate) : '—'}
       </td>
     </tr>
+  );
+}
+
+const CLASSIFY_HOVER_DELAY_MS = 250;
+
+/**
+ * Bug icon next to the application label. Hovering it fetches GET /api/v1/traffic/classify
+ * with this row's evidence and shows the winning rule plus every runner-up in a popover —
+ * a quick way to see *why* a connection got its label without leaving the page.
+ */
+function ClassifyDebugButton({ conn }: { conn: ActiveConnectionDto }) {
+  const [open, setOpen] = useState(false);
+  const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelClose = useCallback(() => {
+    if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; }
+  }, []);
+
+  const scheduleClose = useCallback(() => {
+    cancelClose();
+    closeTimer.current = setTimeout(() => setOpen(false), CLASSIFY_HOVER_DELAY_MS);
+  }, [cancelClose]);
+
+  const handleOpen = useCallback(() => {
+    cancelClose();
+    if (btnRef.current) setAnchorRect(btnRef.current.getBoundingClientRect());
+    setOpen(true);
+  }, [cancelClose]);
+
+  const classifyParams = useMemo(() => ({
+    protocol: conn.protocol,
+    port: conn.port,
+    srcPort: conn.sourcePort,
+    ip: conn.peerIp,
+    hostname: conn.domain,
+    asName: conn.asName,
+    asDomain: conn.asDomain,
+  }), [conn.protocol, conn.port, conn.sourcePort, conn.peerIp, conn.domain, conn.asName, conn.asDomain]);
+
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['classify', classifyParams],
+    queryFn: () => api.classifyTraffic(classifyParams),
+    enabled: open,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        className={styles.debugBtn}
+        onMouseEnter={handleOpen}
+        onMouseLeave={scheduleClose}
+        onFocus={handleOpen}
+        onBlur={scheduleClose}
+        onClick={e => e.stopPropagation()}
+        aria-label={`Why was this classified as ${conn.application}?`}
+        title="Debug classification"
+      >
+        <MdiIcon path={mdiBug} size={12} />
+      </button>
+      {open && anchorRect && createPortal(
+        <div
+          className={styles.classifyPopover}
+          style={{ top: anchorRect.bottom + 6, left: Math.min(anchorRect.left, window.innerWidth - 340) }}
+          onMouseEnter={cancelClose}
+          onMouseLeave={scheduleClose}
+        >
+          {isLoading ? (
+            <div className={styles.classifyLoading}>Classifying…</div>
+          ) : isError || !data ? (
+            <div className={styles.classifyLoading}>Failed to classify connection</div>
+          ) : (
+            <ClassifyPopoverContent result={data} />
+          )}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+function ClassifyPopoverContent({ result }: { result: ClassificationExplainDto }) {
+  const sorted = useMemo(
+    () => [...result.candidates].sort((a, b) => b.score - a.score),
+    [result.candidates],
+  );
+
+  return (
+    <>
+      <div className={styles.classifyHeader}>
+        <AppIcon name={result.app} />
+        <span className={styles.classifyWinner}>{result.app}</span>
+        <span className={styles.classifySource}>{result.source}</span>
+      </div>
+      <div className={styles.classifyMeta}>
+        {result.protocol}
+        {result.port != null ? ` · port ${result.port}` : ''}
+        {result.srcPort != null ? ` · srcPort ${result.srcPort}` : ''}
+        {result.hostname ? ` · ${result.hostname}` : ''}
+        {result.asName ? ` · ${result.asName}` : ''}
+      </div>
+      {sorted.length > 0 ? (
+        <div className={styles.classifyCandidates}>
+          {sorted.map((c, i) => (
+            <div key={`${c.app}-${i}`} className={`${styles.classifyCandidate} ${c.app === result.app ? styles.classifyCandidateWinner : ''}`}>
+              <div className={styles.classifyCandidateHeader}>
+                <span className={styles.classifyCandidateApp}>{c.app}</span>
+                <span className={styles.classifyCandidateScore}>{c.score}</span>
+              </div>
+              {c.evidence.length > 0 && (
+                <div className={styles.classifyEvidence}>{c.evidence.join(', ')}</div>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className={styles.classifyLoading}>No rule matched — using fallback label</div>
+      )}
+    </>
   );
 }

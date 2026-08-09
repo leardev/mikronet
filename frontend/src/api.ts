@@ -279,6 +279,26 @@ export interface ActiveGeoCountryDto {
   rxBytes: number;
 }
 
+export interface ClassificationCandidateDto {
+  app: string;
+  score: number;
+  source: string;
+  evidence: string[];
+}
+
+export interface ClassificationExplainDto {
+  app: string;
+  source: string;
+  protocol: string;
+  port: number | null;
+  srcPort: number | null;
+  ip: string | null;
+  hostname: string | null;
+  asName: string | null;
+  asDomain: string | null;
+  candidates: ClassificationCandidateDto[];
+}
+
 export interface ActiveConnectionDto {
   id: string;
   deviceId: string;
@@ -600,6 +620,25 @@ export const api = {
     fetchJson<GeoCountryDetailDto>(`/traffic/geo/${encodeURIComponent(countryCode)}${hours ? `?hours=${hours}` : ''}`),
   getActiveGeoTraffic: () =>
     fetchJson<ActiveGeoCountryDto[]>('/traffic/geo/active'),
+  classifyTraffic: (params: {
+    protocol: string;
+    port?: number | null;
+    srcPort?: number | null;
+    ip?: string | null;
+    hostname?: string | null;
+    asName?: string | null;
+    asDomain?: string | null;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set('protocol', params.protocol);
+    if (params.port != null) qs.set('port', String(params.port));
+    if (params.srcPort != null) qs.set('srcPort', String(params.srcPort));
+    if (params.ip) qs.set('ip', params.ip);
+    if (params.hostname) qs.set('hostname', params.hostname);
+    if (params.asName) qs.set('asName', params.asName);
+    if (params.asDomain) qs.set('asDomain', params.asDomain);
+    return fetchJson<ClassificationExplainDto>(`/traffic/classify?${qs.toString()}`);
+  },
 
   getActiveConnections: (limit?: number, maxClosedSeconds?: number, activeOnly?: boolean) => {
     const params = new URLSearchParams();
