@@ -53,8 +53,15 @@ public partial class DevicePollingService(
 
     private readonly record struct DnsName(string Name, bool FromPtr);
 
-    // Cache of IPs we've already attempted PTR lookups for (to avoid repeated failures)
-    private readonly ConcurrentDictionary<string, bool> _ptrAttempted = new(StringComparer.OrdinalIgnoreCase);
+    // IP → when its last PTR lookup failed, so failures aren't retried on every single poll.
+    // A timed-out lookup is removed again so a slow resolver doesn't permanently hide a name.
+    private readonly ConcurrentDictionary<string, DateTime> _ptrAttempted = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan PtrRetryAfter = TimeSpan.FromMinutes(30);
+
+    // Reverse lookups run in parallel per poll; the cap bounds the burst on the resolver and the
+    // timeout keeps a slow or unreachable one from stalling the whole poll cycle.
+    private const int MaxPtrLookupsPerPoll = 250;
+    private static readonly TimeSpan PtrLookupTimeout = TimeSpan.FromSeconds(3);
 
     // Track the last time each client IP was ARP/ICMP-pinged for liveness verification.
     // Pings are expensive (RouterOS /ping with interval=1 costs ~1s per client). Rate-limiting
@@ -1026,6 +1033,62 @@ public partial class DevicePollingService(
                 }
             }
 
+            // --- Batched PTR resolution ---
+            // Every peer IP in the connection table that still has no name is resolved, not only the
+            // ones that transferred bytes this cycle — otherwise idle connections stay nameless.
+            // Busiest peers go first so the per-poll cap only ever drops the least interesting ones.
+            var ptrRetryCutoff = DateTime.UtcNow - PtrRetryAfter;
+            var unmappedIps = liveConns
+                .Where(kv => !_dnsReverseMap.ContainsKey(kv.Key.PeerIp)
+                    && (!_ptrAttempted.TryGetValue(kv.Key.PeerIp, out var failedAt) || failedAt < ptrRetryCutoff))
+                .GroupBy(kv => kv.Key.PeerIp, StringComparer.OrdinalIgnoreCase)
+                .Select(g => (Ip: g.Key, Bytes: g.Sum(kv => kv.Value.Tx + kv.Value.Rx)))
+                .OrderByDescending(x => x.Bytes)
+                .Take(MaxPtrLookupsPerPoll)
+                .Select(x => x.Ip)
+                .ToList();
+
+            if (unmappedIps.Count > 0)
+            {
+                using var ptrCts = new CancellationTokenSource(PtrLookupTimeout);
+                var ptrTasks = unmappedIps.Select(async ip =>
+                {
+                    _ptrAttempted[ip] = DateTime.UtcNow;
+                    try
+                    {
+                        var hostEntry = await System.Net.Dns.GetHostEntryAsync(ip, ptrCts.Token);
+                        if (hostEntry.HostName != ip)
+                        {
+                            // TryAdd: a forward-DNS name resolved in the meantime must not be replaced
+                            _dnsReverseMap.TryAdd(ip, new DnsName(hostEntry.HostName.ToLowerInvariant(), FromPtr: true));
+                            _ptrAttempted.TryRemove(ip, out _);
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Hit the batch deadline rather than a real NXDOMAIN — try again next poll
+                        _ptrAttempted.TryRemove(ip, out _);
+                    }
+                    catch { /* no PTR record / resolver error — back off until the retry window passes */ }
+                });
+                await Task.WhenAll(ptrTasks);
+                logger.LogDebug("Batched PTR resolution: attempted {Count} IPs", unmappedIps.Count);
+            }
+
+            // Apply the names that just arrived (and any the DNS cache picked up in the meantime)
+            // to the snapshot before it is published, so a connection is labelled on the same poll
+            // that resolved it instead of only on the next one.
+            foreach (var key in liveConns.Keys.ToList())
+            {
+                var lc = liveConns[key];
+                if (!_dnsReverseMap.TryGetValue(key.PeerIp, out var dns) || dns.Name == lc.Domain) continue;
+                var geo = geoIp.Lookup(key.PeerIp);
+                lc.Domain = dns.Name;
+                lc.App = ApplicationClassifier.Classify(key.Proto, key.Port == 0 ? null : key.Port,
+                    geo?.AsName, geo?.AsDomain, dns.Name, dns.FromPtr, lc.SrcPort);
+                liveConns[key] = lc;
+            }
+
             // Publish live geo snapshot — rolled up from the same connection snapshot the live
             // connections view uses. Router-originated traffic is excluded to avoid
             // double-counting VPN/NAT tunnels.
@@ -1104,39 +1167,9 @@ public partial class DevicePollingService(
                 if (!liveKeys.Contains(key))
                     lastActive.TryRemove(key, out _);
 
-            // --- Batched PTR resolution ---
-            // Collect all destination IPs from traffic aggregates that lack DNS mappings,
-            // then resolve them in parallel (up to 50 at a time) outside the hot loop.
-            var unmappedIps = trafficAgg.Values
-                .Where(d => d.DstIp != null && !_dnsReverseMap.ContainsKey(d.DstIp!) && !_ptrAttempted.ContainsKey(d.DstIp!))
-                .Select(d => d.DstIp!)
-                .Distinct()
-                .Take(50)
-                .ToList();
-
-            if (unmappedIps.Count > 0)
-            {
-                var ptrTasks = unmappedIps.Select(async ip =>
-                {
-                    _ptrAttempted[ip] = true;
-                    try
-                    {
-                        var hostEntry = await System.Net.Dns.GetHostEntryAsync(ip);
-                        if (hostEntry.HostName != ip)
-                        {
-                            // TryAdd: a forward-DNS name resolved in the meantime must not be replaced
-                            _dnsReverseMap.TryAdd(ip, new DnsName(hostEntry.HostName.ToLowerInvariant(), FromPtr: true));
-                        }
-                    }
-                    catch { /* PTR lookup failed */ }
-                });
-                await Task.WhenAll(ptrTasks);
-                logger.LogDebug("Batched PTR resolution: resolved {Count} IPs", unmappedIps.Count);
-            }
-
             // --- Second-pass reclassification ---
-            // After processing all connections, _dnsReverseMap is more complete
-            // (PTR lookups from this cycle and DNS cache entries updated by other connections).
+            // _dnsReverseMap is more complete than when the connection loop ran (PTR lookups from
+            // this cycle and DNS cache entries updated by other connections).
             // Classification is a pure function of protocol/port/ASN/hostname, so simply run it
             // again with the latest hostname — this also fixes shared CDN IPs whose DNS entry was
             // overwritten by another connection in the meantime.
