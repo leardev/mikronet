@@ -84,6 +84,13 @@ public partial class DevicePollingService(
     // Drives the idle age shown in the live connections view.
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, DateTime>> _connLastActive = new();
 
+    // Connections the router no longer tracks, kept around briefly so a flow ending is visible
+    // in the live view instead of the row silently disappearing (device → connection id → entry).
+    private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, (DateTime ClosedAt, ActiveConnectionDto Dto)>> _closedConnections = new();
+
+    // Upper bound on how long a closed connection is retained; callers can request less
+    private static readonly TimeSpan ClosedConnectionRetention = TimeSpan.FromMinutes(5);
+
     // Cap on the number of connections published per device — keeps the payload bounded on busy routers
     private const int MaxLiveConnections = 2000;
 
@@ -185,6 +192,8 @@ public partial class DevicePollingService(
     {
         foreach (var id in _activeConnections.Keys)
             if (!knownDeviceIds.Contains(id)) _activeConnections.TryRemove(id, out _);
+        foreach (var id in _closedConnections.Keys)
+            if (!knownDeviceIds.Contains(id)) _closedConnections.TryRemove(id, out _);
         foreach (var id in _connLastActive.Keys)
             if (!knownDeviceIds.Contains(id)) _connLastActive.TryRemove(id, out _);
         foreach (var id in _prevConnectionBytes.Keys)
@@ -195,6 +204,38 @@ public partial class DevicePollingService(
             if (!knownDeviceIds.Contains(id)) _deviceLastPollTime.TryRemove(id, out _);
         foreach (var id in _deviceLastPollStart.Keys)
             if (!knownDeviceIds.Contains(id)) _deviceLastPollStart.TryRemove(id, out _);
+    }
+
+    /// <summary>
+    /// Diffs the new set of open connections against the previously published snapshot and
+    /// records the ones the router dropped, then returns every closed connection still inside
+    /// the retention window so the view can show a flow ending rather than a row vanishing.
+    /// </summary>
+    private List<ActiveConnectionDto> TrackClosedConnections(
+        Guid deviceId, IReadOnlyList<ActiveConnectionDto> openConnections, DateTime now)
+    {
+        var store = _closedConnections.GetOrAdd(deviceId, _ => new ConcurrentDictionary<string, (DateTime, ActiveConnectionDto)>());
+        var openIds = openConnections.Select(c => c.Id).ToHashSet();
+
+        if (_activeConnections.TryGetValue(deviceId, out var previous))
+            foreach (var conn in previous.Items)
+                if (conn.IsOpen && !openIds.Contains(conn.Id))
+                    store.TryAdd(conn.Id, (now, conn));
+
+        foreach (var (id, entry) in store)
+            if (openIds.Contains(id) || now - entry.ClosedAt > ClosedConnectionRetention)
+                store.TryRemove(id, out _);
+
+        return [.. store.Values
+            .Select(e => e.Dto with
+            {
+                IsOpen = false,
+                IsActive = false,
+                TxRate = 0,
+                RxRate = 0,
+                ClosedSeconds = (now - e.ClosedAt).TotalSeconds,
+            })
+            .OrderByDescending(c => c.TotalBytes)];
     }
 
     /// <summary>
@@ -717,6 +758,7 @@ public partial class DevicePollingService(
         if (device.DeviceType == DeviceType.RouterOsSwitch)
         {
             _activeConnections.TryRemove(device.Id, out _);
+            _closedConnections.TryRemove(device.Id, out _);
             _connLastActive.TryRemove(device.Id, out _);
             localSubnets = await FetchLocalSubnetsAsync(client, lanInterfaces, ct);
             return (perClientBytes, localSubnets, (routerTxBytes, routerRxBytes));
@@ -760,7 +802,7 @@ public partial class DevicePollingService(
             var liveConns = new Dictionary<(string ClientIp, string PeerIp, int Port, string Proto),
                 (string? Mac, string? Domain, string App, string? AsName, string? AsDomain, string? CountryCode,
                  string? CountryName, long Tx, long Rx, long DeltaTx, long DeltaRx, int Count, string? TcpState,
-                 bool IsRouterOwn, int? SrcPort)>();
+                 bool IsRouterOwn, int? SrcPort, bool HasNewConn)>();
 
             int skippedNoProto = 0, skippedSrcNotLocal = 0;
             foreach (var conn in allConnections)
@@ -846,12 +888,13 @@ public partial class DevicePollingService(
                 // Build a unique key for this connection to track deltas
                 var connKey = $"{srcAddrRaw}:{srcPortStr}:{dstAddrRaw}:{dstPortStr}:{proto}";
                 var deviceConnBytes = _prevConnectionBytes.GetOrAdd(device.Id, _ => new ConcurrentDictionary<string, long>());
-                var prevTotal = deviceConnBytes.GetValueOrDefault(connKey, 0L);
+                var isNewConn = !deviceConnBytes.TryGetValue(connKey, out var prevTotal);
                 var currentTotal = totalTx + totalRx;
                 deviceConnBytes[connKey] = currentTotal;
 
-                // Delta = new bytes since last poll for this connection
-                var deltaTx = prevTotal == 0 ? 0 : (totalTx + totalRx > prevTotal ? totalTx + totalRx - prevTotal : 0);
+                // Delta = new bytes since last poll for this connection. A connection seen for the
+                // first time has no baseline, so its cumulative bytes are not counted as a delta.
+                var deltaTx = isNewConn ? 0 : (totalTx + totalRx > prevTotal ? totalTx + totalRx - prevTotal : 0);
                 // Split delta proportionally between TX and RX
                 long deltaForTx = 0, deltaForRx = 0;
                 if (deltaTx > 0 && (totalTx + totalRx) > 0)
@@ -895,13 +938,13 @@ public partial class DevicePollingService(
                         lc.Tx + totalTx, lc.Rx + totalRx, lc.DeltaTx + deltaForTx, lc.DeltaRx + deltaForRx,
                         lc.Count + 1, lc.TcpState ?? tcpState, lc.IsRouterOwn,
                         // Ephemeral source ports differ per connection — only keep a shared one
-                        lc.SrcPort == srcPort ? lc.SrcPort : null);
+                        lc.SrcPort == srcPort ? lc.SrcPort : null, lc.HasNewConn || isNewConn);
                 }
                 else
                 {
                     liveConns[connAggKey] = (clientMac, dstDomain, app, dstAsn, geo?.AsDomain,
                         geo?.CountryCode == "??" ? null : geo?.CountryCode, geo?.CountryName,
-                        totalTx, totalRx, deltaForTx, deltaForRx, 1, tcpState, isRouterOwn, srcPort);
+                        totalTx, totalRx, deltaForTx, deltaForRx, 1, tcpState, isRouterOwn, srcPort, isNewConn);
                 }
 
                 // Skip if no new bytes (connection was already tracked)
@@ -997,13 +1040,13 @@ public partial class DevicePollingService(
             // Publish live connection snapshot — capped so busy routers can't blow up the payload.
             var snapshotTime = DateTime.UtcNow;
             var lastActive = _connLastActive.GetOrAdd(device.Id, _ => new ConcurrentDictionary<string, DateTime>());
-            _activeConnections[device.Id] = (snapshotTime, liveConns
+            var openConnections = liveConns
                 .Select(kv =>
                 {
                     var key = $"{kv.Key.ClientIp}|{kv.Key.PeerIp}|{kv.Key.Port}|{kv.Key.Proto}";
-                    var isActive = kv.Value.DeltaTx + kv.Value.DeltaRx > 0;
-                    // Newly seen connections start their idle clock now: byte deltas are only
-                    // available from the second poll onwards, so they'd otherwise look stale.
+                    // Byte deltas are only available from a connection's second poll onwards, so a
+                    // freshly established connection counts as active even though its delta is 0.
+                    var isActive = kv.Value.DeltaTx + kv.Value.DeltaRx > 0 || kv.Value.HasNewConn;
                     if (isActive || !lastActive.ContainsKey(key)) lastActive[key] = snapshotTime;
                     double? idleSeconds = lastActive.TryGetValue(key, out var seen)
                         ? (snapshotTime - seen).TotalSeconds
@@ -1037,11 +1080,17 @@ public partial class DevicePollingService(
                         TcpState: kv.Value.TcpState,
                         IsRouterOriginated: kv.Value.IsRouterOwn,
                         IsActive: isActive,
-                        IdleSeconds: idleSeconds);
+                        IdleSeconds: idleSeconds,
+                        IsOpen: true,
+                        ClosedSeconds: null);
                 })
                 .OrderByDescending(c => c.TotalBytes)
                 .Take(MaxLiveConnections)
-                .ToList());
+                .ToList();
+
+            // Must run before the snapshot is replaced — it diffs against the previous one.
+            var closedConnections = TrackClosedConnections(device.Id, openConnections, snapshotTime);
+            _activeConnections[device.Id] = (snapshotTime, [.. openConnections, .. closedConnections]);
 
             // Forget activity timestamps for connections the router no longer reports
             var liveKeys = liveConns.Keys

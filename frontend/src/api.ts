@@ -308,6 +308,8 @@ export interface ActiveConnectionDto {
   isRouterOriginated: boolean;
   isActive: boolean;
   idleSeconds: number | null;
+  isOpen: boolean;
+  closedSeconds: number | null;
 }
 
 export interface ArpEntryDto {
@@ -599,10 +601,11 @@ export const api = {
   getActiveGeoTraffic: () =>
     fetchJson<ActiveGeoCountryDto[]>('/traffic/geo/active'),
 
-  getActiveConnections: (limit?: number, maxIdleSeconds?: number) => {
+  getActiveConnections: (limit?: number, maxClosedSeconds?: number, activeOnly?: boolean) => {
     const params = new URLSearchParams();
     if (limit) params.set('limit', String(limit));
-    if (maxIdleSeconds !== undefined) params.set('maxIdleSeconds', String(maxIdleSeconds));
+    if (maxClosedSeconds !== undefined) params.set('maxClosedSeconds', String(maxClosedSeconds));
+    if (activeOnly) params.set('activeOnly', 'true');
     const qs = params.toString();
     return fetchJson<ActiveConnectionDto[]>(`/connections/active${qs ? `?${qs}` : ''}`);
   },

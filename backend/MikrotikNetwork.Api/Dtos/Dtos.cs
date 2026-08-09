@@ -404,7 +404,11 @@ public record ActiveConnectionDto(
     // Whether the connection transferred data during the last poll
     bool IsActive,
     // Seconds since the connection last transferred data; null if it never has
-    double? IdleSeconds
+    double? IdleSeconds,
+    // Whether the router still tracks the connection; false once it has been torn down
+    bool IsOpen,
+    // Seconds since the router dropped the connection; null while it is still open
+    double? ClosedSeconds
 );
 
 // === ARP / Clients DTOs ===

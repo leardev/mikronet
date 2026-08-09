@@ -17,20 +17,28 @@ import styles from './ConnectionsPage.module.css';
 type SortKey = 'client' | 'destination' | 'application' | 'protocol' | 'port' | 'sourcePort' | 'asn' | 'connections' | 'rxBytes' | 'txBytes' | 'totalBytes' | 'rate';
 type SortDir = 'asc' | 'desc';
 
-const REFRESH_MS = 5_000;
-
-/** How long a connection may stay idle before it drops off the list. */
-const IDLE_LIMITS = [
+const REFRESH_OPTIONS = [
+  { label: '1s', value: '1' },
+  { label: '2s', value: '2' },
   { label: '5s', value: '5' },
+  { label: '10s', value: '10' },
+  { label: '30s', value: '30' },
+  { label: 'Off', value: '0' },
+];
+const DEFAULT_REFRESH = '5';
+
+/** How long a connection stays listed after the router has torn it down. */
+const CLOSED_LIMITS = [
+  { label: 'Hide', value: '0' },
   { label: '15s', value: '15' },
+  { label: '30s', value: '30' },
   { label: '1m', value: '60' },
   { label: '5m', value: '300' },
-  { label: 'Keep all', value: '0' },
 ];
-const DEFAULT_IDLE_LIMIT = '5';
+const DEFAULT_CLOSED_LIMIT = '30';
 
 // Client, destination and ASN share any width left over on wide screens
-const FLEX_COLUMNS = [0, 1, 6];
+const FLEX_COLUMNS = [1, 2, 7];
 
 function formatSeconds(seconds: number | null): string {
   if (seconds === null || seconds < 0) return '—';
@@ -75,18 +83,24 @@ function getSortValue(c: ActiveConnectionDto, key: SortKey): string | number {
 }
 
 export function ConnectionsPage() {
-  const [sortKey, setSortKey] = useState<SortKey>('totalBytes');
+  const [sortKey, setSortKey] = useState<SortKey>('rate');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [clientFilter, setClientFilter] = useUrlState('client');
+  const [destinationFilter, setDestinationFilter] = useUrlState('destination');
   const [protocolFilter, setProtocolFilter] = useUrlState('protocol');
-  const [portFilter, setPortFilter] = useUrlState('port');
+  const [srcPortFilter, setSrcPortFilter] = useUrlState('srcPort');
+  const [dstPortFilter, setDstPortFilter] = useUrlState('dstPort');
   const [asnFilter, setAsnFilter] = useUrlState('asn');
-  const [idleLimit, setIdleLimit] = useUrlState<string>('idle', DEFAULT_IDLE_LIMIT);
+  const [closedLimit, setClosedLimit] = useUrlState<string>('closed', DEFAULT_CLOSED_LIMIT);
+  const [refreshRate, setRefreshRate] = useUrlState<string>('refresh', DEFAULT_REFRESH);
+  const [hideIdle, setHideIdle] = useUrlState<string>('hideIdle');
+
+  const refreshSeconds = Number(refreshRate ?? DEFAULT_REFRESH);
 
   const { data, isLoading } = useQuery({
-    queryKey: ['connections-active', idleLimit],
-    queryFn: () => api.getActiveConnections(2000, Number(idleLimit ?? DEFAULT_IDLE_LIMIT)),
-    refetchInterval: REFRESH_MS,
+    queryKey: ['connections-active', closedLimit],
+    queryFn: () => api.getActiveConnections(2000, Number(closedLimit ?? DEFAULT_CLOSED_LIMIT)),
+    refetchInterval: refreshSeconds > 0 ? refreshSeconds * 1000 : false,
     placeholderData: keepPreviousData,
   });
 
@@ -124,15 +138,20 @@ export function ConnectionsPage() {
   );
 
   const filtered = useMemo(() => {
-    const portValue = portFilter ? Number(portFilter) : null;
+    const srcPort = srcPortFilter ? Number(srcPortFilter) : null;
+    const dstPort = dstPortFilter ? Number(dstPortFilter) : null;
+    const destination = destinationFilter?.trim().toLowerCase();
     return connections.filter(c => {
+      if (hideIdle && !c.isActive) return false;
       if (protocolFilter && c.protocol !== protocolFilter) return false;
-      if (portValue !== null && !Number.isNaN(portValue) && c.port !== portValue && c.sourcePort !== portValue) return false;
+      if (srcPort !== null && !Number.isNaN(srcPort) && c.sourcePort !== srcPort) return false;
+      if (dstPort !== null && !Number.isNaN(dstPort) && c.port !== dstPort) return false;
+      if (destination && !`${c.domain ?? ''} ${c.peerIp}`.toLowerCase().includes(destination)) return false;
       if (asnFilter && c.asName !== asnFilter) return false;
       if (clientFilter && clientKey(c) !== clientFilter) return false;
       return true;
     });
-  }, [connections, clientFilter, protocolFilter, portFilter, asnFilter]);
+  }, [connections, clientFilter, destinationFilter, protocolFilter, srcPortFilter, dstPortFilter, asnFilter, hideIdle]);
 
   const sorted = useMemo(() => {
     return [...filtered].sort((a, b) => {
@@ -157,18 +176,21 @@ export function ConnectionsPage() {
     else { setSortKey(key); setSortDir(key === 'client' || key === 'destination' || key === 'application' || key === 'asn' ? 'asc' : 'desc'); }
   }
 
-  const hasFilters = !!(clientFilter || protocolFilter || portFilter || asnFilter);
+  const hasFilters = !!(clientFilter || destinationFilter || protocolFilter || srcPortFilter || dstPortFilter || asnFilter || hideIdle);
 
   function clearFilters() {
     setClientFilter(null);
+    setDestinationFilter(null);
     setProtocolFilter(null);
-    setPortFilter(null);
+    setSrcPortFilter(null);
+    setDstPortFilter(null);
     setAsnFilter(null);
+    setHideIdle(null);
   }
 
   const { widths: colWidths, startResize, activeCol } = useResizableColumns(
-    'connections-cols-v3',
-    [280, 300, 170, 70, 80, 80, 240, 70, 110, 110, 110, 110],
+    'connections-cols-v4',
+    [34, 280, 300, 170, 70, 80, 80, 240, 70, 110, 110, 110, 110],
   );
 
   const observerRef = useRef<ResizeObserver | null>(null);
@@ -195,7 +217,10 @@ export function ConnectionsPage() {
 
   return (
     <div className={styles.page}>
-      <PageHeader title="Live Connections" subtitle={`Updated every ${REFRESH_MS / 1000}s`}>
+      <PageHeader
+        title="Live Connections"
+        subtitle={refreshSeconds > 0 ? `Updated every ${refreshSeconds}s` : 'Auto-refresh off'}
+      >
         <RefreshButton queryKeys={['connections-active']} />
       </PageHeader>
 
@@ -213,22 +238,47 @@ export function ConnectionsPage() {
           {protocols.map(p => <option key={p} value={p}>{p}</option>)}
         </select>
         <input
+          className={styles.destinationInput}
+          type="search"
+          placeholder="Destination IP or host"
+          value={destinationFilter ?? ''}
+          onChange={e => setDestinationFilter(e.target.value || null)}
+        />
+        <input
           className={styles.portInput}
           type="number"
           min={0}
-          placeholder="Port"
-          value={portFilter ?? ''}
-          onChange={e => setPortFilter(e.target.value || null)}
+          placeholder="Src port"
+          value={srcPortFilter ?? ''}
+          onChange={e => setSrcPortFilter(e.target.value || null)}
+        />
+        <input
+          className={styles.portInput}
+          type="number"
+          min={0}
+          placeholder="Dst port"
+          value={dstPortFilter ?? ''}
+          onChange={e => setDstPortFilter(e.target.value || null)}
         />
         <select className={styles.filterSelect} value={asnFilter ?? ''} onChange={e => setAsnFilter(e.target.value || null)}>
           <option value="">All ASNs</option>
           {asns.map(a => <option key={a} value={a}>{a}</option>)}
         </select>
         <label className={styles.idleLabel}>
-          Drop idle after
-          <select className={styles.filterSelect} value={idleLimit ?? DEFAULT_IDLE_LIMIT} onChange={e => setIdleLimit(e.target.value)}>
-            {IDLE_LIMITS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          Keep closed
+          <select className={styles.filterSelect} value={closedLimit ?? DEFAULT_CLOSED_LIMIT} onChange={e => setClosedLimit(e.target.value)}>
+            {CLOSED_LIMITS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
+        </label>
+        <label className={styles.idleLabel}>
+          Refresh
+          <select className={styles.filterSelect} value={refreshRate ?? DEFAULT_REFRESH} onChange={e => setRefreshRate(e.target.value)}>
+            {REFRESH_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </label>
+        <label className={styles.idleLabel}>
+          <input type="checkbox" checked={!!hideIdle} onChange={e => setHideIdle(e.target.checked ? '1' : null)} />
+          Only transferring
         </label>
         {hasFilters && (
           <button className={styles.clearBtn} onClick={clearFilters}>Clear filters</button>
@@ -260,7 +310,7 @@ export function ConnectionsPage() {
 
       <Card>
         {isLoading ? (
-          <SkeletonTable cols={8} rows={12} />
+          <SkeletonTable cols={13} rows={12} />
         ) : sorted.length === 0 ? (
           <EmptyState
             icon={<MdiIcon path={mdiSwapHorizontal} size={24} />}
@@ -275,18 +325,19 @@ export function ConnectionsPage() {
               </colgroup>
               <thead>
                 <tr>
-                  <SortableHeader label="Client" sortId="client" colIndex={0} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Destination" sortId="destination" colIndex={1} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Application" sortId="application" colIndex={2} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Proto" sortId="protocol" colIndex={3} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Src Port" sortId="sourcePort" align="right" colIndex={4} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Dst Port" sortId="port" align="right" colIndex={5} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="ASN" sortId="asn" colIndex={6} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Conns" sortId="connections" align="right" colIndex={7} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Download" sortId="rxBytes" align="right" colIndex={8} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Upload" sortId="txBytes" align="right" colIndex={9} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Total" sortId="totalBytes" align="right" colIndex={10} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Rate" sortId="rate" align="right" colIndex={11} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <th className={styles.statusHeader} title="Filled green: transferring · Hollow green: open, idle · Grey: closed" />
+                  <SortableHeader label="Client" sortId="client" colIndex={1} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Destination" sortId="destination" colIndex={2} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Application" sortId="application" colIndex={3} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Proto" sortId="protocol" colIndex={4} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Src Port" sortId="sourcePort" align="right" colIndex={5} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Dst Port" sortId="port" align="right" colIndex={6} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="ASN" sortId="asn" colIndex={7} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Conns" sortId="connections" align="right" colIndex={8} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Download" sortId="rxBytes" align="right" colIndex={9} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Upload" sortId="txBytes" align="right" colIndex={10} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Total" sortId="totalBytes" align="right" colIndex={11} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Rate" sortId="rate" align="right" colIndex={12} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
                 </tr>
               </thead>
               <tbody>
@@ -319,9 +370,17 @@ function ConnectionRow({ conn, isClientFiltered, onSelectClient }: {
     return list;
   }, [conn.domain, conn.asName, conn.asDomain]);
   const rate = conn.txRate + conn.rxRate;
+  const status = !conn.isOpen
+    ? { className: styles.statusClosed, label: `Closed ${formatSeconds(conn.closedSeconds)} ago` }
+    : conn.isActive
+      ? { className: styles.statusActive, label: 'Transferring' }
+      : { className: styles.statusIdle, label: `Open · no traffic for ${formatSeconds(conn.idleSeconds)}` };
 
   return (
-    <tr className={conn.isActive ? undefined : styles.idleRow} title={conn.isActive ? undefined : `Idle for ${formatSeconds(conn.idleSeconds)}`}>
+    <tr>
+      <td className={styles.statusCell} title={status.label}>
+        <span className={`${styles.statusDot} ${status.className}`} aria-label={status.label} />
+      </td>
       <td>
         <button
           type="button"
@@ -358,6 +417,7 @@ function ConnectionRow({ conn, isClientFiltered, onSelectClient }: {
             <MdiIcon path={mdiEarth} size={14} className={styles.rowIcon} />
           )}
           <span className={styles.cellText}>{conn.domain ?? conn.peerIp}</span>
+          {conn.domain && <span className={styles.subtle}>{conn.peerIp}</span>}
         </div>
       </td>
       <td title={conn.application}>

@@ -14,16 +14,19 @@ public class ConnectionsController(AppDbContext db, DevicePollingService polling
 {
     /// <summary>
     /// Live snapshot of the router connection table, aggregated per client/peer/port/protocol
-    /// and enriched with client names, resolved domains, ASN and geo data.
+    /// and enriched with client names, resolved domains, ASN and geo data. Every connection the
+    /// router still tracks is returned, whether or not it is currently transferring data.
     /// </summary>
-    /// <param name="maxIdleSeconds">Drops connections idle for longer than this; 0 keeps idle connections.</param>
+    /// <param name="maxClosedSeconds">How long a connection stays listed after the router drops it; 0 hides closed connections.</param>
+    /// <param name="activeOnly">Only return connections that transferred data during the last poll.</param>
     [HttpGet("active")]
     public async Task<ActionResult<IReadOnlyList<ActiveConnectionDto>>> GetActive(
         [FromQuery] string? protocol = null,
         [FromQuery] int? port = null,
         [FromQuery] string? asn = null,
         [FromQuery] string? client = null,
-        [FromQuery] double maxIdleSeconds = 5,
+        [FromQuery] double maxClosedSeconds = 30,
+        [FromQuery] bool activeOnly = false,
         [FromQuery] int limit = 500)
     {
         var connections = pollingService.ActiveConnections;
@@ -48,7 +51,8 @@ public class ConnectionsController(AppDbContext db, DevicePollingService polling
         var result = new List<ActiveConnectionDto>(connections.Count);
         foreach (var conn in connections)
         {
-            if (maxIdleSeconds > 0 && (conn.IdleSeconds is null || conn.IdleSeconds > maxIdleSeconds)) continue;
+            if (!conn.IsOpen && (maxClosedSeconds <= 0 || conn.ClosedSeconds is null || conn.ClosedSeconds > maxClosedSeconds)) continue;
+            if (activeOnly && !conn.IsActive) continue;
             if (protocol != null && !string.Equals(conn.Protocol, protocol, StringComparison.OrdinalIgnoreCase)) continue;
             if (port != null && conn.Port != port) continue;
             if (asn != null && (conn.AsName == null || !conn.AsName.Contains(asn, StringComparison.OrdinalIgnoreCase))) continue;

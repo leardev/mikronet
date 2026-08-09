@@ -13,7 +13,8 @@
 }
 
 .filterSelect,
-.portInput {
+.portInput,
+.destinationInput {
     background: var(--bg-surface);
     border: 1px solid var(--border-default);
     border-radius: 6px;
@@ -41,8 +42,13 @@
     width: 90px;
 }
 
+.destinationInput {
+    width: 200px;
+}
+
 .filterSelect:focus,
-.portInput:focus {
+.portInput:focus,
+.destinationInput:focus {
     border-color: var(--color-primary);
 }
 
@@ -154,22 +160,37 @@
     background: var(--bg-hover);
 }
 
-/* Connections with no traffic in the last poll */
-.idleRow td {
-    color: var(--text-tertiary);
+/* ── Status dot ── */
+.statusHeader {
+    border-bottom: 1px solid var(--border-default);
 }
 
-.idleRow .clientName,
-.idleRow .activeRate,
-.idleRow .download,
-.idleRow .upload {
-    color: var(--text-tertiary);
-    font-weight: 400;
+.statusCell {
+    text-align: center;
 }
 
-.idleRow img,
-.idleRow svg {
-    opacity: 0.5;
+.statusDot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    vertical-align: middle;
+}
+
+.statusActive {
+    background: var(--color-success);
+    box-shadow: 0 0 0 3px var(--color-success-subtle);
+}
+
+/* Open but not transferring — hollow so it reads as "still there, just quiet" */
+.statusIdle {
+    background: transparent;
+    box-shadow: inset 0 0 0 2px var(--color-success);
+}
+
+.statusClosed {
+    background: var(--text-tertiary);
+    opacity: 0.6;
 }
 
 .thRight {
