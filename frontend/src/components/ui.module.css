@@ -250,6 +250,86 @@
   box-shadow: 0 0 0 2px var(--color-error-subtle);
 }
 
+/* ---- Number Stepper ---- */
+.stepperWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.stepperInput {
+  width: 100%;
+  height: 32px;
+  padding: 0 22px 0 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  transition: border-color 120ms ease-out;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.stepperInput:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-primary-subtle);
+}
+
+.stepperInput::-webkit-inner-spin-button,
+.stepperInput::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.stepperSpinners {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  bottom: 2px;
+  display: flex;
+  flex-direction: column;
+  width: 18px;
+}
+
+.spinBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  background: var(--bg-surface);
+  border: none;
+  border-left: 1px solid var(--border-default);
+  cursor: pointer;
+  color: var(--text-secondary);
+  padding: 0;
+  transition: background 100ms, color 100ms;
+  font-size: 8px;
+  line-height: 1;
+}
+
+.spinBtn:first-child {
+  border-top-right-radius: 4px;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.spinBtn:last-child {
+  border-bottom-right-radius: 4px;
+}
+
+.spinBtn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.spinBtn:active {
+  background: var(--color-primary);
+  color: #fff;
+}
+
 /* ---- Modal ---- */
 .overlay {
   position: fixed;

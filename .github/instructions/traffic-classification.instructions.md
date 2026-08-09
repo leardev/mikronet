@@ -61,7 +61,10 @@ Use the **most specific** section that expresses the evidence:
 2. `asDomains` — the whole ASN belongs to one service: `"netflix.com": "Netflix"`.
 3. `asNameKeywords` — same, but matched as an uppercase substring of the AS name.
 4. `portRules` — a port identifies a service. Mark ports that everything uses (`80`, `443`, `8080`)
-   with `"generic": true`. Never claim a shared port (3000, 8080, 9443) for one product.
+   with `"generic": true`. Never claim a shared port (3000, 8080, 9443) for one product. A rule can
+   use `"srcPorts"` instead of `"ports"` when the *client's* local/ephemeral port identifies the
+   service rather than the destination port (e.g. a game that always sends UDP from a fixed source
+   port) — put this in `rules`, since `portRules`'s duplicate-port guard only checks `ports`.
 5. `rules` — anything that needs **several** signals at once, e.g. a brand hosted on a CDN or a port
    that only means something on a specific ASN:
 

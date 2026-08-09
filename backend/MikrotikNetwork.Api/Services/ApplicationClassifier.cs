@@ -43,6 +43,7 @@ public static class ApplicationClassifier
         public string[] Protocols { get; init; } = [];
         public int[] Ports { get; init; } = [];
         public (int From, int To)[] Ranges { get; init; } = [];
+        public int[] SrcPorts { get; init; } = [];
         public bool Generic { get; init; }
         public string[] AsDomains { get; init; } = [];
         public string[] AsNames { get; init; } = [];
@@ -54,12 +55,13 @@ public static class ApplicationClassifier
         public int Order { get; set; }
 
         public bool HasPorts => Ports.Length > 0 || Ranges.Length > 0;
+        public bool HasSrcPorts => SrcPorts.Length > 0;
         public bool HasAnyCondition =>
-            HasPorts || Protocols.Length > 0 || AsDomains.Length > 0 ||
+            HasPorts || HasSrcPorts || Protocols.Length > 0 || AsDomains.Length > 0 ||
             AsNames.Length > 0 || Domains.Length > 0 || HostContains.Length > 0;
     }
 
-    private readonly record struct Ctx(string Proto, int Port, string? AsDomain, string? AsNameUpper, string? Host, string? Origin, bool HostFromPtr);
+    private readonly record struct Ctx(string Proto, int Port, int SrcPort, string? AsDomain, string? AsNameUpper, string? Host, string? Origin, bool HostFromPtr);
 
     private static List<Rule> _rules = [];
 
@@ -68,6 +70,7 @@ public static class ApplicationClassifier
     private static Dictionary<string, List<Rule>> _byDomainFragment = new(StringComparer.Ordinal);
     private static Dictionary<string, List<Rule>> _byAsDomain = new(StringComparer.Ordinal);
     private static Dictionary<int, List<Rule>> _byPort = [];
+    private static Dictionary<int, List<Rule>> _bySrcPort = [];
     private static List<Rule> _portRangeRules = [];
     private static List<Rule> _asNameRules = [];
     private static List<Rule> _unindexedRules = [];
@@ -80,7 +83,7 @@ public static class ApplicationClassifier
     private static int _cacheSize;
     private static int _asNameCacheSize;
 
-    private readonly record struct CacheKey(string Proto, int Port, string? AsName, string? AsDomain, string? Host, bool HostFromPtr);
+    private readonly record struct CacheKey(string Proto, int Port, int SrcPort, string? AsName, string? AsDomain, string? Host, bool HostFromPtr);
 
     // ---------------------------------------------------------------------
     // Loading
@@ -201,6 +204,7 @@ public static class ApplicationClassifier
         var byDomain = new Dictionary<string, List<Rule>>(StringComparer.Ordinal);
         var byAsDomain = new Dictionary<string, List<Rule>>(StringComparer.Ordinal);
         var byPort = new Dictionary<int, List<Rule>>();
+        var bySrcPort = new Dictionary<int, List<Rule>>();
         var ranges = new List<Rule>();
         var asNames = new List<Rule>();
         var unindexed = new List<Rule>();
@@ -229,6 +233,11 @@ public static class ApplicationClassifier
                 foreach (var port in rule.Ports)
                     Add(byPort, port, rule);
             }
+            else if (rule.SrcPorts.Length > 0)
+            {
+                foreach (var srcPort in rule.SrcPorts)
+                    Add(bySrcPort, srcPort, rule);
+            }
             else if (rule.AsNames.Length > 0)
             {
                 asNames.Add(rule);
@@ -242,6 +251,7 @@ public static class ApplicationClassifier
         _byDomainFragment = byDomain;
         _byAsDomain = byAsDomain;
         _byPort = byPort;
+        _bySrcPort = bySrcPort;
         _portRangeRules = ranges;
         _asNameRules = asNames;
         _unindexedRules = unindexed;
@@ -273,6 +283,9 @@ public static class ApplicationClassifier
                     .Select(r => r.EnumerateArray().Select(x => x.GetInt32()).ToArray())
                     .Select(r => (r[0], r[1])).ToArray()
             : [],
+        SrcPorts = e.TryGetProperty("srcPorts", out var srcPorts)
+            ? srcPorts.EnumerateArray().Select(p => p.GetInt32()).ToArray()
+            : [],
         Generic = e.TryGetProperty("generic", out var generic) && generic.GetBoolean(),
         AsDomains = StringArray(e, "asDomains"),
         AsNames = StringArray(e, "asNameContains", upper: true),
@@ -298,16 +311,20 @@ public static class ApplicationClassifier
     /// simply make the result more specific. Set <paramref name="hostnameFromReverseDns"/> when the
     /// hostname comes from a PTR record instead of the name the client actually resolved: such names
     /// belong to the hoster more often than to the service, so they count as weaker evidence.
+    /// <paramref name="sourcePort"/> is the client's local (ephemeral) port — useful for services that
+    /// pin a fixed source port instead of a destination port (e.g. some UDP-based game protocols).
     /// </summary>
     public static string Classify(string protocol, int? port, string? asName = null,
-        string? asDomain = null, string? hostname = null, bool hostnameFromReverseDns = false)
+        string? asDomain = null, string? hostname = null, bool hostnameFromReverseDns = false,
+        int? sourcePort = null)
     {
         var proto = ToUpperIfNeeded(protocol);
         var p = port is > 0 ? port.Value : 0;
-        var key = new CacheKey(proto, p, asName, asDomain, hostname, hostnameFromReverseDns);
+        var sp = sourcePort is > 0 ? sourcePort.Value : 0;
+        var key = new CacheKey(proto, p, sp, asName, asDomain, hostname, hostnameFromReverseDns);
         if (_cache.TryGetValue(key, out var cached)) return cached;
 
-        var ctx = BuildContext(proto, p, asName, asDomain, hostname, hostnameFromReverseDns);
+        var ctx = BuildContext(proto, p, sp, asName, asDomain, hostname, hostnameFromReverseDns);
         var app = SelectBest(ctx, null).Rule?.App ?? Fallback(proto, p);
 
         if (Volatile.Read(ref _cacheSize) >= MaxCacheEntries)
@@ -322,11 +339,12 @@ public static class ApplicationClassifier
     /// <summary>Classify and return the matching rules with their scores, for troubleshooting.</summary>
     public static Result Explain(string protocol, int? port, string? asName = null,
         string? asDomain = null, string? hostname = null, int maxCandidates = 10,
-        bool hostnameFromReverseDns = false)
+        bool hostnameFromReverseDns = false, int? sourcePort = null)
     {
         var proto = ToUpperIfNeeded(protocol);
         var p = port is > 0 ? port.Value : 0;
-        var ctx = BuildContext(proto, p, asName, asDomain, hostname, hostnameFromReverseDns);
+        var sp = sourcePort is > 0 ? sourcePort.Value : 0;
+        var ctx = BuildContext(proto, p, sp, asName, asDomain, hostname, hostnameFromReverseDns);
 
         var candidates = new List<Candidate>();
         var best = SelectBest(ctx, candidates);
@@ -343,14 +361,15 @@ public static class ApplicationClassifier
 
     /// <summary>Classify using the port/protocol alone. Returns null when no port rule matches.</summary>
     internal static string? ClassifyByPort(string proto, int port) =>
-        SelectBest(new Ctx(ToUpperIfNeeded(proto), port, null, null, null, null, false), null).Rule?.App;
+        SelectBest(new Ctx(ToUpperIfNeeded(proto), port, 0, null, null, null, null, false), null).Rule?.App;
 
-    private static Ctx BuildContext(string proto, int port, string? asName, string? asDomain, string? hostname, bool hostFromPtr)
+    private static Ctx BuildContext(string proto, int port, int srcPort, string? asName, string? asDomain, string? hostname, bool hostFromPtr)
     {
         var host = string.IsNullOrWhiteSpace(hostname) ? null : ToLowerIfNeeded(hostname.Trim().TrimEnd('.'));
         return new Ctx(
             proto,
             port,
+            srcPort,
             string.IsNullOrWhiteSpace(asDomain) ? null : ToLowerIfNeeded(asDomain.Trim()),
             string.IsNullOrWhiteSpace(asName) ? null : ToUpperIfNeeded(asName),
             host,
@@ -383,6 +402,9 @@ public static class ApplicationClassifier
 
         if (ctx.Port > 0 && _byPort.TryGetValue(ctx.Port, out var portRules))
             Evaluate(portRules, ctx, ref best, collect);
+
+        if (ctx.SrcPort > 0 && _bySrcPort.TryGetValue(ctx.SrcPort, out var srcPortRules))
+            Evaluate(srcPortRules, ctx, ref best, collect);
 
         if (ctx.AsDomain is not null && _byAsDomain.TryGetValue(ctx.AsDomain, out var asRules))
             Evaluate(asRules, ctx, ref best, collect);
@@ -483,6 +505,12 @@ public static class ApplicationClassifier
             if (ctx.Port <= 0 || !MatchesPort(rule, ctx.Port)) return false;
             score += rule.Generic ? GenericPortWeight : PortWeight;
             evidence?.Add($"port {ctx.Proto}/{ctx.Port}");
+        }
+        else if (rule.HasSrcPorts)
+        {
+            if (ctx.SrcPort <= 0 || Array.IndexOf(rule.SrcPorts, ctx.SrcPort) < 0) return false;
+            score += rule.Generic ? GenericPortWeight : PortWeight;
+            evidence?.Add($"srcPort {ctx.Proto}/{ctx.SrcPort}");
         }
         else if (rule.Protocols.Length > 0)
         {

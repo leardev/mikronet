@@ -790,7 +790,7 @@ public partial class DevicePollingService(
 
             // Build a snapshot of current cumulative bytes keyed by connection identifier
             // and compute per-app / per-geo / per-client aggregates from DELTAS only
-            var trafficAgg = new Dictionary<(string App, string? SourceIp, string? DstDomain), (string Protocol, int Port, string? DstIp, string? DstDomain, string? DstAsn, long TxBytes, long RxBytes, bool IsRouterOwn)>();
+            var trafficAgg = new Dictionary<(string App, string? SourceIp, string? DstDomain), (string Protocol, int Port, int SrcPort, string? DstIp, string? DstDomain, string? DstAsn, long TxBytes, long RxBytes, bool IsRouterOwn)>();
             var geoAgg = new Dictionary<string, (string? CountryName, long TxBytes, long RxBytes, long Count)>();
 
             // Debug: log first connection's raw fields to diagnose classification
@@ -920,10 +920,14 @@ public partial class DevicePollingService(
                 _dnsReverseMap.TryGetValue(peerIp, out var dns);
                 var dstDomain = dns.Name;
 
+                // Client's local (ephemeral) port. Most services are identified by destination
+                // port, but a few pin a fixed source port instead (e.g. some UDP game protocols).
+                int? srcPort = int.TryParse(srcPortStr, out var spNum) ? spNum : null;
+
                 // Classify application — done for every active connection (not just those with
                 // new bytes) so the live connection view can label idle connections too.
                 // Entries whose PTR lookup only completes later are re-classified in the second pass below.
-                var app = ApplicationClassifier.Classify(proto, dstPort, geo?.AsName, geo?.AsDomain, dstDomain, dns.FromPtr);
+                var app = ApplicationClassifier.Classify(proto, dstPort, geo?.AsName, geo?.AsDomain, dstDomain, dns.FromPtr, srcPort);
 
                 var dstAsn = geo?.AsName;
 
@@ -931,7 +935,6 @@ public partial class DevicePollingService(
                 // the router's actual connection table.
                 var connAggKey = (clientIp, peerIp, dstPort ?? 0, proto.ToUpperInvariant());
                 ipToMac.TryGetValue(clientIp, out var clientMac);
-                int? srcPort = int.TryParse(srcPortStr, out var spNum) ? spNum : null;
                 if (liveConns.TryGetValue(connAggKey, out var lc))
                 {
                     liveConns[connAggKey] = (lc.Mac ?? clientMac, lc.Domain ?? dstDomain, lc.App, lc.AsName ?? dstAsn,
@@ -977,11 +980,11 @@ public partial class DevicePollingService(
                 var aggKey = (app, clientIp, dstDomain);
                 if (!trafficAgg.TryGetValue(aggKey, out var existingTraffic))
                 {
-                    trafficAgg[aggKey] = (proto.ToUpperInvariant(), dstPort ?? 0, peerIp, dstDomain, dstAsn, deltaForTx, deltaForRx, isRouterOwn);
+                    trafficAgg[aggKey] = (proto.ToUpperInvariant(), dstPort ?? 0, srcPort ?? 0, peerIp, dstDomain, dstAsn, deltaForTx, deltaForRx, isRouterOwn);
                 }
                 else
                 {
-                    trafficAgg[aggKey] = (existingTraffic.Protocol, existingTraffic.Port, existingTraffic.DstIp,
+                    trafficAgg[aggKey] = (existingTraffic.Protocol, existingTraffic.Port, existingTraffic.SrcPort, existingTraffic.DstIp,
                         existingTraffic.DstDomain, existingTraffic.DstAsn ?? dstAsn,
                         existingTraffic.TxBytes + deltaForTx, existingTraffic.RxBytes + deltaForRx, existingTraffic.IsRouterOwn || isRouterOwn);
                 }
@@ -1138,7 +1141,7 @@ public partial class DevicePollingService(
             // again with the latest hostname — this also fixes shared CDN IPs whose DNS entry was
             // overwritten by another connection in the meantime.
             var reclassified = new Dictionary<(string App, string? SrcIp, string? Domain),
-                (string Protocol, int Port, string? DstIp, string? DstDomain, string? DstAsn, long TxBytes, long RxBytes, bool IsRouterOwn)>();
+                (string Protocol, int Port, int SrcPort, string? DstIp, string? DstDomain, string? DstAsn, long TxBytes, long RxBytes, bool IsRouterOwn)>();
             var keysToRemove = new List<(string App, string? SrcIp, string? Domain)>();
 
             foreach (var (key, data) in trafficAgg)
@@ -1157,15 +1160,15 @@ public partial class DevicePollingService(
                 if (newDomain == null) continue; // no domain at all → nothing new to classify with
 
                 var geo = data.DstIp != null ? geoIp.Lookup(data.DstIp) : null;
-                var freshApp = ApplicationClassifier.Classify(data.Protocol, data.Port, geo?.AsName, geo?.AsDomain, newDomain, fromPtr);
+                var freshApp = ApplicationClassifier.Classify(data.Protocol, data.Port, geo?.AsName, geo?.AsDomain, newDomain, fromPtr, data.SrcPort);
 
                 if (freshApp == app && newDomain == domain) continue; // no change
 
                 keysToRemove.Add(key);
                 var newKey = (freshApp, srcIp, newDomain);
-                var newData = (data.Protocol, data.Port, data.DstIp, newDomain, data.DstAsn, data.TxBytes, data.RxBytes, data.IsRouterOwn);
+                var newData = (data.Protocol, data.Port, data.SrcPort, data.DstIp, newDomain, data.DstAsn, data.TxBytes, data.RxBytes, data.IsRouterOwn);
                 if (reclassified.TryGetValue(newKey, out var existing))
-                    reclassified[newKey] = (existing.Protocol, existing.Port, existing.DstIp, existing.DstDomain,
+                    reclassified[newKey] = (existing.Protocol, existing.Port, existing.SrcPort, existing.DstIp, existing.DstDomain,
                         existing.DstAsn ?? newData.DstAsn, existing.TxBytes + newData.TxBytes,
                         existing.RxBytes + newData.RxBytes, existing.IsRouterOwn || newData.IsRouterOwn);
                 else

@@ -22,6 +22,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     public async Task<ActionResult<ClassificationExplainDto>> Classify(
         [FromQuery] string protocol = "TCP",
         [FromQuery] int? port = null,
+        [FromQuery] int? srcPort = null,
         [FromQuery] string? ip = null,
         [FromQuery] string? hostname = null,
         [FromQuery] string? asName = null,
@@ -56,10 +57,10 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         }
 
         var result = ApplicationClassifier.Explain(protocol, port, asName, asDomain, hostname,
-            maxCandidates: 15, hostnameFromReverseDns: fromReverseDns);
+            maxCandidates: 15, hostnameFromReverseDns: fromReverseDns, sourcePort: srcPort);
 
         return Ok(new ClassificationExplainDto(
-            result.App, result.Source, protocol.ToUpperInvariant(), port, ip, hostname, asName, asDomain,
+            result.App, result.Source, protocol.ToUpperInvariant(), port, srcPort, ip, hostname, asName, asDomain,
             result.Candidates.Select(c => new ClassificationCandidateDto(c.App, c.Score, c.Source, c.Evidence)).ToList()));
     }
 

@@ -20,7 +20,7 @@ public class AppSignaturesFileTests
     [Fact]
     public void EveryRule_HasAnAppAndAtLeastOneCondition()
     {
-        string[] conditions = ["protocols", "ports", "ranges", "asDomains", "asNameContains", "domains", "hostContains"];
+        string[] conditions = ["protocols", "ports", "ranges", "srcPorts", "asDomains", "asNameContains", "domains", "hostContains"];
 
         foreach (var rule in Root.GetProperty("rules").EnumerateArray())
         {

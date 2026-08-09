@@ -107,6 +107,20 @@ public class ApplicationClassifierTests : IClassFixture<ApplicationClassifierTes
         Assert.Equal("HTTPS", ApplicationClassifier.Classify("tcp", 443));
     }
 
+    [Fact]
+    public void Classify_SourcePort_IdentifiesGtaV()
+    {
+        // GTA V pins a fixed local/ephemeral UDP source port (6672) rather than a well-known
+        // destination port, so it must be classified via sourcePort, not the destination port.
+        Assert.Equal("GTA V", ApplicationClassifier.Classify("UDP", 51234, sourcePort: 6672));
+    }
+
+    [Fact]
+    public void Classify_SourcePort_DoesNotMatchWithoutIt()
+    {
+        Assert.Equal("UDP/51234", ApplicationClassifier.Classify("UDP", 51234));
+    }
+
     // === ASN evidence ===
 
     [Theory]

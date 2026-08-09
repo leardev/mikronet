@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 
 /**
@@ -38,6 +38,18 @@ export function useSetUrlState(): (updates: Record<string, string | null>) => vo
             return updated;
         }, { replace: true });
     }, [setParams]);
+}
+
+/** Multi-value variant of {@link useUrlState} — persists a set of selections as a comma-separated URL param. */
+export function useUrlArrayState(key: string): [Set<string>, (next: Set<string>) => void] {
+    const [raw, setRaw] = useUrlState(key);
+    const value = useMemo(() => new Set(raw ? raw.split(',').filter(Boolean) : []), [raw]);
+
+    const setValue = useCallback((next: Set<string>) => {
+        setRaw(next.size === 0 ? null : [...next].join(','));
+    }, [setRaw]);
+
+    return [value, setValue];
 }
 
 /** Numeric variant of {@link useUrlState}. Non-numeric values in the URL are ignored. */

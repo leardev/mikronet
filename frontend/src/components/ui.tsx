@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import type { ReactNode } from 'react';
+import { mdiChevronUp, mdiChevronDown } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import styles from './ui.module.css';
 import { formatDeviceType as _formatDeviceType, deviceTypeIconPath } from '../deviceTypes';
@@ -103,6 +104,61 @@ export function Select({ label, children, ...props }: { label?: string } & React
     <div className={styles.formGroup}>
       {label && <label className={styles.formLabel}>{label}</label>}
       <select className={styles.input} {...props}>{children}</select>
+    </div>
+  );
+}
+
+/* ---- Number Stepper ---- */
+export function NumberStepper({
+  value,
+  onChange,
+  min,
+  max,
+  placeholder,
+  className,
+  'aria-label': ariaLabel,
+}: {
+  value: number | '';
+  onChange: (value: number | '') => void;
+  min?: number;
+  max?: number;
+  placeholder?: string;
+  className?: string;
+  'aria-label'?: string;
+}) {
+  function step(delta: number) {
+    let next = (typeof value === 'number' ? value : min ?? 0) + delta;
+    if (min != null) next = Math.max(min, next);
+    if (max != null) next = Math.min(max, next);
+    onChange(next);
+  }
+
+  function handleInput(raw: string) {
+    if (raw === '') { onChange(''); return; }
+    const n = Number(raw);
+    if (!Number.isNaN(n)) onChange(n);
+  }
+
+  return (
+    <div className={`${styles.stepperWrap} ${className ?? ''}`}>
+      <input
+        type="number"
+        className={styles.stepperInput}
+        min={min}
+        max={max}
+        placeholder={placeholder}
+        value={value}
+        aria-label={ariaLabel}
+        onChange={e => handleInput(e.target.value)}
+      />
+      <div className={styles.stepperSpinners}>
+        <button type="button" className={styles.spinBtn} tabIndex={-1} onClick={() => step(1)} aria-label="Increase">
+          <MdiIcon path={mdiChevronUp} size={10} />
+        </button>
+        <button type="button" className={styles.spinBtn} tabIndex={-1} onClick={() => step(-1)} aria-label="Decrease">
+          <MdiIcon path={mdiChevronDown} size={10} />
+        </button>
+      </div>
     </div>
   );
 }

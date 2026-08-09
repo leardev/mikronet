@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { api, type ActiveConnectionDto } from '../api';
-import { Card, EmptyState, SkeletonTable } from '../components/ui';
+import { Card, EmptyState, SkeletonTable, NumberStepper } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiRouter, mdiEarth, mdiFlagOffOutline } from '@mdi/js';
 import { AppIcon, FaviconImg } from '../components/AppIcons';
@@ -10,8 +10,9 @@ import { formatBytes, formatBitsPerSec, buildFaviconDomains } from '../utils';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { SortableHeader } from '../components/SortableHeader';
+import { FilterCombobox, type FilterComboboxOption } from '../components/FilterCombobox';
 import { useResizableColumns } from '../hooks/useResizableColumns';
-import { useUrlState } from '../hooks/useUrlState';
+import { useUrlState, useUrlArrayState } from '../hooks/useUrlState';
 import styles from './ConnectionsPage.module.css';
 
 type SortKey = 'client' | 'destination' | 'application' | 'protocol' | 'port' | 'sourcePort' | 'asn' | 'connections' | 'rxBytes' | 'txBytes' | 'totalBytes' | 'rate';
@@ -85,12 +86,12 @@ function getSortValue(c: ActiveConnectionDto, key: SortKey): string | number {
 export function ConnectionsPage() {
   const [sortKey, setSortKey] = useState<SortKey>('rate');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
-  const [clientFilter, setClientFilter] = useUrlState('client');
+  const [clientFilter, setClientFilter] = useUrlArrayState('client');
   const [destinationFilter, setDestinationFilter] = useUrlState('destination');
-  const [protocolFilter, setProtocolFilter] = useUrlState('protocol');
+  const [protocolFilter, setProtocolFilter] = useUrlArrayState('protocol');
   const [srcPortFilter, setSrcPortFilter] = useUrlState('srcPort');
   const [dstPortFilter, setDstPortFilter] = useUrlState('dstPort');
-  const [asnFilter, setAsnFilter] = useUrlState('asn');
+  const [asnFilter, setAsnFilter] = useUrlArrayState('asn');
   const [closedLimit, setClosedLimit] = useUrlState<string>('closed', DEFAULT_CLOSED_LIMIT);
   const [refreshRate, setRefreshRate] = useUrlState<string>('refresh', DEFAULT_REFRESH);
   const [hideIdle, setHideIdle] = useUrlState<string>('hideIdle');
@@ -118,22 +119,25 @@ export function ConnectionsPage() {
       }
       entry.addresses.add(c.clientIp);
     }
-    const options = [...map].map(([key, { label, addresses }]) => ({
-      key,
-      label: addresses.size > 1 ? `${label} (${addresses.size} addresses)` : `${label} (${[...addresses][0]})`,
+    const options: FilterComboboxOption[] = [...map].map(([key, { label, addresses }]) => ({
+      value: key,
+      label,
+      sublabel: [...addresses].join(', '),
     }));
     // Keep a filtered-out client selectable even once its last flow expires
-    if (clientFilter && !map.has(clientFilter)) options.push({ key: clientFilter, label: clientFilter });
+    for (const key of clientFilter) {
+      if (!map.has(key)) options.push({ value: key, label: key });
+    }
     return options.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
   }, [connections, clientFilter]);
 
   const protocols = useMemo(
-    () => [...new Set(connections.map(c => c.protocol))].sort((a, b) => a.localeCompare(b)),
+    () => [...new Set(connections.map(c => c.protocol))].sort((a, b) => a.localeCompare(b)).map(p => ({ value: p, label: p })),
     [connections],
   );
 
   const asns = useMemo(
-    () => [...new Set(connections.map(c => c.asName).filter((a): a is string => !!a))].sort((a, b) => a.localeCompare(b)),
+    () => [...new Set(connections.map(c => c.asName).filter((a): a is string => !!a))].sort((a, b) => a.localeCompare(b)).map(a => ({ value: a, label: a })),
     [connections],
   );
 
@@ -143,12 +147,12 @@ export function ConnectionsPage() {
     const destination = destinationFilter?.trim().toLowerCase();
     return connections.filter(c => {
       if (hideIdle && !c.isActive) return false;
-      if (protocolFilter && c.protocol !== protocolFilter) return false;
+      if (protocolFilter.size > 0 && !protocolFilter.has(c.protocol)) return false;
       if (srcPort !== null && !Number.isNaN(srcPort) && c.sourcePort !== srcPort) return false;
       if (dstPort !== null && !Number.isNaN(dstPort) && c.port !== dstPort) return false;
       if (destination && !`${c.domain ?? ''} ${c.peerIp}`.toLowerCase().includes(destination)) return false;
-      if (asnFilter && c.asName !== asnFilter) return false;
-      if (clientFilter && clientKey(c) !== clientFilter) return false;
+      if (asnFilter.size > 0 && (!c.asName || !asnFilter.has(c.asName))) return false;
+      if (clientFilter.size > 0 && !clientFilter.has(clientKey(c))) return false;
       return true;
     });
   }, [connections, clientFilter, destinationFilter, protocolFilter, srcPortFilter, dstPortFilter, asnFilter, hideIdle]);
@@ -176,15 +180,15 @@ export function ConnectionsPage() {
     else { setSortKey(key); setSortDir(key === 'client' || key === 'destination' || key === 'application' || key === 'asn' ? 'asc' : 'desc'); }
   }
 
-  const hasFilters = !!(clientFilter || destinationFilter || protocolFilter || srcPortFilter || dstPortFilter || asnFilter || hideIdle);
+  const hasFilters = clientFilter.size > 0 || !!destinationFilter || protocolFilter.size > 0 || !!srcPortFilter || !!dstPortFilter || asnFilter.size > 0 || !!hideIdle;
 
   function clearFilters() {
-    setClientFilter(null);
+    setClientFilter(new Set());
     setDestinationFilter(null);
-    setProtocolFilter(null);
+    setProtocolFilter(new Set());
     setSrcPortFilter(null);
     setDstPortFilter(null);
-    setAsnFilter(null);
+    setAsnFilter(new Set());
     setHideIdle(null);
   }
 
@@ -225,18 +229,8 @@ export function ConnectionsPage() {
       </PageHeader>
 
       <div className={styles.filters}>
-        <select
-          className={`${styles.filterSelect} ${styles.clientSelect}`}
-          value={clientFilter ?? ''}
-          onChange={e => setClientFilter(e.target.value || null)}
-        >
-          <option value="">All clients</option>
-          {clients.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
-        </select>
-        <select className={styles.filterSelect} value={protocolFilter ?? ''} onChange={e => setProtocolFilter(e.target.value || null)}>
-          <option value="">All protocols</option>
-          {protocols.map(p => <option key={p} value={p}>{p}</option>)}
-        </select>
+        <FilterCombobox label="Clients" options={clients} selected={clientFilter} onChange={setClientFilter} />
+        <FilterCombobox label="Protocols" options={protocols} selected={protocolFilter} onChange={setProtocolFilter} />
         <input
           className={styles.destinationInput}
           type="search"
@@ -244,26 +238,25 @@ export function ConnectionsPage() {
           value={destinationFilter ?? ''}
           onChange={e => setDestinationFilter(e.target.value || null)}
         />
-        <input
-          className={styles.portInput}
-          type="number"
+        <NumberStepper
+          className={styles.portStepper}
           min={0}
+          max={65535}
           placeholder="Src port"
-          value={srcPortFilter ?? ''}
-          onChange={e => setSrcPortFilter(e.target.value || null)}
+          value={srcPortFilter ? Number(srcPortFilter) : ''}
+          onChange={v => setSrcPortFilter(v === '' ? null : String(v))}
+          aria-label="Source port"
         />
-        <input
-          className={styles.portInput}
-          type="number"
+        <NumberStepper
+          className={styles.portStepper}
           min={0}
+          max={65535}
           placeholder="Dst port"
-          value={dstPortFilter ?? ''}
-          onChange={e => setDstPortFilter(e.target.value || null)}
+          value={dstPortFilter ? Number(dstPortFilter) : ''}
+          onChange={v => setDstPortFilter(v === '' ? null : String(v))}
+          aria-label="Destination port"
         />
-        <select className={styles.filterSelect} value={asnFilter ?? ''} onChange={e => setAsnFilter(e.target.value || null)}>
-          <option value="">All ASNs</option>
-          {asns.map(a => <option key={a} value={a}>{a}</option>)}
-        </select>
+        <FilterCombobox label="ASN" options={asns} selected={asnFilter} onChange={setAsnFilter} />
         <label className={styles.idleLabel}>
           Keep closed
           <select className={styles.filterSelect} value={closedLimit ?? DEFAULT_CLOSED_LIMIT} onChange={e => setClosedLimit(e.target.value)}>
@@ -345,8 +338,13 @@ export function ConnectionsPage() {
                   <ConnectionRow
                     key={c.id}
                     conn={c}
-                    isClientFiltered={clientFilter === clientKey(c)}
-                    onSelectClient={key => setClientFilter(clientFilter === key ? null : key)}
+                    isClientFiltered={clientFilter.has(clientKey(c))}
+                    onSelectClient={key => {
+                      const next = new Set(clientFilter);
+                      if (next.has(key)) next.delete(key);
+                      else next.add(key);
+                      setClientFilter(next);
+                    }}
                   />
                 ))}
               </tbody>

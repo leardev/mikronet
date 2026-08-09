@@ -257,6 +257,7 @@ public record ClassificationExplainDto(
     string Source,
     string Protocol,
     int? Port,
+    int? SrcPort,
     string? Ip,
     string? Hostname,
     string? AsName,

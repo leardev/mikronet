@@ -2,7 +2,7 @@ import { useState, useMemo, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPurgeResultDto, type DeviceCreateDto, type DeviceDto, type OidcConfigUpdateDto, type CloudflareConfigUpsertDto } from '../api';
 
-import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, SkeletonChart, Modal, SourceBadge, formatDeviceType, DeviceTypeIcon } from '../components/ui';
+import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, SkeletonChart, Modal, SourceBadge, formatDeviceType, DeviceTypeIcon, NumberStepper } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork, mdiLanConnect, mdiCloudSearch, mdiChevronUp, mdiChevronDown } from '@mdi/js';
 import { formatUptime, formatPercent } from '../utils';
@@ -1024,32 +1024,14 @@ function DataRetentionTab() {
                 <p className={styles.settingDesc}>{desc}</p>
               </div>
               <div className={styles.retentionInput}>
-                <div className={styles.daysInputWrap}>
-                  <input
-                    type="number"
-                    min={1}
-                    max={3650}
-                    className={styles.daysInput}
-                    value={settings?.[key] ?? ''}
-                    onChange={(e) => handleDaysChange(key, e.target.value)}
-                  />
-                  <div className={styles.daysSpinners}>
-                    <button
-                      type="button"
-                      className={styles.spinBtn}
-                      tabIndex={-1}
-                      onClick={() => handleDaysChange(key, String((settings?.[key] ?? 30) + 1))}
-                      aria-label="Increase"
-                    ><MdiIcon path={mdiChevronUp} size={10} /></button>
-                    <button
-                      type="button"
-                      className={styles.spinBtn}
-                      tabIndex={-1}
-                      onClick={() => handleDaysChange(key, String((settings?.[key] ?? 30) - 1))}
-                      aria-label="Decrease"
-                    ><MdiIcon path={mdiChevronDown} size={10} /></button>
-                  </div>
-                </div>
+                <NumberStepper
+                  className={styles.retentionStepper}
+                  min={1}
+                  max={3650}
+                  value={settings?.[key] ?? ''}
+                  onChange={(v) => handleDaysChange(key, String(v))}
+                  aria-label={label}
+                />
                 <span className={styles.daysLabel}>days</span>
               </div>
             </div>

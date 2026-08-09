@@ -1,7 +1,7 @@
 {
   "$schema": "app-signatures-schema.json",
   "_comment": "Traffic classification signatures. Everything below is compiled into one flat, scored rule list by ApplicationClassifier. A rule matches only when ALL of its conditions match; its score is the sum of the matched signals (port 600, generic port 50, domain 500 + fragment length, hostContains 400 + keyword length, asDomain 300, asNameContains 200). The highest scoring rule wins, ties go to the rule declared first. Add a \"weight\" field to a rule to override its total score. Use GET /api/v1/traffic/classify to see which rules matched a connection and why.",
-  "_rules": "Explicit multi-signal rules, evaluated together with the shorthand sections below. Fields: app (required), protocols, ports, ranges, generic, asDomains (exact AS domain), asNameContains (substring of the AS name), domains (hostname suffix, or substring when prefixed with *), hostContains (plain substring of the hostname), weight.",
+  "_rules": "Explicit multi-signal rules, evaluated together with the shorthand sections below. Fields: app (required), protocols, ports, ranges, srcPorts (client's local/ephemeral port — for services identified by a fixed source port instead of destination port), generic, asDomains (exact AS domain), asNameContains (substring of the AS name), domains (hostname suffix, or substring when prefixed with *), hostContains (plain substring of the hostname), weight.",
   "rules": [
     {
       "app": "Apple Push Notifications",
@@ -1041,6 +1041,15 @@
         "fastly.com",
         "amazon.com",
         "amazonaws.com"
+      ]
+    },
+    {
+      "app": "GTA V",
+      "protocols": [
+        "UDP"
+      ],
+      "srcPorts": [
+        6672
       ]
     }
   ],
@@ -3615,6 +3624,7 @@
     "Battle.net": "battle.net",
     "Epic Games": "epicgames.com",
     "Riot Games": "riotgames.com",
+    "GTA V": "rockstargames.com",
     "Xbox Live": "xbox.com",
     "PlayStation": "playstation.com",
     "PlayStation Network": "playstation.com",
