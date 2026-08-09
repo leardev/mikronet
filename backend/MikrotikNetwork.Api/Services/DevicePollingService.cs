@@ -46,8 +46,12 @@ public partial class DevicePollingService(
     // avoids O(all-devices) scan during stale key cleanup.
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, long>> _prevConnectionBytes = new();
 
-    // Reverse DNS cache: IP → domain name (populated from RouterOS DNS cache + PTR lookups)
-    private readonly ConcurrentDictionary<string, string> _dnsReverseMap = new(StringComparer.OrdinalIgnoreCase);
+    // IP → hostname. Forward DNS (what clients actually resolved, read from the router's DNS cache)
+    // is authoritative; PTR results only fill the gaps and are flagged as such because hoster-owned
+    // PTR records ('...deploy.static.akamaitechnologies.com') often name the CDN, not the service.
+    private readonly ConcurrentDictionary<string, DnsName> _dnsReverseMap = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly record struct DnsName(string Name, bool FromPtr);
 
     // Cache of IPs we've already attempted PTR lookups for (to avoid repeated failures)
     private readonly ConcurrentDictionary<string, bool> _ptrAttempted = new(StringComparer.OrdinalIgnoreCase);
@@ -705,7 +709,7 @@ public partial class DevicePollingService(
                 if (type != null && type != "A" && type != "AAAA") continue;
 
                 // Store IP → domain (most recent wins); always lowercase
-                _dnsReverseMap[resolvedIp] = name.ToLowerInvariant();
+                _dnsReverseMap[resolvedIp] = new DnsName(name.ToLowerInvariant(), FromPtr: false);
             }
             logger.LogDebug("DNS cache: {Entries} entries from RouterOS, {Total} total IP→domain mappings (+{New})",
                 entries.Count, _dnsReverseMap.Count, _dnsReverseMap.Count - countBefore);
@@ -734,7 +738,7 @@ public partial class DevicePollingService(
                 if (type != null && type != "A" && type != "AAAA") continue;
 
                 // Static entries take precedence over cached lookups; always lowercase
-                _dnsReverseMap[resolvedIp] = name.ToLowerInvariant();
+                _dnsReverseMap[resolvedIp] = new DnsName(name.ToLowerInvariant(), FromPtr: false);
             }
         }
         catch (Exception ex)
@@ -912,17 +916,14 @@ public partial class DevicePollingService(
                 var isRouterOwn = routerOwnIps.Contains(clientIp);
                 var geo = geoIp.Lookup(peerIp);
 
+                // Resolve peer domain from DNS cache (PTR lookups are batched after the loop)
+                _dnsReverseMap.TryGetValue(peerIp, out var dns);
+                var dstDomain = dns.Name;
+
                 // Classify application — done for every active connection (not just those with
                 // new bytes) so the live connection view can label idle connections too.
-                var app = ApplicationClassifier.Classify(proto, dstPort, peerIp);
-                if (geo != null)
-                    app = ApplicationClassifier.RefineByAsn(app, geo.AsName, geo.AsDomain);
-
-                // Resolve peer domain from DNS cache (PTR lookups are batched after the loop)
-                _dnsReverseMap.TryGetValue(peerIp, out var dstDomain);
-
-                // Further refine using resolved domain name (catches CDN-hosted services)
-                app = ApplicationClassifier.RefineByDomain(app, dstDomain, geo?.AsDomain);
+                // Entries whose PTR lookup only completes later are re-classified in the second pass below.
+                var app = ApplicationClassifier.Classify(proto, dstPort, geo?.AsName, geo?.AsDomain, dstDomain, dns.FromPtr);
 
                 var dstAsn = geo?.AsName;
 
@@ -1119,7 +1120,10 @@ public partial class DevicePollingService(
                     {
                         var hostEntry = await System.Net.Dns.GetHostEntryAsync(ip);
                         if (hostEntry.HostName != ip)
-                            _dnsReverseMap[ip] = hostEntry.HostName.ToLowerInvariant();
+                        {
+                            // TryAdd: a forward-DNS name resolved in the meantime must not be replaced
+                            _dnsReverseMap.TryAdd(ip, new DnsName(hostEntry.HostName.ToLowerInvariant(), FromPtr: true));
+                        }
                     }
                     catch { /* PTR lookup failed */ }
                 });
@@ -1130,10 +1134,9 @@ public partial class DevicePollingService(
             // --- Second-pass reclassification ---
             // After processing all connections, _dnsReverseMap is more complete
             // (PTR lookups from this cycle and DNS cache entries updated by other connections).
-            // Two cases are handled:
-            //   1) Entries still in "refinable" categories where domain is now available
-            //   2) Entries where the DNS map now shows a DIFFERENT domain than what was used
-            //      (shared CDN IPs: same IP served different domains across connections)
+            // Classification is a pure function of protocol/port/ASN/hostname, so simply run it
+            // again with the latest hostname — this also fixes shared CDN IPs whose DNS entry was
+            // overwritten by another connection in the meantime.
             var reclassified = new Dictionary<(string App, string? SrcIp, string? Domain),
                 (string Protocol, int Port, string? DstIp, string? DstDomain, string? DstAsn, long TxBytes, long RxBytes, bool IsRouterOwn)>();
             var keysToRemove = new List<(string App, string? SrcIp, string? Domain)>();
@@ -1141,53 +1144,32 @@ public partial class DevicePollingService(
             foreach (var (key, data) in trafficAgg)
             {
                 var (app, srcIp, domain) = key;
+
                 string? newDomain = null;
-
-                // Check if the DNS map now has a (possibly different) domain for this IP
-                if (data.DstIp != null && _dnsReverseMap.TryGetValue(data.DstIp, out var latestDomain))
-                    newDomain = latestDomain;
-
-                // Use original domain if DNS map hasn't changed
+                var fromPtr = false;
+                if (data.DstIp != null && _dnsReverseMap.TryGetValue(data.DstIp, out var latest))
+                {
+                    newDomain = latest.Name;
+                    fromPtr = latest.FromPtr;
+                }
                 newDomain ??= domain;
 
-                if (newDomain == null) continue; // no domain at all → can't refine
+                if (newDomain == null) continue; // no domain at all → nothing new to classify with
 
                 var geo = data.DstIp != null ? geoIp.Lookup(data.DstIp) : null;
+                var freshApp = ApplicationClassifier.Classify(data.Protocol, data.Port, geo?.AsName, geo?.AsDomain, newDomain, fromPtr);
 
-                // If the domain changed (shared IP overwrite), reclassify from scratch
-                if (newDomain != domain && domain != null)
-                {
-                    var freshApp = ApplicationClassifier.Classify(data.Protocol, data.Port, data.DstIp);
-                    if (geo != null)
-                        freshApp = ApplicationClassifier.RefineByAsn(freshApp, geo.AsName, geo.AsDomain);
-                    freshApp = ApplicationClassifier.RefineByDomain(freshApp, newDomain, geo?.AsDomain);
-
-                    if (freshApp != app || newDomain != domain)
-                    {
-                        keysToRemove.Add(key);
-                        var newKey = (freshApp, srcIp, newDomain);
-                        var newData = (data.Protocol, data.Port, data.DstIp, newDomain, data.DstAsn, data.TxBytes, data.RxBytes, data.IsRouterOwn);
-                        if (reclassified.TryGetValue(newKey, out var ex))
-                            reclassified[newKey] = (ex.Protocol, ex.Port, ex.DstIp, ex.DstDomain, ex.DstAsn ?? newData.DstAsn,
-                                ex.TxBytes + newData.TxBytes, ex.RxBytes + newData.RxBytes, ex.IsRouterOwn || newData.IsRouterOwn);
-                        else
-                            reclassified[newKey] = newData;
-                    }
-                    continue;
-                }
-
-                // Otherwise try to refine entries still in refinable categories
-                var refined = ApplicationClassifier.RefineByDomain(app, newDomain, geo?.AsDomain);
-                if (refined == app && newDomain == domain) continue; // no change
+                if (freshApp == app && newDomain == domain) continue; // no change
 
                 keysToRemove.Add(key);
-                var rKey = (refined, srcIp, newDomain);
-                var rData = (data.Protocol, data.Port, data.DstIp, newDomain, data.DstAsn, data.TxBytes, data.RxBytes, data.IsRouterOwn);
-                if (reclassified.TryGetValue(rKey, out var existing))
-                    reclassified[rKey] = (existing.Protocol, existing.Port, existing.DstIp, existing.DstDomain,
-                        existing.DstAsn ?? rData.DstAsn, existing.TxBytes + rData.TxBytes, existing.RxBytes + rData.RxBytes, existing.IsRouterOwn || rData.IsRouterOwn);
+                var newKey = (freshApp, srcIp, newDomain);
+                var newData = (data.Protocol, data.Port, data.DstIp, newDomain, data.DstAsn, data.TxBytes, data.RxBytes, data.IsRouterOwn);
+                if (reclassified.TryGetValue(newKey, out var existing))
+                    reclassified[newKey] = (existing.Protocol, existing.Port, existing.DstIp, existing.DstDomain,
+                        existing.DstAsn ?? newData.DstAsn, existing.TxBytes + newData.TxBytes,
+                        existing.RxBytes + newData.RxBytes, existing.IsRouterOwn || newData.IsRouterOwn);
                 else
-                    reclassified[rKey] = rData;
+                    reclassified[newKey] = newData;
             }
 
             foreach (var key in keysToRemove) trafficAgg.Remove(key);
@@ -1334,13 +1316,13 @@ public partial class DevicePollingService(
                     hostname = dhcpName;
                 // Fall back to router DNS cache / static entries (covers static-IP hosts like PVE)
                 if (hostname == null && arp.IpAddress != null && _dnsReverseMap.TryGetValue(arp.IpAddress, out var dnsName))
-                    hostname = dnsName;
+                    hostname = dnsName.Name;
                 // Check all IPv6 addresses for DNS reverse entries
                 var arpIp6s = arp.Ipv6Address?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [];
                 if (hostname == null)
                 {
                     foreach (var ip6 in arpIp6s)
-                        if (_dnsReverseMap.TryGetValue(ip6, out var dnsName6)) { hostname = dnsName6; break; }
+                        if (_dnsReverseMap.TryGetValue(ip6, out var dnsName6)) { hostname = dnsName6.Name; break; }
                 }
 
                 if (arp.IpAddress != null) arpKnownIps.Add(arp.IpAddress);
@@ -1469,7 +1451,8 @@ public partial class DevicePollingService(
                 // Generate a stable synthetic MAC from the IP so we can track this client across polls
                 var synMac = SyntheticMacFromIp(ip);
                 var macUpper = synMac.ToUpperInvariant();
-                _dnsReverseMap.TryGetValue(ip, out var hostname);
+                _dnsReverseMap.TryGetValue(ip, out var dnsEntry);
+                var hostname = dnsEntry.Name;
 
                 if (existingClients.TryGetValue(macUpper, out var client))
                 {

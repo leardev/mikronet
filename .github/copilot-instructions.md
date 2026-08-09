@@ -122,11 +122,14 @@ This application recreates the **Ubiquiti UniFi Network Server** experience for 
 
 ## Traffic Classification Debugging
 
+- All signatures live in `backend/MikrotikNetwork.Api/Data/app-signatures.json` and are compiled into one scored rule list by `ApplicationClassifier` — add rules there, never in C#
 - **Before modifying traffic classification rules**, always query the API first to understand the current state:
+  - `GET /api/v1/traffic/classify?protocol=TCP&port=5223&ip=<ip>` — the winning application plus **every** rule that matched, with its score and evidence
   - `GET /api/v1/traffic/applications?hours=N` — see all classified applications
   - `GET /api/v1/traffic/applications/destinations/{appName}?hours=N` — see destinations for a specific app
   - Query the database directly for `TrafficEntries` to see raw DestinationIp, DestinationDomain, DestinationAsn, Port
 - This provides justification for changes and helps identify the root cause (port vs ASN vs domain mismatch)
+- See `.github/instructions/traffic-classification.instructions.md` for the scoring model and where each kind of signature belongs
 
 ## Security Considerations
 

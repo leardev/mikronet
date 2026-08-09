@@ -11,8 +11,58 @@ namespace MikrotikNetwork.Api.Controllers;
 [ApiController]
 [Route("api/v1/[controller]")]
 [Authorize(Policy = AuthConstants.ViewerPolicy)]
-public class TrafficController(AppDbContext db, DevicePollingService pollingService) : ControllerBase
+public class TrafficController(AppDbContext db, DevicePollingService pollingService, GeoIpService geoIp) : ControllerBase
 {
+    /// <summary>
+    /// Explains how a connection is classified: the winning application plus every rule that matched,
+    /// with its score and the evidence behind it. Supply whatever is known — when an IP is given the
+    /// ASN is looked up locally and, unless a hostname is passed, a reverse DNS lookup is attempted.
+    /// </summary>
+    [HttpGet("classify")]
+    public async Task<ActionResult<ClassificationExplainDto>> Classify(
+        [FromQuery] string protocol = "TCP",
+        [FromQuery] int? port = null,
+        [FromQuery] string? ip = null,
+        [FromQuery] string? hostname = null,
+        [FromQuery] string? asName = null,
+        [FromQuery] string? asDomain = null,
+        [FromQuery] bool hostnameFromReverseDns = false)
+    {
+        if (ip != null && !System.Net.IPAddress.TryParse(ip, out _))
+            return BadRequest(new ProblemDetails { Title = "Invalid IP address", Detail = ip });
+
+        var fromReverseDns = hostnameFromReverseDns;
+
+        if (ip != null && (asName == null || asDomain == null))
+        {
+            var geo = geoIp.Lookup(ip);
+            asName ??= geo?.AsName;
+            asDomain ??= geo?.AsDomain;
+        }
+
+        if (hostname == null && ip != null)
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                var entry = await System.Net.Dns.GetHostEntryAsync(ip, cts.Token);
+                hostname = entry.HostName;
+                fromReverseDns = true;
+            }
+            catch
+            {
+                // no PTR record — classify without a hostname
+            }
+        }
+
+        var result = ApplicationClassifier.Explain(protocol, port, asName, asDomain, hostname,
+            maxCandidates: 15, hostnameFromReverseDns: fromReverseDns);
+
+        return Ok(new ClassificationExplainDto(
+            result.App, result.Source, protocol.ToUpperInvariant(), port, ip, hostname, asName, asDomain,
+            result.Candidates.Select(c => new ClassificationCandidateDto(c.App, c.Score, c.Source, c.Evidence)).ToList()));
+    }
+
     /// <summary>
     /// Applies the externalOnly filter: excludes traffic with no DestinationCountry (i.e. internal/private IPs).
     /// </summary>

@@ -11,14 +11,14 @@ public class TrafficControllerTests
     private TrafficController CreateController(string? dbName = null)
     {
         var db = TestDbContextFactory.Create(dbName);
-        return new TrafficController(db, null!);
+        return new TrafficController(db, null!, null!);
     }
 
     [Fact]
     public async Task GetByApplication_Empty_ReturnsEmptySummary()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new TrafficController(db, null!);
+        var controller = new TrafficController(db, null!, null!);
 
         var result = await controller.GetByApplication(hours: 24);
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
@@ -41,7 +41,7 @@ public class TrafficControllerTests
         );
         await db.SaveChangesAsync();
 
-        var controller = new TrafficController(db, null!);
+        var controller = new TrafficController(db, null!, null!);
         var result = await controller.GetByApplication(hours: 1);
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var summary = Assert.IsType<TrafficSummaryDto>(okResult.Value);
@@ -63,7 +63,7 @@ public class TrafficControllerTests
         );
         await db.SaveChangesAsync();
 
-        var controller = new TrafficController(db, null!);
+        var controller = new TrafficController(db, null!, null!);
         var result = await controller.GetByApplication(hours: 1);
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var summary = Assert.IsType<TrafficSummaryDto>(okResult.Value);
@@ -90,7 +90,7 @@ public class TrafficControllerTests
         );
         await db.SaveChangesAsync();
 
-        var controller = new TrafficController(db, null!);
+        var controller = new TrafficController(db, null!, null!);
         var result = await controller.GetByApplication(hours: 1, deviceId: device1);
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var summary = Assert.IsType<TrafficSummaryDto>(okResult.Value);
@@ -110,7 +110,7 @@ public class TrafficControllerTests
         );
         await db.SaveChangesAsync();
 
-        var controller = new TrafficController(db, null!);
+        var controller = new TrafficController(db, null!, null!);
         var result = await controller.GetByApplication(hours: 24);
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var summary = Assert.IsType<TrafficSummaryDto>(okResult.Value);
@@ -141,7 +141,7 @@ public class TrafficControllerTests
         }
         await db.SaveChangesAsync();
 
-        var controller = new TrafficController(db, null!);
+        var controller = new TrafficController(db, null!, null!);
         var result = await controller.GetByApplication(hours: 1);
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var summary = Assert.IsType<TrafficSummaryDto>(okResult.Value);
@@ -157,7 +157,7 @@ public class TrafficControllerTests
     public async Task SearchTraffic_ShortQuery_ReturnsEmpty()
     {
         var db = TestDbContextFactory.Create();
-        var controller = new TrafficController(db, null!);
+        var controller = new TrafficController(db, null!, null!);
         var result = await controller.SearchTraffic("a", hours: 24);
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var searchResult = Assert.IsType<TrafficSearchResultDto>(okResult.Value);
@@ -176,7 +176,7 @@ public class TrafficControllerTests
         );
         await db.SaveChangesAsync();
 
-        var controller = new TrafficController(db, null!);
+        var controller = new TrafficController(db, null!, null!);
         var result = await controller.SearchTraffic("steam", hours: 1);
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var searchResult = Assert.IsType<TrafficSearchResultDto>(okResult.Value);

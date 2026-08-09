@@ -243,6 +243,27 @@ public record TrafficSummaryDto(
     IReadOnlyList<TrafficByApplicationDto> Applications
 );
 
+/// <summary>A classification rule that matched, with the evidence that made it match.</summary>
+public record ClassificationCandidateDto(
+    string App,
+    int Score,
+    string Source,
+    IReadOnlyList<string> Evidence
+);
+
+/// <summary>Why a connection was classified the way it was — the winner plus all matching rules.</summary>
+public record ClassificationExplainDto(
+    string App,
+    string Source,
+    string Protocol,
+    int? Port,
+    string? Ip,
+    string? Hostname,
+    string? AsName,
+    string? AsDomain,
+    IReadOnlyList<ClassificationCandidateDto> Candidates
+);
+
 public record TrafficByClientDto(
     string SourceIp,
     string? Hostname,

@@ -180,7 +180,7 @@ _ = Task.Run(async () =>
             foreach (var combo in unresolvedCombos)
             {
                 var oldApp = combo.Protocol + "/" + combo.Port;
-                var newApp = ApplicationClassifier.Classify(combo.Protocol, combo.Port, null);
+                var newApp = ApplicationClassifier.Classify(combo.Protocol, combo.Port);
                 if (newApp != oldApp)
                 {
                     var count = await db.TrafficEntries

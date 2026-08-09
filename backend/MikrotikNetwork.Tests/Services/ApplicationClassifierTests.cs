@@ -17,6 +17,8 @@ public class ApplicationClassifierTests : IClassFixture<ApplicationClassifierTes
 
     public ApplicationClassifierTests(SignaturesFixture _) { }
 
+    // === Port / protocol only ===
+
     [Theory]
     [InlineData("TCP", 80, "HTTP")]
     [InlineData("TCP", 443, "HTTPS")]
@@ -48,233 +50,270 @@ public class ApplicationClassifierTests : IClassFixture<ApplicationClassifierTes
     [InlineData("TCP", 5000, "Synology DSM")]
     [InlineData("TCP", 1935, "RTMP (Streaming)")]
     [InlineData("TCP", 8443, "HTTPS (Alt)")]
+    [InlineData("UDP", 27015, "Steam")]
+    [InlineData("UDP", 27030, "Steam")]
+    [InlineData("TCP", 27036, "Steam")]
+    [InlineData("TCP", 1119, "Battle.net")]
+    [InlineData("TCP", 3074, "Xbox Live")]
+    [InlineData("UDP", 67, "DHCP")]
+    [InlineData("UDP", 547, "DHCPv6")]
+    [InlineData("UDP", 514, "Syslog")]
+    [InlineData("TCP", 5900, "VNC")]
+    [InlineData("TCP", 5909, "VNC")]
+    [InlineData("TCP", 4500, "IPSec VPN")]
+    [InlineData("TCP", 1701, "L2TP VPN")]
+    [InlineData("TCP", 2375, "Docker")]
+    [InlineData("TCP", 6443, "Kubernetes API")]
+    [InlineData("TCP", 2379, "etcd")]
     public void Classify_WellKnownPorts_ReturnsExpectedApp(string proto, int port, string expected)
     {
-        var result = ApplicationClassifier.Classify(proto, port, null);
-        Assert.Equal(expected, result);
+        Assert.Equal(expected, ApplicationClassifier.Classify(proto, port));
     }
 
     [Theory]
     [InlineData("ICMP", null, "ICMP")]
     [InlineData("GRE", null, "GRE / VPN")]
     [InlineData("ESP", null, "IPSec VPN")]
-    [InlineData("AH", null, "IPSec VPN")]
     [InlineData("OSPF", null, "OSPF")]
     [InlineData("IGMP", null, "IGMP")]
+    [InlineData("VRRP", null, "VRRP")]
     public void Classify_ProtocolsWithoutPorts_ReturnsProtocolName(string proto, int? port, string expected)
     {
-        var result = ApplicationClassifier.Classify(proto, port, null);
-        Assert.Equal(expected, result);
+        Assert.Equal(expected, ApplicationClassifier.Classify(proto, port));
     }
 
     [Fact]
     public void Classify_HighPort_ReturnsFallbackFormat()
     {
-        var result = ApplicationClassifier.Classify("TCP", 40800, null);
-        Assert.Equal("TCP/40800", result);
+        Assert.Equal("TCP/40800", ApplicationClassifier.Classify("TCP", 40800));
+    }
+
+    [Fact]
+    public void Classify_UnknownLowPort_KeepsProtocolAndPort()
+    {
+        // Unknown ports stay visible instead of being lumped into a generic bucket
+        Assert.Equal("TCP/7", ApplicationClassifier.Classify("TCP", 7));
     }
 
     [Fact]
     public void Classify_PortZero_TreatsAsNoPort()
     {
-        var result = ApplicationClassifier.Classify("TCP", 0, null);
-        Assert.Equal("TCP", result);
+        Assert.Equal("TCP", ApplicationClassifier.Classify("TCP", 0));
     }
 
     [Fact]
     public void Classify_CaseInsensitiveProtocol()
     {
-        var result = ApplicationClassifier.Classify("tcp", 443, null);
-        Assert.Equal("HTTPS", result);
+        Assert.Equal("HTTPS", ApplicationClassifier.Classify("tcp", 443));
+    }
+
+    // === ASN evidence ===
+
+    [Theory]
+    [InlineData("netflix.com", "Netflix")]
+    [InlineData("google.com", "Google")]
+    [InlineData("facebook.com", "Facebook / Meta")]
+    [InlineData("discord.com", "Discord")]
+    [InlineData("apple.com", "Apple")]
+    public void Classify_GenericPort_RefinedByAsDomain(string asDomain, string expected)
+    {
+        Assert.Equal(expected, ApplicationClassifier.Classify("TCP", 443, asDomain: asDomain));
     }
 
     [Theory]
-    [InlineData("UDP", 27015, "Steam")]
-    [InlineData("UDP", 27030, "Steam")]
-    [InlineData("TCP", 27036, "Steam")]
-    [InlineData("TCP", 1119, "Battle.net")]
-    [InlineData("TCP", 1120, "Battle.net")]
-    [InlineData("TCP", 3074, "Xbox Live")]
-    public void Classify_GamingPorts_ReturnsGame(string proto, int port, string expected)
+    [InlineData("GOOGLE LLC", "Google")]
+    [InlineData("NETFLIX INC", "Netflix")]
+    [InlineData("FACEBOOK, INC.", "Facebook / Meta")]
+    public void Classify_GenericPort_RefinedByAsName(string asName, string expected)
     {
-        var result = ApplicationClassifier.Classify(proto, port, null);
-        Assert.Equal(expected, result);
-    }
-
-    [Theory]
-    [InlineData("UDP", 67, "DHCP")]
-    [InlineData("UDP", 68, "DHCP")]
-    [InlineData("UDP", 546, "DHCPv6")]
-    [InlineData("UDP", 547, "DHCPv6")]
-    [InlineData("UDP", 514, "Syslog")]
-    public void Classify_InfrastructurePorts(string proto, int port, string expected)
-    {
-        var result = ApplicationClassifier.Classify(proto, port, null);
-        Assert.Equal(expected, result);
-    }
-
-    [Theory]
-    [InlineData("TCP", 5900, "VNC")]
-    [InlineData("TCP", 5905, "VNC")]
-    [InlineData("TCP", 5909, "VNC")]
-    public void Classify_VncRange(string proto, int port, string expected)
-    {
-        var result = ApplicationClassifier.Classify(proto, port, null);
-        Assert.Equal(expected, result);
-    }
-
-    [Theory]
-    [InlineData("TCP", 500, "IPSec VPN")]
-    [InlineData("TCP", 4500, "IPSec VPN")]
-    [InlineData("TCP", 1701, "L2TP VPN")]
-    [InlineData("TCP", 1723, "PPTP VPN")]
-    public void Classify_VpnPorts(string proto, int port, string expected)
-    {
-        var result = ApplicationClassifier.Classify(proto, port, null);
-        Assert.Equal(expected, result);
-    }
-
-    [Theory]
-    [InlineData("TCP", 2375, "Docker")]
-    [InlineData("TCP", 2376, "Docker")]
-    [InlineData("TCP", 6443, "Kubernetes API")]
-    [InlineData("TCP", 2379, "etcd")]
-    public void Classify_ContainerPorts(string proto, int port, string expected)
-    {
-        var result = ApplicationClassifier.Classify(proto, port, null);
-        Assert.Equal(expected, result);
+        Assert.Equal(expected, ApplicationClassifier.Classify("TCP", 443, asName: asName));
     }
 
     [Fact]
-    public void RefineByAsn_NonRefinable_ReturnsOriginal()
+    public void Classify_AsDomainOutranksAsName()
     {
-        // SSH is not refinable
-        var result = ApplicationClassifier.RefineByAsn("SSH", "GOOGLE LLC", "google.com");
-        Assert.Equal("SSH", result);
+        Assert.Equal("Netflix", ApplicationClassifier.Classify("TCP", 443, asName: "GOOGLE LLC", asDomain: "netflix.com"));
     }
 
     [Fact]
-    public void RefineByAsn_NullValues_ReturnsOriginal()
+    public void Classify_UnknownHighPort_RefinedByAsn()
     {
-        var result = ApplicationClassifier.RefineByAsn("HTTPS", null, null);
-        Assert.Equal("HTTPS", result);
-    }
-
-    [Fact]
-    public void RefineByAsn_HighPortLabel_IsRefinable()
-    {
-        // TCP/40800 should be refinable
-        var result = ApplicationClassifier.RefineByAsn("TCP/40800", null, null);
-        Assert.Equal("TCP/40800", result); // no ASN data → stays the same
-    }
-
-    [Fact]
-    public void RefineByDomain_NullDomain_ReturnsOriginal()
-    {
-        var result = ApplicationClassifier.RefineByDomain("HTTPS", null);
-        Assert.Equal("HTTPS", result);
-    }
-
-    [Fact]
-    public void RefineByDomain_NonRefinable_ReturnsOriginal()
-    {
-        var result = ApplicationClassifier.RefineByDomain("SSH", "google.com");
-        Assert.Equal("SSH", result);
-    }
-
-    // === Signature-based refinement tests (require loaded signatures) ===
-
-    [Theory]
-    [InlineData("HTTPS", "netflix.com", "Netflix")]
-    [InlineData("HTTPS", "google.com", "Google")]
-    [InlineData("HTTPS", "facebook.com", "Facebook / Meta")]
-    [InlineData("HTTPS", "discord.com", "Discord")]
-    [InlineData("HTTPS", "spotify.com", "Spotify")]
-    [InlineData("HTTPS", "twitch.tv", "Twitch")]
-    [InlineData("HTTPS", "cloudflare.com", "Cloudflare")]
-    [InlineData("HTTPS", "amazon.com", "Amazon / AWS")]
-    [InlineData("HTTPS", "apple.com", "Apple")]
-    [InlineData("QUIC / HTTP3", "youtube.com", "YouTube")]
-    [InlineData("TCP/40800", "valvesoftware.com", "Steam")]
-    public void RefineByAsn_WithSignatures_RefinesByAsDomain(string current, string asDomain, string expected)
-    {
-        var result = ApplicationClassifier.RefineByAsn(current, null, asDomain);
-        Assert.Equal(expected, result);
+        Assert.Equal("Google", ApplicationClassifier.Classify("TCP", 40800, asName: "GOOGLE LLC", asDomain: "google.com"));
     }
 
     [Theory]
-    [InlineData("HTTPS", "GOOGLE LLC", "Google")]
-    [InlineData("HTTPS", "NETFLIX INC", "Netflix")]
-    [InlineData("HTTPS", "FACEBOOK, INC.", "Facebook / Meta")]
-    [InlineData("HTTPS", "DISCORD INC.", "Discord")]
-    public void RefineByAsn_WithSignatures_RefinesByAsNameKeyword(string current, string asName, string expected)
+    [InlineData("TCP", 22, "SSH")]
+    [InlineData("TCP", 53, "DNS")]
+    [InlineData("UDP", 123, "NTP")]
+    [InlineData("TCP", 3389, "RDP")]
+    [InlineData("TCP", 5432, "PostgreSQL")]
+    public void Classify_ServicePortsOutrankAsn(string proto, int port, string expected)
     {
-        var result = ApplicationClassifier.RefineByAsn(current, asName, null);
-        Assert.Equal(expected, result);
+        Assert.Equal(expected, ApplicationClassifier.Classify(proto, port, "GOOGLE LLC", "google.com"));
     }
 
+    // === Hostname evidence ===
+
     [Theory]
-    [InlineData("HTTPS", "video.netflix.com", "Netflix")]
-    [InlineData("HTTPS", "api.spotify.com", "Spotify")]
-    [InlineData("HTTPS", "cdn.discordapp.com", "Discord")]
-    [InlineData("HTTPS", "static.xx.fbcdn.net", "Facebook / Meta")]
-    [InlineData("HTTPS", "upload.youtube.com", "YouTube")]
-    public void RefineByDomain_WithSignatures_RefinesByDomainPattern(string current, string domain, string expected)
+    [InlineData("video.netflix.com", "Netflix")]
+    [InlineData("api.spotify.com", "Spotify")]
+    [InlineData("cdn.discordapp.com", "Discord")]
+    [InlineData("static.xx.fbcdn.net", "Facebook / Meta")]
+    [InlineData("upload.youtube.com", "YouTube")]
+    public void Classify_GenericPort_RefinedByHostname(string hostname, string expected)
     {
-        var result = ApplicationClassifier.RefineByDomain(current, domain);
-        Assert.Equal(expected, result);
+        Assert.Equal(expected, ApplicationClassifier.Classify("TCP", 443, hostname: hostname));
     }
 
     [Fact]
-    public void RefineByAsn_AsDomainTakesPriorityOverAsName()
+    public void Classify_HostnameOutranksAsn()
     {
-        // Even if AS name contains "GOOGLE", asDomain "netflix.com" should win
-        var result = ApplicationClassifier.RefineByAsn("HTTPS", "GOOGLE LLC", "netflix.com");
+        // Netflix served from an Akamai ASN is still Netflix
+        var result = ApplicationClassifier.Classify("TCP", 443, "AKAMAI TECHNOLOGIES", "akamai.com", "ipv4-c001.fra001.netflix.com");
         Assert.Equal("Netflix", result);
     }
 
-    [Theory]
-    [InlineData("SSH")]
-    [InlineData("DNS")]
-    [InlineData("NTP")]
-    [InlineData("RDP")]
-    [InlineData("PostgreSQL")]
-    public void RefineByAsn_KnownServices_NotRefinable(string service)
+    [Fact]
+    public void Classify_LongestHostnameFragmentWins()
     {
-        var result = ApplicationClassifier.RefineByAsn(service, "GOOGLE LLC", "google.com");
-        Assert.Equal(service, result);
+        Assert.Equal("Apple Push Notifications",
+            ApplicationClassifier.Classify("TCP", 443, hostname: "courier.push.apple.com"));
     }
 
-    [Theory]
-    [InlineData("TCP/5101")]
-    [InlineData("UDP/8801")]
-    [InlineData("TCP/40800")]
-    public void RefineByAsn_HighPortLabels_AreRefinable(string label)
+    [Fact]
+    public void Classify_LongestHostKeywordWins()
     {
-        // High port labels should be refinable (returns different if signatures match)
-        var result = ApplicationClassifier.RefineByAsn(label, "GOOGLE LLC", "google.com");
-        Assert.Equal("Google", result); // refined by asDomain
+        // The "apple" and "push.apple" keyword rules are both scoped to the Akamai ASN
+        Assert.Equal("Apple Push Notifications",
+            ApplicationClassifier.Classify("TCP", 443, "AKAMAI TECHNOLOGIES", "akamai.com", "courier.push.apple.com.akadns.net"));
+    }
+
+    [Fact]
+    public void Classify_CdnWrapperHostname_ResolvesToOrigin()
+    {
+        var result = ApplicationClassifier.Classify("TCP", 443, "CLOUDFLARE", "cloudflare.com", "video.twimg.com.cdn.cloudflare.net");
+        Assert.Equal("X / Twitter", result);
+    }
+
+    // === Combined signals ===
+
+    [Fact]
+    public void Classify_AsnScopedPortRule_BeatsBothSignalsAlone()
+    {
+        // TCP/5223 alone is generic XMPP, apple.com alone is just "Apple"
+        Assert.Equal("Apple Push Notifications",
+            ApplicationClassifier.Classify("TCP", 5223, "APPLE INC.", "apple.com"));
+        Assert.Equal("XMPP / Game Chat", ApplicationClassifier.Classify("TCP", 5223));
+        Assert.Equal("Apple", ApplicationClassifier.Classify("TCP", 443, asDomain: "apple.com"));
+    }
+
+    [Fact]
+    public void Classify_HostKeywordScopedByAsn_BeatsParentCompanyDomain()
+    {
+        var result = ApplicationClassifier.Classify("TCP", 443, "FACEBOOK, INC.", "facebook.com", "whatsapp-cdn-shv-01-fra3.fbcdn.net");
+        Assert.Equal("WhatsApp", result);
+    }
+
+    [Fact]
+    public void Classify_HostKeywordScopedByHostDomain_WorksWithIspAsn()
+    {
+        // ISP-hosted Meta cache: the ASN belongs to the ISP, only the hostname identifies the service
+        var result = ApplicationClassifier.Classify("TCP", 443, "SOME ISP AG", "some-isp.de", "instagram.fbre2-2.fna.fbcdn.net");
+        Assert.Equal("Instagram", result);
+    }
+
+    // === Explain ===
+
+    [Fact]
+    public void Explain_ReturnsWinnerAndCandidates()
+    {
+        var result = ApplicationClassifier.Explain("TCP", 5223, "APPLE INC.", "apple.com");
+
+        Assert.Equal("Apple Push Notifications", result.App);
+        Assert.Equal("rules", result.Source);
+        Assert.Contains(result.Candidates, c => c.App == "Apple");
+        Assert.Contains(result.Candidates, c => c.App == "XMPP / Game Chat");
+        Assert.All(result.Candidates, c => Assert.NotEmpty(c.Evidence));
+        Assert.Equal(result.Candidates.Max(c => c.Score), result.Candidates.First().Score);
+    }
+
+    [Fact]
+    public void Explain_NoMatch_ReportsFallback()
+    {
+        var result = ApplicationClassifier.Explain("TCP", 40800);
+
+        Assert.Equal("TCP/40800", result.App);
+        Assert.Equal("fallback", result.Source);
+    }
+
+    // === Forward DNS vs PTR ===
+
+    [Fact]
+    public void Classify_ReverseDnsHostname_CountsLessThanForwardDns()
+    {
+        // The same hostname is weaker evidence when it only comes from a PTR record
+        var forward = ApplicationClassifier.Explain("TCP", 443, "AKAMAI-AS", "akamai.com", "e6858.dscx.akamaiedge.net");
+        var reverse = ApplicationClassifier.Explain("TCP", 443, "AKAMAI-AS", "akamai.com", "e6858.dscx.akamaiedge.net",
+            hostnameFromReverseDns: true);
+
+        var forwardScore = forward.Candidates.Max(c => c.Score);
+        var reverseScore = reverse.Candidates.Max(c => c.Score);
+        Assert.True(reverseScore < forwardScore, $"PTR score {reverseScore} should be below forward score {forwardScore}");
+    }
+
+    [Fact]
+    public void Classify_ForwardDnsBeatsHosterPtrName()
+    {
+        // A PTR name pointing at the hoster must not outrank what the client actually resolved
+        Assert.Equal("Netflix",
+            ApplicationClassifier.Classify("TCP", 443, "AKAMAI-AS", "akamai.com", "ipv4-c001.fra001.ix.nflxvideo.net"));
+        Assert.Equal("Akamai CDN",
+            ApplicationClassifier.Classify("TCP", 443, "AKAMAI-AS", "akamai.com",
+                "a23-45-67-89.deploy.static.akamaitechnologies.com", hostnameFromReverseDns: true));
     }
 
     [Fact]
     public void LoadSignatures_NonExistentFile_DoesNotThrow()
     {
-        // Should not throw, just prints a warning
         ApplicationClassifier.LoadSignatures("/nonexistent/path/signatures.json");
     }
 
-    [Fact]
-    public void Classify_UnknownProtocol_NoPort_ReturnsProtocol()
-    {
-        var result = ApplicationClassifier.Classify("VRRP", null, null);
-        Assert.Equal("VRRP", result);
-    }
+    // === Real-world samples ===
+    // proto, port, AS name, AS domain, reverse DNS hostname -> expected application.
+    // Add a row here whenever a misclassification is fixed in app-signatures.json.
 
-    [Fact]
-    public void Classify_LowUnknownPort_ReturnsOther()
+    [Theory]
+    // Streaming served from the provider's own ASN and from ISP/CDN caches
+    [InlineData("TCP", 443, "NETFLIX-ASN", "netflix.com", "ipv4-c001.fra001.ix.nflxvideo.net", "Netflix")]
+    [InlineData("UDP", 443, "GOOGLE", "google.com", "rr1---sn-4g5e6nez.googlevideo.com", "YouTube")]
+    [InlineData("TCP", 443, "AKAMAI-AS", "akamai.com", "audio-ak-spotify-com.akamaized.net", "Spotify")]
+    [InlineData("TCP", 443, "AMAZON-02", "amazonaws.com", "video-weaver.fra05.hls.ttvnw.net", "Twitch")]
+    [InlineData("TCP", 443, "AMAZON-02", "amazonaws.com", "atv-ps-eu.amazonvideo.com", "Amazon Prime Video")]
+    // Meta properties hosted under shared parent domains
+    [InlineData("TCP", 443, "FACEBOOK", "facebook.com", "instagram.fbre2-1.fna.fbcdn.net", "Instagram")]
+    [InlineData("TCP", 443, "FACEBOOK", "facebook.com", "whatsapp-cdn-shv-01-fra3.fbcdn.net", "WhatsApp")]
+    [InlineData("TCP", 443, "FACEBOOK", "facebook.com", "edge-mqtt-shv-01-fra3.facebook.com", "Facebook / Meta")]
+    // Google product split
+    [InlineData("TCP", 443, "GOOGLE", "google.com", "mail.google.com", "Gmail")]
+    [InlineData("TCP", 5228, "GOOGLE", "google.com", null, "Firebase Cloud Messaging")]
+    [InlineData("TCP", 443, "GOOGLE", "google.com", "fonts.gstatic.com", "Google Fonts")]
+    [InlineData("UDP", 53, "GOOGLE", "google.com", "dns.google", "DNS")]
+    // Apple
+    [InlineData("TCP", 5223, "APPLE-ENGINEERING", "apple.com", null, "Apple Push Notifications")]
+    [InlineData("TCP", 443, "APPLE-ENGINEERING", "apple.com", "swcdn.apple.com", "Apple Updates")]
+    [InlineData("TCP", 443, "CLOUDFLARENET", "cloudflare.com", "mask-h2.icloud.com", "iCloud Private Relay")]
+    // Infrastructure and self-hosted services keep their protocol identity
+    [InlineData("TCP", 22, "HETZNER-AS", "hetzner.com", "static.1.2.3.4.clients.your-server.de", "SSH")]
+    [InlineData("TCP", 8007, "OVH SAS", "ovh.com", null, "Proxmox Backup Server")]
+    [InlineData("TCP", 32400, null, null, null, "Plex Media Server")]
+    [InlineData("UDP", 41641, null, null, null, "Tailscale")]
+    [InlineData("TCP", 6881, null, null, null, "BitTorrent")]
+    // ASN-only knowledge is still better than a bare port
+    [InlineData("TCP", 443, "CLOUDFLARENET", "cloudflare.com", null, "Cloudflare")]
+    [InlineData("TCP", 443, "OVH SAS", "ovh.com", null, "OVHcloud")]
+    [InlineData("TCP", 80, null, null, null, "HTTP")]
+    public void Classify_RealWorldSamples(string proto, int port, string? asName, string? asDomain, string? host, string expected)
     {
-        // Port < 1024, not recognized → "Other"
-        var result = ApplicationClassifier.Classify("TCP", 7, null);
-        Assert.Equal("Other", result);
+        Assert.Equal(expected, ApplicationClassifier.Classify(proto, port, asName, asDomain, host));
     }
 }

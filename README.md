@@ -54,6 +54,92 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 - **Backend:** .NET 10 Web API (C#) + Entity Framework Core
 - **Database:** PostgreSQL 17 (auto-migrated on startup)
 
+## Traffic Classification
+
+Every connection is labelled with an application ("Netflix", "Apple Push Notifications", "SSH", …).
+The signatures live in a single file — [`backend/MikrotikNetwork.Api/Data/app-signatures.json`](backend/MikrotikNetwork.Api/Data/app-signatures.json) —
+and are compiled at startup into one scored rule list. No code changes are needed to add or fix a service.
+
+### How a label is chosen
+
+A rule matches only when **all** of its conditions match, and its score is the **sum** of the matched
+signals — so a rule combining several signals always wins over a single-signal rule:
+
+| Signal                                | Weight |
+|---------------------------------------|--------|
+| `ports` / `ranges`                    | 600 (50 if `"generic": true`) |
+| `domains` (hostname suffix)           | 500 + length of the matched fragment |
+| `hostContains` (substring)            | 400 + length of the matched keyword |
+| `asDomains` (exact ASN domain)        | 300 |
+| `asNameContains` (ASN name substring) | 200 |
+
+Penalties: −75 if the hostname came from a PTR record instead of forward DNS, −60/−120 for matches
+inside a CDN wrapper hostname. Highest score wins, ties go to the rule declared first. Ports without
+a rule fall back to `TCP/12345`, so anything unclassified stays visible instead of disappearing into
+an "Other" bucket.
+
+### 1. Ask the API why something was classified the way it was
+
+```bash
+curl "http://localhost:5173/api/v1/traffic/classify?protocol=TCP&port=5223&ip=17.188.178.238"
+```
+
+```jsonc
+{
+  "app": "Apple Push Notifications",
+  "source": "rules",
+  "hostname": "courier.push.apple.com",
+  "asName": "APPLE-ENGINEERING", "asDomain": "apple.com",
+  "candidates": [
+    { "app": "Apple Push Notifications", "score": 350, "source": "rules",
+      "evidence": ["port TCP/5223", "asDomain apple.com"] },
+    { "app": "Apple",            "score": 300, "source": "asDomains",  "evidence": ["asDomain apple.com"] },
+    { "app": "XMPP / Game Chat", "score": 50,  "source": "portRules",  "evidence": ["port TCP/5223"] }
+  ]
+}
+```
+
+`candidates` lists **every** rule that matched, with the evidence behind it — that tells you which
+condition is missing or which one is scoring too high.
+
+### 2. Add or fix a signature
+
+Pick the most specific section that expresses the evidence:
+
+| Situation | Section | Example |
+|---|---|---|
+| The service owns hostnames | `domainPatterns` | `"Netflix": ["netflix.com", "nflxvideo.net"]` |
+| A whole ASN belongs to it | `asDomains` | `"netflix.com": "Netflix"` |
+| Only the ASN *name* identifies it | `asNameKeywords` | `"NETFLIX": "Netflix"` |
+| A port identifies it | `portRules` | `{ "app": "Plex Media Server", "protocols": ["TCP"], "ports": [32400] }` |
+| It needs **several** signals | `rules` | `{ "app": "Instagram", "hostContains": ["instagram"], "domains": ["fbcdn.net"] }` |
+
+Notes:
+
+- `domains` are suffix matches (`t.co` matches `foo.t.co`, not `reddit.co`); prefix with `*` for a
+  raw substring match. Lowercase, no scheme, no path.
+- Mark ports that everything uses (`80`, `443`, `8080`) with `"generic": true` so ASN/hostname
+  evidence can override them, and never claim a shared port for a single product.
+- Add an `iconDomains` entry for every new application name so the UI can show its favicon.
+- Restart the backend (or the dev container) — the file is read once at startup.
+
+### 3. Add a regression test
+
+Add the real connection to the `Classify_RealWorldSamples` theory in
+[`ApplicationClassifierTests`](backend/MikrotikNetwork.Tests/Services/ApplicationClassifierTests.cs):
+
+```csharp
+[InlineData("TCP", 443, "AKAMAI-AS", "akamai.com", "audio-ak-spotify-com.akamaized.net", "Spotify")]
+```
+
+`AppSignaturesFileTests` additionally validates the file itself (no duplicate port claims, no
+malformed domain fragments, no application without an icon), and
+`ApplicationClassifierPerformanceTests` keeps classification under 25 µs per uncached connection.
+
+```bash
+cd backend && dotnet test MikrotikNetwork.Tests/MikrotikNetwork.Tests.csproj
+```
+
 ## Data & Encryption
 
 ### Credential Encryption
