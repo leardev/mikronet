@@ -2,12 +2,12 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
-import { api, type ActiveConnectionDto, type ClassificationExplainDto } from '../api';
+import { api, type ActiveConnectionDto, type ClassificationExplainDto, type ClientDto } from '../api';
 import { Card, EmptyState, SkeletonTable, NumberStepper } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiRouter, mdiEarth, mdiFlagOffOutline, mdiBug } from '@mdi/js';
 import { AppIcon, FaviconImg, AsnIcon } from '../components/AppIcons';
-import { DeviceIcon } from '../components/DeviceIcon';
+import { DeviceIcon, guessIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec, buildFaviconDomains } from '../utils';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
@@ -46,6 +46,33 @@ function formatSeconds(seconds: number | null): string {
 
 function clientLabel(c: ActiveConnectionDto): string {
   return c.clientName ?? c.clientIp;
+}
+
+/**
+ * Real client icons (matching the Clients page): explicit user-set icon, or the same
+ * hostname/vendor guess the Clients page falls back to. Keyed by MAC (primary) and IP
+ * (secondary, for hosts without a MAC match e.g. some IPv6-only entries).
+ */
+function buildClientIconMap(clientsList: ClientDto[] | undefined): { byMac: Map<string, string>; byIp: Map<string, string> } {
+  const byMac = new Map<string, string>();
+  const byIp = new Map<string, string>();
+  for (const c of clientsList ?? []) {
+    const icon = c.icon && c.icon !== 'unknown' ? c.icon : guessIcon(c.hostname, c.macVendor);
+    byMac.set(c.macAddress.toUpperCase(), icon);
+    if (c.ipAddress) byIp.set(c.ipAddress, icon);
+    if (c.ipv6Address) {
+      for (const ip6 of c.ipv6Address.split(',').map(s => s.trim()).filter(Boolean)) byIp.set(ip6, icon);
+    }
+  }
+  return { byMac, byIp };
+}
+
+function resolveClientIcon(conn: ActiveConnectionDto, map: { byMac: Map<string, string>; byIp: Map<string, string> }): string {
+  if (conn.clientMac) {
+    const icon = map.byMac.get(conn.clientMac.toUpperCase());
+    if (icon) return icon;
+  }
+  return map.byIp.get(conn.clientIp) ?? conn.clientIcon ?? 'unknown';
 }
 
 /**
@@ -98,6 +125,14 @@ export function ConnectionsPage() {
     placeholderData: keepPreviousData,
   });
 
+  // Real client roster (same source the Clients page uses) so filter/row icons match exactly.
+  const { data: clientsList } = useQuery({
+    queryKey: ['clients'],
+    queryFn: () => api.getClients(),
+    staleTime: 5 * 60 * 1000,
+  });
+  const clientIconMap = useMemo(() => buildClientIconMap(clientsList), [clientsList]);
+
   const connections = useMemo(() => data ?? [], [data]);
 
   // Options for the client picker — keyed by MAC so every address of a host shares one entry.
@@ -109,7 +144,7 @@ export function ConnectionsPage() {
       if (!entry) {
         const icon = c.isRouterOriginated
           ? <MdiIcon path={mdiRouter} size={14} />
-          : <DeviceIcon icon={c.clientIcon ?? 'unknown'} size={14} />;
+          : <DeviceIcon icon={resolveClientIcon(c, clientIconMap)} size={14} />;
         entry = { label: c.clientName ?? c.clientMac ?? c.clientIp, addresses: new Set(), icon };
         map.set(key, entry);
       }
@@ -126,7 +161,7 @@ export function ConnectionsPage() {
       if (!map.has(key)) options.push({ value: key, label: key });
     }
     return options.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
-  }, [connections, clientFilter]);
+  }, [connections, clientFilter, clientIconMap]);
 
   const protocols = useMemo(
     () => [...new Set(connections.map(c => c.protocol))].sort((a, b) => a.localeCompare(b)).map(p => ({ value: p, label: p })),
@@ -134,7 +169,7 @@ export function ConnectionsPage() {
   );
 
   const applications = useMemo(
-    () => [...new Set(connections.map(c => c.application))].sort((a, b) => a.localeCompare(b)).map(a => ({ value: a, label: a })),
+    () => [...new Set(connections.map(c => c.application))].sort((a, b) => a.localeCompare(b)).map(a => ({ value: a, label: a, icon: <AppIcon name={a} size={14} /> })),
     [connections],
   );
 
@@ -342,6 +377,7 @@ export function ConnectionsPage() {
                   <ConnectionRow
                     key={c.id}
                     conn={c}
+                    clientIconMap={clientIconMap}
                     isClientFiltered={clientFilter.has(clientKey(c))}
                     onSelectClient={key => {
                       const next = new Set(clientFilter);
@@ -360,8 +396,9 @@ export function ConnectionsPage() {
   );
 }
 
-function ConnectionRow({ conn, isClientFiltered, onSelectClient }: {
+function ConnectionRow({ conn, clientIconMap, isClientFiltered, onSelectClient }: {
   conn: ActiveConnectionDto;
+  clientIconMap: { byMac: Map<string, string>; byIp: Map<string, string> };
   isClientFiltered: boolean;
   onSelectClient: (clientKey: string) => void;
 }) {
@@ -394,7 +431,7 @@ function ConnectionRow({ conn, isClientFiltered, onSelectClient }: {
         >
           {conn.isRouterOriginated
             ? <MdiIcon path={mdiRouter} size={14} className={styles.rowIcon} />
-            : <DeviceIcon icon={conn.clientIcon ?? 'unknown'} size={14} className={styles.rowIcon} />}
+            : <DeviceIcon icon={resolveClientIcon(conn, clientIconMap)} size={14} className={styles.rowIcon} />}
           <span className={styles.clientName}>{conn.clientName ?? conn.clientIp}</span>
           {conn.clientName && <span className={styles.subtle}>{conn.clientIp}</span>}
         </button>
