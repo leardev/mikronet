@@ -34,15 +34,16 @@ public class DnsController(
 
         var since = DateTime.UtcNow.AddHours(-hours);
 
-        // Single SQL pass: COUNT(*), COUNT(DISTINCT ClientIp), COUNT(DISTINCT Domain)
-        // avoids 3 separate round-trips and 3 separate table scans.
+        // COUNT(DISTINCT ClientIp)/COUNT(DISTINCT Domain) in one pass forces Postgres into a
+        // sort-based multi-distinct plan (measured: 4.0s on prod at hours=168/~3.4M rows).
+        // Three independent subqueries let it pick a cheap HashAggregate per column off the
+        // existing covering index instead (measured: 1.55s for the same window).
         var row = await db.Database
             .SqlQuery<DnsStatsCounts>($"""
-                SELECT COUNT(*)::bigint AS "Total",
-                       COUNT(DISTINCT "ClientIp")::int AS "Clients",
-                       COUNT(DISTINCT "Domain")::int AS "Domains"
-                FROM "DnsQueries"
-                WHERE "Timestamp" >= {since}
+                SELECT
+                    (SELECT COUNT(*) FROM "DnsQueries" WHERE "Timestamp" >= {since})::bigint AS "Total",
+                    (SELECT COUNT(*) FROM (SELECT "ClientIp" FROM "DnsQueries" WHERE "Timestamp" >= {since} GROUP BY "ClientIp") x)::int AS "Clients",
+                    (SELECT COUNT(*) FROM (SELECT "Domain" FROM "DnsQueries" WHERE "Timestamp" >= {since} GROUP BY "Domain") y)::int AS "Domains"
                 """)
             .FirstAsync();
 
