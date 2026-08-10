@@ -42,6 +42,8 @@ public class SettingsController(AppDbContext db, IHubContext<NetworkHub> hub) : 
             await UpsertAsync("retention.dnsQueries.days", ClampDays(dto.RetentionDnsQueriesDays.Value));
         if (dto.RetentionLogsDays.HasValue)
             await UpsertAsync("retention.logs.days", ClampDays(dto.RetentionLogsDays.Value));
+        if (dto.RetentionIconCacheDays.HasValue)
+            await UpsertAsync("retention.iconCache.days", ClampDays(dto.RetentionIconCacheDays.Value));
 
         await AuditHelper.LogAsync(db, hub, HttpContext, "Update", "Settings", null, "Updated application settings");
         await db.SaveChangesAsync();
@@ -105,7 +107,8 @@ public class SettingsController(AppDbContext db, IHubContext<NetworkHub> hub) : 
             RetentionArpEntriesDays: GetDays("retention.arpEntries.days", 7),
             RetentionClientSessionsDays: GetDays("retention.clientSessions.days", 30),
             RetentionDnsQueriesDays: GetDays("retention.dnsQueries.days", 30),
-            RetentionLogsDays: GetDays("retention.logs.days", 30)
+            RetentionLogsDays: GetDays("retention.logs.days", 30),
+            RetentionIconCacheDays: GetDays("retention.iconCache.days", 30)
         );
     }
 

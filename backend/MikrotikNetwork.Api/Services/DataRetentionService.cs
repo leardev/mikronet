@@ -55,10 +55,14 @@ public class DataRetentionService(IServiceScopeFactory scopeFactory, ILogger<Dat
         var g = await db.GeoTrafficSummaries.Where(x => x.BucketTime < geoCutoff).ExecuteDeleteAsync(ct);
         var a = await db.ArpEntries.Where(x => x.LastSeenAt < arpCutoff).ExecuteDeleteAsync(ct);
 
-        var total = g + a;
+        // Icon cache entries carry their own ExpiresAt (set from "retention.iconCache.days"
+        // at write time), so no separate cutoff calculation is needed here.
+        var i = await db.IconCacheEntries.Where(x => x.ExpiresAt < now).ExecuteDeleteAsync(ct);
+
+        var total = g + a + i;
         if (total > 0)
-            logger.LogInformation("Data retention purge: deleted {Geo} geo, {Arp} ARP ({Total} total)",
-                g, a, total);
+            logger.LogInformation("Data retention purge: deleted {Geo} geo, {Arp} ARP, {Icons} icon cache ({Total} total)",
+                g, a, i, total);
     }
 
     private async Task SyncHypertableRetentionPoliciesAsync(

@@ -955,6 +955,7 @@ const RETENTION_FIELDS = [
   { key: 'retentionClientSessionsDays' as const, label: 'Client Sessions', desc: 'Connection history logs showing when clients connected and disconnected.', icon: mdiPulse },
   { key: 'retentionDnsQueriesDays' as const, label: 'DNS Queries', desc: 'DNS query log entries captured from the router syslog.', icon: mdiDatabase },
   { key: 'retentionLogsDays' as const, label: 'Router Logs', desc: 'Live router log entries streamed via the RouterOS API.', icon: mdiDatabase },
+  { key: 'retentionIconCacheDays' as const, label: 'Icon Cache', desc: 'Cached favicons/app icons, persisted in the database so a restart doesn\'t re-fetch them all at once.', icon: mdiDatabase },
 ];
 
 function DataRetentionTab() {
@@ -1110,7 +1111,7 @@ function DataRetentionTab() {
             <div className={styles.purgeInfo}>
               <span className={styles.settingLabel}>Clear Icon Cache</span>
               <p className={styles.settingDesc}>
-                Clear all cached favicons and application icons. They will be re-fetched on next page load.
+                Clear all cached favicons and application icons (in-memory and the persistent database cache above). They will be re-fetched on next page load.
               </p>
             </div>
             <Button variant="secondary" onClick={() => clearIconCacheMut.mutate()} disabled={clearIconCacheMut.isPending}>

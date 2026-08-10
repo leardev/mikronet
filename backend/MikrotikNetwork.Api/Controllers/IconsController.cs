@@ -2,7 +2,10 @@ using System.Text.RegularExpressions;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using MikrotikNetwork.Api.Data;
+using MikrotikNetwork.Api.Models;
 using MikrotikNetwork.Api.Services;
 
 namespace MikrotikNetwork.Api.Controllers;
@@ -14,6 +17,7 @@ public partial class IconsController : ControllerBase
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IMemoryCache _cache;
     private readonly IconService _iconService;
+    private readonly AppDbContext _db;
     private static readonly TimeSpan CacheDuration = TimeSpan.FromDays(1);
     private static readonly TimeSpan ResolveCacheDuration = TimeSpan.FromDays(7);
     private static readonly CachedIcon BuiltInFallbackIcon = new(
@@ -26,11 +30,12 @@ public partial class IconsController : ControllerBase
             """),
         "image/svg+xml");
 
-    public IconsController(IHttpClientFactory httpClientFactory, IMemoryCache cache, IconService iconService)
+    public IconsController(IHttpClientFactory httpClientFactory, IMemoryCache cache, IconService iconService, AppDbContext db)
     {
         _httpClientFactory = httpClientFactory;
         _cache = cache;
         _iconService = iconService;
+        _db = db;
     }
 
     /// <summary>
@@ -164,6 +169,17 @@ public partial class IconsController : ControllerBase
         if (_cache.TryGetValue(cacheKey, out CachedIcon? cached) && cached != null)
             return cached;
 
+        // L2: persistent DB-backed cache — survives pod restarts/redeploys, so a crash
+        // or routine redeploy no longer re-triggers a burst of outbound favicon fetches
+        // for domains we've already resolved.
+        var dbEntry = await _db.IconCacheEntries.AsNoTracking().FirstOrDefaultAsync(e => e.CacheKey == cacheKey);
+        if (dbEntry != null && dbEntry.ExpiresAt > DateTime.UtcNow)
+        {
+            var dbIcon = new CachedIcon(dbEntry.Data, dbEntry.ContentType);
+            _cache.Set(cacheKey, dbIcon, CacheDuration);
+            return dbIcon;
+        }
+
         await FaviconFetchThrottle.WaitAsync();
         try
         {
@@ -195,6 +211,7 @@ public partial class IconsController : ControllerBase
             {
                 var icon = new CachedIcon(data, contentType);
                 _cache.Set(cacheKey, icon, CacheDuration);
+                await UpsertDbCacheAsync(cacheKey, data, contentType);
                 return icon;
             }
             return null;
@@ -206,6 +223,50 @@ public partial class IconsController : ControllerBase
         finally
         {
             FaviconFetchThrottle.Release();
+        }
+    }
+
+    /// <summary>
+    /// Writes a fetched icon to the persistent cache table with the configurable TTL
+    /// ("retention.iconCache.days", default 30). Best-effort: a concurrent insert from
+    /// another throttled request is not an error, the data is cached either way.
+    /// </summary>
+    private async Task UpsertDbCacheAsync(string cacheKey, byte[] data, string contentType)
+    {
+        var ttlDaysRaw = await _db.AppSettings
+            .Where(s => s.Key == "retention.iconCache.days")
+            .Select(s => s.Value)
+            .FirstOrDefaultAsync();
+        var ttlDays = int.TryParse(ttlDaysRaw, out var parsed) && parsed > 0 ? parsed : 30;
+        var expiresAt = DateTime.UtcNow.AddDays(ttlDays);
+
+        var existing = await _db.IconCacheEntries.FirstOrDefaultAsync(e => e.CacheKey == cacheKey);
+        if (existing != null)
+        {
+            existing.Data = data;
+            existing.ContentType = contentType;
+            existing.FetchedAt = DateTime.UtcNow;
+            existing.ExpiresAt = expiresAt;
+        }
+        else
+        {
+            _db.IconCacheEntries.Add(new IconCacheEntry
+            {
+                CacheKey = cacheKey,
+                Data = data,
+                ContentType = contentType,
+                FetchedAt = DateTime.UtcNow,
+                ExpiresAt = expiresAt,
+            });
+        }
+
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            // Concurrent insert from another throttled request — already cached, ignore
         }
     }
 
@@ -235,16 +296,27 @@ public partial class IconsController : ControllerBase
     private sealed record CachedIcon(byte[] Data, string ContentType);
 
     /// <summary>
-    /// Clear all cached favicons (both direct and resolved). Requires Admin role.
+    /// Clear all cached favicons (in-memory + persistent DB cache). Requires Admin role.
     /// </summary>
     [HttpDelete("cache")]
     [Authorize(Policy = "Admin")]
-    public IActionResult ClearCache()
+    public async Task<IActionResult> ClearCache()
     {
         if (_cache is MemoryCache mc)
             mc.Compact(1.0);
         _defaultGlobeLoaded = false;
         _defaultGlobeData = null;
-        return NoContent();
+
+        var deleted = await _db.IconCacheEntries.ExecuteDeleteAsync();
+        return Ok(new { deleted });
+    }
+
+    [HttpGet("cache/stats")]
+    [Authorize(Policy = "Admin")]
+    public async Task<IActionResult> GetCacheStats()
+    {
+        var total = await _db.IconCacheEntries.CountAsync();
+        var expired = await _db.IconCacheEntries.CountAsync(e => e.ExpiresAt < DateTime.UtcNow);
+        return Ok(new { total, expired, valid = total - expired });
     }
 }
