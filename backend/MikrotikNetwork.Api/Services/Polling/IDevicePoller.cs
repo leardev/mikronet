@@ -48,6 +48,10 @@ public class DevicePollResult
     // ARP / MAC table entries (deduplicated, best-candidate-selected)
     public IReadOnlyList<PolledArpEntry> ArpEntries { get; init; } = [];
 
+    // IPs the device has an ARP/ND row for but could not resolve to a MAC ("failed").
+    // The router already asked at Layer 2 and got no answer, so no host exists at these IPs.
+    public IReadOnlySet<string> UnresolvedArpIps { get; init; } = new HashSet<string>();
+
     // LLDP/CDP neighbors (raw, before device-ID matching)
     public IReadOnlyList<PolledNeighbor> Neighbors { get; init; } = [];
 

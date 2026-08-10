@@ -403,6 +403,7 @@ public partial class DevicePollingService(
             await SyncMikrotikClientsAsync(db, device, result.DhcpHostnames.ToDictionary(StringComparer.OrdinalIgnoreCase),
                 perClientBytes, localSubnets, routerOwnBytes,
                 result.OwnIpAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase),
+                result.UnresolvedArpIps.ToHashSet(StringComparer.OrdinalIgnoreCase),
                 secondaryIpsByMac, elapsedSeconds, rosClient, ct);
 
             // --- Persist topology from neighbors ---
@@ -1299,6 +1300,7 @@ public partial class DevicePollingService(
         List<(byte[] Network, int Prefix)> localSubnets,
         (long TxBytes, long RxBytes) routerOwnBytes,
         HashSet<string> routerOwnIps,
+        HashSet<string> unresolvedArpIps,
         Dictionary<string, HashSet<string>> secondaryIpsByMac,
         double elapsedSeconds,
         RouterOsClient? rosClient,
@@ -1321,12 +1323,37 @@ public partial class DevicePollingService(
             var existingClients = await db.Clients.ToDictionaryAsync(c => c.MacAddress.ToUpperInvariant(), ct);
             var now = DateTime.UtcNow;
 
+            // Drop ghost clients the connection-tracking fallback invented for IPs the router
+            // probed and nobody answered. Traffic to these IPs is unanswered scan/discovery noise.
+            foreach (var ip in unresolvedArpIps)
+            {
+                var ghostMac = SyntheticMacFromIp(ip).ToUpperInvariant();
+                if (!existingClients.TryGetValue(ghostMac, out var ghost)) continue;
+                db.Clients.Remove(ghost);
+                existingClients.Remove(ghostMac);
+                logger.LogDebug("Removed ghost client {Mac} for unresolved IP {Ip}", ghostMac, ip);
+            }
+
+            // Synthetic clients only exist while connection tracking keeps seeing their flows.
+            // Once a flow stops for good, retire the record instead of listing it forever.
+            var syntheticExpiry = now - SyntheticClientLifetime;
+            foreach (var mac in existingClients.Keys.ToList())
+            {
+                var candidate = existingClients[mac];
+                if (!mac.StartsWith(SyntheticMacPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                if (candidate.IpAddress == null || !IsInLocalSubnet(candidate.IpAddress, localSubnets)) continue;
+                if (candidate.LastSeenAt >= syntheticExpiry) continue;
+                db.Clients.Remove(candidate);
+                existingClients.Remove(mac);
+                logger.LogDebug("Removed expired synthetic client {Mac} ({Ip})", mac, candidate.IpAddress);
+            }
+
             // Track which IPs were serviced via ARP so we can handle the rest from connection data.
             // Pre-register IPs from ALL ARP entries (including incomplete/stale ones) to prevent
             // connection-tracking from creating synthetic duplicates for IPs that already have
             // a real client record. Incomplete entries won't mark the client as connected, but
             // they DO claim the IP to avoid duplicates.
-            var arpKnownIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var arpKnownIps = new HashSet<string>(unresolvedArpIps, StringComparer.OrdinalIgnoreCase);
             foreach (var arp in arpEntries)
             {
                 if (arp.IpAddress != null) arpKnownIps.Add(arp.IpAddress);
@@ -1628,11 +1655,17 @@ public partial class DevicePollingService(
                     .Distinct()
                     .ToListAsync(ct),
                 StringComparer.OrdinalIgnoreCase);
-            // Also include the router's own MAC and synthetic MACs
+            // Also include the router's own MAC and synthetic MACs. Synthetic clients from earlier
+            // polls must stay eligible too, otherwise a client whose flows expired never goes offline.
             deviceKnownMacs.Add(routerMacForDisconnect);
             foreach (var (ip, _) in perClientBytes)
                 if (!arpKnownIps.Contains(ip) && IsInLocalSubnet(ip, localSubnets))
                     deviceKnownMacs.Add(SyntheticMacFromIp(ip).ToUpperInvariant());
+            foreach (var (mac, existingClient) in existingClients)
+                if (mac.StartsWith(SyntheticMacPrefix, StringComparison.OrdinalIgnoreCase)
+                    && existingClient.IpAddress != null
+                    && IsInLocalSubnet(existingClient.IpAddress, localSubnets))
+                    deviceKnownMacs.Add(mac);
 
             foreach (var (mac, existingClient) in existingClients)
             {
@@ -1788,7 +1821,7 @@ public partial class DevicePollingService(
             {
                 if (clients.Count < 2) continue;
                 // Prefer the real (non-synthetic) client — synthetic MACs start with "02:00:"
-                var real = clients.FirstOrDefault(c => !c.MacAddress.StartsWith("02:00:", StringComparison.OrdinalIgnoreCase))
+                var real = clients.FirstOrDefault(c => !c.MacAddress.StartsWith(SyntheticMacPrefix, StringComparison.OrdinalIgnoreCase))
                            ?? clients.OrderByDescending(c => c.LastSeenAt).First();
                 foreach (var dup in clients.Where(c => c != real))
                 {
@@ -1945,12 +1978,18 @@ public partial class DevicePollingService(
         return false;
     }
 
+    /// <summary>Prefix of MAC addresses synthesized from an IPv4 address by <see cref="SyntheticMacFromIp"/>.</summary>
+    private const string SyntheticMacPrefix = "02:00:";
+
+    /// <summary>How long a synthetic client survives without being seen in connection tracking.</summary>
+    private static readonly TimeSpan SyntheticClientLifetime = TimeSpan.FromHours(24);
+
     private static string SyntheticMacFromIp(string ip)
     {
         if (!System.Net.IPAddress.TryParse(ip, out var addr)) return "02:00:00:00:00:00";
         var b = addr.GetAddressBytes();
         if (b.Length == 4)
-            return $"02:00:{b[0]:X2}:{b[1]:X2}:{b[2]:X2}:{b[3]:X2}";
+            return $"{SyntheticMacPrefix}{b[0]:X2}:{b[1]:X2}:{b[2]:X2}:{b[3]:X2}";
         return $"02:{b[0]:X2}:{b[1]:X2}:{b[2]:X2}:{b[3]:X2}:{b[4]:X2}";
     }
 
