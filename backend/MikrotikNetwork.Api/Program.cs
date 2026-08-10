@@ -29,7 +29,16 @@ builder.Services.AddHttpClient("UnifiApiTrustSelfSigned")
     {
         ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
     });
-builder.Services.AddHttpClient("FaviconProxy");
+builder.Services.AddHttpClient("FaviconProxy", client => client.Timeout = TimeSpan.FromSeconds(5))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        // Caps outbound sockets to Google's favicon service — paired with the
+        // in-process semaphore in IconsController, this prevents a burst of
+        // concurrent icon lookups (one per distinct app on a traffic page) from
+        // triggering a thundering herd of concurrent DNS/HTTPS connections.
+        MaxConnectionsPerServer = 4,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    });
 builder.Services.AddHttpClient("WanLookup");
 builder.Services.AddHttpClient("CloudflareIntel");
 builder.Services.AddMemoryCache();

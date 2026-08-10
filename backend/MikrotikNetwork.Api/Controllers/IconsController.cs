@@ -149,6 +149,14 @@ public partial class IconsController : ControllerBase
     private static byte[]? _defaultGlobeData;
     private static bool _defaultGlobeLoaded;
 
+    // Bounds concurrent outbound favicon fetches. A single page load can request
+    // dozens of distinct app icons at once (one <img> per unique app/vendor name);
+    // letting them all hit DNS + HTTPS to www.google.com simultaneously has been
+    // observed to crash the backend pod (SIGSEGV) and produce a burst of 502s
+    // while it restarts. Caching keeps repeat views cheap — this only throttles
+    // cold-cache bursts.
+    private static readonly SemaphoreSlim FaviconFetchThrottle = new(4, 4);
+
     private async Task<CachedIcon?> FetchFavicon(string domain)
     {
         var cacheKey = $"favicon:{domain}";
@@ -156,6 +164,7 @@ public partial class IconsController : ControllerBase
         if (_cache.TryGetValue(cacheKey, out CachedIcon? cached) && cached != null)
             return cached;
 
+        await FaviconFetchThrottle.WaitAsync();
         try
         {
             var client = _httpClientFactory.CreateClient("FaviconProxy");
@@ -193,6 +202,10 @@ public partial class IconsController : ControllerBase
         catch
         {
             return null;
+        }
+        finally
+        {
+            FaviconFetchThrottle.Release();
         }
     }
 
