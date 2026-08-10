@@ -8,7 +8,7 @@ import { MdiIcon } from '../components/MdiIcon';
 import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiRouter, mdiEarth, mdiFlagOffOutline, mdiBug } from '@mdi/js';
 import { AppIcon, FaviconImg, AsnIcon } from '../components/AppIcons';
 import { DeviceIcon, guessIcon } from '../components/DeviceIcon';
-import { formatBytes, formatBitsPerSec, buildFaviconDomains } from '../utils';
+import { formatBytes, formatBitsPerSec, buildFaviconDomains, asnToFaviconDomain } from '../utils';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { SortableHeader } from '../components/SortableHeader';
@@ -402,12 +402,24 @@ function ConnectionRow({ conn, clientIconMap, isClientFiltered, onSelectClient }
   isClientFiltered: boolean;
   onSelectClient: (clientKey: string) => void;
 }) {
+  // Domains the ASN column's icon would use — if the destination's favicon would
+  // resolve to the same domain, we hide it here to avoid showing the identical icon twice.
+  const asnIconDomains = useMemo(() => {
+    const list: string[] = [];
+    if (conn.asDomain) list.push(conn.asDomain);
+    if (conn.asName) {
+      const guess = asnToFaviconDomain(conn.asName);
+      if (guess) list.push(guess);
+    }
+    return new Set(list.map(d => d.toLowerCase()));
+  }, [conn.asName, conn.asDomain]);
+
   // asDomain is the exact ASN owner domain, so it is the last favicon fallback before the globe
   const faviconDomains = useMemo(() => {
     const list = buildFaviconDomains(conn.domain, conn.asName);
     if (conn.asDomain && !list.some(d => d.toLowerCase() === conn.asDomain!.toLowerCase())) list.push(conn.asDomain);
-    return list;
-  }, [conn.domain, conn.asName, conn.asDomain]);
+    return list.filter(d => !asnIconDomains.has(d.toLowerCase()));
+  }, [conn.domain, conn.asName, conn.asDomain, asnIconDomains]);
   const rate = conn.txRate + conn.rxRate;
   const status = !conn.isOpen
     ? { className: styles.statusClosed, label: `Closed ${formatSeconds(conn.closedSeconds)} ago` }
