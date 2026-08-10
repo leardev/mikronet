@@ -44,7 +44,7 @@ public sealed class RouterOsPoller : IDevicePoller
         var ownIps = await FetchRouterOwnIpsAsync(client, ct);
 
         // ARP / MAC table
-        var arpEntries = await PollArpEntriesAsync(client, device, lanInterfaces, ownIps, context.KnownMacIps, ct);
+        var (arpEntries, unresolvedArpIps) = await PollArpEntriesAsync(client, device, lanInterfaces, ownIps, context.KnownMacIps, ct);
 
         // DHCP hostnames
         var dhcpHostnames = await FetchDhcpHostnamesAsync(client, ct);
@@ -68,6 +68,7 @@ public sealed class RouterOsPoller : IDevicePoller
             SerialNumber = serial,
             MacAddress = mac,
             ArpEntries = arpEntries,
+            UnresolvedArpIps = unresolvedArpIps,
             Neighbors = neighbors,
             DhcpHostnames = dhcpHostnames,
             LanInterfaces = lanInterfaces,
@@ -299,12 +300,13 @@ public sealed class RouterOsPoller : IDevicePoller
 
     // ========== ARP / MAC Table ==========
 
-    private async Task<List<PolledArpEntry>> PollArpEntriesAsync(
+    private async Task<(List<PolledArpEntry> Entries, HashSet<string> UnresolvedIps)> PollArpEntriesAsync(
         RouterOsClient client, Device device,
         HashSet<string> lanInterfaces, HashSet<string> routerOwnIps,
         IReadOnlyDictionary<string, KnownMacInfo>? knownMacIps,
         CancellationToken ct)
     {
+        var unresolvedIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             var arpList = await client.ExecuteAsync("/ip/arp/print", ct);
@@ -324,12 +326,19 @@ public sealed class RouterOsPoller : IDevicePoller
             foreach (var arp in arpList)
             {
                 if (!arp.TryGetValue("address", out var ip)) continue;
-                if (!arp.TryGetValue("mac-address", out var mac)) continue;
                 if (IsLinkLocalIp(ip)) continue;
                 if (routerOwnIps.Contains(ip)) continue;
 
                 arp.TryGetValue("interface", out var iface);
                 if (lanInterfaces.Count > 0 && (iface == null || !lanInterfaces.Contains(iface))) continue;
+
+                // RouterOS leaves mac-address empty on rows it failed to resolve — record the IP
+                // so downstream code knows it was probed and answered by nobody.
+                if (!arp.TryGetValue("mac-address", out var mac) || string.IsNullOrWhiteSpace(mac))
+                {
+                    unresolvedIps.Add(ip);
+                    continue;
+                }
 
                 var isComplete = !arp.TryGetValue("complete", out var comp) || comp != "false";
 
@@ -349,33 +358,36 @@ public sealed class RouterOsPoller : IDevicePoller
             foreach (var nd in ndList)
             {
                 if (!nd.TryGetValue("address", out var ip)) continue;
-                if (!nd.TryGetValue("mac-address", out var mac)) continue;
+                var hasMac = nd.TryGetValue("mac-address", out var mac) && !string.IsNullOrWhiteSpace(mac);
                 if (IsLinkLocalIp(ip))
                 {
                     // Keep the first link-local address seen for this MAC
-                    if (!linkLocalByMac.ContainsKey(mac))
-                        linkLocalByMac[mac] = ip;
+                    if (hasMac && !linkLocalByMac.ContainsKey(mac!))
+                        linkLocalByMac[mac!] = ip;
                     continue;
                 }
                 if (routerOwnIps.Contains(ip)) continue;
 
-                if (nd.TryGetValue("status", out var ndStatus) &&
-                    (ndStatus == "failed" || ndStatus == "noarp"))
-                    continue;
-
                 nd.TryGetValue("interface", out var iface);
                 if (lanInterfaces.Count > 0 && (iface == null || !lanInterfaces.Contains(iface))) continue;
 
-                if (!candidates.TryGetValue(mac, out var c))
+                if (!hasMac ||
+                    (nd.TryGetValue("status", out var ndStatus) && (ndStatus == "failed" || ndStatus == "noarp")))
                 {
-                    candidates[mac] = (null, false, [ip], iface, []);
+                    unresolvedIps.Add(ip);
+                    continue;
+                }
+
+                if (!candidates.TryGetValue(mac!, out var c))
+                {
+                    candidates[mac!] = (null, false, [ip], iface, []);
                 }
                 else
                 {
                     if (c.Ip6s.Count < 10)
                         c.Ip6s.Add(ip);
                     if (c.Iface == null && iface != null)
-                        candidates[mac] = (c.Ip4, c.Ip4Complete, c.Ip6s, iface, c.AllIp4s);
+                        candidates[mac!] = (c.Ip4, c.Ip4Complete, c.Ip6s, iface, c.AllIp4s);
                 }
             }
 
@@ -441,15 +453,25 @@ public sealed class RouterOsPoller : IDevicePoller
                 ));
             }
 
-            _logger.LogDebug("Device {Name}: {Count} ARP/ND entries ({V6} with IPv6)",
-                device.Name, result.Count, candidates.Count(c => c.Value.Ip6s.Count > 0));
+            _logger.LogDebug("Device {Name}: {Count} ARP/ND entries ({V6} with IPv6), {Unresolved} unresolved IPs",
+                device.Name, result.Count, candidates.Count(c => c.Value.Ip6s.Count > 0), unresolvedIps.Count);
 
-            return result;
+            // An IP can have both a failed and a resolved row (e.g. same host on two interfaces).
+            foreach (var entry in result)
+            {
+                foreach (var ip4 in entry.AllIpv4Addresses) unresolvedIps.Remove(ip4);
+                if (entry.IpAddress != null) unresolvedIps.Remove(entry.IpAddress);
+                if (entry.Ipv6Addresses != null)
+                    foreach (var ip6 in entry.Ipv6Addresses.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                        unresolvedIps.Remove(ip6);
+            }
+
+            return (result, unresolvedIps);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to fetch ARP table from {Name}", device.Name);
-            return [];
+            return ([], unresolvedIps);
         }
     }
 
