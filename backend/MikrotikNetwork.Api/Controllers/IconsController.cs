@@ -159,8 +159,11 @@ public partial class IconsController : ControllerBase
     // letting them all hit DNS + HTTPS to www.google.com simultaneously has been
     // observed to crash the backend pod (SIGSEGV) and produce a burst of 502s
     // while it restarts. Caching keeps repeat views cheap — this only throttles
-    // cold-cache bursts.
-    private static readonly SemaphoreSlim FaviconFetchThrottle = new(4, 4);
+    // cold-cache bursts. Confirmed on prod (2026-08-10) that a concurrency of 4 was
+    // still enough to crash it: the aspnet:10.0-alpine base image uses musl libc, whose
+    // getaddrinfo() is not safe under concurrent resolution of not-yet-cached hosts, so
+    // this is fully serialized (1 at a time) rather than just bounded.
+    private static readonly SemaphoreSlim FaviconFetchThrottle = new(1, 1);
 
     private async Task<CachedIcon?> FetchFavicon(string domain)
     {

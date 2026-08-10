@@ -32,11 +32,10 @@ builder.Services.AddHttpClient("UnifiApiTrustSelfSigned")
 builder.Services.AddHttpClient("FaviconProxy", client => client.Timeout = TimeSpan.FromSeconds(5))
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
     {
-        // Caps outbound sockets to Google's favicon service — paired with the
-        // in-process semaphore in IconsController, this prevents a burst of
-        // concurrent icon lookups (one per distinct app on a traffic page) from
-        // triggering a thundering herd of concurrent DNS/HTTPS connections.
-        MaxConnectionsPerServer = 4,
+        // Paired with the semaphore in IconsController (also 1) — musl libc's
+        // getaddrinfo() is not safe under concurrent resolution of new hosts, so this
+        // caps outbound sockets to Google's favicon service at 1, not just "low".
+        MaxConnectionsPerServer = 1,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
     });
 builder.Services.AddHttpClient("WanLookup");
