@@ -6,9 +6,9 @@ import { api, type ActiveConnectionDto, type ClassificationExplainDto, type Clie
 import { Card, EmptyState, SkeletonTable, NumberStepper } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiRouter, mdiEarth, mdiFlagOffOutline, mdiBug } from '@mdi/js';
-import { AppIcon, FaviconImg, AsnIcon } from '../components/AppIcons';
+import { AppIcon, FaviconImg, AsnIcon, isProtocolIcon } from '../components/AppIcons';
 import { DeviceIcon, guessIcon } from '../components/DeviceIcon';
-import { formatBytes, formatBitsPerSec, buildFaviconDomains } from '../utils';
+import { formatBytes, formatBitsPerSec, buildFaviconDomains, asnToFaviconDomain } from '../utils';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { SortableHeader } from '../components/SortableHeader';
@@ -404,12 +404,29 @@ function ConnectionRow({ conn, clientIconMap, isClientFiltered, onSelectClient }
   isClientFiltered: boolean;
   onSelectClient: (clientKey: string) => void;
 }) {
+  // Domains the ASN and Application columns' icons would use — if the destination's
+  // favicon would resolve to the same domain, we hide it here to avoid showing the
+  // identical icon twice.
+  const dedupeIconDomains = useMemo(() => {
+    const list: string[] = [];
+    if (conn.asDomain) list.push(conn.asDomain);
+    if (conn.asName) {
+      const guess = asnToFaviconDomain(conn.asName);
+      if (guess) list.push(guess);
+    }
+    if (!isProtocolIcon(conn.application)) {
+      const guess = asnToFaviconDomain(conn.application);
+      if (guess) list.push(guess);
+    }
+    return new Set(list.map(d => d.toLowerCase()));
+  }, [conn.asName, conn.asDomain, conn.application]);
+
   // asDomain is the exact ASN owner domain, so it is the last favicon fallback before the globe
   const faviconDomains = useMemo(() => {
     const list = buildFaviconDomains(conn.domain, conn.asName);
     if (conn.asDomain && !list.some(d => d.toLowerCase() === conn.asDomain!.toLowerCase())) list.push(conn.asDomain);
-    return list;
-  }, [conn.domain, conn.asName, conn.asDomain]);
+    return list.filter(d => !dedupeIconDomains.has(d.toLowerCase()));
+  }, [conn.domain, conn.asName, conn.asDomain, dedupeIconDomains]);
   const rate = conn.txRate + conn.rxRate;
   // The router resets this countdown on every packet, so it is the authoritative "still alive?" signal
   const expiry = conn.timeoutSeconds !== null ? `Router drops it in ${formatSeconds(conn.timeoutSeconds)}` : null;
@@ -456,9 +473,10 @@ function ConnectionRow({ conn, clientIconMap, isClientFiltered, onSelectClient }
           )}
           {faviconDomains.length > 0 ? (
             <FaviconImg domain={faviconDomains[0]} fallbackDomains={faviconDomains.slice(1)} size={14} className={styles.rowIcon} />
-          ) : (
+          ) : !conn.countryCode ? (
+            // Flag already shown — a second, redundant globe icon isn't needed
             <MdiIcon path={mdiEarth} size={14} className={styles.rowIcon} />
-          )}
+          ) : null}
           <span className={styles.cellText}>{conn.domain ?? conn.peerIp}</span>
           {conn.domain && <span className={styles.subtle}>{conn.peerIp}</span>}
         </div>

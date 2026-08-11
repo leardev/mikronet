@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type ClientDto, type ClientUpdateDto } from '../api';
-import { Card, EmptyState, Button, SourceBadge, SkeletonTable } from '../components/ui';
+import { Card, EmptyState, Button, SourceBadge, SkeletonTable, Skeleton } from '../components/ui';
 import { DeviceIcon, ALL_ICONS, guessIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec, formatUptime, buildFaviconDomains } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
@@ -344,6 +344,64 @@ export function ClientsPage() {
   );
 }
 
+function TrafficServiceCardSkeletons({ count }: { count: number }) {
+  return (
+    <div className={styles.trafficServiceGrid}>
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className={styles.trafficServiceCard}>
+          <div className={styles.trafficServiceHeader}>
+            <div className={styles.trafficServiceIdentity}>
+              <Skeleton width={16} height={16} />
+              <div className={styles.trafficServiceTitleWrap}>
+                <Skeleton width={90} height={12} />
+                <Skeleton width={70} height={9} style={{ marginTop: 4 }} />
+              </div>
+            </div>
+            <div className={styles.trafficServiceStats}>
+              <Skeleton width={52} height={12} />
+            </div>
+          </div>
+          <div className={styles.destListCompact}>
+            {Array.from({ length: 2 }, (_, j) => (
+              <div key={j} className={styles.destRowCompact}>
+                <Skeleton width="55%" height={11} />
+                <Skeleton width={70} height={11} />
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function DestCardSkeletons({ count }: { count: number }) {
+  return (
+    <div className={styles.destCards}>
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className={styles.destCard}>
+          <div className={styles.destCardHeader}>
+            <Skeleton width={16} height={16} />
+            <Skeleton width={16} height={16} />
+            <div className={styles.destCardName}>
+              <Skeleton width="70%" height={12} />
+              <Skeleton width="45%" height={9} style={{ marginTop: 4 }} />
+            </div>
+            <Skeleton width={52} height={12} />
+          </div>
+          <div className={styles.destCardBar}>
+            <Skeleton width="100%" height={4} />
+          </div>
+          <div className={styles.destCardMetaRow}>
+            <Skeleton width={64} height={14} />
+            <Skeleton width={80} height={14} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expanded, onToggleExpand }: { client: ClientDto; onClose: () => void; onSaved: () => void; hours: number; externalOnly: boolean; expanded: boolean; onToggleExpand: () => void }) {
   const name = client.displayName || client.hostname || client.macAddress;
   const macTailValue = macTail(client.macAddress);
@@ -356,7 +414,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
     onSuccess: onSaved,
   });
 
-  const { data: trafficData } = useQuery({
+  const { data: trafficData, isLoading: trafficLoading } = useQuery({
     queryKey: ['client-traffic', client.id, hours, externalOnly],
     queryFn: () => api.getClientTraffic(client.id, hours, externalOnly),
     refetchInterval: pollIntervalFor(hours),
@@ -646,7 +704,14 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
       {/* Traffic Tab */}
       {activeTab === 'traffic' && (
         <>
-          {trafficData && trafficData.applications.length > 0 ? (
+          {trafficLoading ? (
+            <div className={styles.detailSection}>
+              <div className={styles.detailSectionTitle}>
+                <Skeleton width={160} height={12} />
+              </div>
+              <TrafficServiceCardSkeletons count={4} />
+            </div>
+          ) : trafficData && trafficData.applications.length > 0 ? (
             <div className={styles.detailSection}>
               <div className={styles.detailSectionTitle}>
                 Applications ({formatTimeRange(hours)})
@@ -749,7 +814,14 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
       {/* Destinations Tab */}
       {activeTab === 'destinations' && (
         <>
-          {trafficData && trafficData.topDestinations && trafficData.topDestinations.length > 0 ? (
+          {trafficLoading ? (
+            <div className={styles.detailSection}>
+              <div className={styles.detailSectionTitle}>
+                <Skeleton width={180} height={12} />
+              </div>
+              <DestCardSkeletons count={5} />
+            </div>
+          ) : trafficData && trafficData.topDestinations && trafficData.topDestinations.length > 0 ? (
             <div className={styles.detailSection}>
               <div className={styles.detailSectionTitle}>
                 Top Destinations ({formatTimeRange(hours)})

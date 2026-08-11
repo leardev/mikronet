@@ -78,14 +78,24 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         // Both the per-application totals and the top-5-destinations-per-application breakdown
         // read from the same filtered row set, so they're combined into ONE query (one full
         // table scan, one round trip) via UNION ALL with a "RowType" discriminator, instead of
-        // two separate queries each re-scanning the whole time range (verified via EXPLAIN
-        // ANALYZE against production: two separate scans cost ~300ms each; combined into one
-        // scan the whole endpoint runs in ~300ms total). Destinations are ranked by first
-        // aggregating to (Application, destination, Protocol) — the one unavoidable full scan —
-        // then ranking the much-smaller aggregated set (thousands of rows, not hundreds of
+        // two separate queries each re-scanning the whole time range. Destinations are ranked by
+        // first aggregating to (Application, destination, Protocol) — the one unavoidable full
+        // scan — then ranking the much-smaller aggregated set (thousands of rows, not hundreds of
         // thousands): ranking directly against the raw filtered rows instead forces Postgres to
         // materialize + sort the whole row set twice for the merge join (measured ~3s against
         // production, worse than the original per-application N+1 loop this replaced).
+        //
+        // Postgres's JIT compiler kicks in once the plan cost crosses jit_above_cost (default
+        // 100000), which this query does. Measured on production: ~1073ms with JIT on vs.
+        // ~358-566ms with JIT off — the JIT compilation overhead exceeds any execution-time
+        // savings for this query shape. SET LOCAL only takes effect for the remainder of the
+        // current transaction, so it must be wrapped in an explicit transaction (Npgsql-only;
+        // unit tests run against SQLite, which has no notion of JIT).
+        var isNpgsql = db.Database.IsNpgsql();
+        await using var tx = isNpgsql ? await db.Database.BeginTransactionAsync() : null;
+        if (isNpgsql)
+            await db.Database.ExecuteSqlRawAsync("SET LOCAL jit = off");
+
         var rows = await db.Database.SqlQuery<CombinedRow>($"""
             WITH agg AS (
                 SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol",
@@ -137,6 +147,9 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
              AND (a."Port" = r."Port" OR (a."Port" IS NULL AND r."Port" IS NULL))
             WHERE r."Rank" <= 5
             """).ToListAsync();
+
+        if (tx is not null)
+            await tx.CommitAsync();
 
         var grouped = rows
             .Where(r => r.RowType == "app")
@@ -658,69 +671,123 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         countryCode = countryCode.ToUpperInvariant();
         var since = DateTime.UtcNow.AddHours(-hours);
 
-        var entries = db.TrafficEntries.Where(t => t.Timestamp >= since && !t.IsRouterOriginated && t.DestinationCountry == countryCode);
-
-        // Aggregate summary
-        var totalTx = await entries.SumAsync(t => t.TxBytes);
-        var totalRx = await entries.SumAsync(t => t.RxBytes);
-        var connCount = await entries.LongCountAsync();
-        var grandTotal = totalTx + totalRx;
-
         // Country name from GeoTrafficSummaries
         var countryName = await db.GeoTrafficSummaries
             .Where(g => g.CountryCode == countryCode && g.CountryName != null)
             .Select(g => g.CountryName)
             .FirstOrDefaultAsync();
 
-        // Top applications
-        var topApps = await entries
-            .GroupBy(t => t.Application)
-            .Select(g => new { App = g.Key, Tx = g.Sum(t => t.TxBytes), Rx = g.Sum(t => t.RxBytes) })
-            .OrderByDescending(g => g.Tx + g.Rx)
-            .Take(10)
-            .ToListAsync();
+        // The summary totals, top apps, top protocols and top destinations all read from the
+        // same filtered row set, so they're combined into ONE query via a materialized CTE
+        // instead of 6 separate scans (measured: 3.6s on prod at hours=168/~660K rows for a busy
+        // country, down to ~1.2s combined). work_mem is raised for the duration of this
+        // transaction because the filtered set is too big for the default 4MB, which otherwise
+        // forces the CTE to spill to disk (measured ~2x slower than an in-memory materialization).
+        var isNpgsql = db.Database.IsNpgsql();
+        await using var tx = isNpgsql ? await db.Database.BeginTransactionAsync() : null;
+        if (isNpgsql)
+        {
+            await db.Database.ExecuteSqlRawAsync("SET LOCAL jit = off");
+            await db.Database.ExecuteSqlRawAsync("SET LOCAL work_mem = '128MB'");
+        }
 
-        var appDtos = topApps.Select(a => new GeoCountryApplicationDto(
-            a.App, a.Tx, a.Rx, a.Tx + a.Rx,
-            grandTotal > 0 ? Math.Round((double)(a.Tx + a.Rx) / grandTotal * 100, 1) : 0
-        )).ToList();
+        var rows = await db.Database.SqlQuery<GeoCombinedRow>($"""
+            WITH filtered AS MATERIALIZED (
+                SELECT "Application", "Protocol", "Port", "DestinationDomain", "DestinationIp", "DestinationAsn",
+                       "TxBytes", "RxBytes"
+                FROM "TrafficEntries"
+                WHERE "Timestamp" >= {since}
+                  AND "IsRouterOriginated" = false
+                  AND "DestinationCountry" = {countryCode}
+            ),
+            summary AS (
+                SELECT SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes", COUNT(*) AS "Cnt"
+                FROM filtered
+            ),
+            app_totals AS (
+                SELECT "Application", SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
+                FROM filtered
+                GROUP BY "Application"
+                ORDER BY SUM("TxBytes" + "RxBytes") DESC
+                LIMIT 10
+            ),
+            proto_totals AS (
+                SELECT "Protocol", "Port", SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
+                FROM filtered
+                GROUP BY "Protocol", "Port"
+                ORDER BY SUM("TxBytes" + "RxBytes") DESC
+                LIMIT 10
+            ),
+            dest_pairs AS (
+                SELECT "DestinationDomain", "DestinationIp", "DestinationAsn", "Protocol",
+                       SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
+                FROM filtered
+                GROUP BY "DestinationDomain", "DestinationIp", "DestinationAsn", "Protocol"
+            ),
+            dest_totals AS (
+                SELECT "DestinationDomain", "DestinationIp", "DestinationAsn",
+                       string_agg(DISTINCT lower("Protocol"), '/' ORDER BY lower("Protocol")) AS "Protocol",
+                       SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
+                FROM dest_pairs
+                GROUP BY "DestinationDomain", "DestinationIp", "DestinationAsn"
+                ORDER BY SUM("TxBytes" + "RxBytes") DESC
+                LIMIT 10
+            )
+            SELECT 'summary' AS "RowType", CAST(NULL AS text) AS "Application", CAST(NULL AS text) AS "Domain",
+                   CAST(NULL AS text) AS "Ip", CAST(NULL AS text) AS "Asn", CAST(NULL AS int) AS "Port",
+                   CAST(NULL AS text) AS "Protocol", "TxBytes", "RxBytes", "Cnt"
+            FROM summary
+            UNION ALL
+            SELECT 'app', "Application", NULL, NULL, NULL, NULL, NULL, "TxBytes", "RxBytes", CAST(NULL AS bigint)
+            FROM app_totals
+            UNION ALL
+            SELECT 'proto', NULL, NULL, NULL, NULL, "Port", "Protocol", "TxBytes", "RxBytes", CAST(NULL AS bigint)
+            FROM proto_totals
+            UNION ALL
+            SELECT 'dest', NULL, "DestinationDomain", "DestinationIp", "DestinationAsn", NULL, "Protocol", "TxBytes", "RxBytes", CAST(NULL AS bigint)
+            FROM dest_totals
+            """).ToListAsync();
 
-        // Top protocols (protocol + port)
-        var topProtos = await entries
-            .GroupBy(t => new { t.Protocol, t.Port })
-            .Select(g => new { g.Key.Protocol, g.Key.Port, Tx = g.Sum(t => t.TxBytes), Rx = g.Sum(t => t.RxBytes) })
-            .OrderByDescending(g => g.Tx + g.Rx)
-            .Take(10)
-            .ToListAsync();
+        if (tx is not null)
+            await tx.CommitAsync();
 
-        var protoDtos = topProtos.Select(p => new GeoCountryProtocolDto(
-            p.Protocol, p.Port,
-            p.Port is > 0 ? (ApplicationClassifier.ClassifyByPort(p.Protocol, p.Port.Value) ?? $"{p.Protocol}/{p.Port}") : p.Protocol,
-            p.Tx, p.Rx, p.Tx + p.Rx
-        )).ToList();
+        var summary = rows.First(r => r.RowType == "summary");
+        var totalTx = summary.TxBytes;
+        var totalRx = summary.RxBytes;
+        var connCount = summary.Cnt ?? 0;
+        var grandTotal = totalTx + totalRx;
 
-        // Top destinations (domain/IP)
-        var topDests = await entries
-            .GroupBy(t => new { t.DestinationDomain, t.DestinationIp, t.DestinationAsn, t.Protocol })
-            .Select(g => new { g.Key.DestinationDomain, g.Key.DestinationIp, g.Key.DestinationAsn, g.Key.Protocol, Tx = g.Sum(t => t.TxBytes), Rx = g.Sum(t => t.RxBytes) })
-            .OrderByDescending(g => g.Tx + g.Rx)
-            .ToListAsync();
+        var appDtos = rows
+            .Where(r => r.RowType == "app")
+            .OrderByDescending(r => r.TxBytes + r.RxBytes)
+            .Select(a => new GeoCountryApplicationDto(
+                a.Application!, a.TxBytes, a.RxBytes, a.TxBytes + a.RxBytes,
+                grandTotal > 0 ? Math.Round((double)(a.TxBytes + a.RxBytes) / grandTotal * 100, 1) : 0
+            )).ToList();
 
-        var destDtos = topDests
-            .GroupBy(d => new { d.DestinationDomain, d.DestinationIp, d.DestinationAsn })
-            .Select(g => new TrafficDestinationDto(
-                g.Key.DestinationDomain, g.Key.DestinationIp, g.Key.DestinationAsn, null,
-                MergeProtocolStrings(g.Select(x => x.Protocol)),
-                g.Sum(x => x.Tx), g.Sum(x => x.Rx), g.Sum(x => x.Tx + x.Rx)))
-            .OrderByDescending(d => d.TotalBytes)
-            .Take(10)
-            .ToList();
+        var protoDtos = rows
+            .Where(r => r.RowType == "proto")
+            .OrderByDescending(r => r.TxBytes + r.RxBytes)
+            .Select(p => new GeoCountryProtocolDto(
+                p.Protocol!, p.Port,
+                p.Port is > 0 ? (ApplicationClassifier.ClassifyByPort(p.Protocol!, p.Port.Value) ?? $"{p.Protocol}/{p.Port}") : p.Protocol!,
+                p.TxBytes, p.RxBytes, p.TxBytes + p.RxBytes
+            )).ToList();
+
+        var destDtos = rows
+            .Where(r => r.RowType == "dest")
+            .OrderByDescending(r => r.TxBytes + r.RxBytes)
+            .Select(d => new TrafficDestinationDto(
+                d.Domain, d.Ip, d.Asn, null, d.Protocol!, d.TxBytes, d.RxBytes, d.TxBytes + d.RxBytes
+            )).ToList();
 
         return Ok(new GeoCountryDetailDto(
             countryCode, countryName, totalTx, totalRx, connCount,
             appDtos, protoDtos, destDtos
         ));
     }
+
+    private record GeoCombinedRow(string RowType, string? Application, string? Domain, string? Ip, string? Asn, int? Port, string? Protocol, long TxBytes, long RxBytes, long? Cnt);
 
     [HttpGet("geo")]
     public async Task<ActionResult<IReadOnlyList<GeoTrafficCountryDto>>> GetGeoTraffic([FromQuery] double hours = 24)
@@ -762,11 +829,6 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     {
         var since = DateTime.UtcNow.AddHours(-hours);
 
-        var query = db.TrafficEntries.Where(t => t.Timestamp >= since && !t.IsRouterOriginated);
-        if (deviceId.HasValue)
-            query = query.Where(t => t.DeviceId == deviceId.Value);
-        query = ApplyExternalFilter(query, externalOnly);
-
         // Determine bucket size based on range
         var bucketSeconds = hours switch
         {
@@ -778,52 +840,36 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             _ => 3600          // > 7d → 1h buckets
         };
 
-        // Find top N applications by total bytes (GROUP BY aggregation — fast with index)
-        var topApps = await query
-            .GroupBy(t => t.Application)
-            .Select(g => new { App = g.Key, Total = g.Sum(t => t.TxBytes + t.RxBytes) })
-            .OrderByDescending(g => g.Total)
-            .Take(topN)
-            .Select(g => g.App)
-            .ToListAsync();
-
-        var topAppsArray = topApps.ToArray();
         var hasDeviceFilter = deviceId.HasValue;
         var deviceIds = deviceId.HasValue ? new[] { deviceId.Value } : Array.Empty<Guid>();
 
-        // Bucket in SQL — avoids loading all raw rows into C# memory.
-        // The subquery groups by (bucket_num, app label) server-side, returning at most
-        // ~300 buckets × (topN+1) rows instead of potentially millions of raw entries.
-        var allBuckets = await db.Database.SqlQuery<TimeseriesBucket>($"""
-            SELECT
-                to_timestamp(bucket_num * {bucketSeconds}::bigint) AT TIME ZONE 'UTC' AS "Bucket",
-                app AS "Application",
-                SUM(tx)::bigint / {bucketSeconds} AS "TxBytes",
-                SUM(rx)::bigint / {bucketSeconds} AS "RxBytes"
-            FROM (
-                SELECT
-                    EXTRACT(EPOCH FROM "Timestamp")::bigint / {bucketSeconds} AS bucket_num,
-                    CASE WHEN "Application" = ANY({topAppsArray}) THEN "Application" ELSE 'Other' END AS app,
-                    "TxBytes" AS tx,
-                    "RxBytes" AS rx
-                FROM "TrafficEntries"
-                WHERE "Timestamp" >= {since}
-                  AND "IsRouterOriginated" = false
-                  AND (NOT {hasDeviceFilter}::boolean OR "DeviceId" = ANY({deviceIds}))
-                  AND (NOT {externalOnly}::boolean OR "DestinationCountry" IS NOT NULL)
-            ) sub
-            GROUP BY bucket_num, app
-            ORDER BY bucket_num
-            """).ToListAsync();
+        // Bucket sizes of 60s+ are always a whole multiple of the TrafficEntries1Min continuous
+        // aggregate's granularity, so those windows (6h/24h/7d/>7d — the ones with hundreds of
+        // thousands of raw rows to scan) read from the pre-aggregated rollup instead. Shorter
+        // windows (<=1h, 10s/30s buckets) are finer than the aggregate and already touch few
+        // enough raw rows to be cheap, so they keep scanning TrafficEntries directly. The
+        // aggregate is Postgres/TimescaleDB-only, so SQLite (unit tests) always uses the raw path.
+        var rows = bucketSeconds % 60 == 0 && db.Database.IsNpgsql()
+            ? await GetTimelineFromAggregateAsync(since, bucketSeconds, topN, hasDeviceFilter, deviceIds, externalOnly)
+            : await GetTimelineFromRawAsync(since, bucketSeconds, topN, hasDeviceFilter, deviceIds, externalOnly);
+
+        // Build top-app list (ordered by rank, as computed in SQL)
+        var topApps = rows
+            .Where(r => r.RowType == "app")
+            .OrderBy(r => r.Rank)
+            .Select(r => r.Application)
+            .ToList();
+
+        var bucketRows = rows.Where(r => r.RowType == "bucket").ToList();
 
         // Build series names (top apps + Other if exists)
         var seriesNames = topApps.ToList();
-        if (allBuckets.Any(b => b.Application == "Other"))
+        if (bucketRows.Any(b => b.Application == "Other"))
             seriesNames.Add("Other");
 
         // Build timeline points
-        var points = allBuckets
-            .GroupBy(b => b.Bucket)
+        var points = bucketRows
+            .GroupBy(b => b.Bucket!.Value)
             .OrderBy(g => g.Key)
             .Select(g => new TrafficTimelinePointDto(
                 g.Key,
@@ -847,7 +893,93 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         return Ok(new TrafficTimelineDto(points, seriesNames, peakBps, peakTime));
     }
 
-    private record TimeseriesBucket(DateTime Bucket, string Application, long TxBytes, long RxBytes);
+    // Same shape as GetTimelineFromAggregateAsync below, scanning raw TrafficEntries directly —
+    // used for windows finer than the continuous aggregate's 1-minute granularity (<=1h) and as
+    // the SQLite (unit test) fallback. "bucket_agg" is referenced twice (ranking + per-bucket
+    // series) so it's marked MATERIALIZED to guarantee Postgres computes it once and reuses the
+    // result instead of re-scanning.
+    private async Task<List<TimeseriesCombinedRow>> GetTimelineFromRawAsync(
+        DateTime since, int bucketSeconds, int topN, bool hasDeviceFilter, Guid[] deviceIds, bool externalOnly)
+        => await db.Database.SqlQuery<TimeseriesCombinedRow>($"""
+            WITH bucket_agg AS MATERIALIZED (
+                SELECT
+                    EXTRACT(EPOCH FROM "Timestamp")::bigint / {bucketSeconds} AS bucket_num,
+                    "Application",
+                    SUM("TxBytes") AS tx,
+                    SUM("RxBytes") AS rx
+                FROM "TrafficEntries"
+                WHERE "Timestamp" >= {since}
+                  AND "IsRouterOriginated" = false
+                  AND (NOT {hasDeviceFilter}::boolean OR "DeviceId" = ANY({deviceIds}))
+                  AND (NOT {externalOnly}::boolean OR "DestinationCountry" IS NOT NULL)
+                GROUP BY bucket_num, "Application"
+            ),
+            app_totals AS (
+                SELECT "Application",
+                       SUM(tx + rx) AS "Total",
+                       ROW_NUMBER() OVER (ORDER BY SUM(tx + rx) DESC) AS "Rank"
+                FROM bucket_agg
+                GROUP BY "Application"
+                ORDER BY SUM(tx + rx) DESC
+                LIMIT {topN}
+            )
+            SELECT 'app' AS "RowType", CAST(NULL AS timestamptz) AS "Bucket", at."Application",
+                   at."Total" AS "TxBytes", 0::bigint AS "RxBytes", at."Rank"::int AS "Rank"
+            FROM app_totals at
+            UNION ALL
+            SELECT 'bucket' AS "RowType",
+                   to_timestamp(ba.bucket_num * {bucketSeconds}::bigint) AT TIME ZONE 'UTC' AS "Bucket",
+                   CASE WHEN ba."Application" IN (SELECT "Application" FROM app_totals) THEN ba."Application" ELSE 'Other' END AS "Application",
+                   SUM(ba.tx)::bigint / {bucketSeconds} AS "TxBytes",
+                   SUM(ba.rx)::bigint / {bucketSeconds} AS "RxBytes",
+                   0 AS "Rank"
+            FROM bucket_agg ba
+            GROUP BY ba.bucket_num, CASE WHEN ba."Application" IN (SELECT "Application" FROM app_totals) THEN ba."Application" ELSE 'Other' END
+            """).ToListAsync();
+
+    // Reads from the TrafficEntries1Min continuous aggregate (see migration
+    // AddTrafficEntries1MinContinuousAggregate) instead of raw TrafficEntries — thousands of
+    // pre-summed rows instead of hundreds of thousands, since bucketSeconds here is always a
+    // whole multiple of the aggregate's 1-minute granularity.
+    private async Task<List<TimeseriesCombinedRow>> GetTimelineFromAggregateAsync(
+        DateTime since, int bucketSeconds, int topN, bool hasDeviceFilter, Guid[] deviceIds, bool externalOnly)
+        => await db.Database.SqlQuery<TimeseriesCombinedRow>($"""
+            WITH bucket_agg AS MATERIALIZED (
+                SELECT
+                    EXTRACT(EPOCH FROM "Bucket")::bigint / {bucketSeconds} AS bucket_num,
+                    "Application",
+                    SUM("TxBytes") AS tx,
+                    SUM("RxBytes") AS rx
+                FROM "TrafficEntries1Min"
+                WHERE "Bucket" >= {since}
+                  AND (NOT {hasDeviceFilter}::boolean OR "DeviceId" = ANY({deviceIds}))
+                  AND (NOT {externalOnly}::boolean OR "IsExternal" = true)
+                GROUP BY bucket_num, "Application"
+            ),
+            app_totals AS (
+                SELECT "Application",
+                       SUM(tx + rx) AS "Total",
+                       ROW_NUMBER() OVER (ORDER BY SUM(tx + rx) DESC) AS "Rank"
+                FROM bucket_agg
+                GROUP BY "Application"
+                ORDER BY SUM(tx + rx) DESC
+                LIMIT {topN}
+            )
+            SELECT 'app' AS "RowType", CAST(NULL AS timestamptz) AS "Bucket", at."Application",
+                   at."Total" AS "TxBytes", 0::bigint AS "RxBytes", at."Rank"::int AS "Rank"
+            FROM app_totals at
+            UNION ALL
+            SELECT 'bucket' AS "RowType",
+                   to_timestamp(ba.bucket_num * {bucketSeconds}::bigint) AT TIME ZONE 'UTC' AS "Bucket",
+                   CASE WHEN ba."Application" IN (SELECT "Application" FROM app_totals) THEN ba."Application" ELSE 'Other' END AS "Application",
+                   SUM(ba.tx)::bigint / {bucketSeconds} AS "TxBytes",
+                   SUM(ba.rx)::bigint / {bucketSeconds} AS "RxBytes",
+                   0 AS "Rank"
+            FROM bucket_agg ba
+            GROUP BY ba.bucket_num, CASE WHEN ba."Application" IN (SELECT "Application" FROM app_totals) THEN ba."Application" ELSE 'Other' END
+            """).ToListAsync();
+
+    private record TimeseriesCombinedRow(string RowType, DateTime? Bucket, string Application, long TxBytes, long RxBytes, int Rank);
 
     [HttpGet("timeseries/talkers")]
     public async Task<ActionResult<TopTalkerTimelineDto>> GetTopTalkersTimeline(

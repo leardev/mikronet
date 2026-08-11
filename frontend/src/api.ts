@@ -247,6 +247,7 @@ export interface AppSettingsDto {
   retentionClientSessionsDays: number;
   retentionDnsQueriesDays: number;
   retentionLogsDays: number;
+  retentionIconCacheDays: number;
 }
 
 export interface AppSettingsUpdateDto {
@@ -259,6 +260,7 @@ export interface AppSettingsUpdateDto {
   retentionClientSessionsDays?: number;
   retentionDnsQueriesDays?: number;
   retentionLogsDays?: number;
+  retentionIconCacheDays?: number;
 }
 
 export interface DataPurgeResultDto {

@@ -31,7 +31,7 @@ public class SettingsControllerTests
         var controller = new SettingsController(db, MockHub.Create());
 
         // Override seeded traffic days (14) to 60
-        var result = await controller.UpdateSettings(new AppSettingsUpdateDto(false, 60, null, null, null, null, null, null, null));
+        var result = await controller.UpdateSettings(new AppSettingsUpdateDto(false, 60, null, null, null, null, null, null, null, null));
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var settings = Assert.IsType<AppSettingsDto>(okResult.Value);
         Assert.False(settings.DnsEnrichment);
@@ -43,7 +43,7 @@ public class SettingsControllerTests
     {
         var db = TestDbContextFactory.Create();
         var controller = new SettingsController(db, MockHub.Create());
-        var dto = new AppSettingsUpdateDto(null, 0, null, null, null, null, null, null, null);
+        var dto = new AppSettingsUpdateDto(null, 0, null, null, null, null, null, null, null, null);
 
         var result = await controller.UpdateSettings(dto);
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
@@ -56,7 +56,7 @@ public class SettingsControllerTests
     {
         var db = TestDbContextFactory.Create();
         var controller = new SettingsController(db, MockHub.Create());
-        var dto = new AppSettingsUpdateDto(null, 99999, null, null, null, null, null, null, null);
+        var dto = new AppSettingsUpdateDto(null, 99999, null, null, null, null, null, null, null, null);
 
         var result = await controller.UpdateSettings(dto);
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
@@ -70,13 +70,13 @@ public class SettingsControllerTests
         var db = TestDbContextFactory.Create();
         var controller = new SettingsController(db, MockHub.Create());
 
-        await controller.UpdateSettings(new AppSettingsUpdateDto(false, null, null, null, null, null, null, null, null));
+        await controller.UpdateSettings(new AppSettingsUpdateDto(false, null, null, null, null, null, null, null, null, null));
         var result = await controller.GetSettings();
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var settings = Assert.IsType<AppSettingsDto>(okResult.Value);
         Assert.False(settings.DnsEnrichment);
 
-        await controller.UpdateSettings(new AppSettingsUpdateDto(true, null, null, null, null, null, null, null, null));
+        await controller.UpdateSettings(new AppSettingsUpdateDto(true, null, null, null, null, null, null, null, null, null));
         result = await controller.GetSettings();
         okResult = Assert.IsType<OkObjectResult>(result.Result);
         settings = Assert.IsType<AppSettingsDto>(okResult.Value);
@@ -89,7 +89,7 @@ public class SettingsControllerTests
         var db = TestDbContextFactory.Create();
         // retention.latency.days is seeded as "30", update to 45
         var controller = new SettingsController(db, MockHub.Create());
-        var result = await controller.UpdateSettings(new AppSettingsUpdateDto(null, null, 45, null, null, null, null, null, null));
+        var result = await controller.UpdateSettings(new AppSettingsUpdateDto(null, null, 45, null, null, null, null, null, null, null));
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var settings = Assert.IsType<AppSettingsDto>(okResult.Value);
         Assert.Equal(45, settings.RetentionLatencyDays);
@@ -146,7 +146,7 @@ public class SettingsControllerTests
         var db = TestDbContextFactory.Create();
         var controller = new SettingsController(db, MockHub.Create());
 
-        var result = await controller.UpdateSettings(new AppSettingsUpdateDto(null, null, null, null, null, null, null, null, 14));
+        var result = await controller.UpdateSettings(new AppSettingsUpdateDto(null, null, null, null, null, null, null, null, 14, null));
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var settings = Assert.IsType<AppSettingsDto>(okResult.Value);
         Assert.Equal(14, settings.RetentionLogsDays);
@@ -159,13 +159,13 @@ public class SettingsControllerTests
         var controller = new SettingsController(db, MockHub.Create());
 
         // Min clamp
-        var result = await controller.UpdateSettings(new AppSettingsUpdateDto(null, null, null, null, null, null, null, null, 0));
+        var result = await controller.UpdateSettings(new AppSettingsUpdateDto(null, null, null, null, null, null, null, null, 0, null));
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var settings = Assert.IsType<AppSettingsDto>(okResult.Value);
         Assert.Equal(1, settings.RetentionLogsDays);
 
         // Max clamp
-        result = await controller.UpdateSettings(new AppSettingsUpdateDto(null, null, null, null, null, null, null, null, 9999));
+        result = await controller.UpdateSettings(new AppSettingsUpdateDto(null, null, null, null, null, null, null, null, 9999, null));
         okResult = Assert.IsType<OkObjectResult>(result.Result);
         settings = Assert.IsType<AppSettingsDto>(okResult.Value);
         Assert.Equal(3650, settings.RetentionLogsDays);

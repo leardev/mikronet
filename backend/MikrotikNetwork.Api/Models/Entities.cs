@@ -793,3 +793,25 @@ public class DomainCategoryCache
     /// <summary>Cache expires after this time. Re-fetch from API when expired.</summary>
     public DateTime ExpiresAt { get; set; } = DateTime.UtcNow.AddDays(7);
 }
+
+/// <summary>
+/// Persistent favicon cache (survives pod restarts/redeploys, unlike the in-process
+/// IMemoryCache layer in front of it). Keyed by the same "favicon:{domain}" key used
+/// by IconsController.FetchFavicon. TTL is configurable via "retention.iconCache.days".
+/// </summary>
+public class IconCacheEntry
+{
+    public long Id { get; set; }
+
+    [Required, MaxLength(300)]
+    public string CacheKey { get; set; } = string.Empty;
+
+    public byte[] Data { get; set; } = [];
+
+    [MaxLength(100)]
+    public string ContentType { get; set; } = "image/png";
+
+    public DateTime FetchedAt { get; set; } = DateTime.UtcNow;
+
+    public DateTime ExpiresAt { get; set; } = DateTime.UtcNow.AddDays(30);
+}

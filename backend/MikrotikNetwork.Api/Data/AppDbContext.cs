@@ -46,6 +46,7 @@ public class AppDbContext : DbContext
     public DbSet<DnsQuery> DnsQueries => Set<DnsQuery>();
     public DbSet<CloudflareConfig> CloudflareConfigs => Set<CloudflareConfig>();
     public DbSet<DomainCategoryCache> DomainCategoryCache => Set<DomainCategoryCache>();
+    public DbSet<IconCacheEntry> IconCacheEntries => Set<IconCacheEntry>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -297,6 +298,13 @@ public class AppDbContext : DbContext
         {
             e.HasKey(c => c.Id);
             e.HasIndex(c => c.Domain).IsUnique();
+            e.HasIndex(c => c.ExpiresAt);
+        });
+
+        modelBuilder.Entity<IconCacheEntry>(e =>
+        {
+            e.HasKey(c => c.Id);
+            e.HasIndex(c => c.CacheKey).IsUnique();
             e.HasIndex(c => c.ExpiresAt);
         });
 
