@@ -17,7 +17,7 @@ import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useUrlState, useUrlArrayState } from '../hooks/useUrlState';
 import styles from './ConnectionsPage.module.css';
 
-type SortKey = 'client' | 'destination' | 'application' | 'protocol' | 'port' | 'sourcePort' | 'asn' | 'connections' | 'rxBytes' | 'txBytes' | 'totalBytes' | 'rate';
+type SortKey = 'client' | 'destination' | 'application' | 'protocol' | 'port' | 'sourcePort' | 'asn' | 'connections' | 'rxBytes' | 'txBytes' | 'totalBytes' | 'rate' | 'idle';
 type SortDir = 'asc' | 'desc';
 
 /** Fixed auto-refresh interval — the manual refresh button covers the rest. */
@@ -101,6 +101,7 @@ function getSortValue(c: ActiveConnectionDto, key: SortKey): string | number {
     case 'txBytes': return c.txBytes;
     case 'totalBytes': return c.totalBytes;
     case 'rate': return c.txRate + c.rxRate;
+    case 'idle': return c.isActive ? -1 : (c.idleSeconds ?? -1);
     default: return 0;
   }
 }
@@ -237,8 +238,8 @@ export function ConnectionsPage() {
   }
 
   const { widths: colWidths, startResize, activeCol } = useResizableColumns(
-    'connections-cols-v4',
-    [34, 280, 300, 170, 70, 80, 80, 240, 70, 110, 110, 110, 110],
+    'connections-cols-v5',
+    [34, 280, 300, 170, 70, 80, 80, 240, 70, 110, 110, 110, 110, 100],
   );
 
   const observerRef = useRef<ResizeObserver | null>(null);
@@ -342,7 +343,7 @@ export function ConnectionsPage() {
 
       <Card>
         {isLoading ? (
-          <SkeletonTable cols={13} rows={12} />
+          <SkeletonTable cols={14} rows={12} />
         ) : sorted.length === 0 ? (
           <EmptyState
             icon={<MdiIcon path={mdiSwapHorizontal} size={24} />}
@@ -370,6 +371,7 @@ export function ConnectionsPage() {
                   <SortableHeader label="Upload" sortId="txBytes" align="right" colIndex={10} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
                   <SortableHeader label="Total" sortId="totalBytes" align="right" colIndex={11} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
                   <SortableHeader label="Rate" sortId="rate" align="right" colIndex={12} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  <SortableHeader label="Idle" sortId="idle" align="right" colIndex={13} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
                 </tr>
               </thead>
               <tbody>
@@ -409,11 +411,13 @@ function ConnectionRow({ conn, clientIconMap, isClientFiltered, onSelectClient }
     return list;
   }, [conn.domain, conn.asName, conn.asDomain]);
   const rate = conn.txRate + conn.rxRate;
+  // The router resets this countdown on every packet, so it is the authoritative "still alive?" signal
+  const expiry = conn.timeoutSeconds !== null ? `Router drops it in ${formatSeconds(conn.timeoutSeconds)}` : null;
   const status = !conn.isOpen
     ? { className: styles.statusClosed, label: `Closed ${formatSeconds(conn.closedSeconds)} ago` }
     : conn.isActive
-      ? { className: styles.statusActive, label: 'Transferring' }
-      : { className: styles.statusIdle, label: `Open · no traffic for ${formatSeconds(conn.idleSeconds)}` };
+      ? { className: styles.statusActive, label: `Transferring${expiry ? ` · ${expiry}` : ''}` }
+      : { className: styles.statusIdle, label: `Open · no traffic for ${formatSeconds(conn.idleSeconds)}${expiry ? ` · ${expiry}` : ''}` };
 
   return (
     <tr>
@@ -489,6 +493,9 @@ function ConnectionRow({ conn, clientIconMap, isClientFiltered, onSelectClient }
       <td className={styles.thRight}>{formatBytes(conn.totalBytes)}</td>
       <td className={`${styles.thRight} ${rate > 0 ? styles.activeRate : styles.subtleCell}`}>
         {rate > 0 ? formatBitsPerSec(rate) : '—'}
+      </td>
+      <td className={`${styles.thRight} ${styles.subtleCell}`} title={status.label}>
+        {conn.isOpen && !conn.isActive ? formatSeconds(conn.idleSeconds) : '—'}
       </td>
     </tr>
   );

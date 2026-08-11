@@ -430,7 +430,10 @@ public record ActiveConnectionDto(
     // Whether the router still tracks the connection; false once it has been torn down
     bool IsOpen,
     // Seconds since the router dropped the connection; null while it is still open
-    double? ClosedSeconds
+    double? ClosedSeconds,
+    // RouterOS conntrack countdown: seconds until the router discards the entry by itself.
+    // Reset on every packet, so a low value on a long timeout means the flow is long dead.
+    double? TimeoutSeconds
 );
 
 // === ARP / Clients DTOs ===

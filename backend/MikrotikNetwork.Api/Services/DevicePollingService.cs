@@ -245,6 +245,7 @@ public partial class DevicePollingService(
                 TxRate = 0,
                 RxRate = 0,
                 ClosedSeconds = (now - e.ClosedAt).TotalSeconds,
+                TimeoutSeconds = null,
             })
             .OrderByDescending(c => c.TotalBytes)];
     }
@@ -697,6 +698,54 @@ public partial class DevicePollingService(
 
     // ========== DNS Cache → IP→Domain Reverse Map ==========
 
+    /// <summary>
+    /// Parses a RouterOS duration such as "13h41m34s", "1d2h" or "9m59s" into seconds.
+    /// Returns null for the empty/absent values RouterOS uses on non-expiring entries.
+    /// </summary>
+    public static double? ParseRouterOsDuration(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+
+        double total = 0;
+        double current = 0;
+        var sawDigit = false;
+        var sawUnit = false;
+
+        foreach (var c in value)
+        {
+            if (char.IsAsciiDigit(c))
+            {
+                current = current * 10 + (c - '0');
+                sawDigit = true;
+                continue;
+            }
+
+            if (!sawDigit) return null;
+
+            var multiplier = c switch
+            {
+                'w' => 604800d,
+                'd' => 86400d,
+                'h' => 3600d,
+                'm' => 60d,
+                's' => 1d,
+                _ => -1d,
+            };
+            if (multiplier < 0) return null;
+
+            total += current * multiplier;
+            current = 0;
+            sawDigit = false;
+            sawUnit = true;
+        }
+
+        // A bare number (no unit at all) is reported in seconds by some RouterOS builds
+        if (sawDigit) total += current;
+        else if (!sawUnit) return null;
+
+        return total;
+    }
+
     private async Task PollDnsCacheAsync(RouterOsClient client, CancellationToken ct)
     {
         var countBefore = _dnsReverseMap.Count;
@@ -814,7 +863,7 @@ public partial class DevicePollingService(
             var liveConns = new Dictionary<(string ClientIp, string PeerIp, int Port, string Proto),
                 (string? Mac, string? Domain, string App, string? AsName, string? AsDomain, string? CountryCode,
                  string? CountryName, long Tx, long Rx, long DeltaTx, long DeltaRx, int Count, string? TcpState,
-                 bool IsRouterOwn, int? SrcPort, bool HasNewConn)>();
+                 bool IsRouterOwn, int? SrcPort, bool HasNewConn, double? Timeout)>();
 
             int skippedNoProto = 0, skippedSrcNotLocal = 0;
             foreach (var conn in allConnections)
@@ -830,6 +879,7 @@ public partial class DevicePollingService(
                 conn.TryGetValue("repl-fasttrack-bytes", out var replFtStr);
                 conn.TryGetValue("reply-src-address", out var replySrcAddrRaw);
                 conn.TryGetValue("tcp-state", out var tcpState);
+                conn.TryGetValue("timeout", out var timeoutRaw);
 
                 // Require src-address + dst-address: real connection entries always have both.
                 // DNS cache/static entries (which can contaminate the stream after a desync)
@@ -943,6 +993,7 @@ public partial class DevicePollingService(
                 // the router's actual connection table.
                 var connAggKey = (clientIp, peerIp, dstPort ?? 0, proto.ToUpperInvariant());
                 ipToMac.TryGetValue(clientIp, out var clientMac);
+                var timeout = ParseRouterOsDuration(timeoutRaw);
                 if (liveConns.TryGetValue(connAggKey, out var lc))
                 {
                     liveConns[connAggKey] = (lc.Mac ?? clientMac, lc.Domain ?? dstDomain, lc.App, lc.AsName ?? dstAsn,
@@ -950,13 +1001,15 @@ public partial class DevicePollingService(
                         lc.Tx + totalTx, lc.Rx + totalRx, lc.DeltaTx + deltaForTx, lc.DeltaRx + deltaForRx,
                         lc.Count + 1, lc.TcpState ?? tcpState, lc.IsRouterOwn,
                         // Ephemeral source ports differ per connection — only keep a shared one
-                        lc.SrcPort == srcPort ? lc.SrcPort : null, lc.HasNewConn || isNewConn);
+                        lc.SrcPort == srcPort ? lc.SrcPort : null, lc.HasNewConn || isNewConn,
+                        // Freshest member wins: the aggregate lives as long as its longest-lived connection
+                        lc.Timeout is null || timeout > lc.Timeout ? timeout : lc.Timeout);
                 }
                 else
                 {
                     liveConns[connAggKey] = (clientMac, dstDomain, app, dstAsn, geo?.AsDomain,
                         geo?.CountryCode == "??" ? null : geo?.CountryCode, geo?.CountryName,
-                        totalTx, totalRx, deltaForTx, deltaForRx, 1, tcpState, isRouterOwn, srcPort, isNewConn);
+                        totalTx, totalRx, deltaForTx, deltaForRx, 1, tcpState, isRouterOwn, srcPort, isNewConn, timeout);
                 }
 
                 // Skip if no new bytes (connection was already tracked)
@@ -1150,7 +1203,8 @@ public partial class DevicePollingService(
                         IsActive: isActive,
                         IdleSeconds: idleSeconds,
                         IsOpen: true,
-                        ClosedSeconds: null);
+                        ClosedSeconds: null,
+                        TimeoutSeconds: kv.Value.Timeout);
                 })
                 .OrderByDescending(c => c.TotalBytes)
                 .Take(MaxLiveConnections)

@@ -330,6 +330,8 @@ export interface ActiveConnectionDto {
   idleSeconds: number | null;
   isOpen: boolean;
   closedSeconds: number | null;
+  /** RouterOS conntrack countdown until the router discards the entry; reset on every packet. */
+  timeoutSeconds: number | null;
 }
 
 export interface ArpEntryDto {
