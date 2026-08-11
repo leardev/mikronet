@@ -59,31 +59,48 @@ public class MmdbUpdateService(
         var dir = Path.GetDirectoryName(dbPath);
         if (dir != null) Directory.CreateDirectory(dir);
 
-        var url = $"https://ipinfo.io/data/ipinfo_lite.mmdb?token={token}";
+        // Prefer the IPv6-only endpoint, falling back to the dual-stack one if unreachable
+        string[] urls =
+        [
+            $"https://v6.ipinfo.io/data/ipinfo_lite.mmdb?token={token}",
+            $"https://ipinfo.io/data/ipinfo_lite.mmdb?token={token}"
+        ];
 
-        try
+        using var http = new HttpClient { Timeout = DownloadTimeout };
+
+        for (var i = 0; i < urls.Length; i++)
         {
-            using var http = new HttpClient { Timeout = DownloadTimeout };
-            logger.LogInformation("Downloading IPinfo Lite MMDB...");
+            var url = urls[i];
+            var isLastAttempt = i == urls.Length - 1;
 
-            using var response = await http.GetAsync(url, ct);
-            response.EnsureSuccessStatusCode();
-
-            var tempPath = dbPath + ".tmp";
-            await using (var stream = await response.Content.ReadAsStreamAsync(ct))
-            await using (var fileStream = File.Create(tempPath))
+            try
             {
-                await stream.CopyToAsync(fileStream, ct);
+                logger.LogInformation("Downloading IPinfo Lite MMDB from {Host}...", new Uri(url).Host);
+
+                using var response = await http.GetAsync(url, ct);
+                response.EnsureSuccessStatusCode();
+
+                var tempPath = dbPath + ".tmp";
+                await using (var stream = await response.Content.ReadAsStreamAsync(ct))
+                await using (var fileStream = File.Create(tempPath))
+                {
+                    await stream.CopyToAsync(fileStream, ct);
+                }
+
+                File.Move(tempPath, dbPath, overwrite: true);
+                logger.LogInformation("IPinfo Lite MMDB downloaded to {Path}", dbPath);
+
+                geoIpService.ReloadDatabase();
+                return;
             }
-
-            File.Move(tempPath, dbPath, overwrite: true);
-            logger.LogInformation("IPinfo Lite MMDB downloaded to {Path}", dbPath);
-
-            geoIpService.ReloadDatabase();
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Failed to download IPinfo Lite MMDB");
+            catch (Exception ex) when (!isLastAttempt)
+            {
+                logger.LogWarning(ex, "Failed to download IPinfo Lite MMDB from {Host} — retrying via fallback", new Uri(url).Host);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to download IPinfo Lite MMDB");
+            }
         }
     }
 }
