@@ -2029,7 +2029,8 @@
         "ports": [
           8008,
           8009
-        ]
+        ],
+        "generic": true
       },
       {
         "app": "Spotify Connect",
