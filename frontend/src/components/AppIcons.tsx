@@ -310,6 +310,11 @@ function ResolveIcon({ name, size = 16, fallback }: { name: string; size?: numbe
 /* ------------------------------------------------------------------ */
 /*  AppIcon — primary export, renders favicon or lucide icon          */
 /* ------------------------------------------------------------------ */
+/** True if `name` renders as a built-in protocol icon (no favicon lookup) */
+export function isProtocolIcon(name: string): boolean {
+  return name in PROTOCOL_ICONS;
+}
+
 export function AppIcon({ name, size: iconSize = 16 }: { name: string; size?: number }) {
   // 1. Try protocol icon (instant, no network request)
   const proto = PROTOCOL_ICONS[name];
