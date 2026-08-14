@@ -19,6 +19,7 @@ public class ConnectionsController(AppDbContext db, DevicePollingService polling
     /// </summary>
     /// <param name="maxClosedSeconds">How long a connection stays listed after the router drops it; 0 hides closed connections.</param>
     /// <param name="activeOnly">Only return connections that transferred data during the last poll.</param>
+    /// <param name="client">Comma-separated list of clients to keep: each entry is matched as an exact MAC or IP, or as a substring of the client name.</param>
     [HttpGet("active")]
     public async Task<ActionResult<IReadOnlyList<ActiveConnectionDto>>> GetActive(
         [FromQuery] string? protocol = null,
@@ -30,6 +31,7 @@ public class ConnectionsController(AppDbContext db, DevicePollingService polling
         [FromQuery] int limit = 500)
     {
         var connections = pollingService.ActiveConnections;
+        var clientTokens = client?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
 
         var clients = await db.Clients
             .Select(c => new { c.Id, c.MacAddress, c.IpAddress, c.Ipv6Address, c.Hostname, c.DisplayName, c.Icon })
@@ -61,17 +63,30 @@ public class ConnectionsController(AppDbContext db, DevicePollingService polling
             if (conn.ClientMac != null && byMac.TryGetValue(conn.ClientMac, out var m)) match = m;
             else if (byIp.TryGetValue(conn.ClientIp, out var i)) match = i;
 
-            if (client != null)
-            {
-                var haystack = $"{match?.Name} {conn.ClientIp} {conn.ClientMac}";
-                if (!haystack.Contains(client, StringComparison.OrdinalIgnoreCase)) continue;
-            }
+            if (clientTokens.Length > 0 && !MatchesAnyClient(conn, match?.Name, clientTokens)) continue;
 
             result.Add(match is null
                 ? conn
                 : conn with { ClientName = match.Value.Name, ClientIcon = match.Value.Icon, ClientId = match.Value.Id });
         }
 
-        return Ok(result.Take(Math.Clamp(limit, 1, 2000)).ToList());
+        // The cap must drop the least interesting flows rather than an arbitrary slice: an unsorted
+        // truncation makes rows appear and vanish between polls for no visible reason.
+        return Ok(result
+            .OrderByDescending(c => c.TxRate + c.RxRate)
+            .ThenByDescending(c => c.TotalBytes)
+            .Take(Math.Clamp(limit, 1, 2000))
+            .ToList());
+    }
+
+    private static bool MatchesAnyClient(ActiveConnectionDto conn, string? name, string[] tokens)
+    {
+        foreach (var token in tokens)
+        {
+            if (conn.ClientMac != null && string.Equals(conn.ClientMac, token, StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(conn.ClientIp, token, StringComparison.OrdinalIgnoreCase)) return true;
+            if (name != null && name.Contains(token, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
     }
 }

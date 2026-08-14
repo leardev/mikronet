@@ -344,14 +344,20 @@ public partial class DevicePollingService(
             // --- Persist ARP entries ---
             var secondaryIpsByMac = await PersistArpEntriesAsync(db, device, result.ArpEntries, ct);
 
-            // --- Apply DHCP hostnames to ARP entries that lack them, and build IP → MAC lookup ---
-            // Load all ARP entries once: hostname update only touches entries with Hostname == null,
-            // but the IP → MAC map needs all entries. A single query covers both.
+            // --- Apply DHCP hostnames to ARP entries, and build IP → MAC lookup ---
+            // The lease host-name is re-applied on every poll, never just when missing: one MAC can
+            // serve different machines over time (docking stations, USB NICs, swapped SD cards), and
+            // the current lease is the only signal that tells us which one is plugged in right now.
             var arpForMapping = await db.ArpEntries.Where(a => a.DeviceId == device.Id).ToListAsync(ct);
-            foreach (var arp in arpForMapping.Where(a => a.Hostname == null))
+            foreach (var arp in arpForMapping)
             {
-                if (result.DhcpHostnames.TryGetValue(arp.MacAddress.ToUpperInvariant(), out var hostname))
+                if (result.DhcpHostnames.TryGetValue(arp.MacAddress.ToUpperInvariant(), out var hostname) &&
+                    !string.Equals(arp.Hostname, hostname, StringComparison.Ordinal))
+                {
+                    logger.LogDebug("Device {Name}: hostname for {Mac} changed {Old} → {New}",
+                        device.Name, arp.MacAddress, arp.Hostname ?? "(none)", hostname);
                     arp.Hostname = hostname;
+                }
             }
 
             var ipToMac = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -629,7 +635,7 @@ public partial class DevicePollingService(
                     entry.Interface = polled.Interface;
                 entry.IsComplete = polled.IsComplete;
                 entry.LastSeenAt = now;
-                if (entry.Hostname == null && polled.Hostname != null)
+                if (polled.Hostname != null)
                     entry.Hostname = polled.Hostname;
             }
             else
@@ -1428,9 +1434,9 @@ public partial class DevicePollingService(
                 if (!arp.IsComplete) continue;
 
                 var macUpper = arp.MacAddress.ToUpperInvariant();
-                var hostname = arp.Hostname;
-                if (hostname == null && dhcpHostnames.TryGetValue(macUpper, out var dhcpName))
-                    hostname = dhcpName;
+                // The active DHCP lease outranks the stored ARP hostname: it is the only source that
+                // follows a MAC to whichever machine currently owns it (e.g. a shared docking station).
+                var hostname = dhcpHostnames.TryGetValue(macUpper, out var dhcpName) ? dhcpName : arp.Hostname;
                 // Fall back to router DNS cache / static entries (covers static-IP hosts like PVE)
                 if (hostname == null && arp.IpAddress != null && _dnsReverseMap.TryGetValue(arp.IpAddress, out var dnsName))
                     hostname = dnsName.Name;

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
@@ -13,6 +13,7 @@ import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { SortableHeader } from '../components/SortableHeader';
 import { FilterCombobox, type FilterComboboxOption } from '../components/FilterCombobox';
+import { ColumnPicker } from '../components/ColumnPicker';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useUrlState, useUrlArrayState } from '../hooks/useUrlState';
 import styles from './ConnectionsPage.module.css';
@@ -33,8 +34,42 @@ const CLOSED_LIMITS = [
 ];
 const DEFAULT_CLOSED_LIMIT = '30';
 
+/** Every data column, in display order. Index 0 of the width array is the fixed status dot. */
+const COLUMNS: readonly { id: SortKey; label: string; align?: 'right' }[] = [
+  { id: 'client', label: 'Client' },
+  { id: 'destination', label: 'Destination' },
+  { id: 'application', label: 'Application' },
+  { id: 'protocol', label: 'Proto' },
+  { id: 'sourcePort', label: 'Src Port', align: 'right' },
+  { id: 'port', label: 'Dst Port', align: 'right' },
+  { id: 'asn', label: 'ASN' },
+  { id: 'connections', label: 'Conns', align: 'right' },
+  { id: 'rxBytes', label: 'Download', align: 'right' },
+  { id: 'txBytes', label: 'Upload', align: 'right' },
+  { id: 'totalBytes', label: 'Total', align: 'right' },
+  { id: 'rate', label: 'Rate', align: 'right' },
+  { id: 'idle', label: 'Idle', align: 'right' },
+];
+const COLUMN_WIDTH_INDEX: Record<SortKey, number> = Object.fromEntries(COLUMNS.map((c, i) => [c.id, i + 1])) as Record<SortKey, number>;
+const COLUMNS_STORAGE_KEY = 'connections-visible-cols-v1';
+
 // Client, destination and ASN share any width left over on wide screens
 const FLEX_COLUMNS = [1, 2, 7];
+
+function loadVisibleColumns(): Set<SortKey> {
+  try {
+    const raw = localStorage.getItem(COLUMNS_STORAGE_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        // Filtered through COLUMNS so a renamed or removed column can't resurrect a broken layout
+        const ids = COLUMNS.filter(c => parsed.includes(c.id)).map(c => c.id);
+        if (ids.length > 0) return new Set(ids);
+      }
+    }
+  } catch { /* ignore */ }
+  return new Set(COLUMNS.map(c => c.id));
+}
 
 function formatSeconds(seconds: number | null): string {
   if (seconds === null || seconds < 0) return '—';
@@ -48,31 +83,41 @@ function clientLabel(c: ActiveConnectionDto): string {
   return c.clientName ?? c.clientIp;
 }
 
+type ClientInfo = { icon: string; name: string };
+type ClientLookup = { byMac: Map<string, ClientInfo>; byIp: Map<string, ClientInfo> };
+
 /**
- * Real client icons (matching the Clients page): explicit user-set icon, or the same
+ * Real client names and icons (matching the Clients page): explicit user-set icon, or the same
  * hostname/vendor guess the Clients page falls back to. Keyed by MAC (primary) and IP
  * (secondary, for hosts without a MAC match e.g. some IPv6-only entries).
  */
-function buildClientIconMap(clientsList: ClientDto[] | undefined): { byMac: Map<string, string>; byIp: Map<string, string> } {
-  const byMac = new Map<string, string>();
-  const byIp = new Map<string, string>();
+function buildClientLookup(clientsList: ClientDto[] | undefined): ClientLookup {
+  const byMac = new Map<string, ClientInfo>();
+  const byIp = new Map<string, ClientInfo>();
   for (const c of clientsList ?? []) {
-    const icon = c.icon && c.icon !== 'unknown' ? c.icon : guessIcon(c.hostname, c.macVendor);
-    byMac.set(c.macAddress.toUpperCase(), icon);
-    if (c.ipAddress) byIp.set(c.ipAddress, icon);
+    const info: ClientInfo = {
+      icon: c.icon && c.icon !== 'unknown' ? c.icon : guessIcon(c.hostname, c.macVendor),
+      name: c.displayName ?? c.hostname ?? c.macAddress,
+    };
+    byMac.set(c.macAddress.toUpperCase(), info);
+    if (c.ipAddress) byIp.set(c.ipAddress, info);
     if (c.ipv6Address) {
-      for (const ip6 of c.ipv6Address.split(',').map(s => s.trim()).filter(Boolean)) byIp.set(ip6, icon);
+      for (const ip6 of c.ipv6Address.split(',').map(s => s.trim()).filter(Boolean)) byIp.set(ip6, info);
     }
   }
   return { byMac, byIp };
 }
 
-function resolveClientIcon(conn: ActiveConnectionDto, map: { byMac: Map<string, string>; byIp: Map<string, string> }): string {
+function lookupClient(conn: ActiveConnectionDto, map: ClientLookup): ClientInfo | undefined {
   if (conn.clientMac) {
-    const icon = map.byMac.get(conn.clientMac.toUpperCase());
-    if (icon) return icon;
+    const info = map.byMac.get(conn.clientMac.toUpperCase());
+    if (info) return info;
   }
-  return map.byIp.get(conn.clientIp) ?? conn.clientIcon ?? 'unknown';
+  return map.byIp.get(conn.clientIp);
+}
+
+function resolveClientIcon(conn: ActiveConnectionDto, map: ClientLookup): string {
+  return lookupClient(conn, map)?.icon ?? conn.clientIcon ?? 'unknown';
 }
 
 /**
@@ -118,10 +163,21 @@ export function ConnectionsPage() {
   const [asnFilter, setAsnFilter] = useUrlArrayState('asn');
   const [closedLimit, setClosedLimit] = useUrlState<string>('closed', DEFAULT_CLOSED_LIMIT);
   const [hideIdle, setHideIdle] = useUrlState<string>('hideIdle');
+  const [visibleColumns, setVisibleColumns] = useState<Set<SortKey>>(loadVisibleColumns);
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['connections-active', closedLimit],
-    queryFn: () => api.getActiveConnections(2000, Number(closedLimit ?? DEFAULT_CLOSED_LIMIT)),
+  useEffect(() => {
+    try { localStorage.setItem(COLUMNS_STORAGE_KEY, JSON.stringify([...visibleColumns])); } catch { /* ignore */ }
+  }, [visibleColumns]);
+
+  const columns = useMemo(() => COLUMNS.filter(c => visibleColumns.has(c.id)), [visibleColumns]);
+
+  // Sent to the server so the result cap is applied *after* the client filter — otherwise a
+  // quiet host's flows can fall outside the cap and the table looks empty until the next poll.
+  const clientFilterParam = useMemo(() => [...clientFilter].sort(), [clientFilter]);
+
+  const { data, isLoading, isFetching } = useQuery({
+    queryKey: ['connections-active', closedLimit, clientFilterParam],
+    queryFn: () => api.getActiveConnections(2000, Number(closedLimit ?? DEFAULT_CLOSED_LIMIT), false, clientFilterParam),
     refetchInterval: REFRESH_SECONDS * 1000,
     placeholderData: keepPreviousData,
   });
@@ -130,22 +186,41 @@ export function ConnectionsPage() {
   const { data: clientsList } = useQuery({
     queryKey: ['clients'],
     queryFn: () => api.getClients(),
-    staleTime: 5 * 60 * 1000,
+    staleTime: 30 * 1000,
   });
-  const clientIconMap = useMemo(() => buildClientIconMap(clientsList), [clientsList]);
+  const clientLookup = useMemo(() => buildClientLookup(clientsList), [clientsList]);
 
-  const connections = useMemo(() => data ?? [], [data]);
+  // A flow can be reported before its client row exists server-side, which leaves the name blank
+  // until the next poll. Filling it from the roster keeps the label stable from the first render.
+  const connections = useMemo(() => {
+    const rows = data ?? [];
+    if (rows.every(c => c.clientName)) return rows;
+    return rows.map(c => (c.clientName ? c : { ...c, clientName: lookupClient(c, clientLookup)?.name ?? null }));
+  }, [data, clientLookup]);
 
   // Options for the client picker — keyed by MAC so every address of a host shares one entry.
+  // The connected roster seeds the list because the payload only carries the selected clients
+  // once a filter is active; without it, picking one client would empty the picker.
   const clients = useMemo(() => {
     const map = new Map<string, { label: string; addresses: Set<string>; icon: ReactNode }>();
+    for (const c of clientsList ?? []) {
+      if (!c.isConnected) continue;
+      const addresses = new Set<string>();
+      if (c.ipAddress) addresses.add(c.ipAddress);
+      for (const ip6 of c.ipv6Address?.split(',').map(s => s.trim()).filter(Boolean) ?? []) addresses.add(ip6);
+      map.set(c.macAddress.toUpperCase(), {
+        label: c.displayName ?? c.hostname ?? c.macAddress,
+        addresses,
+        icon: <DeviceIcon icon={c.icon && c.icon !== 'unknown' ? c.icon : guessIcon(c.hostname, c.macVendor)} size={14} />,
+      });
+    }
     for (const c of connections) {
       const key = clientKey(c);
       let entry = map.get(key);
       if (!entry) {
         const icon = c.isRouterOriginated
           ? <MdiIcon path={mdiRouter} size={14} />
-          : <DeviceIcon icon={resolveClientIcon(c, clientIconMap)} size={14} />;
+          : <DeviceIcon icon={resolveClientIcon(c, clientLookup)} size={14} />;
         entry = { label: c.clientName ?? c.clientMac ?? c.clientIp, addresses: new Set(), icon };
         map.set(key, entry);
       }
@@ -159,10 +234,13 @@ export function ConnectionsPage() {
     }));
     // Keep a filtered-out client selectable even once its last flow expires
     for (const key of clientFilter) {
-      if (!map.has(key)) options.push({ value: key, label: key });
+      if (!map.has(key)) {
+        const known = clientLookup.byMac.get(key.toUpperCase()) ?? clientLookup.byIp.get(key);
+        options.push({ value: key, label: known?.name ?? key, sublabel: known ? key : undefined });
+      }
     }
     return options.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
-  }, [connections, clientFilter, clientIconMap]);
+  }, [connections, clientsList, clientFilter, clientLookup]);
 
   const protocols = useMemo(
     () => [...new Set(connections.map(c => c.protocol))].sort((a, b) => a.localeCompare(b)).map(p => ({ value: p, label: p })),
@@ -242,6 +320,12 @@ export function ConnectionsPage() {
     [34, 280, 300, 170, 70, 80, 80, 240, 70, 110, 110, 110, 110, 100],
   );
 
+  // Widths stay indexed by the full column list so hiding a column keeps its resized width.
+  const visibleWidthIndexes = useMemo(
+    () => [0, ...columns.map(c => COLUMN_WIDTH_INDEX[c.id])],
+    [columns],
+  );
+
   const observerRef = useRef<ResizeObserver | null>(null);
   const [tableWidth, setTableWidth] = useState(0);
   const tableWrapRef = useCallback((node: HTMLDivElement | null) => {
@@ -256,13 +340,16 @@ export function ConnectionsPage() {
     }
   }, []);
 
-  const minTableWidth = colWidths.reduce((a, b) => a + b, 0);
+  const minTableWidth = useMemo(
+    () => visibleWidthIndexes.reduce((sum, i) => sum + colWidths[i], 0),
+    [visibleWidthIndexes, colWidths],
+  );
   const displayWidths = useMemo(() => {
+    const flexCount = visibleWidthIndexes.filter(i => FLEX_COLUMNS.includes(i)).length;
     const extra = tableWidth - minTableWidth;
-    if (extra <= 0) return colWidths;
-    const share = Math.floor(extra / FLEX_COLUMNS.length);
-    return colWidths.map((w, i) => (FLEX_COLUMNS.includes(i) ? w + share : w));
-  }, [colWidths, tableWidth, minTableWidth]);
+    const share = extra > 0 && flexCount > 0 ? Math.floor(extra / flexCount) : 0;
+    return visibleWidthIndexes.map(i => colWidths[i] + (FLEX_COLUMNS.includes(i) ? share : 0));
+  }, [visibleWidthIndexes, colWidths, tableWidth, minTableWidth]);
 
   return (
     <div className={styles.page}>
@@ -316,6 +403,15 @@ export function ConnectionsPage() {
         {hasFilters && (
           <button className={styles.clearBtn} onClick={clearFilters}>Clear filters</button>
         )}
+        <ColumnPicker
+          columns={COLUMNS}
+          visible={visibleColumns}
+          onChange={next => {
+            // Sorting by a column you can no longer see is confusing — fall back to the default.
+            if (!next.has(sortKey)) { setSortKey('rate'); setSortDir('desc'); }
+            setVisibleColumns(next);
+          }}
+        />
       </div>
 
       <div className={styles.stats}>
@@ -343,12 +439,16 @@ export function ConnectionsPage() {
 
       <Card>
         {isLoading ? (
-          <SkeletonTable cols={14} rows={12} />
+          <SkeletonTable cols={columns.length + 1} rows={12} />
         ) : sorted.length === 0 ? (
           <EmptyState
             icon={<MdiIcon path={mdiSwapHorizontal} size={24} />}
-            title="No active connections"
-            description={hasFilters ? 'No connections match the current filters.' : 'Connections appear once a RouterOS router is polled.'}
+            title={hasFilters ? 'No matching connections' : isFetching ? 'Collecting connections…' : 'No active connections'}
+            description={hasFilters
+              ? 'No connections match the current filters.'
+              : isFetching
+                ? 'Waiting for the first router poll to finish — this list fills in on its own.'
+                : `Connections appear once a RouterOS router is polled (every ${REFRESH_SECONDS}s).`}
           />
         ) : (
           <div className={styles.tableWrap} ref={tableWrapRef}>
@@ -359,19 +459,20 @@ export function ConnectionsPage() {
               <thead>
                 <tr>
                   <th className={styles.statusHeader} title="Filled green: transferring · Hollow green: open, idle · Grey: closed" />
-                  <SortableHeader label="Client" sortId="client" colIndex={1} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Destination" sortId="destination" colIndex={2} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Application" sortId="application" colIndex={3} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Proto" sortId="protocol" colIndex={4} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Src Port" sortId="sourcePort" align="right" colIndex={5} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Dst Port" sortId="port" align="right" colIndex={6} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="ASN" sortId="asn" colIndex={7} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Conns" sortId="connections" align="right" colIndex={8} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Download" sortId="rxBytes" align="right" colIndex={9} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Upload" sortId="txBytes" align="right" colIndex={10} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Total" sortId="totalBytes" align="right" colIndex={11} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Rate" sortId="rate" align="right" colIndex={12} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Idle" sortId="idle" align="right" colIndex={13} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                  {columns.map(col => (
+                    <SortableHeader
+                      key={col.id}
+                      label={col.label}
+                      sortId={col.id}
+                      align={col.align}
+                      colIndex={COLUMN_WIDTH_INDEX[col.id]}
+                      sortKey={sortKey}
+                      sortDir={sortDir}
+                      onToggleSort={toggleSort}
+                      activeCol={activeCol}
+                      onStartResize={startResize}
+                    />
+                  ))}
                 </tr>
               </thead>
               <tbody>
@@ -379,7 +480,8 @@ export function ConnectionsPage() {
                   <ConnectionRow
                     key={c.id}
                     conn={c}
-                    clientIconMap={clientIconMap}
+                    columns={columns}
+                    clientLookup={clientLookup}
                     isClientFiltered={clientFilter.has(clientKey(c))}
                     onSelectClient={key => {
                       const next = new Set(clientFilter);
@@ -398,9 +500,10 @@ export function ConnectionsPage() {
   );
 }
 
-function ConnectionRow({ conn, clientIconMap, isClientFiltered, onSelectClient }: {
+function ConnectionRow({ conn, columns, clientLookup, isClientFiltered, onSelectClient }: {
   conn: ActiveConnectionDto;
-  clientIconMap: { byMac: Map<string, string>; byIp: Map<string, string> };
+  columns: readonly { id: SortKey; label: string; align?: 'right' }[];
+  clientLookup: ClientLookup;
   isClientFiltered: boolean;
   onSelectClient: (clientKey: string) => void;
 }) {
@@ -441,80 +544,102 @@ function ConnectionRow({ conn, clientIconMap, isClientFiltered, onSelectClient }
       <td className={styles.statusCell} title={status.label}>
         <span className={`${styles.statusDot} ${status.className}`} aria-label={status.label} />
       </td>
-      <td>
-        <button
-          type="button"
-          className={`${styles.clientBtn} ${isClientFiltered ? styles.clientBtnActive : ''}`}
-          onClick={() => onSelectClient(clientKey(conn))}
-          title={isClientFiltered
-            ? 'Clear client filter'
-            : `Show only ${clientLabel(conn)}${conn.clientMac ? ` · ${conn.clientMac}` : ''}`}
-        >
-          {conn.isRouterOriginated
-            ? <MdiIcon path={mdiRouter} size={14} className={styles.rowIcon} />
-            : <DeviceIcon icon={resolveClientIcon(conn, clientIconMap)} size={14} className={styles.rowIcon} />}
-          <span className={styles.clientName}>{conn.clientName ?? conn.clientIp}</span>
-          {conn.clientName && <span className={styles.subtle}>{conn.clientIp}</span>}
-        </button>
-      </td>
-      <td title={`${conn.peerIp} · ${conn.countryName ?? 'Unknown country'}`}>
-        <div className={styles.cellInner}>
-          {conn.countryCode ? (
-            <img
-              className={styles.flag}
-              src={`https://flagcdn.com/w20/${conn.countryCode.toLowerCase()}.png`}
-              alt={conn.countryCode}
-              width={16}
-              height={11}
-              loading="lazy"
-            />
-          ) : (
-            <MdiIcon path={mdiFlagOffOutline} size={14} className={styles.unknownFlag} title="Unknown country" />
-          )}
-          {faviconDomains.length > 0 ? (
-            <FaviconImg domain={faviconDomains[0]} fallbackDomains={faviconDomains.slice(1)} size={14} className={styles.rowIcon} />
-          ) : !conn.countryCode ? (
-            // Flag already shown — a second, redundant globe icon isn't needed
-            <MdiIcon path={mdiEarth} size={14} className={styles.rowIcon} />
-          ) : null}
-          <span className={styles.cellText}>{conn.domain ?? conn.peerIp}</span>
-          {conn.domain && <span className={styles.subtle}>{conn.peerIp}</span>}
-        </div>
-      </td>
-      <td title={conn.application}>
-        <div className={styles.cellInner}>
-          <AppIcon name={conn.application} />
-          <span className={styles.cellText}>{conn.application}</span>
-          <ClassifyDebugButton conn={conn} />
-        </div>
-      </td>
-      <td className={styles.subtleCell}>{conn.protocol}</td>
-      <td className={`${styles.thRight} ${styles.subtleCell}`} title={conn.sourcePort === null ? 'Multiple source ports' : undefined}>
-        {conn.sourcePort ?? '∗'}
-      </td>
-      <td className={styles.thRight}>{conn.port ?? '—'}</td>
-      <td className={styles.subtleCell} title={conn.asName ?? undefined}>
-        {conn.asName ? (
-          <div className={styles.cellInner}>
-            <AsnIcon asName={conn.asName} asDomain={conn.asDomain} size={13} />
-            <span className={styles.cellText}>{conn.asName}</span>
-          </div>
-        ) : '—'}
-      </td>
-      <td className={styles.thRight}>{conn.connectionCount}</td>
-      <td className={styles.thRight}>
-        <span className={styles.download}><MdiIcon path={mdiArrowDown} size={11} />{formatBytes(conn.rxBytes)}</span>
-      </td>
-      <td className={styles.thRight}>
-        <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={11} />{formatBytes(conn.txBytes)}</span>
-      </td>
-      <td className={styles.thRight}>{formatBytes(conn.totalBytes)}</td>
-      <td className={`${styles.thRight} ${rate > 0 ? styles.activeRate : styles.subtleCell}`}>
-        {rate > 0 ? formatBitsPerSec(rate) : '—'}
-      </td>
-      <td className={`${styles.thRight} ${styles.subtleCell}`} title={status.label}>
-        {conn.isOpen && !conn.isActive ? formatSeconds(conn.idleSeconds) : '—'}
-      </td>
+      {columns.map(col => {
+        switch (col.id) {
+          case 'client': return (
+            <td key={col.id}>
+              <button
+                type="button"
+                className={`${styles.clientBtn} ${isClientFiltered ? styles.clientBtnActive : ''}`}
+                onClick={() => onSelectClient(clientKey(conn))}
+                title={isClientFiltered
+                  ? 'Clear client filter'
+                  : `Show only ${clientLabel(conn)}${conn.clientMac ? ` · ${conn.clientMac}` : ''}`}
+              >
+                {conn.isRouterOriginated
+                  ? <MdiIcon path={mdiRouter} size={14} className={styles.rowIcon} />
+                  : <DeviceIcon icon={resolveClientIcon(conn, clientLookup)} size={14} className={styles.rowIcon} />}
+                <span className={styles.clientName}>{conn.clientName ?? conn.clientIp}</span>
+                {conn.clientName && <span className={styles.subtle}>{conn.clientIp}</span>}
+              </button>
+            </td>
+          );
+          case 'destination': return (
+            <td key={col.id} title={`${conn.peerIp} · ${conn.countryName ?? 'Unknown country'}`}>
+              <div className={styles.cellInner}>
+                {conn.countryCode ? (
+                  <img
+                    className={styles.flag}
+                    src={`https://flagcdn.com/w20/${conn.countryCode.toLowerCase()}.png`}
+                    alt={conn.countryCode}
+                    width={16}
+                    height={11}
+                    loading="lazy"
+                  />
+                ) : (
+                  <MdiIcon path={mdiFlagOffOutline} size={14} className={styles.unknownFlag} title="Unknown country" />
+                )}
+                {faviconDomains.length > 0 ? (
+                  <FaviconImg domain={faviconDomains[0]} fallbackDomains={faviconDomains.slice(1)} size={14} className={styles.rowIcon} />
+                ) : !conn.countryCode ? (
+                  // Flag already shown — a second, redundant globe icon isn't needed
+                  <MdiIcon path={mdiEarth} size={14} className={styles.rowIcon} />
+                ) : null}
+                <span className={styles.cellText}>{conn.domain ?? conn.peerIp}</span>
+                {conn.domain && <span className={styles.subtle}>{conn.peerIp}</span>}
+              </div>
+            </td>
+          );
+          case 'application': return (
+            <td key={col.id} title={conn.application}>
+              <div className={styles.cellInner}>
+                <AppIcon name={conn.application} />
+                <span className={styles.cellText}>{conn.application}</span>
+                <ClassifyDebugButton conn={conn} />
+              </div>
+            </td>
+          );
+          case 'protocol': return <td key={col.id} className={styles.subtleCell}>{conn.protocol}</td>;
+          case 'sourcePort': return (
+            <td key={col.id} className={`${styles.thRight} ${styles.subtleCell}`} title={conn.sourcePort === null ? 'Multiple source ports' : undefined}>
+              {conn.sourcePort ?? '∗'}
+            </td>
+          );
+          case 'port': return <td key={col.id} className={styles.thRight}>{conn.port ?? '—'}</td>;
+          case 'asn': return (
+            <td key={col.id} className={styles.subtleCell} title={conn.asName ?? undefined}>
+              {conn.asName ? (
+                <div className={styles.cellInner}>
+                  <AsnIcon asName={conn.asName} asDomain={conn.asDomain} size={13} />
+                  <span className={styles.cellText}>{conn.asName}</span>
+                </div>
+              ) : '—'}
+            </td>
+          );
+          case 'connections': return <td key={col.id} className={styles.thRight}>{conn.connectionCount}</td>;
+          case 'rxBytes': return (
+            <td key={col.id} className={styles.thRight}>
+              <span className={styles.download}><MdiIcon path={mdiArrowDown} size={11} />{formatBytes(conn.rxBytes)}</span>
+            </td>
+          );
+          case 'txBytes': return (
+            <td key={col.id} className={styles.thRight}>
+              <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={11} />{formatBytes(conn.txBytes)}</span>
+            </td>
+          );
+          case 'totalBytes': return <td key={col.id} className={styles.thRight}>{formatBytes(conn.totalBytes)}</td>;
+          case 'rate': return (
+            <td key={col.id} className={`${styles.thRight} ${rate > 0 ? styles.activeRate : styles.subtleCell}`}>
+              {rate > 0 ? formatBitsPerSec(rate) : '—'}
+            </td>
+          );
+          case 'idle': return (
+            <td key={col.id} className={`${styles.thRight} ${styles.subtleCell}`} title={status.label}>
+              {conn.isOpen && !conn.isActive ? formatSeconds(conn.idleSeconds) : '—'}
+            </td>
+          );
+        }
+      })}
     </tr>
   );
 }

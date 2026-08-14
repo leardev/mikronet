@@ -644,11 +644,12 @@ export const api = {
     return fetchJson<ClassificationExplainDto>(`/traffic/classify?${qs.toString()}`);
   },
 
-  getActiveConnections: (limit?: number, maxClosedSeconds?: number, activeOnly?: boolean) => {
+  getActiveConnections: (limit?: number, maxClosedSeconds?: number, activeOnly?: boolean, clients?: string[]) => {
     const params = new URLSearchParams();
     if (limit) params.set('limit', String(limit));
     if (maxClosedSeconds !== undefined) params.set('maxClosedSeconds', String(maxClosedSeconds));
     if (activeOnly) params.set('activeOnly', 'true');
+    if (clients?.length) params.set('client', clients.join(','));
     const qs = params.toString();
     return fetchJson<ActiveConnectionDto[]>(`/connections/active${qs ? `?${qs}` : ''}`);
   },

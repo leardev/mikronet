@@ -480,17 +480,28 @@ public sealed class RouterOsPoller : IDevicePoller
     private static async Task<Dictionary<string, string>> FetchDhcpHostnamesAsync(RouterOsClient client, CancellationToken ct)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // A MAC can have several leases (e.g. a static reservation plus the dynamic one). Only a
+        // bound lease describes the machine currently holding the address, so it wins over the rest.
+        var boundMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             var leases = await client.ExecuteAsync("/ip/dhcp-server/lease/print", ct);
             foreach (var lease in leases)
             {
-                if (lease.TryGetValue("mac-address", out var mac) &&
-                    lease.TryGetValue("host-name", out var hostname) &&
-                    !string.IsNullOrWhiteSpace(hostname))
+                if (!lease.TryGetValue("mac-address", out var mac) ||
+                    !lease.TryGetValue("host-name", out var hostname) ||
+                    string.IsNullOrWhiteSpace(hostname))
                 {
-                    result[mac.ToUpperInvariant()] = hostname;
+                    continue;
                 }
+
+                var macUpper = mac.ToUpperInvariant();
+                var isBound = lease.TryGetValue("status", out var leaseStatus) &&
+                    string.Equals(leaseStatus, "bound", StringComparison.OrdinalIgnoreCase);
+
+                if (boundMacs.Contains(macUpper) && !isBound) continue;
+                if (isBound) boundMacs.Add(macUpper);
+                result[macUpper] = hostname;
             }
         }
         catch { /* Device may not have DHCP server configured */ }
