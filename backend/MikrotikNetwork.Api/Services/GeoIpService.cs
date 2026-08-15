@@ -10,7 +10,14 @@ namespace MikrotikNetwork.Api.Services;
 /// </summary>
 public sealed class GeoIpService : IDisposable
 {
-    private readonly Lock _lock = new();
+    // Reader.Find() reads through a raw pointer into an OS memory-mapped region
+    // (see MaxMind.Db's MemoryMapBuffer). Disposing a Reader while another thread
+    // is mid-Find() unmaps that region out from under the pointer, causing a native
+    // SIGSEGV (process-fatal, uncatchable by try/catch) rather than a managed
+    // exception. A ReaderWriterLockSlim held for the FULL duration of Find() (read
+    // side) vs. Dispose()+reassignment (write side, in ReloadDatabase) makes the two
+    // mutually exclusive, so a periodic MMDB refresh can never race an in-flight lookup.
+    private readonly ReaderWriterLockSlim _lock = new(LockRecursionPolicy.NoRecursion);
     private Reader? _reader;
     private readonly string? _dbPath;
     private readonly ILogger<GeoIpService> _logger;
@@ -30,11 +37,16 @@ public sealed class GeoIpService : IDisposable
     /// </summary>
     public void ReloadDatabase()
     {
-        lock (_lock)
+        _lock.EnterWriteLock();
+        try
         {
             _reader?.Dispose();
             _reader = null;
             TryLoadReader();
+        }
+        finally
+        {
+            _lock.ExitWriteLock();
         }
     }
 
@@ -65,10 +77,10 @@ public sealed class GeoIpService : IDisposable
 
         if (IsPrivateIp(ip)) return null;
 
+        _lock.EnterReadLock();
         try
         {
-            Reader reader;
-            lock (_lock) { reader = _reader!; }
+            var reader = _reader;
             if (reader == null) return null;
 
             var record = reader.Find<Dictionary<string, object?>>(ip);
@@ -105,6 +117,10 @@ public sealed class GeoIpService : IDisposable
         {
             return null;
         }
+        finally
+        {
+            _lock.ExitReadLock();
+        }
     }
 
     private static bool IsPrivateIp(IPAddress ip)
@@ -126,7 +142,17 @@ public sealed class GeoIpService : IDisposable
 
     public void Dispose()
     {
-        _reader?.Dispose();
+        _lock.EnterWriteLock();
+        try
+        {
+            _reader?.Dispose();
+            _reader = null;
+        }
+        finally
+        {
+            _lock.ExitWriteLock();
+        }
+        _lock.Dispose();
     }
 }
 
