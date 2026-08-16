@@ -154,16 +154,16 @@ public partial class IconsController : ControllerBase
     private static byte[]? _defaultGlobeData;
     private static bool _defaultGlobeLoaded;
 
-    // Bounds concurrent outbound favicon fetches. A single page load can request
-    // dozens of distinct app icons at once (one <img> per unique app/vendor name);
-    // letting them all hit DNS + HTTPS to www.google.com simultaneously has been
-    // observed to crash the backend pod (SIGSEGV) and produce a burst of 502s
-    // while it restarts. Caching keeps repeat views cheap — this only throttles
-    // cold-cache bursts. Confirmed on prod (2026-08-10) that a concurrency of 4 was
-    // still enough to crash it: the aspnet:10.0-alpine base image uses musl libc, whose
-    // getaddrinfo() is not safe under concurrent resolution of not-yet-cached hosts, so
-    // this is fully serialized (1 at a time) rather than just bounded.
-    private static readonly SemaphoreSlim FaviconFetchThrottle = new(1, 1);
+    // Tried in order per domain; falling through to the next provider on a failure/429/empty
+    // response spreads load off Google (its rate limit was the main source of 429s) instead of
+    // giving up. Only Google is checked against the "unknown domain" placeholder globe — the
+    // other two either 404 or return the site's real icon, they don't serve a generic stand-in.
+    private static readonly (string Name, Func<string, string> BuildUrl, bool CheckGoogleDefault)[] FaviconProviders =
+    [
+        ("google", domain => $"https://www.google.com/s2/favicons?domain={Uri.EscapeDataString(domain)}&sz=32", true),
+        ("duckduckgo", domain => $"https://icons.duckduckgo.com/ip3/{Uri.EscapeDataString(domain)}.ico", false),
+        ("direct", domain => $"https://{domain}/favicon.ico", false),
+    ];
 
     private async Task<CachedIcon?> FetchFavicon(string domain)
     {
@@ -183,7 +183,7 @@ public partial class IconsController : ControllerBase
             return dbIcon;
         }
 
-        await FaviconFetchThrottle.WaitAsync();
+        await NativeResolverGate.Instance.WaitAsync();
         try
         {
             var client = _httpClientFactory.CreateClient("FaviconProxy");
@@ -202,21 +202,32 @@ public partial class IconsController : ControllerBase
                 _defaultGlobeLoaded = true;
             }
 
-            var url = $"https://www.google.com/s2/favicons?domain={Uri.EscapeDataString(domain)}&sz=32";
-            var response = await client.GetAsync(url);
-
-            if (!response.IsSuccessStatusCode) return null;
-
-            var data = await response.Content.ReadAsByteArrayAsync();
-            var contentType = response.Content.Headers.ContentType?.MediaType ?? "image/png";
-
-            if (data.Length > 0)
+            foreach (var provider in FaviconProviders)
             {
+                byte[] data;
+                string contentType;
+                try
+                {
+                    var response = await client.GetAsync(provider.BuildUrl(domain));
+                    if (!response.IsSuccessStatusCode) continue; // 429/404/etc — try the next provider
+
+                    data = await response.Content.ReadAsByteArrayAsync();
+                    contentType = response.Content.Headers.ContentType?.MediaType ?? "image/png";
+                }
+                catch
+                {
+                    continue; // this provider is unreachable — try the next one
+                }
+
+                if (data.Length == 0) continue;
+                if (provider.CheckGoogleDefault && IsDefaultFavicon(data)) continue;
+
                 var icon = new CachedIcon(data, contentType);
                 _cache.Set(cacheKey, icon, CacheDuration);
                 await UpsertDbCacheAsync(cacheKey, data, contentType);
                 return icon;
             }
+
             return null;
         }
         catch
@@ -225,7 +236,7 @@ public partial class IconsController : ControllerBase
         }
         finally
         {
-            FaviconFetchThrottle.Release();
+            NativeResolverGate.Instance.Release();
         }
     }
 

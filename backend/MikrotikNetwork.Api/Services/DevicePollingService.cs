@@ -58,10 +58,10 @@ public partial class DevicePollingService(
     private readonly ConcurrentDictionary<string, DateTime> _ptrAttempted = new(StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan PtrRetryAfter = TimeSpan.FromMinutes(30);
 
-    // Reverse lookups run in parallel per poll; the cap bounds the burst on the resolver and the
-    // timeout keeps a slow or unreachable one from stalling the whole poll cycle.
+    // Reverse lookups run bounded-concurrent through NativeResolverGate (see that class for why);
+    // the batch timeout bounds total time for the whole queue rather than one lookup.
     private const int MaxPtrLookupsPerPoll = 250;
-    private static readonly TimeSpan PtrLookupTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan PtrLookupTimeout = TimeSpan.FromSeconds(10);
 
     // Track the last time each client IP was ARP/ICMP-pinged for liveness verification.
     // Pings are expensive (RouterOS /ping with interval=1 costs ~1s per client). Rate-limiting
@@ -1116,12 +1116,22 @@ public partial class DevicePollingService(
                     _ptrAttempted[ip] = DateTime.UtcNow;
                     try
                     {
-                        var hostEntry = await System.Net.Dns.GetHostEntryAsync(ip, ptrCts.Token);
-                        if (hostEntry.HostName != ip)
+                        // See NativeResolverGate — reverse lookups must never run concurrently
+                        // with each other or with any forward resolution (e.g. favicon fetches).
+                        await NativeResolverGate.Instance.WaitAsync(ptrCts.Token);
+                        try
                         {
-                            // TryAdd: a forward-DNS name resolved in the meantime must not be replaced
-                            _dnsReverseMap.TryAdd(ip, new DnsName(hostEntry.HostName.ToLowerInvariant(), FromPtr: true));
-                            _ptrAttempted.TryRemove(ip, out _);
+                            var hostEntry = await System.Net.Dns.GetHostEntryAsync(ip, ptrCts.Token);
+                            if (hostEntry.HostName != ip)
+                            {
+                                // TryAdd: a forward-DNS name resolved in the meantime must not be replaced
+                                _dnsReverseMap.TryAdd(ip, new DnsName(hostEntry.HostName.ToLowerInvariant(), FromPtr: true));
+                                _ptrAttempted.TryRemove(ip, out _);
+                            }
+                        }
+                        finally
+                        {
+                            NativeResolverGate.Instance.Release();
                         }
                     }
                     catch (OperationCanceledException)
