@@ -869,6 +869,38 @@ namespace MikrotikNetwork.Api.Migrations
                         });
                 });
 
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.NetworkReport", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DataJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Emailed")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("GeneratedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("PeriodEnd")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("PeriodStart")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeviceId", "PeriodStart");
+
+                    b.ToTable("NetworkReports");
+                });
+
             modelBuilder.Entity("MikrotikNetwork.Api.Models.TopologyLink", b =>
                 {
                     b.Property<long>("Id")
@@ -1371,6 +1403,16 @@ namespace MikrotikNetwork.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("MonitoredHost");
+                });
+
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.NetworkReport", b =>
+                {
+                    b.HasOne("MikrotikNetwork.Api.Models.Device", "Device")
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Device");
                 });
 
             modelBuilder.Entity("MikrotikNetwork.Api.Models.TopologyLink", b =>

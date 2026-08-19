@@ -6,7 +6,7 @@ import {
   mdiClose, mdiRefresh, mdiLogin, mdiLogout,
   mdiWeatherNight, mdiWeatherSunny,
   mdiLan, mdiDns, mdiTextBoxMultiple,
-  mdiSwapHorizontal,
+  mdiSwapHorizontal, mdiChartBoxOutline,
 } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import { useQueryClient } from '@tanstack/react-query';
@@ -25,6 +25,7 @@ const ALL_NAV_ITEMS = [
   { to: '/topology', icon: mdiLan, label: 'Topology', adminOnly: false },
   { to: '/dns', icon: mdiDns, label: 'DNS', adminOnly: false },
   { to: '/logs', icon: mdiTextBoxMultiple, label: 'Logs', adminOnly: false },
+  { to: '/reports', icon: mdiChartBoxOutline, label: 'Reports', adminOnly: false },
   { to: '/settings', icon: mdiCog, label: 'Settings', adminOnly: true },
 ];
 

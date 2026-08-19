@@ -72,6 +72,8 @@ builder.Services.AddSingleton<AlertService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AlertService>());
 builder.Services.AddSingleton<RouterLogStreamService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RouterLogStreamService>());
+builder.Services.AddSingleton<NetworkReportService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<NetworkReportService>());
 
 // Authentication — dynamic JWT Bearer (reads OIDC config from DB)
 builder.Services.AddScoped<DynamicJwtBearerEvents>();

@@ -47,6 +47,7 @@ public class AppDbContext : DbContext
     public DbSet<CloudflareConfig> CloudflareConfigs => Set<CloudflareConfig>();
     public DbSet<DomainCategoryCache> DomainCategoryCache => Set<DomainCategoryCache>();
     public DbSet<IconCacheEntry> IconCacheEntries => Set<IconCacheEntry>();
+    public DbSet<NetworkReport> NetworkReports => Set<NetworkReport>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -311,6 +312,13 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<CloudflareConfig>(e =>
         {
             e.HasKey(c => c.Id);
+        });
+
+        modelBuilder.Entity<NetworkReport>(e =>
+        {
+            e.HasKey(r => r.Id);
+            e.HasIndex(r => new { r.DeviceId, r.PeriodStart });
+            e.HasOne(r => r.Device).WithMany().HasForeignKey(r => r.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });
 
         // Seed default app settings

@@ -556,6 +556,91 @@ export interface OidcConfigUpdateDto {
   groupsClaim?: string;
 }
 
+// === Network Reports ===
+
+export interface DailyVolumeDto {
+  date: string;
+  txBytes: number;
+  rxBytes: number;
+}
+
+export interface OutageEventDto {
+  startedAt: string;
+  endedAt: string;
+  durationMinutes: number;
+}
+
+export interface TopAppDto {
+  application: string;
+  txBytes: number;
+  rxBytes: number;
+}
+
+export interface TopClientDto {
+  macAddress: string | null;
+  displayName: string | null;
+  ipAddress: string | null;
+  txBytes: number;
+  rxBytes: number;
+}
+
+export interface NewDeviceDto {
+  macAddress: string;
+  displayName: string | null;
+  ipAddress: string | null;
+  firstSeenAt: string;
+}
+
+export interface NetworkReportDataDto {
+  dailyVolume: DailyVolumeDto[];
+  totalTxBytes: number;
+  totalRxBytes: number;
+  uptimePercent: number | null;
+  outageCount: number;
+  outageMinutesTotal: number;
+  outages: OutageEventDto[];
+  topApplications: TopAppDto[];
+  topClients: TopClientDto[];
+  newDevices: NewDeviceDto[];
+  avgCpuUsage: number | null;
+  peakCpuUsage: number | null;
+  avgMemoryUsedPercent: number | null;
+}
+
+export interface NetworkReportSummaryDto {
+  id: string;
+  deviceId: string | null;
+  deviceName: string | null;
+  periodStart: string;
+  periodEnd: string;
+  generatedAt: string;
+  emailed: boolean;
+  totalTxBytes: number;
+  totalRxBytes: number;
+  uptimePercent: number | null;
+}
+
+export interface NetworkReportDetailDto {
+  id: string;
+  deviceId: string | null;
+  deviceName: string | null;
+  periodStart: string;
+  periodEnd: string;
+  generatedAt: string;
+  emailed: boolean;
+  data: NetworkReportDataDto;
+}
+
+export interface ReportSettingsDto {
+  enabled: boolean;
+  emailTo: string | null;
+}
+
+export interface ReportSettingsUpdateDto {
+  enabled?: boolean;
+  emailTo?: string;
+}
+
 // API functions
 export const api = {
   getDashboard: () => fetchJson<DashboardDto>('/dashboard'),
@@ -804,6 +889,21 @@ export const api = {
     fetchJson<DnsDomainInfoDto | null>(`/dns/domain-info?domain=${encodeURIComponent(domain)}`),
   getDnsClientNames: () =>
     fetchJson<Record<string, string>>('/dns/client-names'),
+
+  // === Network Reports ===
+  getReports: (deviceId?: string | null, limit?: number) => {
+    const p = new URLSearchParams();
+    if (deviceId) p.set('deviceId', deviceId);
+    if (limit) p.set('limit', String(limit));
+    const qs = p.toString();
+    return fetchJson<NetworkReportSummaryDto[]>(`/reports${qs ? `?${qs}` : ''}`);
+  },
+  getReport: (id: string) => fetchJson<NetworkReportDetailDto>(`/reports/${id}`),
+  getLatestReport: (deviceId?: string | null) =>
+    fetchJson<NetworkReportDetailDto>(`/reports/latest${deviceId ? `?deviceId=${deviceId}` : ''}`),
+  generateReportNow: () => postJson<NetworkReportDetailDto>('/reports/generate', {}),
+  getReportSettings: () => fetchJson<ReportSettingsDto>('/reports/settings'),
+  updateReportSettings: (dto: ReportSettingsUpdateDto) => putJson<ReportSettingsDto>('/reports/settings', dto),
 };
 
 // === New Types ===

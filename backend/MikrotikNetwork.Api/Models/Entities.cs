@@ -815,3 +815,25 @@ public class IconCacheEntry
 
     public DateTime ExpiresAt { get; set; } = DateTime.UtcNow.AddDays(30);
 }
+
+// === Weekly Network Reports (FRITZ!Box-style periodic summary) ===
+
+public class NetworkReport
+{
+    public Guid Id { get; set; }
+
+    /// <summary>Null = network-wide summary report. Set = per-device report.</summary>
+    public Guid? DeviceId { get; set; }
+    public Device? Device { get; set; }
+
+    public DateTime PeriodStart { get; set; }
+
+    public DateTime PeriodEnd { get; set; }
+
+    public DateTime GeneratedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>Serialized NetworkReportDataDto — kept as JSON so the report shape can evolve without migrations.</summary>
+    public string DataJson { get; set; } = "{}";
+
+    public bool Emailed { get; set; }
+}

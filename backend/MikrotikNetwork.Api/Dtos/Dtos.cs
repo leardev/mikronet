@@ -38,6 +38,63 @@ public record DataPurgeResultDto(
     int DnsQueriesDeleted
 );
 
+// === Network Reports (weekly FRITZ!Box-style summary) ===
+
+public record DailyVolumeDto(DateOnly Date, long TxBytes, long RxBytes);
+
+public record OutageEventDto(DateTime StartedAt, DateTime EndedAt, double DurationMinutes);
+
+public record TopAppDto(string Application, long TxBytes, long RxBytes);
+
+public record TopClientDto(string? MacAddress, string? DisplayName, string? IpAddress, long TxBytes, long RxBytes);
+
+public record NewDeviceDto(string MacAddress, string? DisplayName, string? IpAddress, DateTime FirstSeenAt);
+
+public record NetworkReportDataDto(
+    List<DailyVolumeDto> DailyVolume,
+    long TotalTxBytes,
+    long TotalRxBytes,
+    double? UptimePercent,
+    int OutageCount,
+    double OutageMinutesTotal,
+    List<OutageEventDto> Outages,
+    List<TopAppDto> TopApplications,
+    List<TopClientDto> TopClients,
+    List<NewDeviceDto> NewDevices,
+    double? AvgCpuUsage,
+    double? PeakCpuUsage,
+    double? AvgMemoryUsedPercent
+);
+
+public record NetworkReportSummaryDto(
+    Guid Id,
+    Guid? DeviceId,
+    string? DeviceName,
+    DateTime PeriodStart,
+    DateTime PeriodEnd,
+    DateTime GeneratedAt,
+    bool Emailed,
+    long TotalTxBytes,
+    long TotalRxBytes,
+    double? UptimePercent
+);
+
+public record NetworkReportDetailDto(
+    Guid Id,
+    Guid? DeviceId,
+    string? DeviceName,
+    DateTime PeriodStart,
+    DateTime PeriodEnd,
+    DateTime GeneratedAt,
+    bool Emailed,
+    NetworkReportDataDto Data
+);
+
+public record ReportSettingsDto(bool Enabled, string? EmailTo);
+
+public record ReportSettingsUpdateDto(bool? Enabled, string? EmailTo);
+
+
 // === Device DTOs ===
 
 public record DeviceCreateDto(
