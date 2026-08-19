@@ -9,9 +9,21 @@ namespace MikrotikNetwork.Api.Services;
 /// whose resolver is thread-safe, so this is now just a politeness/burst cap (avoid hammering
 /// upstream DNS/favicon providers with hundreds of simultaneous requests) rather than a
 /// crash-safety requirement.
+///
+/// Split into two separate gates (2026-08-19): a single shared gate let
+/// <see cref="DevicePollingService"/>'s bulk PTR reverse-lookup sweep (up to 250 IPs per poll,
+/// every few seconds per device) permanently monopolize all slots, starving interactive favicon
+/// requests from <see cref="Controllers.IconsController"/> — the icons on the Clients/Traffic
+/// pages appeared to never load. PTR lookups are a low-priority background job and now get their
+/// own (smaller) gate so they can never block interactive icon fetches.
 /// </summary>
 public static class NativeResolverGate
 {
-    public static readonly SemaphoreSlim Instance = new(8, 8);
+    /// <summary>Favicon/icon fetches — interactive, must stay responsive for page loads.</summary>
+    public static readonly SemaphoreSlim IconFetch = new(8, 8);
+
+    /// <summary>PTR reverse-DNS lookups from the device polling background loop.</summary>
+    public static readonly SemaphoreSlim PtrLookup = new(4, 4);
 }
+
 

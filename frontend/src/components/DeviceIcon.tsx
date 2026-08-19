@@ -137,3 +137,9 @@ export function DeviceIcon({ icon, size = 16, className }: { icon: string; size?
     </svg>
   );
 }
+
+/** Get the effective icon: use the user-set icon, or auto-guess from hostname/vendor. */
+export function effectiveIcon(client: { icon: string; hostname: string | null; macVendor: string | null }): string {
+  if (client.icon && client.icon !== 'unknown') return client.icon;
+  return guessIcon(client.hostname, client.macVendor);
+}

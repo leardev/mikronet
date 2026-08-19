@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type ClientDto, type ClientUpdateDto } from '../api';
 import { Card, EmptyState, Button, SourceBadge, SkeletonTable, Skeleton } from '../components/ui';
-import { DeviceIcon, ALL_ICONS, guessIcon } from '../components/DeviceIcon';
+import { DeviceIcon, ALL_ICONS, effectiveIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec, formatUptime, buildFaviconDomains } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiAccountMultiple, mdiMagnify, mdiArrowDown, mdiArrowUp, mdiEthernet, mdiWifi, mdiClock, mdiPulse, mdiEarth, mdiHistory } from '@mdi/js';
@@ -32,11 +32,7 @@ function LiveTimeAgo({ dateStr }: { dateStr: string }) {
   return <>{timeAgo(dateStr)}</>;
 }
 
-/** Get the effective icon: use user-set icon, or auto-guess from hostname/vendor. */
-function effectiveIcon(c: ClientDto): string {
-  if (c.icon && c.icon !== 'unknown') return c.icon;
-  return guessIcon(c.hostname, c.macVendor);
-}
+
 
 /** Display source: for WiFi clients from "Multiple" sources, show "UniFi" since WiFi data comes from UniFi. */
 function displaySource(c: ClientDto): string {

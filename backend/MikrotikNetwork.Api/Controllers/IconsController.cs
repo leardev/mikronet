@@ -183,7 +183,7 @@ public partial class IconsController : ControllerBase
             return dbIcon;
         }
 
-        await NativeResolverGate.Instance.WaitAsync();
+        await NativeResolverGate.IconFetch.WaitAsync();
         try
         {
             var client = _httpClientFactory.CreateClient("FaviconProxy");
@@ -236,7 +236,7 @@ public partial class IconsController : ControllerBase
         }
         finally
         {
-            NativeResolverGate.Instance.Release();
+            NativeResolverGate.IconFetch.Release();
         }
     }
 

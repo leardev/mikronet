@@ -57,6 +57,12 @@
   cursor: pointer;
 }
 
+.cellWithIcon {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .rowSelected {
   background: color-mix(in srgb, var(--color-primary) 15%, transparent);
 }

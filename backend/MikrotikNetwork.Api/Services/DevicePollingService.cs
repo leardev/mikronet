@@ -1116,9 +1116,9 @@ public partial class DevicePollingService(
                     _ptrAttempted[ip] = DateTime.UtcNow;
                     try
                     {
-                        // See NativeResolverGate — reverse lookups must never run concurrently
-                        // with each other or with any forward resolution (e.g. favicon fetches).
-                        await NativeResolverGate.Instance.WaitAsync(ptrCts.Token);
+                        // See NativeResolverGate — PTR lookups use their own gate so this bulk
+                        // background sweep can never starve interactive favicon fetches.
+                        await NativeResolverGate.PtrLookup.WaitAsync(ptrCts.Token);
                         try
                         {
                             var hostEntry = await System.Net.Dns.GetHostEntryAsync(ip, ptrCts.Token);
@@ -1131,7 +1131,7 @@ public partial class DevicePollingService(
                         }
                         finally
                         {
-                            NativeResolverGate.Instance.Release();
+                            NativeResolverGate.PtrLookup.Release();
                         }
                     }
                     catch (OperationCanceledException)
