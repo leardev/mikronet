@@ -20,10 +20,24 @@ function authHeaders(): Record<string, string> {
   return {};
 }
 
+async function extractErrorMessage(res: Response): Promise<string> {
+  try {
+    const data = await res.clone().json();
+    if (data && typeof data.error === 'string') return data.error;
+  } catch { /* body wasn't JSON */ }
+  return `API error: ${res.status}`;
+}
+
+/** Parses a JSON body, tolerating empty responses (e.g. 204 No Content). */
+async function parseJsonBody<T>(res: Response): Promise<T> {
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
 async function fetchJson<T>(url: string): Promise<T> {
   const res = await fetch(`${BASE}${url}`, { headers: authHeaders() });
-  if (!res.ok) throw new Error(`API error: ${res.status}`);
-  return res.json();
+  if (!res.ok) throw new Error(await extractErrorMessage(res));
+  return parseJsonBody<T>(res);
 }
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
@@ -32,8 +46,8 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`API error: ${res.status}`);
-  return res.json();
+  if (!res.ok) throw new Error(await extractErrorMessage(res));
+  return parseJsonBody<T>(res);
 }
 
 async function putJson<T>(url: string, body: unknown): Promise<T> {
@@ -42,8 +56,8 @@ async function putJson<T>(url: string, body: unknown): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`API error: ${res.status}`);
-  return res.json();
+  if (!res.ok) throw new Error(await extractErrorMessage(res));
+  return parseJsonBody<T>(res);
 }
 
 async function deleteReq(url: string): Promise<void> {

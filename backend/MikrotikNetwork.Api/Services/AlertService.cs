@@ -27,6 +27,18 @@ public class AlertService(
         _eventQueue.Enqueue(new AlertEvent(eventType, message, targetId, DateTime.UtcNow));
     }
 
+    /// <summary>
+    /// Immediately dispatches a test message on the given channel using the current
+    /// settings, bypassing the alert-rule queue so failures surface directly to the caller.
+    /// </summary>
+    public async Task SendTestAsync(AlertChannel channel, CancellationToken ct = default)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var settings = await db.AppSettings.Where(s => s.Key.StartsWith("alert.")).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
+        await DispatchAsync(channel, $"Test alert from MikroNet at {DateTime.UtcNow:u}", settings, ct);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
@@ -156,7 +168,11 @@ public class AlertService(
         var payload = JsonSerializer.Serialize(new { chat_id = chatId, text = $"🔔 *MikroNet Alert*\n{message}", parse_mode = "Markdown" });
         var content = new StringContent(payload, Encoding.UTF8, "application/json");
         var response = await client.PostAsync(url, content, ct);
-        response.EnsureSuccessStatusCode();
+        if (!response.IsSuccessStatusCode)
+        {
+            var body = await response.Content.ReadAsStringAsync(ct);
+            throw new InvalidOperationException($"Telegram API error ({(int)response.StatusCode}): {body}");
+        }
     }
 
     private record AlertEvent(AlertEventType EventType, string Message, string? TargetId, DateTime Timestamp);

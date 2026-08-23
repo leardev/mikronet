@@ -129,11 +129,18 @@ public class AlertsController(AppDbContext db, IHubContext<NetworkHub> hub) : Co
     [HttpPost("test")]
     public async Task<IActionResult> TestAlert([FromBody] AlertTestDto dto, [FromServices] AlertService alertService)
     {
-        if (!Enum.TryParse<AlertChannel>(dto.Channel, true, out _))
+        if (!Enum.TryParse<AlertChannel>(dto.Channel, true, out var channel))
             return BadRequest(new { error = $"Invalid channel: {dto.Channel}" });
 
-        alertService.Enqueue(AlertEventType.DeviceOnline, $"Test alert from MikroNet at {DateTime.UtcNow:u}");
-        return Ok(new { message = "Test alert queued" });
+        try
+        {
+            await alertService.SendTestAsync(channel);
+            return Ok(new { message = $"Test alert sent via {channel}" });
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
     }
 
     private static AlertRuleDto ToDto(AlertRule r) => new(
