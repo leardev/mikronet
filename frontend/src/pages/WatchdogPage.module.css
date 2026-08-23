@@ -1,348 +1,348 @@
 .page {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
 }
 
 /* ── Stats row ── */
 .stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 16px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 16px;
 }
 
 /* ── Targets table ── */
 .tableWrap {
-  overflow-x: auto;
+    overflow-x: auto;
 }
 
 .table {
-  width: 100%;
-  border-collapse: collapse;
+    width: 100%;
+    border-collapse: collapse;
 }
 
 .table thead th {
-  height: 36px;
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-tertiary);
-  text-align: left;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--border-default);
-  white-space: nowrap;
+    height: 36px;
+    font-size: 11px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-tertiary);
+    text-align: left;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border-default);
+    white-space: nowrap;
 }
 
 .table tbody td {
-  height: 40px;
-  padding: 0 12px;
-  font-size: 13px;
-  color: var(--text-primary);
-  border-bottom: 1px solid var(--border-subtle);
-  white-space: nowrap;
+    height: 40px;
+    padding: 0 12px;
+    font-size: 13px;
+    color: var(--text-primary);
+    border-bottom: 1px solid var(--border-subtle);
+    white-space: nowrap;
 }
 
 .table tbody tr {
-  cursor: pointer;
+    cursor: pointer;
 }
 
 .table tbody tr:hover {
-  background: var(--bg-hover);
+    background: var(--bg-hover);
 }
 
 .selectedRow {
-  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+    background: color-mix(in srgb, var(--color-primary) 12%, transparent);
 }
 
 .valueCell {
-  max-width: 320px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 12px;
-  color: var(--text-secondary);
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12px;
+    color: var(--text-secondary);
 }
 
 .statusDot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
 }
 
 .dotOk {
-  background: var(--color-success);
+    background: var(--color-success);
 }
 
 .dotFail {
-  background: var(--color-error);
+    background: var(--color-error);
 }
 
 .dotPending {
-  background: var(--text-tertiary);
+    background: var(--text-tertiary);
 }
 
 .typeBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  font-size: 11px;
-  color: var(--text-secondary);
-  white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 10px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    font-size: 11px;
+    color: var(--text-secondary);
+    white-space: nowrap;
 }
 
 .rowActions {
-  display: flex;
-  gap: 2px;
+    display: flex;
+    gap: 2px;
 }
 
 .iconBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: background 120ms, color 120ms;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background 120ms, color 120ms;
 }
 
 .iconBtn:hover:not(:disabled) {
-  background: var(--bg-active);
-  color: var(--text-primary);
+    background: var(--bg-active);
+    color: var(--text-primary);
 }
 
 .iconBtn:disabled {
-  opacity: 0.4;
-  cursor: default;
+    opacity: 0.4;
+    cursor: default;
 }
 
 .iconBtn.danger:hover:not(:disabled) {
-  color: var(--color-error);
+    color: var(--color-error);
 }
 
 /* ── Toggle switch ── */
 .toggle {
-  position: relative;
-  width: 36px;
-  height: 20px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  cursor: pointer;
-  transition: background 0.15s;
+    position: relative;
+    width: 36px;
+    height: 20px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: 10px;
+    cursor: pointer;
+    transition: background 0.15s;
 }
 
 .toggle::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--text-secondary);
-  transition: transform 0.15s, background 0.15s;
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--text-secondary);
+    transition: transform 0.15s, background 0.15s;
 }
 
 .toggleOn {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
+    background: var(--color-primary);
+    border-color: var(--color-primary);
 }
 
 .toggleOn::after {
-  transform: translateX(16px);
-  background: #fff;
+    transform: translateX(16px);
+    background: #fff;
 }
 
 /* ── Timeline ── */
 .timelineFilter {
-  display: flex;
-  gap: 8px;
+    display: flex;
+    gap: 8px;
 }
 
 .filterSelect {
-  height: 28px;
-  padding: 0 8px;
-  font-size: 12px;
-  color: var(--text-primary);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
+    height: 28px;
+    padding: 0 8px;
+    font-size: 12px;
+    color: var(--text-primary);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: 6px;
 }
 
 .timeline {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
 }
 
 .timelineGroup {
-  display: flex;
-  flex-direction: column;
+    display: flex;
+    flex-direction: column;
 }
 
 .dayLabel {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-tertiary);
-  padding-bottom: 8px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--border-subtle);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-tertiary);
+    padding-bottom: 8px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--border-subtle);
 }
 
 .tlItem {
-  display: flex;
-  gap: 12px;
-  padding: 10px 0;
+    display: flex;
+    gap: 12px;
+    padding: 10px 0;
 }
 
 .tlGutter {
-  position: relative;
-  flex-shrink: 0;
-  width: 24px;
-  display: flex;
-  justify-content: center;
+    position: relative;
+    flex-shrink: 0;
+    width: 24px;
+    display: flex;
+    justify-content: center;
 }
 
 /* Connector line between the dots */
 .tlGutter::before {
-  content: '';
-  position: absolute;
-  top: 24px;
-  bottom: -22px;
-  width: 1px;
-  background: var(--border-default);
+    content: '';
+    position: absolute;
+    top: 24px;
+    bottom: -22px;
+    width: 1px;
+    background: var(--border-default);
 }
 
 .tlItem:last-child .tlGutter::before {
-  display: none;
+    display: none;
 }
 
 .tlDot {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
 }
 
 .toneNeutral {
-  color: var(--text-tertiary);
+    color: var(--text-tertiary);
 }
 
 .toneInfo {
-  color: var(--color-info);
-  border-color: color-mix(in srgb, var(--color-info) 50%, transparent);
+    color: var(--color-info);
+    border-color: color-mix(in srgb, var(--color-info) 50%, transparent);
 }
 
 .toneWarning {
-  color: var(--color-warning);
-  border-color: color-mix(in srgb, var(--color-warning) 50%, transparent);
+    color: var(--color-warning);
+    border-color: color-mix(in srgb, var(--color-warning) 50%, transparent);
 }
 
 .toneError {
-  color: var(--color-error);
-  border-color: color-mix(in srgb, var(--color-error) 50%, transparent);
+    color: var(--color-error);
+    border-color: color-mix(in srgb, var(--color-error) 50%, transparent);
 }
 
 .toneSuccess {
-  color: var(--color-success);
-  border-color: color-mix(in srgb, var(--color-success) 50%, transparent);
+    color: var(--color-success);
+    border-color: color-mix(in srgb, var(--color-success) 50%, transparent);
 }
 
 .tlBody {
-  flex: 1;
-  min-width: 0;
+    flex: 1;
+    min-width: 0;
 }
 
 .tlHead {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
 }
 
 .tlTitle {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
 }
 
 .tlTime {
-  font-size: 11px;
-  color: var(--text-tertiary);
-  margin-left: auto;
+    font-size: 11px;
+    color: var(--text-tertiary);
+    margin-left: auto;
 }
 
 .tlMessage {
-  margin-top: 3px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  word-break: break-word;
+    margin-top: 3px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    word-break: break-word;
 }
 
 /* ── Before / after diff ── */
 .diff {
-  margin-top: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
 }
 
 .diffRow {
-  display: flex;
-  gap: 8px;
-  padding: 4px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  word-break: break-all;
+    display: flex;
+    gap: 8px;
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    word-break: break-all;
 }
 
 .diffMarker {
-  flex-shrink: 0;
-  font-weight: 700;
+    flex-shrink: 0;
+    font-weight: 700;
 }
 
 .diffBefore {
-  background: color-mix(in srgb, var(--color-error) 12%, transparent);
-  color: var(--color-error);
+    background: color-mix(in srgb, var(--color-error) 12%, transparent);
+    color: var(--color-error);
 }
 
 .diffAfter {
-  background: color-mix(in srgb, var(--color-success) 12%, transparent);
-  color: var(--color-success);
+    background: color-mix(in srgb, var(--color-success) 12%, transparent);
+    color: var(--color-success);
 }
 
 /* ── Form ── */
 .form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
 }
 
 .formActions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
 }
 
 .hint {
-  margin: 0;
-  font-size: 11px;
-  color: var(--text-tertiary);
+    margin: 0;
+    font-size: 11px;
+    color: var(--text-tertiary);
 }
