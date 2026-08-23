@@ -617,7 +617,11 @@ public enum AlertEventType
     HighLatency,
     LatencyTimeout,
     NewClient,
-    FirmwareAvailable
+    FirmwareAvailable,
+    WatchdogDnsChanged,
+    WatchdogLatencyChanged,
+    WatchdogUnreachable,
+    WatchdogRecovered
 }
 
 public class AlertRule
@@ -662,6 +666,108 @@ public class AlertNotification
     public string? Error { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+// === Watchdog (DNS / ping change tracking) ===
+
+public enum WatchdogCheckType
+{
+    Dns,
+    Ping
+}
+
+public enum WatchdogEventKind
+{
+    Baseline,
+    DnsChanged,
+    LatencyChanged,
+    Unreachable,
+    Recovered
+}
+
+public class WatchdogTarget
+{
+    public Guid Id { get; set; }
+
+    [Required, MaxLength(200)]
+    public string Label { get; set; } = string.Empty;
+
+    [Required, MaxLength(253)]
+    public string Hostname { get; set; } = string.Empty;
+
+    public WatchdogCheckType CheckType { get; set; }
+
+    public int CheckIntervalSeconds { get; set; } = 180;
+
+    public bool Enabled { get; set; } = true;
+
+    public int SortOrder { get; set; }
+
+    /// <summary>Ping only: length of the window whose average latency is compared against the previous window.</summary>
+    public int LatencyWindowMinutes { get; set; } = 15;
+
+    /// <summary>Ping only: relative change (%) between two consecutive windows that raises a LatencyChanged event.</summary>
+    public double LatencyChangePercent { get; set; } = 50;
+
+    /// <summary>Last observed value, in the check type's canonical form (see WatchdogService).</summary>
+    [MaxLength(2000)]
+    public string? LastValue { get; set; }
+
+    public double? LastLatencyMs { get; set; }
+
+    public bool LastSuccess { get; set; } = true;
+
+    [MaxLength(500)]
+    public string? LastError { get; set; }
+
+    public DateTime? LastCheckedAt { get; set; }
+
+    public DateTime? LastChangedAt { get; set; }
+}
+
+/// <summary>A single check result. Kept for latency windows and the per-target sparkline.</summary>
+public class WatchdogCheck
+{
+    public long Id { get; set; }
+
+    public Guid WatchdogTargetId { get; set; }
+    public WatchdogTarget WatchdogTarget { get; set; } = null!;
+
+    public DateTime Timestamp { get; set; } = DateTime.UtcNow;
+
+    public bool Success { get; set; }
+
+    public double? LatencyMs { get; set; }
+
+    [MaxLength(2000)]
+    public string? Value { get; set; }
+
+    [MaxLength(500)]
+    public string? Error { get; set; }
+}
+
+/// <summary>A detected change — the entries rendered on the watchdog timeline.</summary>
+public class WatchdogEvent
+{
+    public long Id { get; set; }
+
+    public Guid WatchdogTargetId { get; set; }
+    public WatchdogTarget WatchdogTarget { get; set; } = null!;
+
+    public DateTime Timestamp { get; set; } = DateTime.UtcNow;
+
+    public WatchdogCheckType CheckType { get; set; }
+
+    public WatchdogEventKind Kind { get; set; }
+
+    [MaxLength(2000)]
+    public string? PreviousValue { get; set; }
+
+    [MaxLength(2000)]
+    public string? CurrentValue { get; set; }
+
+    [MaxLength(500)]
+    public string Message { get; set; } = string.Empty;
 }
 
 // === Audit Log ===

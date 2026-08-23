@@ -50,19 +50,23 @@ public class DataRetentionService(IServiceScopeFactory scopeFactory, ILogger<Dat
         var now = DateTime.UtcNow;
         var geoCutoff = now.AddDays(-ParseDays(settings, "retention.geoTraffic.days", 30));
         var arpCutoff = now.AddDays(-ParseDays(settings, "retention.arpEntries.days", 7));
+        var watchdogCheckCutoff = now.AddDays(-ParseDays(settings, "retention.watchdogChecks.days", 30));
+        var watchdogEventCutoff = now.AddDays(-ParseDays(settings, "retention.watchdogEvents.days", 365));
 
         // Non-hypertable data: purge with row-level DELETE
         var g = await db.GeoTrafficSummaries.Where(x => x.BucketTime < geoCutoff).ExecuteDeleteAsync(ct);
         var a = await db.ArpEntries.Where(x => x.LastSeenAt < arpCutoff).ExecuteDeleteAsync(ct);
+        var wc = await db.WatchdogChecks.Where(x => x.Timestamp < watchdogCheckCutoff).ExecuteDeleteAsync(ct);
+        var we = await db.WatchdogEvents.Where(x => x.Timestamp < watchdogEventCutoff).ExecuteDeleteAsync(ct);
 
         // Icon cache entries carry their own ExpiresAt (set from "retention.iconCache.days"
         // at write time), so no separate cutoff calculation is needed here.
         var i = await db.IconCacheEntries.Where(x => x.ExpiresAt < now).ExecuteDeleteAsync(ct);
 
-        var total = g + a + i;
+        var total = g + a + i + wc + we;
         if (total > 0)
-            logger.LogInformation("Data retention purge: deleted {Geo} geo, {Arp} ARP, {Icons} icon cache ({Total} total)",
-                g, a, i, total);
+            logger.LogInformation("Data retention purge: deleted {Geo} geo, {Arp} ARP, {Icons} icon cache, {WatchdogChecks} watchdog checks, {WatchdogEvents} watchdog events ({Total} total)",
+                g, a, i, wc, we, total);
     }
 
     private async Task SyncHypertableRetentionPoliciesAsync(

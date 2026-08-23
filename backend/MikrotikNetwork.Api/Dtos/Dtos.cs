@@ -265,6 +265,81 @@ public record LatencyHostDetailDto(
     IReadOnlyList<LatencyDataPointDto> Measurements
 );
 
+// === Watchdog DTOs ===
+
+public record WatchdogTargetDto(
+    Guid Id,
+    string Label,
+    string Hostname,
+    string CheckType,
+    int CheckIntervalSeconds,
+    bool Enabled,
+    int SortOrder,
+    int LatencyWindowMinutes,
+    double LatencyChangePercent,
+    string? LastValue,
+    double? LastLatencyMs,
+    bool LastSuccess,
+    string? LastError,
+    DateTime? LastCheckedAt,
+    DateTime? LastChangedAt
+);
+
+public record WatchdogTargetCreateDto(
+    string Label,
+    string Hostname,
+    string CheckType,
+    int? CheckIntervalSeconds,
+    int? SortOrder,
+    int? LatencyWindowMinutes,
+    double? LatencyChangePercent
+);
+
+public record WatchdogTargetUpdateDto(
+    string? Label,
+    string? Hostname,
+    string? CheckType,
+    int? CheckIntervalSeconds,
+    int? SortOrder,
+    int? LatencyWindowMinutes,
+    double? LatencyChangePercent,
+    bool? Enabled
+);
+
+public record WatchdogEventDto(
+    long Id,
+    Guid TargetId,
+    string TargetLabel,
+    string Hostname,
+    string CheckType,
+    string Kind,
+    string? PreviousValue,
+    string? CurrentValue,
+    string Message,
+    DateTime Timestamp
+);
+
+public record WatchdogCheckPointDto(
+    DateTime Timestamp,
+    bool Success,
+    double? LatencyMs,
+    string? Value,
+    string? Error
+);
+
+public record WatchdogSummaryDto(
+    int TotalTargets,
+    int EnabledTargets,
+    int FailingTargets,
+    int ChangesInRange
+);
+
+public record WatchdogOverviewDto(
+    WatchdogSummaryDto Summary,
+    IReadOnlyList<WatchdogTargetDto> Targets,
+    IReadOnlyList<WatchdogEventDto> Events
+);
+
 // === Traffic DTOs ===
 
 public record TrafficByApplicationDto(

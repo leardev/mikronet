@@ -6,7 +6,7 @@ import {
   mdiClose, mdiRefresh, mdiLogin, mdiLogout,
   mdiWeatherNight, mdiWeatherSunny,
   mdiLan, mdiDns, mdiTextBoxMultiple,
-  mdiSwapHorizontal, mdiChartBoxOutline,
+  mdiSwapHorizontal, mdiChartBoxOutline, mdiRadar,
 } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import { useQueryClient } from '@tanstack/react-query';
@@ -24,6 +24,7 @@ const ALL_NAV_ITEMS = [
   { to: '/map', icon: mdiEarth, label: 'Map', adminOnly: false },
   { to: '/topology', icon: mdiLan, label: 'Topology', adminOnly: false },
   { to: '/dns', icon: mdiDns, label: 'DNS', adminOnly: false },
+  { to: '/watchdog', icon: mdiRadar, label: 'Watchdog', adminOnly: false },
   { to: '/logs', icon: mdiTextBoxMultiple, label: 'Logs', adminOnly: false },
   { to: '/reports', icon: mdiChartBoxOutline, label: 'Reports', adminOnly: false },
   { to: '/settings', icon: mdiCog, label: 'Settings', adminOnly: true },

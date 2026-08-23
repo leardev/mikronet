@@ -7,7 +7,10 @@ import { mdiPlus, mdiDelete, mdiChevronDown, mdiChevronRight, mdiEmail, mdiWebho
 import { useToast } from './Toast';
 import styles from './AlertsTab.module.css';
 
-const EVENT_TYPES = ['DeviceOffline', 'DeviceOnline', 'HighCpu', 'HighMemory', 'LatencyThreshold', 'FirmwareAvailable'] as const;
+const EVENT_TYPES = [
+  'DeviceOffline', 'DeviceOnline', 'HighCpu', 'HighMemory', 'LatencyThreshold', 'FirmwareAvailable',
+  'WatchdogDnsChanged', 'WatchdogLatencyChanged', 'WatchdogUnreachable', 'WatchdogRecovered',
+] as const;
 const CHANNELS = ['Email', 'Webhook', 'Telegram'] as const;
 
 export function AlertsTab() {

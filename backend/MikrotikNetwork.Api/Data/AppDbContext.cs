@@ -39,6 +39,9 @@ public class AppDbContext : DbContext
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
     public DbSet<AlertRule> AlertRules => Set<AlertRule>();
     public DbSet<AlertNotification> AlertNotifications => Set<AlertNotification>();
+    public DbSet<WatchdogTarget> WatchdogTargets => Set<WatchdogTarget>();
+    public DbSet<WatchdogCheck> WatchdogChecks => Set<WatchdogCheck>();
+    public DbSet<WatchdogEvent> WatchdogEvents => Set<WatchdogEvent>();
     public DbSet<AuditLogEntry> AuditLogEntries => Set<AuditLogEntry>();
     public DbSet<FirmwareRelease> FirmwareReleases => Set<FirmwareRelease>();
     public DbSet<TopologyLink> TopologyLinks => Set<TopologyLink>();
@@ -239,6 +242,33 @@ public class AppDbContext : DbContext
             e.Property(n => n.EventType).HasConversion<string>().HasMaxLength(30);
             e.Property(n => n.Channel).HasConversion<string>().HasMaxLength(20);
             e.HasOne(n => n.AlertRule).WithMany().HasForeignKey(n => n.AlertRuleId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // WatchdogTarget
+        modelBuilder.Entity<WatchdogTarget>(e =>
+        {
+            e.HasKey(t => t.Id);
+            e.HasIndex(t => new { t.Hostname, t.CheckType }).IsUnique();
+            e.Property(t => t.CheckType).HasConversion<string>().HasMaxLength(20);
+        });
+
+        // WatchdogCheck
+        modelBuilder.Entity<WatchdogCheck>(e =>
+        {
+            e.HasKey(c => c.Id);
+            e.HasIndex(c => new { c.WatchdogTargetId, c.Timestamp });
+            e.HasOne(c => c.WatchdogTarget).WithMany().HasForeignKey(c => c.WatchdogTargetId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // WatchdogEvent
+        modelBuilder.Entity<WatchdogEvent>(e =>
+        {
+            e.HasKey(v => v.Id);
+            e.HasIndex(v => v.Timestamp);
+            e.HasIndex(v => new { v.WatchdogTargetId, v.Timestamp });
+            e.Property(v => v.CheckType).HasConversion<string>().HasMaxLength(20);
+            e.Property(v => v.Kind).HasConversion<string>().HasMaxLength(30);
+            e.HasOne(v => v.WatchdogTarget).WithMany().HasForeignKey(v => v.WatchdogTargetId).OnDelete(DeleteBehavior.Cascade);
         });
 
         // AuditLogEntry

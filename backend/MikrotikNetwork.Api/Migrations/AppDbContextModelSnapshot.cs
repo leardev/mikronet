@@ -1351,6 +1351,151 @@ namespace MikrotikNetwork.Api.Migrations
                     b.ToTable("WanInfos");
                 });
 
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.WatchdogCheck", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<double?>("LatencyMs")
+                        .HasColumnType("double precision");
+
+                    b.Property<bool>("Success")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("Timestamp")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Value")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<Guid>("WatchdogTargetId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WatchdogTargetId", "Timestamp");
+
+                    b.ToTable("WatchdogChecks");
+                });
+
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.WatchdogEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("CheckType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("CurrentValue")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("PreviousValue")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<DateTime>("Timestamp")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("WatchdogTargetId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Timestamp");
+
+                    b.HasIndex("WatchdogTargetId", "Timestamp");
+
+                    b.ToTable("WatchdogEvents");
+                });
+
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.WatchdogTarget", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("CheckIntervalSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CheckType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Hostname")
+                        .IsRequired()
+                        .HasMaxLength(253)
+                        .HasColumnType("character varying(253)");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTime?>("LastChangedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("LastCheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<double?>("LastLatencyMs")
+                        .HasColumnType("double precision");
+
+                    b.Property<bool>("LastSuccess")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("LastValue")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<double>("LatencyChangePercent")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("LatencyWindowMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Hostname", "CheckType")
+                        .IsUnique();
+
+                    b.ToTable("WatchdogTargets");
+                });
+
             modelBuilder.Entity("MikrotikNetwork.Api.Models.AlertNotification", b =>
                 {
                     b.HasOne("MikrotikNetwork.Api.Models.AlertRule", "AlertRule")
@@ -1490,6 +1635,28 @@ namespace MikrotikNetwork.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("Device");
+                });
+
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.WatchdogCheck", b =>
+                {
+                    b.HasOne("MikrotikNetwork.Api.Models.WatchdogTarget", "WatchdogTarget")
+                        .WithMany()
+                        .HasForeignKey("WatchdogTargetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("WatchdogTarget");
+                });
+
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.WatchdogEvent", b =>
+                {
+                    b.HasOne("MikrotikNetwork.Api.Models.WatchdogTarget", "WatchdogTarget")
+                        .WithMany()
+                        .HasForeignKey("WatchdogTargetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("WatchdogTarget");
                 });
 
             modelBuilder.Entity("MikrotikNetwork.Api.Models.Device", b =>

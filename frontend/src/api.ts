@@ -662,6 +662,30 @@ export const api = {
     postJson<MonitoredHostDto>('/latency/hosts', dto),
   deleteLatencyHost: (id: string) => deleteReq(`/latency/hosts/${id}`),
 
+  getWatchdogOverview: (hours?: number, limit?: number) => {
+    const params = new URLSearchParams();
+    if (hours) params.set('hours', String(hours));
+    if (limit) params.set('limit', String(limit));
+    const qs = params.toString();
+    return fetchJson<WatchdogOverviewDto>(`/watchdog${qs ? `?${qs}` : ''}`);
+  },
+  getWatchdogTargets: () => fetchJson<WatchdogTargetDto[]>('/watchdog/targets'),
+  getWatchdogEvents: (hours?: number, targetId?: string, limit?: number) => {
+    const params = new URLSearchParams();
+    if (hours) params.set('hours', String(hours));
+    if (targetId) params.set('targetId', targetId);
+    if (limit) params.set('limit', String(limit));
+    const qs = params.toString();
+    return fetchJson<WatchdogEventDto[]>(`/watchdog/events${qs ? `?${qs}` : ''}`);
+  },
+  getWatchdogChecks: (id: string, hours?: number) =>
+    fetchJson<WatchdogCheckPointDto[]>(`/watchdog/targets/${id}/checks${hours ? `?hours=${hours}` : ''}`),
+  createWatchdogTarget: (dto: WatchdogTargetCreateDto) => postJson<WatchdogTargetDto>('/watchdog/targets', dto),
+  updateWatchdogTarget: (id: string, dto: WatchdogTargetUpdateDto) =>
+    putJson<WatchdogTargetDto>(`/watchdog/targets/${id}`, dto),
+  deleteWatchdogTarget: (id: string) => deleteReq(`/watchdog/targets/${id}`),
+  runWatchdogCheck: (id: string) => postJson<WatchdogTargetDto>(`/watchdog/targets/${id}/check`, {}),
+
   getTrafficApplications: (hours?: number, deviceId?: string, externalOnly?: boolean) => {
     const params = new URLSearchParams();
     if (hours) params.set('hours', String(hours));
@@ -968,6 +992,88 @@ export interface AlertRuleDto {
   cooldownMinutes: number;
   enabled: boolean;
   createdAt: string;
+}
+
+export type WatchdogCheckType = 'Dns' | 'Ping';
+
+export type WatchdogEventKind =
+  | 'Baseline'
+  | 'DnsChanged'
+  | 'LatencyChanged'
+  | 'Unreachable'
+  | 'Recovered';
+
+export interface WatchdogTargetDto {
+  id: string;
+  label: string;
+  hostname: string;
+  checkType: WatchdogCheckType;
+  checkIntervalSeconds: number;
+  enabled: boolean;
+  sortOrder: number;
+  latencyWindowMinutes: number;
+  latencyChangePercent: number;
+  lastValue: string | null;
+  lastLatencyMs: number | null;
+  lastSuccess: boolean;
+  lastError: string | null;
+  lastCheckedAt: string | null;
+  lastChangedAt: string | null;
+}
+
+export interface WatchdogTargetCreateDto {
+  label: string;
+  hostname: string;
+  checkType: WatchdogCheckType;
+  checkIntervalSeconds?: number;
+  sortOrder?: number;
+  latencyWindowMinutes?: number;
+  latencyChangePercent?: number;
+}
+
+export interface WatchdogTargetUpdateDto {
+  label?: string;
+  hostname?: string;
+  checkType?: WatchdogCheckType;
+  checkIntervalSeconds?: number;
+  sortOrder?: number;
+  latencyWindowMinutes?: number;
+  latencyChangePercent?: number;
+  enabled?: boolean;
+}
+
+export interface WatchdogEventDto {
+  id: number;
+  targetId: string;
+  targetLabel: string;
+  hostname: string;
+  checkType: WatchdogCheckType;
+  kind: WatchdogEventKind;
+  previousValue: string | null;
+  currentValue: string | null;
+  message: string;
+  timestamp: string;
+}
+
+export interface WatchdogCheckPointDto {
+  timestamp: string;
+  success: boolean;
+  latencyMs: number | null;
+  value: string | null;
+  error: string | null;
+}
+
+export interface WatchdogSummaryDto {
+  totalTargets: number;
+  enabledTargets: number;
+  failingTargets: number;
+  changesInRange: number;
+}
+
+export interface WatchdogOverviewDto {
+  summary: WatchdogSummaryDto;
+  targets: WatchdogTargetDto[];
+  events: WatchdogEventDto[];
 }
 
 export interface AlertRuleCreateDto {

@@ -11,6 +11,7 @@ import { ConnectionsPage } from './pages/ConnectionsPage';
 import { MapPage } from './pages/MapPage';
 import { TopologyPage } from './pages/TopologyPage';
 import { DnsPage } from './pages/DnsPage';
+import { WatchdogPage } from './pages/WatchdogPage';
 import { LogsPage } from './pages/LogsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -35,6 +36,7 @@ export default function App() {
                   <Route path="map" element={<MapPage />} />
                   <Route path="topology" element={<TopologyPage />} />
                   <Route path="dns" element={<DnsPage />} />
+                  <Route path="watchdog" element={<WatchdogPage />} />
                   <Route path="logs" element={<LogsPage />} />
                   <Route path="reports" element={<ReportsPage />} />
                   <Route path="settings" element={<SettingsPage />} />

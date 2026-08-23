@@ -70,6 +70,8 @@ builder.Services.AddHostedService<FirmwareCheckService>();
 builder.Services.AddHostedService<DnsSyslogListener>();
 builder.Services.AddSingleton<AlertService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AlertService>());
+builder.Services.AddSingleton<WatchdogService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<WatchdogService>());
 builder.Services.AddSingleton<RouterLogStreamService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RouterLogStreamService>());
 builder.Services.AddSingleton<NetworkReportService>();
