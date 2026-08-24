@@ -315,7 +315,18 @@
 
 .diffMarker {
     flex-shrink: 0;
+    width: 8px;
     font-weight: 700;
+}
+
+.diffFamily {
+    flex-shrink: 0;
+    min-width: 40px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    opacity: 0.75;
+    align-self: center;
 }
 
 .diffBefore {
@@ -326,6 +337,29 @@
 .diffAfter {
     background: color-mix(in srgb, var(--color-success) 12%, transparent);
     color: var(--color-success);
+}
+
+.diffSame {
+    color: var(--text-tertiary);
+}
+
+/* Inverted chip marking the address segments that actually differ. */
+.diffHighlight {
+    padding: 0 2px;
+    border-radius: 3px;
+    font-weight: 700;
+    background: transparent;
+    color: inherit;
+}
+
+.diffBefore .diffHighlight {
+    background: var(--color-error);
+    color: #fff;
+}
+
+.diffAfter .diffHighlight {
+    background: var(--color-success);
+    color: #fff;
 }
 
 /* ── Form ── */

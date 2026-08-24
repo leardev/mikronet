@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Models;
@@ -18,8 +19,11 @@ public class WatchdogService(
 {
     private const int PingSamples = 3;
     private const int MinWindowSamples = 3;
+    private const int DnsAttempts = 3;
     private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan PingTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan DnsRetryDelay = TimeSpan.FromMilliseconds(400);
+    private static readonly TimeSpan ConfirmDelay = TimeSpan.FromSeconds(3);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -77,12 +81,16 @@ public class WatchdogService(
 
     private async Task CheckTargetAsync(AppDbContext db, WatchdogTarget target, CancellationToken ct)
     {
-        var probe = target.CheckType switch
+        var probe = await ProbeAsync(target, ct);
+
+        // Resolvers drop answers now and then; re-probe before believing anything changed so a
+        // single flaky lookup is not reported as a DNS change or an outage.
+        if (NeedsConfirmation(target, probe))
         {
-            WatchdogCheckType.Dns => await ResolveDnsAsync(target.Hostname, ct),
-            WatchdogCheckType.Ping => await PingAsync(target.Hostname, ct),
-            _ => new ProbeResult(false, null, null, "Unsupported check type")
-        };
+            logger.LogDebug("Watchdog re-checking {Host} to confirm {Value}", target.Hostname, probe.Value ?? probe.Error);
+            await Task.Delay(ConfirmDelay, ct);
+            probe = await ProbeAsync(target, ct);
+        }
 
         var now = DateTime.UtcNow;
         var check = new WatchdogCheck
@@ -135,7 +143,7 @@ public class WatchdogService(
         {
             case WatchdogCheckType.Dns when probe.Value != previousValue:
                 RecordEvent(db, target, WatchdogEventKind.DnsChanged, previousValue, probe.Value,
-                    $"{target.Hostname} resolved to {probe.Value} (was {previousValue})",
+                    $"{target.Label} ({target.Hostname}) DNS records changed",
                     AlertEventType.WatchdogDnsChanged, now);
                 break;
 
@@ -202,7 +210,8 @@ public class WatchdogService(
         target.LastChangedAt = timestamp;
 
         if (alertEventType.HasValue)
-            alertService.Enqueue(alertEventType.Value, message, target.Id.ToString());
+            alertService.Enqueue(alertEventType.Value, message, target.Id.ToString(),
+                WatchdogValueDiff.Render(target.CheckType, previousValue, currentValue));
 
         logger.LogInformation("Watchdog {Kind} for {Host}: {Message}", kind, target.Hostname, message);
     }
@@ -211,34 +220,69 @@ public class WatchdogService(
 
     private sealed record ProbeResult(bool Success, string? Value, double? LatencyMs, string? Error);
 
+    private async Task<ProbeResult> ProbeAsync(WatchdogTarget target, CancellationToken ct) => target.CheckType switch
+    {
+        WatchdogCheckType.Dns => await ResolveDnsAsync(target.Hostname, ct),
+        WatchdogCheckType.Ping => await PingAsync(target.Hostname, ct),
+        _ => new ProbeResult(false, null, null, "Unsupported check type")
+    };
+
+    private static bool NeedsConfirmation(WatchdogTarget target, ProbeResult probe)
+    {
+        if (target.LastCheckedAt is null) return false;
+        if (probe.Success != target.LastSuccess) return true;
+        // Ping values differ on every check by nature, so only DNS answers are worth re-confirming.
+        return target.CheckType == WatchdogCheckType.Dns && probe.Success && probe.Value != target.LastValue;
+    }
+
     private static async Task<ProbeResult> ResolveDnsAsync(string hostname, CancellationToken ct)
     {
-        try
-        {
-            var addresses = await Dns.GetHostAddressesAsync(hostname, ct);
-            if (addresses.Length == 0)
-                return new ProbeResult(false, null, null, "No addresses returned");
+        // A and AAAA are queried separately: a combined AF_UNSPEC lookup fails as a whole when only
+        // one of the two underlying queries is lost, which shows up as a phantom record change.
+        var v4 = await ResolveFamilyAsync(hostname, AddressFamily.InterNetwork, ct);
+        var v6 = await ResolveFamilyAsync(hostname, AddressFamily.InterNetworkV6, ct);
 
-            // Ordered so that a reshuffled DNS round-robin answer is not reported as a change.
-            var v4 = addresses.Where(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
-                .Select(a => a.ToString()).OrderBy(a => a, StringComparer.Ordinal).ToList();
-            var v6 = addresses.Where(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
-                .Select(a => a.ToString()).OrderBy(a => a, StringComparer.Ordinal).ToList();
+        if (v4.Addresses.Count == 0 && v6.Addresses.Count == 0)
+            return new ProbeResult(false, null, null, v4.Error ?? v6.Error ?? "No addresses returned");
 
-            var parts = new List<string>();
-            if (v4.Count > 0) parts.Add($"A: {string.Join(", ", v4)}");
-            if (v6.Count > 0) parts.Add($"AAAA: {string.Join(", ", v6)}");
+        var parts = new List<string>();
+        if (v4.Addresses.Count > 0) parts.Add($"A: {string.Join(", ", v4.Addresses)}");
+        if (v6.Addresses.Count > 0) parts.Add($"AAAA: {string.Join(", ", v6.Addresses)}");
 
-            return new ProbeResult(true, string.Join(" | ", parts), null, null);
-        }
-        catch (OperationCanceledException)
+        return new ProbeResult(true, string.Join(" | ", parts), null, null);
+    }
+
+    private static async Task<(List<string> Addresses, string? Error)> ResolveFamilyAsync(
+        string hostname, AddressFamily family, CancellationToken ct)
+    {
+        string? lastError = null;
+
+        for (var attempt = 0; attempt < DnsAttempts; attempt++)
         {
-            throw;
+            if (attempt > 0) await Task.Delay(DnsRetryDelay, ct);
+
+            try
+            {
+                var addresses = await Dns.GetHostAddressesAsync(hostname, family, ct);
+                if (addresses.Length > 0)
+                {
+                    // Ordered so that a reshuffled round-robin answer is not reported as a change.
+                    return (addresses.Select(a => a.ToString()).OrderBy(a => a, StringComparer.Ordinal).ToList(), null);
+                }
+
+                lastError = "No addresses returned";
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                lastError = ex.Message;
+            }
         }
-        catch (Exception ex)
-        {
-            return new ProbeResult(false, null, null, ex.Message);
-        }
+
+        return ([], lastError);
     }
 
     private static async Task<ProbeResult> PingAsync(string hostname, CancellationToken ct)

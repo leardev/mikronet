@@ -22,9 +22,9 @@ public class AlertService(
     private readonly ConcurrentQueue<AlertEvent> _eventQueue = new();
     private readonly ConcurrentDictionary<string, DateTime> _cooldowns = new();
 
-    public void Enqueue(AlertEventType eventType, string message, string? targetId = null)
+    public void Enqueue(AlertEventType eventType, string message, string? targetId = null, string? details = null)
     {
-        _eventQueue.Enqueue(new AlertEvent(eventType, message, targetId, DateTime.UtcNow));
+        _eventQueue.Enqueue(new AlertEvent(eventType, message, targetId, DateTime.UtcNow, details));
     }
 
     /// <summary>
@@ -36,7 +36,8 @@ public class AlertService(
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var settings = await db.AppSettings.Where(s => s.Key.StartsWith("alert.")).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
-        await DispatchAsync(channel, $"Test alert from MikroNet at {DateTime.UtcNow:u}", settings, ct);
+        var testEvent = new AlertEvent(AlertEventType.DeviceOnline, $"Test alert from MikroNet at {DateTime.UtcNow:u}", null, DateTime.UtcNow, Title: "Test Alert");
+        await DispatchAsync(channel, testEvent, settings, ct);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -92,7 +93,7 @@ public class AlertService(
 
                 try
                 {
-                    await DispatchAsync(rule.Channel, evt.Message, settings, ct);
+                    await DispatchAsync(rule.Channel, evt, settings, ct);
                     notification.Delivered = true;
                     _cooldowns[cooldownKey] = DateTime.UtcNow;
                 }
@@ -112,23 +113,23 @@ public class AlertService(
         await db.SaveChangesAsync(ct);
     }
 
-    private async Task DispatchAsync(AlertChannel channel, string message, Dictionary<string, string> settings, CancellationToken ct)
+    private async Task DispatchAsync(AlertChannel channel, AlertEvent evt, Dictionary<string, string> settings, CancellationToken ct)
     {
         switch (channel)
         {
             case AlertChannel.Email:
-                await SendEmailAsync(message, settings, ct);
+                await SendEmailAsync(evt, settings, ct);
                 break;
             case AlertChannel.Webhook:
-                await SendWebhookAsync(message, settings, ct);
+                await SendWebhookAsync(evt, settings, ct);
                 break;
             case AlertChannel.Telegram:
-                await SendTelegramAsync(message, settings, ct);
+                await SendTelegramAsync(evt, settings, ct);
                 break;
         }
     }
 
-    private async Task SendEmailAsync(string message, Dictionary<string, string> settings, CancellationToken ct)
+    private async Task SendEmailAsync(AlertEvent evt, Dictionary<string, string> settings, CancellationToken ct)
     {
         var host = settings.GetValueOrDefault("alert.smtp.host") ?? throw new InvalidOperationException("SMTP host not configured");
         var portStr = settings.GetValueOrDefault("alert.smtp.port", "587");
@@ -144,28 +145,46 @@ public class AlertService(
             Credentials = string.IsNullOrEmpty(username) ? null : new System.Net.NetworkCredential(username, password)
         };
 
-        var mailMessage = new System.Net.Mail.MailMessage(from, to, "[MikroNet] Alert", message);
+        var mailMessage = new System.Net.Mail.MailMessage(from, to, $"[MikroNet] {evt.DisplayTitle}", BuildPlainBody(evt));
         await smtpClient.SendMailAsync(mailMessage, ct);
     }
 
-    private async Task SendWebhookAsync(string message, Dictionary<string, string> settings, CancellationToken ct)
+    private async Task SendWebhookAsync(AlertEvent evt, Dictionary<string, string> settings, CancellationToken ct)
     {
         var url = settings.GetValueOrDefault("alert.webhook.url") ?? throw new InvalidOperationException("Webhook URL not configured");
         using var client = httpClientFactory.CreateClient();
-        var payload = JsonSerializer.Serialize(new { text = message, source = "MikroNet", timestamp = DateTime.UtcNow });
+        var payload = JsonSerializer.Serialize(new
+        {
+            text = BuildPlainBody(evt),
+            title = evt.DisplayTitle,
+            eventType = evt.EventType.ToString(),
+            message = evt.Message,
+            details = evt.Details,
+            source = "MikroNet",
+            timestamp = DateTime.UtcNow
+        });
         var content = new StringContent(payload, Encoding.UTF8, "application/json");
         var response = await client.PostAsync(url, content, ct);
         response.EnsureSuccessStatusCode();
     }
 
-    private async Task SendTelegramAsync(string message, Dictionary<string, string> settings, CancellationToken ct)
+    private async Task SendTelegramAsync(AlertEvent evt, Dictionary<string, string> settings, CancellationToken ct)
     {
         var botToken = settings.GetValueOrDefault("alert.telegram.botToken") ?? throw new InvalidOperationException("Telegram bot token not configured");
         var chatId = settings.GetValueOrDefault("alert.telegram.chatId") ?? throw new InvalidOperationException("Telegram chat ID not configured");
 
+        // HTML rather than Markdown: hostnames and messages routinely contain _ * [ ] which would
+        // break Markdown parsing, while HTML only needs & < > escaped.
+        var text = new StringBuilder()
+            .Append(EmojiFor(evt.EventType)).Append(" <b>").Append(HtmlEscape(evt.DisplayTitle)).Append("</b>\n")
+            .Append(HtmlEscape(evt.Message));
+
+        if (!string.IsNullOrWhiteSpace(evt.Details))
+            text.Append("\n<pre>").Append(HtmlEscape(evt.Details)).Append("</pre>");
+
         using var client = httpClientFactory.CreateClient();
         var url = $"https://api.telegram.org/bot{botToken}/sendMessage";
-        var payload = JsonSerializer.Serialize(new { chat_id = chatId, text = $"🔔 *MikroNet Alert*\n{message}", parse_mode = "Markdown" });
+        var payload = JsonSerializer.Serialize(new { chat_id = chatId, text = text.ToString(), parse_mode = "HTML" });
         var content = new StringContent(payload, Encoding.UTF8, "application/json");
         var response = await client.PostAsync(url, content, ct);
         if (!response.IsSuccessStatusCode)
@@ -175,5 +194,38 @@ public class AlertService(
         }
     }
 
-    private record AlertEvent(AlertEventType EventType, string Message, string? TargetId, DateTime Timestamp);
+    private static string BuildPlainBody(AlertEvent evt) =>
+        string.IsNullOrWhiteSpace(evt.Details) ? evt.Message : $"{evt.Message}\n\n{evt.Details}";
+
+    private static string HtmlEscape(string value) =>
+        value.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+
+    /// <summary>Turns an enum name such as WatchdogDnsChanged into "Watchdog DNS Changed".</summary>
+    public static string Humanize(AlertEventType eventType)
+    {
+        var spaced = System.Text.RegularExpressions.Regex.Replace(eventType.ToString(), "(?<=[a-z])(?=[A-Z])", " ");
+        return spaced.Replace("Dns", "DNS").Replace("Cpu", "CPU");
+    }
+
+    private static string EmojiFor(AlertEventType eventType) => eventType switch
+    {
+        AlertEventType.DeviceOffline => "🔴",
+        AlertEventType.DeviceOnline => "🟢",
+        AlertEventType.HighCpu => "🔥",
+        AlertEventType.HighMemory => "🧠",
+        AlertEventType.HighLatency => "🐢",
+        AlertEventType.LatencyTimeout => "⏱",
+        AlertEventType.NewClient => "📱",
+        AlertEventType.FirmwareAvailable => "⬆️",
+        AlertEventType.WatchdogDnsChanged => "🌐",
+        AlertEventType.WatchdogLatencyChanged => "📈",
+        AlertEventType.WatchdogUnreachable => "🚫",
+        AlertEventType.WatchdogRecovered => "✅",
+        _ => "🔔"
+    };
+
+    private record AlertEvent(AlertEventType EventType, string Message, string? TargetId, DateTime Timestamp, string? Details = null, string? Title = null)
+    {
+        public string DisplayTitle => Title ?? Humanize(EventType);
+    }
 }

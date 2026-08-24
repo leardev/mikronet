@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
     api,
@@ -292,7 +292,7 @@ function Timeline({ events }: { events: WatchdogEventDto[] }) {
                                         </span>
                                     </div>
                                     <div className={styles.tlMessage}>{e.message}</div>
-                                    <ValueDiff previous={e.previousValue} current={e.currentValue} />
+                                    <ValueDiff checkType={e.checkType} previous={e.previousValue} current={e.currentValue} />
                                 </div>
                             </div>
                         );
@@ -303,24 +303,121 @@ function Timeline({ events }: { events: WatchdogEventDto[] }) {
     );
 }
 
-function ValueDiff({ previous, current }: { previous: string | null; current: string | null }) {
-    if (!previous && !current) return null;
+type DnsRecord = { family: string; address: string };
+
+/** Parses the canonical watchdog DNS value, e.g. "A: 1.2.3.4, 5.6.7.8 | AAAA: ::1". */
+function parseDnsValue(value: string | null): DnsRecord[] {
+    if (!value) return [];
+    return value.split('|').flatMap(part => {
+        // IPv6 addresses contain colons, so only the "A: " / "AAAA: " prefix separator counts.
+        const sep = part.indexOf(': ');
+        if (sep < 0) return [{ family: '', address: part.trim() }];
+        const family = part.slice(0, sep).trim();
+        return part.slice(sep + 2).split(',')
+            .map(a => a.trim())
+            .filter(Boolean)
+            .map(address => ({ family, address }));
+    });
+}
+
+const recordKey = (r: DnsRecord) => `${r.family}|${r.address}`;
+
+/**
+ * Matches each record against the record of the same family at the same relative position on the
+ * other side, so a replaced address can be diffed segment by segment.
+ */
+function pairCounterparts(records: DnsRecord[], others: DnsRecord[]): (string | undefined)[] {
+    const byFamily = new Map<string, string[]>();
+    for (const r of others) {
+        const list = byFamily.get(r.family);
+        if (list) list.push(r.address); else byFamily.set(r.family, [r.address]);
+    }
+
+    const consumed = new Map<string, number>();
+    return records.map(r => {
+        const list = byFamily.get(r.family);
+        if (!list) return undefined;
+        const index = consumed.get(r.family) ?? 0;
+        consumed.set(r.family, index + 1);
+        return list[index];
+    });
+}
+
+/** Splits on the dot/colon separators while keeping them, so the address renders unchanged. */
+const splitAddress = (address: string) => address.split(/([.:])/);
+
+function highlightSegments(address: string, counterpart: string | undefined): ReactNode {
+    if (!counterpart) return address;
+
+    const segments = splitAddress(address);
+    const other = splitAddress(counterpart);
+    if (segments.length !== other.length) return address;
+
+    return segments.map((segment, i) => segment === other[i]
+        ? segment
+        : <mark key={i} className={styles.diffHighlight}>{segment}</mark>);
+}
+
+function ValueDiff({ checkType, previous, current }: {
+    checkType: WatchdogCheckType;
+    previous: string | null;
+    current: string | null;
+}) {
     if (previous === current) return null;
+    if (!previous && !current) return null;
+
+    if (checkType !== 'Dns') {
+        return (
+            <div className={styles.diff}>
+                {previous && <DiffRow tone="before" marker="−" address={previous} />}
+                {current && <DiffRow tone="after" marker="+" address={current} />}
+            </div>
+        );
+    }
+
+    const before = parseDnsValue(previous);
+    const after = parseDnsValue(current);
+    const beforeKeys = new Set(before.map(recordKey));
+    const afterKeys = new Set(after.map(recordKey));
+
+    const removed = before.filter(r => !afterKeys.has(recordKey(r)));
+    const added = after.filter(r => !beforeKeys.has(recordKey(r)));
+    const unchanged = after.filter(r => beforeKeys.has(recordKey(r)));
+
+    if (removed.length === 0 && added.length === 0) return null;
+
+    const removedCounterparts = pairCounterparts(removed, added);
+    const addedCounterparts = pairCounterparts(added, removed);
 
     return (
         <div className={styles.diff}>
-            {previous && (
-                <div className={`${styles.diffRow} ${styles.diffBefore}`}>
-                    <span className={styles.diffMarker}>−</span>
-                    <span className="mono">{previous}</span>
-                </div>
-            )}
-            {current && (
-                <div className={`${styles.diffRow} ${styles.diffAfter}`}>
-                    <span className={styles.diffMarker}>+</span>
-                    <span className="mono">{current}</span>
-                </div>
-            )}
+            {removed.map((r, i) => (
+                <DiffRow key={`-${recordKey(r)}`} tone="before" marker="−" family={r.family}
+                    address={highlightSegments(r.address, removedCounterparts[i])} />
+            ))}
+            {added.map((r, i) => (
+                <DiffRow key={`+${recordKey(r)}`} tone="after" marker="+" family={r.family}
+                    address={highlightSegments(r.address, addedCounterparts[i])} />
+            ))}
+            {unchanged.map(r => (
+                <DiffRow key={`=${recordKey(r)}`} tone="same" marker="" family={r.family} address={r.address} />
+            ))}
+        </div>
+    );
+}
+
+function DiffRow({ tone, marker, family, address }: {
+    tone: 'before' | 'after' | 'same';
+    marker: string;
+    family?: string;
+    address: ReactNode;
+}) {
+    const toneClass = tone === 'before' ? styles.diffBefore : tone === 'after' ? styles.diffAfter : styles.diffSame;
+    return (
+        <div className={`${styles.diffRow} ${toneClass}`}>
+            <span className={styles.diffMarker}>{marker}</span>
+            {family && <span className={styles.diffFamily}>{family}</span>}
+            <span className="mono">{address}</span>
         </div>
     );
 }
