@@ -1022,6 +1022,7 @@ export interface WatchdogTargetDto {
   label: string;
   hostname: string;
   checkType: WatchdogCheckType;
+  dnsServer: string | null;
   checkIntervalSeconds: number;
   enabled: boolean;
   sortOrder: number;
@@ -1039,6 +1040,7 @@ export interface WatchdogTargetCreateDto {
   label: string;
   hostname: string;
   checkType: WatchdogCheckType;
+  dnsServer?: string | null;
   checkIntervalSeconds?: number;
   sortOrder?: number;
   latencyWindowMinutes?: number;
@@ -1049,6 +1051,7 @@ export interface WatchdogTargetUpdateDto {
   label?: string;
   hostname?: string;
   checkType?: WatchdogCheckType;
+  dnsServer?: string | null;
   checkIntervalSeconds?: number;
   sortOrder?: number;
   latencyWindowMinutes?: number;

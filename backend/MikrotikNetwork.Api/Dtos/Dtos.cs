@@ -272,6 +272,7 @@ public record WatchdogTargetDto(
     string Label,
     string Hostname,
     string CheckType,
+    string? DnsServer,
     int CheckIntervalSeconds,
     bool Enabled,
     int SortOrder,
@@ -292,7 +293,8 @@ public record WatchdogTargetCreateDto(
     int? CheckIntervalSeconds,
     int? SortOrder,
     int? LatencyWindowMinutes,
-    double? LatencyChangePercent
+    double? LatencyChangePercent,
+    string? DnsServer = null
 );
 
 public record WatchdogTargetUpdateDto(
@@ -303,7 +305,8 @@ public record WatchdogTargetUpdateDto(
     int? SortOrder,
     int? LatencyWindowMinutes,
     double? LatencyChangePercent,
-    bool? Enabled
+    bool? Enabled,
+    string? DnsServer = null
 );
 
 public record WatchdogEventDto(

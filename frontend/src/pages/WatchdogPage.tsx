@@ -40,6 +40,7 @@ const EMPTY_FORM: WatchdogTargetCreateDto = {
     label: '',
     hostname: '',
     checkType: 'Dns',
+    dnsServer: '',
     checkIntervalSeconds: 180,
     latencyWindowMinutes: 15,
     latencyChangePercent: 50,
@@ -163,6 +164,9 @@ export function WatchdogPage() {
                                             <span className={styles.typeBadge}>
                                                 <MdiIcon path={CHECK_TYPE_ICON[t.checkType]} size={12} /> {t.checkType}
                                             </span>
+                                            {t.checkType === 'Dns' && t.dnsServer && (
+                                                <span className={`mono ${styles.hint}`} title="Resolver used for this check"> via {t.dnsServer}</span>
+                                            )}
                                         </td>
                                         <td>{formatInterval(t.checkIntervalSeconds)}</td>
                                         <td className={`mono ${styles.valueCell}`} title={t.lastValue ?? undefined}>
@@ -436,6 +440,7 @@ function TargetModal({ open, target, onClose, onSaved }: {
             label: target.label,
             hostname: target.hostname,
             checkType: target.checkType,
+            dnsServer: target.dnsServer ?? '',
             checkIntervalSeconds: target.checkIntervalSeconds,
             latencyWindowMinutes: target.latencyWindowMinutes,
             latencyChangePercent: target.latencyChangePercent,
@@ -497,6 +502,14 @@ function TargetModal({ open, target, onClose, onSaved }: {
                     value={form.checkIntervalSeconds ?? 180}
                     onChange={(e) => setForm(f => ({ ...f, checkIntervalSeconds: Number(e.target.value) || 180 }))}
                 />
+                {form.checkType === 'Dns' && (
+                    <Input
+                        label="DNS server (optional)"
+                        value={form.dnsServer ?? ''}
+                        onChange={(e) => setForm(f => ({ ...f, dnsServer: e.target.value }))}
+                        placeholder="System resolver — e.g. 1.1.1.1 or 8.8.8.8:53"
+                    />
+                )}
                 {form.checkType === 'Ping' && (
                     <>
                         <Input

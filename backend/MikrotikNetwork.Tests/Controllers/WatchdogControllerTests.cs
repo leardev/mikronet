@@ -49,6 +49,56 @@ public class WatchdogControllerTests
         Assert.IsType<BadRequestObjectResult>(result.Result);
     }
 
+    [Theory]
+    [InlineData("1.1.1.1", "1.1.1.1")]
+    [InlineData(" 8.8.8.8:5353 ", "8.8.8.8:5353")]
+    [InlineData("2606:4700:4700::1111", "2606:4700:4700::1111")]
+    [InlineData("", null)]
+    public async Task CreateTarget_NormalizesDnsServer(string input, string? expected)
+    {
+        var controller = CreateController(out _);
+
+        var result = await controller.CreateTarget(
+            new WatchdogTargetCreateDto("Home", "example.com", "Dns", null, null, null, null, input));
+
+        var created = Assert.IsType<CreatedAtActionResult>(result.Result);
+        Assert.Equal(expected, Assert.IsType<WatchdogTargetDto>(created.Value).DnsServer);
+    }
+
+    [Fact]
+    public async Task CreateTarget_InvalidDnsServer_ReturnsBadRequest()
+    {
+        var controller = CreateController(out _);
+        var result = await controller.CreateTarget(
+            new WatchdogTargetCreateDto("Home", "example.com", "Dns", null, null, null, null, "not-an-ip"));
+        Assert.IsType<BadRequestObjectResult>(result.Result);
+    }
+
+    [Fact]
+    public async Task UpdateTarget_ChangingDnsServer_ResetsBaseline()
+    {
+        var controller = CreateController(out var db);
+        var target = new WatchdogTarget
+        {
+            Id = Guid.NewGuid(),
+            Label = "Home",
+            Hostname = "home.example.com",
+            CheckType = WatchdogCheckType.Dns,
+            LastValue = "A: 1.2.3.4",
+            LastCheckedAt = DateTime.UtcNow
+        };
+        db.WatchdogTargets.Add(target);
+        await db.SaveChangesAsync();
+
+        var result = await controller.UpdateTarget(target.Id,
+            new WatchdogTargetUpdateDto(null, null, null, null, null, null, null, null, "9.9.9.9"));
+
+        var dto = Assert.IsType<WatchdogTargetDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.Equal("9.9.9.9", dto.DnsServer);
+        Assert.Null(dto.LastValue);
+        Assert.Null(dto.LastCheckedAt);
+    }
+
     [Fact]
     public async Task CreateTarget_MissingHostname_ReturnsBadRequest()
     {

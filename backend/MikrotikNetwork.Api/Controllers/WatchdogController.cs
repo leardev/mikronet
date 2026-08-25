@@ -6,6 +6,7 @@ using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Dtos;
 using MikrotikNetwork.Api.Models;
 using MikrotikNetwork.Api.Services;
+using System.Net;
 
 namespace MikrotikNetwork.Api.Controllers;
 
@@ -82,12 +83,16 @@ public class WatchdogController(AppDbContext db, IHubContext<NetworkHub> hub) : 
         if (await db.WatchdogTargets.AnyAsync(t => t.Hostname == hostname && t.CheckType == checkType))
             return Conflict(new { error = $"A {checkType} check for '{hostname}' already exists" });
 
+        if (!TryNormalizeDnsServer(dto.DnsServer, out var dnsServer))
+            return BadRequest(new { error = $"Invalid DNS server: {dto.DnsServer}" });
+
         var target = new WatchdogTarget
         {
             Id = Guid.NewGuid(),
             Label = dto.Label.Trim(),
             Hostname = hostname,
             CheckType = checkType,
+            DnsServer = dnsServer,
             CheckIntervalSeconds = Math.Max(MinIntervalSeconds, dto.CheckIntervalSeconds ?? 180),
             SortOrder = dto.SortOrder ?? 0,
             LatencyWindowMinutes = Math.Max(1, dto.LatencyWindowMinutes ?? 15),
@@ -124,6 +129,18 @@ public class WatchdogController(AppDbContext db, IHubContext<NetworkHub> hub) : 
             // The stored baseline belongs to the old hostname.
             target.LastValue = null;
             target.LastCheckedAt = null;
+        }
+        if (dto.DnsServer is not null)
+        {
+            if (!TryNormalizeDnsServer(dto.DnsServer, out var dnsServer))
+                return BadRequest(new { error = $"Invalid DNS server: {dto.DnsServer}" });
+            if (dnsServer != target.DnsServer)
+            {
+                target.DnsServer = dnsServer;
+                // Another resolver may legitimately answer differently — don't report that as a change.
+                target.LastValue = null;
+                target.LastCheckedAt = null;
+            }
         }
         if (dto.CheckIntervalSeconds.HasValue) target.CheckIntervalSeconds = Math.Max(MinIntervalSeconds, dto.CheckIntervalSeconds.Value);
         if (dto.SortOrder.HasValue) target.SortOrder = dto.SortOrder.Value;
@@ -186,7 +203,20 @@ public class WatchdogController(AppDbContext db, IHubContext<NetworkHub> hub) : 
     }
 
     private static WatchdogTargetDto ToDto(WatchdogTarget t) => new(
-        t.Id, t.Label, t.Hostname, t.CheckType.ToString(), t.CheckIntervalSeconds, t.Enabled, t.SortOrder,
+        t.Id, t.Label, t.Hostname, t.CheckType.ToString(), t.DnsServer, t.CheckIntervalSeconds, t.Enabled, t.SortOrder,
         t.LatencyWindowMinutes, t.LatencyChangePercent, t.LastValue, t.LastLatencyMs, t.LastSuccess,
         t.LastError, t.LastCheckedAt, t.LastChangedAt);
+
+    /// <summary>An empty value clears the override and falls back to the system resolver.</summary>
+    private static bool TryNormalizeDnsServer(string? value, out string? normalized)
+    {
+        normalized = null;
+        if (string.IsNullOrWhiteSpace(value)) return true;
+
+        var trimmed = value.Trim();
+        if (!IPAddress.TryParse(trimmed, out _) && !IPEndPoint.TryParse(trimmed, out _)) return false;
+
+        normalized = trimmed;
+        return true;
+    }
 }

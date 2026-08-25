@@ -1,6 +1,4 @@
-using System.Net;
 using System.Net.NetworkInformation;
-using System.Net.Sockets;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Models;
@@ -15,14 +13,13 @@ namespace MikrotikNetwork.Api.Services;
 public class WatchdogService(
     IServiceScopeFactory scopeFactory,
     AlertService alertService,
+    WatchdogDnsResolver resolver,
     ILogger<WatchdogService> logger) : BackgroundService
 {
     private const int PingSamples = 3;
     private const int MinWindowSamples = 3;
-    private const int DnsAttempts = 3;
     private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan PingTimeout = TimeSpan.FromSeconds(3);
-    private static readonly TimeSpan DnsRetryDelay = TimeSpan.FromMilliseconds(400);
     private static readonly TimeSpan ConfirmDelay = TimeSpan.FromSeconds(3);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -222,7 +219,7 @@ public class WatchdogService(
 
     private async Task<ProbeResult> ProbeAsync(WatchdogTarget target, CancellationToken ct) => target.CheckType switch
     {
-        WatchdogCheckType.Dns => await ResolveDnsAsync(target.Hostname, ct),
+        WatchdogCheckType.Dns => await ResolveDnsAsync(target, ct),
         WatchdogCheckType.Ping => await PingAsync(target.Hostname, ct),
         _ => new ProbeResult(false, null, null, "Unsupported check type")
     };
@@ -235,54 +232,21 @@ public class WatchdogService(
         return target.CheckType == WatchdogCheckType.Dns && probe.Success && probe.Value != target.LastValue;
     }
 
-    private static async Task<ProbeResult> ResolveDnsAsync(string hostname, CancellationToken ct)
+    private async Task<ProbeResult> ResolveDnsAsync(WatchdogTarget target, CancellationToken ct)
     {
-        // A and AAAA are queried separately: a combined AF_UNSPEC lookup fails as a whole when only
-        // one of the two underlying queries is lost, which shows up as a phantom record change.
-        var v4 = await ResolveFamilyAsync(hostname, AddressFamily.InterNetwork, ct);
-        var v6 = await ResolveFamilyAsync(hostname, AddressFamily.InterNetworkV6, ct);
+        // A and AAAA are queried separately: a combined lookup fails as a whole when only one of the
+        // two underlying queries is lost, which shows up as a phantom record change.
+        var v4 = await resolver.QueryAAsync(target.Hostname, target.DnsServer, ct);
+        var v6 = await resolver.QueryAaaaAsync(target.Hostname, target.DnsServer, ct);
 
-        if (v4.Addresses.Count == 0 && v6.Addresses.Count == 0)
-            return new ProbeResult(false, null, null, v4.Error ?? v6.Error ?? "No addresses returned");
-
-        var parts = new List<string>();
-        if (v4.Addresses.Count > 0) parts.Add($"A: {string.Join(", ", v4.Addresses)}");
-        if (v6.Addresses.Count > 0) parts.Add($"AAAA: {string.Join(", ", v6.Addresses)}");
-
-        return new ProbeResult(true, string.Join(" | ", parts), null, null);
-    }
-
-    private static async Task<(List<string> Addresses, string? Error)> ResolveFamilyAsync(
-        string hostname, AddressFamily family, CancellationToken ct)
-    {
-        string? lastError = null;
-
-        for (var attempt = 0; attempt < DnsAttempts; attempt++)
+        if (v4.Conclusive != v6.Conclusive)
         {
-            if (attempt > 0) await Task.Delay(DnsRetryDelay, ct);
-
-            try
-            {
-                var addresses = await Dns.GetHostAddressesAsync(hostname, family, ct);
-                if (addresses.Length > 0)
-                {
-                    // Ordered so that a reshuffled round-robin answer is not reported as a change.
-                    return (addresses.Select(a => a.ToString()).OrderBy(a => a, StringComparer.Ordinal).ToList(), null);
-                }
-
-                lastError = "No addresses returned";
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                lastError = ex.Message;
-            }
+            logger.LogDebug("Watchdog kept previous {Family} records for {Host}: {Error}",
+                v4.Conclusive ? "AAAA" : "A", target.Hostname, v4.Conclusive ? v6.Error : v4.Error);
         }
 
-        return ([], lastError);
+        var outcome = WatchdogDnsResolver.Merge(target.LastValue, v4, v6);
+        return new ProbeResult(outcome.Success, outcome.Value, null, outcome.Error);
     }
 
     private static async Task<ProbeResult> PingAsync(string hostname, CancellationToken ct)

@@ -697,6 +697,10 @@ public class WatchdogTarget
 
     public WatchdogCheckType CheckType { get; set; }
 
+    /// <summary>DNS only: name server to query ("1.1.1.1", "1.1.1.1:5353", "[2606:4700::1111]:53"). Null uses the system resolver.</summary>
+    [MaxLength(100)]
+    public string? DnsServer { get; set; }
+
     public int CheckIntervalSeconds { get; set; } = 180;
 
     public bool Enabled { get; set; } = true;

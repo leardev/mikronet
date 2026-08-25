@@ -1446,6 +1446,10 @@ namespace MikrotikNetwork.Api.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<string>("DnsServer")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<bool>("Enabled")
                         .HasColumnType("boolean");
 
