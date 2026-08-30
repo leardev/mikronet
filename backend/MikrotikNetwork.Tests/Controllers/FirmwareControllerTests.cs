@@ -41,6 +41,26 @@ public class FirmwareControllerTests
     }
 
     [Fact]
+    public async Task GetFirmwareStatus_PicksNewestVersionNotNewestRow()
+    {
+        // The RSS feed is not ordered by version, so insert order must not decide the winner.
+        var db = TestDbContextFactory.Create();
+        db.FirmwareReleases.AddRange(
+            new FirmwareRelease { Channel = "stable", Version = "7.24.1", CheckedAt = DateTime.UtcNow.AddDays(-2) },
+            new FirmwareRelease { Channel = "stable", Version = "7.23.3", CheckedAt = DateTime.UtcNow },
+            new FirmwareRelease { Channel = "long-term", Version = "7.21.5", CheckedAt = DateTime.UtcNow }
+        );
+        await db.SaveChangesAsync();
+
+        var controller = new FirmwareController(db);
+        var result = await controller.GetFirmwareStatus();
+        var okResult = Assert.IsType<OkObjectResult>(result.Result);
+        var status = Assert.IsType<FirmwareStatusDto>(okResult.Value);
+        Assert.Equal("7.24.1", status.LatestStable);
+        Assert.Equal("7.21.5", status.LatestLts);
+    }
+
+    [Fact]
     public async Task GetFirmwareStatus_DetectsOutdatedDevices()
     {
         var db = TestDbContextFactory.Create();

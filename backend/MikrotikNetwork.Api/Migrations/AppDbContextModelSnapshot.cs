@@ -1325,6 +1325,14 @@ namespace MikrotikNetwork.Api.Migrations
                         .HasMaxLength(45)
                         .HasColumnType("character varying(45)");
 
+                    b.Property<string>("Ipv6Address")
+                        .HasMaxLength(45)
+                        .HasColumnType("character varying(45)");
+
+                    b.Property<string>("Ipv6Gateway")
+                        .HasMaxLength(45)
+                        .HasColumnType("character varying(45)");
+
                     b.Property<string>("IspName")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");

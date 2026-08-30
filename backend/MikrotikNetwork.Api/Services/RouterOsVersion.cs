@@ -59,6 +59,19 @@ public static partial class RouterOsVersion
     }
 
     /// <summary>
+    /// Returns the newest of the given version strings, or null when the sequence is empty.
+    /// </summary>
+    public static string? Latest(IEnumerable<string> versions)
+    {
+        string? best = null;
+        foreach (var v in versions)
+        {
+            if (best is null || Compare(v, best) > 0) best = v;
+        }
+        return best;
+    }
+
+    /// <summary>
     /// Returns true if version <paramref name="installed"/> is outdated relative to
     /// <paramref name="latestStable"/> and <paramref name="latestLts"/>.
     /// A device is outdated unless:

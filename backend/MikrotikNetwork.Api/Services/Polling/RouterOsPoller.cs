@@ -595,13 +595,23 @@ public sealed class RouterOsPoller : IDevicePoller
                     if (defaultRoute.TryGetValue("interface", out var iface))
                         wanIface = iface;
 
-                    // If interface is empty but gateway is an interface name (not an IP),
-                    // use it as wanIface — common for PPPoE routes (gateway=pppoe-out1)
+                    // RouterOS 7 route rows have no "interface" property; the outgoing interface is
+                    // encoded in "immediate-gw" as "<ip>%<interface>" (or just "%<interface>").
+                    if (string.IsNullOrEmpty(wanIface) &&
+                        defaultRoute.TryGetValue("immediate-gw", out var immediateGw))
+                    {
+                        wanIface = InterfaceFromGateway(immediateGw);
+                    }
+
+                    // If gateway is an interface name (not an IP), use it as wanIface —
+                    // common for PPPoE routes (gateway=pppoe-out1)
                     if (string.IsNullOrEmpty(wanIface) && !string.IsNullOrEmpty(gateway) &&
                         !System.Net.IPAddress.TryParse(gateway, out _))
                     {
-                        wanIface = gateway;
+                        wanIface = InterfaceFromGateway(gateway);
                     }
+
+                    gateway = StripInterfaceSuffix(gateway);
 
                     // Get the IP on that WAN interface
                     // Prefer DHCP client address on the WAN interface (most reliable for dynamic WAN)
@@ -682,7 +692,9 @@ public sealed class RouterOsPoller : IDevicePoller
                 catch { /* interface list query failed */ }
             }
 
-            if (wanIp == null && gateway == null) return null;
+            var (ipv6Address, ipv6Gateway) = await PollWanIpv6Async(client, wanIface, ct);
+
+            if (wanIp == null && gateway == null && ipv6Address == null && ipv6Gateway == null) return null;
 
             // Get DNS servers (static "servers" and dynamic "dynamic-servers" from DHCP)
             string? dns1 = null, dns2 = null, dns3 = null, dns4 = null;
@@ -728,13 +740,104 @@ public sealed class RouterOsPoller : IDevicePoller
                 catch { }
             }
 
-            return new PolledWanInfo(wanIp, gateway, dns1, dns2, dns3, dns4, wanIface, uptimeSeconds);
+            return new PolledWanInfo(wanIp, gateway, dns1, dns2, dns3, dns4, wanIface, uptimeSeconds,
+                ipv6Address, ipv6Gateway);
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Device {Name}: WAN info polling failed", device.Name);
             return null;
         }
+    }
+
+    /// <summary>
+    /// Resolves the global IPv6 address and default gateway of the WAN link.
+    /// Returns (null, null) when IPv6 is disabled on the device.
+    /// </summary>
+    private async Task<(string? Address, string? Gateway)> PollWanIpv6Async(
+        RouterOsClient client, string? wanIface, CancellationToken ct)
+    {
+        string? ipv6Gateway = null;
+        string? ipv6Iface = null;
+
+        try
+        {
+            var routes = await client.ExecuteAsync("/ipv6/route/print", ct);
+            var defaultRoute = routes
+                .Where(r =>
+                    r.TryGetValue("dst-address", out var dst) && dst == "::/0" &&
+                    r.TryGetValue("active", out var a) && a == "true")
+                .OrderBy(r =>
+                    r.TryGetValue("distance", out var d) && int.TryParse(d, out var dist) ? dist : int.MaxValue)
+                .FirstOrDefault();
+
+            if (defaultRoute != null)
+            {
+                if (defaultRoute.TryGetValue("gateway", out var gw))
+                {
+                    ipv6Iface = InterfaceFromGateway(gw);
+                    ipv6Gateway = StripInterfaceSuffix(gw);
+                }
+                if (ipv6Iface == null && defaultRoute.TryGetValue("immediate-gw", out var immediateGw))
+                    ipv6Iface = InterfaceFromGateway(immediateGw);
+                if (defaultRoute.TryGetValue("interface", out var iface) && !string.IsNullOrEmpty(iface))
+                    ipv6Iface ??= iface;
+            }
+        }
+        catch { /* IPv6 package disabled or route query failed */ }
+
+        ipv6Iface ??= wanIface;
+
+        string? ipv6Address = null;
+        try
+        {
+            var addresses = await client.ExecuteAsync("/ipv6/address/print", ct);
+            var candidates = addresses.Where(a =>
+                !(a.TryGetValue("link-local", out var ll) && ll == "true") &&
+                !(a.TryGetValue("disabled", out var dis) && dis == "true") &&
+                !(a.TryGetValue("invalid", out var inv) && inv == "true"));
+
+            // Prefer the address on the WAN interface; otherwise any global address will do
+            // (with prefix delegation the router's routable address often sits on a LAN bridge).
+            var match = ipv6Iface is null
+                ? null
+                : candidates.FirstOrDefault(a =>
+                    a.TryGetValue("interface", out var ai) &&
+                    string.Equals(ai, ipv6Iface, StringComparison.OrdinalIgnoreCase));
+            match ??= candidates.FirstOrDefault();
+
+            if (match != null && match.TryGetValue("address", out var addr))
+            {
+                var slash = addr.IndexOf('/');
+                ipv6Address = slash > 0 ? addr[..slash] : addr;
+            }
+        }
+        catch { /* IPv6 package disabled or address query failed */ }
+
+        return (ipv6Address, ipv6Gateway);
+    }
+
+    /// <summary>Extracts "ether1" from RouterOS gateway strings like "100.87.0.1%ether1" or "%ether1".</summary>
+    private static string? InterfaceFromGateway(string? gateway)
+    {
+        if (string.IsNullOrEmpty(gateway)) return null;
+        var pct = gateway.IndexOf('%');
+        if (pct >= 0)
+        {
+            var name = gateway[(pct + 1)..].Trim();
+            return name.Length > 0 ? name : null;
+        }
+        return System.Net.IPAddress.TryParse(gateway, out _) ? null : gateway.Trim();
+    }
+
+    /// <summary>Removes the "%interface" suffix RouterOS appends to link-local gateways.</summary>
+    private static string? StripInterfaceSuffix(string? gateway)
+    {
+        if (string.IsNullOrEmpty(gateway)) return gateway;
+        var pct = gateway.IndexOf('%');
+        if (pct < 0) return gateway;
+        var addr = gateway[..pct];
+        return addr.Length > 0 ? addr : null;
     }
 
     // ========== Utilities ==========

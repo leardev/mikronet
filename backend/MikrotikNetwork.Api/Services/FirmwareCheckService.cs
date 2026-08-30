@@ -22,8 +22,29 @@ public partial class FirmwareCheckService(
     private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(6);
     private const string RssFeedUrl = "https://cdn.mikrotik.com/routeros/latest-stable-and-long-term.rss";
 
+    /// <summary>Channels we store; the feed also tags releases as "testing"/"development".</summary>
+    public static readonly string[] TrackedChannels = ["stable", "long-term"];
+
     [GeneratedRegex(@"^RouterOS\s+(\S+)\s+\[([^\]]+)\]$")]
     private static partial Regex TitlePattern();
+
+    /// <summary>
+    /// Parses an RSS item title such as "RouterOS 7.21.5 [long-term]" or
+    /// "RouterOS 7.24.1 [stable, testing, development]" — a release can be published on several
+    /// channels at once. Only <see cref="TrackedChannels"/> are returned. Null when unparseable.
+    /// </summary>
+    public static (string Version, string[] Channels)? ParseTitle(string title)
+    {
+        var match = TitlePattern().Match(title.Trim());
+        if (!match.Success) return null;
+
+        var channels = match.Groups[2].Value
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(c => TrackedChannels.Contains(c))
+            .ToArray();
+
+        return (match.Groups[1].Value, channels);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -71,12 +92,9 @@ public partial class FirmwareCheckService(
             var title = item.Element("title")?.Value?.Trim();
             if (string.IsNullOrEmpty(title)) continue;
 
-            // Title format: "RouterOS 7.22.3 [stable]" or "RouterOS 7.21.4 [long-term]"
-            var match = TitlePattern().Match(title);
-            if (!match.Success) continue;
-
-            var version = match.Groups[1].Value;
-            var channel = match.Groups[2].Value;
+            if (ParseTitle(title) is not { } parsed) continue;
+            var (version, channels) = parsed;
+            if (channels.Length == 0) continue;
 
             var link = item.Element("link")?.Value?.Trim();
             DateTime? releaseDate = null;
@@ -88,25 +106,35 @@ public partial class FirmwareCheckService(
                 releaseDate = dto.UtcDateTime;
             }
 
-            var exists = await db.FirmwareReleases.AnyAsync(
-                f => f.Channel == channel && f.Version == version, ct);
-
-            if (!exists)
+            foreach (var channel in channels)
             {
-                db.FirmwareReleases.Add(new FirmwareRelease
-                {
-                    Channel = channel,
-                    Version = version,
-                    ChangelogUrl = link,
-                    ReleaseDate = releaseDate,
-                    CheckedAt = DateTime.UtcNow
-                });
+                var exists = await db.FirmwareReleases.AnyAsync(
+                    f => f.Channel == channel && f.Version == version, ct);
 
-                logger.LogInformation("New RouterOS {Channel} firmware: {Version}", channel, version);
+                if (!exists)
+                {
+                    db.FirmwareReleases.Add(new FirmwareRelease
+                    {
+                        Channel = channel,
+                        Version = version,
+                        ChangelogUrl = link,
+                        ReleaseDate = releaseDate,
+                        CheckedAt = DateTime.UtcNow
+                    });
+
+                    logger.LogInformation("New RouterOS {Channel} firmware: {Version}", channel, version);
+                }
             }
         }
 
         await db.SaveChangesAsync(ct);
+
+        // Drop rows written before the feed started listing several channels per release
+        // (they carry channels like "stable, testing, development" and match no lookup).
+        var stale = await db.FirmwareReleases
+            .Where(f => !TrackedChannels.Contains(f.Channel))
+            .ExecuteDeleteAsync(ct);
+        if (stale > 0) logger.LogInformation("Removed {Count} firmware rows with unrecognised channels", stale);
 
         // After saving, check if any devices are outdated
         await CheckForOutdatedDevicesAsync(db, ct);
@@ -114,17 +142,12 @@ public partial class FirmwareCheckService(
 
     private async Task CheckForOutdatedDevicesAsync(AppDbContext db, CancellationToken ct)
     {
-        var latestStable = await db.FirmwareReleases
-            .Where(f => f.Channel == "stable")
-            .OrderByDescending(f => f.CheckedAt)
-            .Select(f => f.Version)
-            .FirstOrDefaultAsync(ct);
+        var releases = await db.FirmwareReleases
+            .Select(f => new { f.Channel, f.Version })
+            .ToListAsync(ct);
 
-        var latestLts = await db.FirmwareReleases
-            .Where(f => f.Channel == "long-term")
-            .OrderByDescending(f => f.CheckedAt)
-            .Select(f => f.Version)
-            .FirstOrDefaultAsync(ct);
+        var latestStable = RouterOsVersion.Latest(releases.Where(r => r.Channel == "stable").Select(r => r.Version));
+        var latestLts = RouterOsVersion.Latest(releases.Where(r => r.Channel == "long-term").Select(r => r.Version));
 
         if (latestStable is null && latestLts is null) return;
 

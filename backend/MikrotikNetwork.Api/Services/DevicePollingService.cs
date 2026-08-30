@@ -491,7 +491,9 @@ public partial class DevicePollingService(
         if (existing != null)
         {
             existing.IpAddress = polled.IpAddress;
+            existing.Ipv6Address = polled.Ipv6Address;
             existing.Gateway = polled.Gateway;
+            existing.Ipv6Gateway = polled.Ipv6Gateway;
             existing.Dns1 = polled.Dns1;
             existing.Dns2 = polled.Dns2;
             existing.Dns3 = polled.Dns3;
@@ -509,7 +511,9 @@ public partial class DevicePollingService(
             {
                 DeviceId = device.Id,
                 IpAddress = polled.IpAddress,
+                Ipv6Address = polled.Ipv6Address,
                 Gateway = polled.Gateway,
+                Ipv6Gateway = polled.Ipv6Gateway,
                 Dns1 = polled.Dns1,
                 Dns2 = polled.Dns2,
                 Dns3 = polled.Dns3,

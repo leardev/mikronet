@@ -77,7 +77,11 @@ public record PolledWanInfo(
     string? Dns3,
     string? Dns4,
     string? Interface,
-    long? UptimeSeconds
+    long? UptimeSeconds,
+    /// <summary>Global (non link-local) IPv6 address on the WAN interface.</summary>
+    string? Ipv6Address = null,
+    /// <summary>Gateway of the active ::/0 route.</summary>
+    string? Ipv6Gateway = null
 );
 
 /// <summary>A single ARP / MAC table entry discovered by the poller.</summary>

@@ -94,6 +94,8 @@ public static class DemoSeedService
             DeviceId = router.Id,
             IpAddress = "203.0.113.42",
             Gateway = "203.0.113.1",
+            Ipv6Address = "2001:db8:1234:5678::1",
+            Ipv6Gateway = "fe80::1",
             Dns1 = "1.1.1.1",
             Dns2 = "8.8.8.8",
             IspName = "Demo ISP",

@@ -322,6 +322,32 @@ public class ApplicationClassifierTests : IClassFixture<ApplicationClassifierTes
     [InlineData("TCP", 32400, null, null, null, "Plex Media Server")]
     [InlineData("UDP", 41641, null, null, null, "Tailscale")]
     [InlineData("TCP", 6881, null, null, null, "BitTorrent")]
+    // Ephemeral UDP ports that collide with legacy defaults must not outrank the peer's ASN:
+    // cloud gaming / WebRTC media picks ports in the traceroute and RTP ranges.
+    [InlineData("UDP", 33442, "AMAZON-02", "amazonaws.com", null, "Amazon / AWS")]
+    [InlineData("UDP", 33451, "Amazon.com, Inc.", "amazonaws.com", "ec2-18-194-207-108.eu-central-1.compute.amazonaws.com", "Amazon / AWS")]
+    [InlineData("UDP", 50012, "AMAZON-02", "amazonaws.com", null, "Amazon / AWS")]
+    [InlineData("UDP", 16400, "GOOGLE", "google.com", null, "Google")]
+    // ...but with no other evidence the legacy meaning still stands
+    [InlineData("UDP", 33442, null, null, null, "Traceroute")]
+    [InlineData("UDP", 33435, "B.Root-Server-OPS", null, "b.root-servers.net", "Traceroute")]
+    [InlineData("UDP", 16400, null, null, null, "RTP (VoIP)")]
+    // The 50000-50100 "TeamSpeak voice" range was dropped: it is pure ephemeral noise
+    [InlineData("UDP", 50012, null, null, null, "UDP/50012")]
+    [InlineData("UDP", 443, "AMAZON-02", "amazonaws.com", "luna.amazon.com", "Amazon Luna")]
+    // Apple software distribution hides behind the aaplimg.com cache domain
+    [InlineData("TCP", 443, "APPLE-ENGINEERING", "apple.com", "updates.g.aaplimg.com", "Apple Updates")]
+    [InlineData("TCP", 443, "APPLE-ENGINEERING", "apple.com", "swcdn.g.aaplimg.com", "Apple Updates")]
+    [InlineData("TCP", 443, "APPLE-ENGINEERING", "apple.com", "iosapps.itunes.g.aaplimg.com", "App Store")]
+    // Fastly's MASQUE relay fronts both iCloud Private Relay and Firefox VPN — name the relay, not a vendor
+    [InlineData("TCP", 2499, "FASTLY", "fastly.com", "muc139.m1.fastly-masque.net", "MASQUE Proxy (Fastly)")]
+    [InlineData("TCP", 443, "FASTLY", "fastly.com", "mask-h2.icloud.com", "iCloud Private Relay")]
+    // A brand behind a transport port: the domain must beat the bare protocol
+    [InlineData("TCP", 8883, "AMAZON-02", "amazonaws.com", "m1.tuyaeu.com", "Tuya Smart")]
+    [InlineData("TCP", 8883, "AMAZON-02", "amazonaws.com", null, "MQTT")]
+    [InlineData("UDP", 4500, "DTAG", "telekom.de", "epdg.epc.mnc001.mcc262.pub.3gppnetwork.org", "Wi-Fi Calling")]
+    [InlineData("UDP", 4500, "AMAZON-02", "amazonaws.com", null, "IPSec VPN")]
+    [InlineData("UDP", 443, "GOOGLE", "google.com", "keyhole.l.google.com", "Google Earth")]
     // ASN-only knowledge is still better than a bare port
     [InlineData("TCP", 443, "CLOUDFLARENET", "cloudflare.com", null, "Cloudflare")]
     [InlineData("TCP", 443, "OVH SAS", "ovh.com", null, "OVHcloud")]

@@ -65,6 +65,48 @@ async function deleteReq(url: string): Promise<void> {
   if (!res.ok) throw new Error(`API error: ${res.status}`);
 }
 
+/** Strips any directory component so a server-supplied name can't escape the download folder. */
+function sanitizeFilename(name: string): string {
+  return name.replace(/[\\/]/g, '_').replace(/^\.+/, '').trim();
+}
+
+function filenameFor(res: Response, url: string): string {
+  const disposition = res.headers.get('Content-Disposition');
+  const match = disposition?.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+  if (match) {
+    const decoded = sanitizeFilename(decodeURIComponent(match[1]));
+    if (decoded) return decoded;
+  }
+  // .../export/traffic/json?hours=168 -> traffic.json
+  const [path] = url.split('?');
+  const parts = path.split('/').filter(Boolean);
+  const format = parts.pop() ?? 'txt';
+  const subject = parts.pop() ?? 'export';
+  return `${subject}.${format}`;
+}
+
+/**
+ * Downloads a file from an authenticated endpoint. A plain `<a href download>` cannot carry the
+ * bearer token, so behind an auth proxy those links come back 401.
+ */
+export async function downloadFile(url: string): Promise<void> {
+  const res = await fetch(url, { headers: authHeaders() });
+  if (!res.ok) throw new Error(await extractErrorMessage(res));
+
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = filenameFor(res, url);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 // Types
 export interface DeviceDto {
   id: string;
@@ -102,6 +144,8 @@ export interface WanInfoDto {
   uptimeSeconds: number | null;
   publicIpv4: string | null;
   publicIpv6: string | null;
+  ipv6Address: string | null;
+  ipv6Gateway: string | null;
 }
 
 export interface DashboardDto {

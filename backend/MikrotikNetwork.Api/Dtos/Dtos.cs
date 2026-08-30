@@ -182,7 +182,9 @@ public record WanInfoDto(
     string? Interface,
     long? UptimeSeconds,
     string? PublicIpv4,
-    string? PublicIpv6
+    string? PublicIpv6,
+    string? Ipv6Address,
+    string? Ipv6Gateway
 );
 
 // === DNS DTOs ===

@@ -18,10 +18,12 @@ public class FirmwareController(AppDbContext db) : ControllerBase
     [HttpGet]
     public async Task<ActionResult<FirmwareStatusDto>> GetFirmwareStatus()
     {
-        var releases = await db.FirmwareReleases
-            .OrderByDescending(f => f.CheckedAt)
+        var allReleases = await db.FirmwareReleases.ToListAsync();
+        var releases = allReleases
+            .OrderByDescending(f => f.Version, Comparer<string>.Create(RouterOsVersion.Compare))
+            .ThenBy(f => f.Channel)
             .Take(20)
-            .ToListAsync();
+            .ToList();
 
         var devices = await db.Devices
             .Where(d => d.FirmwareVersion != null &&
@@ -31,8 +33,8 @@ public class FirmwareController(AppDbContext db) : ControllerBase
             .Select(d => new FirmwareDeviceDto(d.Id, d.Name, d.FirmwareVersion!, d.Model))
             .ToListAsync();
 
-        var latestStable = releases.FirstOrDefault(r => r.Channel == "stable")?.Version;
-        var latestLts = releases.FirstOrDefault(r => r.Channel == "long-term")?.Version;
+        var latestStable = RouterOsVersion.Latest(allReleases.Where(r => r.Channel == "stable").Select(r => r.Version));
+        var latestLts = RouterOsVersion.Latest(allReleases.Where(r => r.Channel == "long-term").Select(r => r.Version));
 
         var outdated = devices
             .Where(d => {

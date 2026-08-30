@@ -680,7 +680,37 @@
         "cloudflare.com",
         "cloudflare.net",
         "akamai.com",
-        "apple.com"
+        "apple.com",
+        "fastly.com"
+      ]
+    },
+    {
+      "app": "Tuya Smart",
+      "protocols": [
+        "TCP"
+      ],
+      "ports": [
+        1883,
+        8883
+      ],
+      "domains": [
+        "tuya.com",
+        "tuyaeu.com",
+        "tuyaus.com",
+        "tuyacn.com"
+      ]
+    },
+    {
+      "app": "Wi-Fi Calling",
+      "protocols": [
+        "UDP"
+      ],
+      "ports": [
+        500,
+        4500
+      ],
+      "domains": [
+        "pub.3gppnetwork.org"
       ]
     },
     {
@@ -1580,18 +1610,6 @@
         "generic": true
       },
       {
-        "app": "TeamSpeak (Voice)",
-        "protocols": [
-          "UDP"
-        ],
-        "ranges": [
-          [
-            50000,
-            50100
-          ]
-        ]
-      },
-      {
         "app": "RTP (VoIP)",
         "protocols": [
           "UDP"
@@ -1601,7 +1619,8 @@
             16384,
             16487
           ]
-        ]
+        ],
+        "generic": true
       },
       {
         "app": "Battle.net",
@@ -1824,7 +1843,8 @@
             33434,
             33534
           ]
-        ]
+        ],
+        "generic": true
       },
       {
         "app": "Docker",
@@ -2209,6 +2229,12 @@
       "aiv-cdn.net",
       "pv-cdn.net"
     ],
+    "Amazon Luna": [
+      "luna.amazon.com",
+      "luna.amazon.de",
+      "luna.amazon.co.uk",
+      "gaming.amazon.com"
+    ],
     "Crunchyroll": [
       "crunchyroll.com",
       "vrv.co"
@@ -2532,14 +2558,27 @@
     "Google Gemini": [
       "gemini.google.com"
     ],
+    "Google Earth": [
+      "earth.google.com",
+      "keyhole.l.google.com",
+      "khm.google.com"
+    ],
     "Apple Updates": [
       "swscan.apple.com",
       "mesu.apple.com",
       "mesu.g.aaplimg.com",
       "swcdn.apple.com",
+      "swcdn.g.aaplimg.com",
       "swdist.apple.com",
       "updates.cdn-apple.com",
+      "updates-http.cdn-apple.com",
+      "updates.g.aaplimg.com",
       "gdmf.apple.com"
+    ],
+    "App Store": [
+      "apps.apple.com",
+      "iosapps.itunes.apple.com",
+      "iosapps.itunes.g.aaplimg.com"
     ],
     "Cloudflare": [
       "cloudflare.com",
@@ -2774,6 +2813,9 @@
       "mask.icloud.com",
       "mask-h2.icloud.com",
       "mask-api.icloud.com"
+    ],
+    "MASQUE Proxy (Fastly)": [
+      "fastly-masque.net"
     ],
     "Paramount+": [
       "paramountplus.com",
@@ -3101,7 +3143,8 @@
     "Tuya Smart": [
       "tuya.com",
       "tuyaeu.com",
-      "tuyaus.com"
+      "tuyaus.com",
+      "tuyacn.com"
     ],
     "AVM / FRITZ!Box": [
       "avm.de",
@@ -3550,6 +3593,7 @@
     "Disney+": "disneyplus.com",
     "HBO Max": "max.com",
     "Amazon Prime Video": "primevideo.com",
+    "Amazon Luna": "luna.amazon.com",
     "Hulu": "hulu.com",
     "DAZN": "dazn.com",
     "Crunchyroll": "crunchyroll.com",
@@ -3585,6 +3629,7 @@
     "Google Play": "play.google.com",
     "Google Search": "google.com",
     "Google Gemini": "gemini.google.com",
+    "Google Earth": "earth.google.com",
     "Google Update": "google.com",
     "Firebase": "firebase.google.com",
     "AppLovin": "applovin.com",
@@ -3599,6 +3644,8 @@
     "Apple": "apple.com",
     "Apple Push Notifications": "apple.com",
     "Apple Updates": "apple.com",
+    "App Store": "apps.apple.com",
+    "Wi-Fi Calling": "gsma.com",
     "Apple Mail": "apple.com",
     "iCloud": "icloud.com",
     "Amazon / AWS": "aws.amazon.com",
@@ -3728,6 +3775,7 @@
     "Apple Maps": "apple.com",
     "Apple Music": "music.apple.com",
     "iCloud Private Relay": "icloud.com",
+    "MASQUE Proxy (Fastly)": "fastly.com",
     "Paramount+": "paramountplus.com",
     "Peacock": "peacocktv.com",
     "WOW / Sky": "wow.de",

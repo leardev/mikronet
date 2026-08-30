@@ -65,8 +65,12 @@ export function DashboardPage() {
               <span>{data.wanInfo.ispName ?? '—'}</span>
             </div>
             <div className={styles.wanItem}>
-              <span className={styles.wanLabel}>WAN IP</span>
+              <span className={styles.wanLabel}>WAN IPv4</span>
               <span className="mono">{data.wanInfo.ipAddress ?? '—'}</span>
+            </div>
+            <div className={styles.wanItem}>
+              <span className={styles.wanLabel}>WAN IPv6</span>
+              <span className="mono">{data.wanInfo.ipv6Address ?? '—'}</span>
             </div>
             {(data.wanInfo.publicIpv4 || data.wanInfo.publicIpv6) && (
               <div className={styles.wanItem}>
@@ -76,7 +80,7 @@ export function DashboardPage() {
             )}
             <div className={styles.wanItem}>
               <span className={styles.wanLabel}>Gateway</span>
-              <span className="mono">{data.wanInfo.gateway ?? '—'}</span>
+              <span className="mono">{[data.wanInfo.gateway, data.wanInfo.ipv6Gateway].filter(Boolean).join(', ') || '—'}</span>
             </div>
             <div className={styles.wanItem}>
               <span className={styles.wanLabel}>DNS</span>

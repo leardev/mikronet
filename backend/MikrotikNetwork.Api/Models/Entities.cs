@@ -257,8 +257,16 @@ public class WanInfo
     [MaxLength(45)]
     public string? IpAddress { get; set; }
 
+    /// <summary>Global IPv6 address on the WAN interface.</summary>
+    [MaxLength(45)]
+    public string? Ipv6Address { get; set; }
+
     [MaxLength(45)]
     public string? Gateway { get; set; }
+
+    /// <summary>Gateway of the active ::/0 route.</summary>
+    [MaxLength(45)]
+    public string? Ipv6Gateway { get; set; }
 
     [MaxLength(45)]
     public string? Dns1 { get; set; }
