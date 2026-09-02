@@ -43,6 +43,9 @@ function displaySource(c: ClientDto): string {
 type SortKey = 'name' | 'ipAddress' | 'vendor' | 'connection' | 'rxRate' | 'txRate' | 'activity' | 'total';
 type SortDir = 'asc' | 'desc';
 
+/** Numeric columns start sorted highest-first when newly selected. */
+const NUMERIC_SORT_KEYS = new Set<SortKey>(['rxRate', 'txRate', 'activity', 'total']);
+
 /** Last 5 chars of MAC: "bc:22" */
 function macSuffix(mac: string): string {
   return mac.length >= 5 ? mac.slice(-5) : mac;
@@ -216,7 +219,7 @@ export function ClientsPage() {
 
   function toggleSort(key: SortKey) {
     if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
-    else { setSortKey(key); setSortDir('asc'); }
+    else { setSortKey(key); setSortDir(NUMERIC_SORT_KEYS.has(key) ? 'desc' : 'asc'); }
   }
 
   const { widths: colWidths, startResize, activeCol } = useResizableColumns('clients-cols', [200, 120, 110, 130, 90, 90, 90, 90]);
