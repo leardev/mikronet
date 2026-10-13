@@ -1,0 +1,19 @@
+# Environment for running the e2e suite locally, mirroring the e2e-tests CI job.
+# Contains only tooling; the repo is bind-mounted at runtime by run-e2e.sh.
+FROM mcr.microsoft.com/dotnet/sdk:10.0
+
+ARG PLAYWRIGHT_VERSION
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+# Docker CLI for Aspire's container orchestration (talks to the host daemon via the mounted socket),
+# Node.js for the Vite dev server
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends docker.io ca-certificates curl \
+    && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/*
+
+# Same Playwright version as the Microsoft.Playwright package, so the browser revision matches
+RUN npx -y playwright@${PLAYWRIGHT_VERSION} install --with-deps chromium \
+    && chmod -R a+rx /ms-playwright \
+    && rm -rf /var/lib/apt/lists/* /root/.npm

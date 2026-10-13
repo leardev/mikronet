@@ -140,6 +140,13 @@ malformed domain fragments, no application without an icon), and
 cd backend && dotnet test MikrotikNetwork.Tests/MikrotikNetwork.Tests.csproj
 ```
 
+The e2e suite (Aspire + Playwright) can run in a container that mirrors the CI job, so no local
+Node.js or Chromium libraries are needed — only Docker. Extra arguments go to `dotnet test`:
+
+```bash
+backend/run-e2e.sh --filter "FullyQualifiedName~MobileResponsiveTests"
+```
+
 ## Data & Encryption
 
 ### Credential Encryption
