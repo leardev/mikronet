@@ -49,6 +49,7 @@ public class AspireAppFixture : IAsyncLifetime
 
         // Start Playwright
         _playwright = await Playwright.CreateAsync();
+        if (Environment.GetEnvironmentVariable("PW_WS") is { } ws) { Browser = await _playwright.Chromium.ConnectAsync(ws); return; } // TEMP-DEBUG
         Browser = await _playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
         {
             Headless = true

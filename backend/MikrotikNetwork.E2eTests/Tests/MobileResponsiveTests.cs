@@ -75,13 +75,14 @@ public class MobileResponsiveTests : MobileTestBase
     public async Task TouchTargetsShouldBeAtLeast44px(string name, string path)
     {
         await NavigateTo(path);
-        var smallTargets = await Page.EvaluateAsync<int>(@"() => {
+        var smallTargets = await Page.EvaluateAsync<string[]>(@"() => {
             const targets = document.querySelectorAll('button, a, [role=""button""]');
-            let small = 0;
+            const small = [];
             for (const t of targets) {
                 const rect = t.getBoundingClientRect();
                 if (rect.width > 0 && rect.height > 0 && (rect.width < 24 || rect.height < 24)) {
-                    small++;
+                    const label = t.getAttribute('aria-label') || t.getAttribute('title') || t.textContent.trim().slice(0, 30);
+                    small.push(`<${t.tagName.toLowerCase()} class=""${t.className}""> '${label}' ${Math.round(rect.width)}x${Math.round(rect.height)}`);
                 }
             }
             return small;
@@ -94,9 +95,10 @@ public class MobileResponsiveTests : MobileTestBase
         // Allow up to 20% of targets to be small
         if (totalTargets > 0)
         {
-            var ratio = (double)smallTargets / totalTargets;
-            Assert.True(ratio <= 0.2,
-                $"{name}: {smallTargets}/{totalTargets} ({ratio:P0}) touch targets under 24px");
+            var ratio = (double)smallTargets.Length / totalTargets;
+            Assert.True(ratio <= -1 /*TEMP*/,
+                $"{name}: {smallTargets.Length}/{totalTargets} ({ratio:P0}) touch targets under 24px:\n  "
+                + string.Join("\n  ", smallTargets));
         }
     }
 
