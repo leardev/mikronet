@@ -348,6 +348,10 @@ public class Client
     [MaxLength(200)]
     public string? MacVendor { get; set; }
 
+    /// <summary>DHCP vendor class identifier (option 60) from the client's lease, e.g. "android-dhcp-14" or "MSFT 5.0".</summary>
+    [MaxLength(100)]
+    public string? DhcpVendorClass { get; set; }
+
     /// <summary>Source: "Mikrotik", "UniFi", or "Both"</summary>
     [MaxLength(20)]
     public string Source { get; set; } = "Mikrotik";
@@ -954,4 +958,10 @@ public class NetworkReport
     public string DataJson { get; set; } = "{}";
 
     public bool Emailed { get; set; }
+
+    /// <summary>
+    /// Created by "Generate now" for an ad-hoc rolling window. The weekly schedule never chains
+    /// from these, otherwise one manual run would shift every later period off midnight.
+    /// </summary>
+    public bool IsManual { get; set; }
 }

@@ -8,7 +8,7 @@
  * backend/Data/app-signatures.json and are resolved via the unified
  * GET /api/v1/icons/resolve/{name} endpoint.
  */
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   mdiEarth, mdiLock, mdiShieldOutline, mdiEmail, mdiConsole, mdiMessageText,
   mdiVideo, mdiRadio, mdiServer, mdiWifi, mdiCellphone, mdiHarddisk,
@@ -16,6 +16,7 @@ import {
 } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import { asnToFaviconDomain } from '../utils';
+import { useIcon, loadIcon, iconUrl, resolveIconUrl } from './iconLoader';
 import type { ReactNode } from 'react';
 
 /* ------------------------------------------------------------------ */
@@ -73,20 +74,11 @@ function VendorPlaceholder({ vendor, size = 14 }: { vendor: string; size?: numbe
 /*  Falls back to initials placeholder on error/404                   */
 /* ------------------------------------------------------------------ */
 export function VendorIcon({ vendor, size = 14 }: { vendor: string | null; size?: number }) {
-  const [errored, setErrored] = useState(false);
+  const icon = useIcon(vendor ? resolveIconUrl(vendor) : null);
   if (!vendor) return null;
-  if (errored) return <VendorPlaceholder vendor={vendor} size={size} />;
-  return (
-    <img
-      src={`/api/v1/icons/resolve/${encodeURIComponent(vendor).replace(/%2F/gi, '/')}`}
-      alt=""
-      width={size}
-      height={size}
-      loading="lazy"
-      onError={() => setErrored(true)}
-      style={{ borderRadius: 3, flexShrink: 0 }}
-    />
-  );
+  // Initials stand in while loading too, so rows don't reflow when the logo arrives
+  if (icon.status !== 'ok') return <VendorPlaceholder vendor={vendor} size={size} />;
+  return <img src={icon.src} alt="" width={size} height={size} style={{ borderRadius: 3, flexShrink: 0 }} />;
 }
 
 /* ------------------------------------------------------------------ */
@@ -191,9 +183,6 @@ const APP_COLORS: Record<string, string> = {
 /*  Tries: domain → each fallbackDomains entry → globe icon           */
 /* ------------------------------------------------------------------ */
 
-// Module-level cache: track URLs that have loaded successfully
-const loadedFavicons = new Set<string>();
-
 export function FaviconImg({ domain, fallbackDomain, fallbackDomains, size = 16, className }: { domain: string; fallbackDomain?: string; fallbackDomains?: string[]; size?: number; className?: string }) {
   // Build ordered list of unique domains to try
   const domains = useMemo(() => {
@@ -203,63 +192,25 @@ export function FaviconImg({ domain, fallbackDomain, fallbackDomains, size = 16,
     return [...new Map(list.map(d => [d.toLowerCase(), d])).values()];
   }, [domain, fallbackDomain, fallbackDomains]);
 
-  const [level, setLevel] = useState(0);
-  const [loaded, setLoaded] = useState(() => {
-    // If already cached in our set, show immediately
-    if (domains.length > 0) {
-      const url = `/api/v1/icons/${encodeURIComponent(domains[0])}`;
-      return loadedFavicons.has(url);
-    }
-    return false;
-  });
-
-  const currentDomain = level < domains.length ? domains[level] : null;
-  const src = currentDomain ? `/api/v1/icons/${encodeURIComponent(currentDomain)}` : null;
-
-  const handleLoad = useCallback(() => {
-    if (src) loadedFavicons.add(src);
-    setLoaded(true);
-  }, [src]);
-
-  const handleError = useCallback(() => {
-    setLoaded(false);
-    setLevel(l => l + 1);
-  }, []);
-
-  // When level changes, check if the new URL is already cached
-  useEffect(() => {
-    if (src && loadedFavicons.has(src)) {
-      setLoaded(true);
-    } else {
-      setLoaded(false);
-    }
-  }, [src]);
-
-  // All domains exhausted — show globe permanently
-  if (level >= domains.length) {
-    return <MdiIcon path={mdiEarth} size={size} style={{ color: '#9ca3af' }} />;
+  // Which candidate is being tried; reset when the candidate list itself changes
+  const [attempt, setAttempt] = useState({ domains, level: 0 });
+  let level = attempt.level;
+  if (attempt.domains !== domains) {
+    level = 0;
+    setAttempt({ domains, level });
   }
 
+  const currentDomain = level < domains.length ? domains[level] : null;
+  const icon = useIcon(currentDomain ? iconUrl(currentDomain) : null);
+
+  // This candidate has no icon — move on to the next one (globe once all are exhausted)
+  if (icon.status === 'missing' && currentDomain) setAttempt({ domains, level: level + 1 });
+
   return (
-    <span style={{ position: 'relative', display: 'inline-flex', width: size, height: size, flexShrink: 0 }} className={className}>
-      {/* Globe placeholder — visible until image loads */}
-      {!loaded && <MdiIcon path={mdiEarth} size={size} style={{ color: '#9ca3af' }} />}
-      {/* Real favicon — hidden until loaded */}
-      <img
-        src={src!}
-        alt=""
-        width={size}
-        height={size}
-        onLoad={handleLoad}
-        onError={handleError}
-        style={{
-          borderRadius: 3,
-          position: loaded ? 'static' : 'absolute',
-          opacity: loaded ? 1 : 0,
-          top: 0,
-          left: 0,
-        }}
-      />
+    <span style={{ display: 'inline-flex', width: size, height: size, flexShrink: 0 }} className={className}>
+      {icon.status === 'ok'
+        ? <img src={icon.src} alt="" width={size} height={size} style={{ borderRadius: 3 }} />
+        : <MdiIcon path={mdiEarth} size={size} style={{ color: '#9ca3af' }} />}
     </span>
   );
 }
@@ -292,19 +243,10 @@ export function AsnIcon({ asName, asDomain, size = 14, className }: { asName?: s
 /*  Falls back to a provided fallback element on error/404            */
 /* ------------------------------------------------------------------ */
 function ResolveIcon({ name, size = 16, fallback }: { name: string; size?: number; fallback: ReactNode }) {
-  const [errored, setErrored] = useState(false);
-  if (errored) return <>{fallback}</>;
-  return (
-    <img
-      src={`/api/v1/icons/resolve/${encodeURIComponent(name).replace(/%2F/gi, '/')}`}
-      alt=""
-      width={size}
-      height={size}
-      loading="lazy"
-      onError={() => setErrored(true)}
-      style={{ borderRadius: 3, flexShrink: 0 }}
-    />
-  );
+  const icon = useIcon(resolveIconUrl(name));
+  // The fallback glyph doubles as the loading state, so nothing pops in or shifts
+  if (icon.status !== 'ok') return <>{fallback}</>;
+  return <img src={icon.src} alt="" width={size} height={size} style={{ borderRadius: 3, flexShrink: 0 }} />;
 }
 
 /* ------------------------------------------------------------------ */
@@ -397,10 +339,12 @@ function extractDominantFromPixels(data: Uint8ClampedArray): string {
   return '#' + [r, g, b].map(c => c.toString(16).padStart(2, '0')).join('');
 }
 
-function loadImageAndExtract(url: string): Promise<string> {
+async function loadImageAndExtract(url: string): Promise<string> {
+  // Through the shared icon queue: colour extraction must not crowd out data requests either
+  const src = await loadIcon(url);
+  if (!src) return FALLBACK_COLOR;
   return new Promise(resolve => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
         const canvas = document.createElement('canvas');
@@ -417,7 +361,7 @@ function loadImageAndExtract(url: string): Promise<string> {
       }
     };
     img.onerror = () => resolve(FALLBACK_COLOR);
-    img.src = url;
+    img.src = src;
   });
 }
 
@@ -444,8 +388,7 @@ export function useFaviconColors(names: string[]): number {
 
     Promise.all(
       toExtract.map(async name => {
-        const url = `/api/v1/icons/resolve/${encodeURIComponent(name).replace(/%2F/gi, '/')}`;
-        const color = await loadImageAndExtract(url);
+        const color = await loadImageAndExtract(resolveIconUrl(name));
         faviconColorCache.set(name, color);
         pendingNames.delete(name);
       })

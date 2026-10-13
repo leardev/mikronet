@@ -13,7 +13,7 @@ import { useUrlState, useSetUrlState } from '../hooks/useUrlState';
 import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector';
 import { MdiIcon } from '../components/MdiIcon';
 import { FaviconImg, AsnIcon } from '../components/AppIcons';
-import { DeviceIcon, guessIcon } from '../components/DeviceIcon';
+import { DeviceIcon, effectiveIcon } from '../components/DeviceIcon';
 import { buildFaviconDomains } from '../utils';
 import { getDomainCategory, getActiveCategories, CATEGORIES } from '../domainCategories';
 import { mdiMagnify, mdiAccount, mdiEarth, mdiChevronRight, mdiChevronLeft, mdiTag } from '@mdi/js';
@@ -79,6 +79,9 @@ export function DnsPage() {
   // Domain and client drill-downs are mutually exclusive.
   const selectDomain = (domain: string | null) => setUrlState({ domain, client: null });
   const selectClient = (client: string | null) => setUrlState({ client, domain: null });
+  // A merged device is selected by all of its addresses (comma-separated); its first address names it
+  const selectedClientIp = selectedClient?.split(',')[0] ?? null;
+  const selectedAddressCount = selectedClient ? selectedClient.split(',').length : 0;
   const [queryPage, setQueryPage] = useState(1);
   const [domainPage, setDomainPage] = useState(1);
   const queryLogRef = useRef<HTMLDivElement>(null);
@@ -124,6 +127,7 @@ export function DnsPage() {
     queryFn: () => api.getDnsClientNames(),
     staleTime: 60_000,
   });
+  const selectedClientLabel = selectedClientIp ? (clientNames[selectedClientIp] ?? selectedClientIp) : null;
 
   const { data: clients } = useQuery({
     queryKey: ['clients'],
@@ -135,7 +139,7 @@ export function DnsPage() {
     const map: Record<string, string> = {};
     if (!clients) return map;
     for (const c of clients) {
-      const icon = (c.icon && c.icon !== 'unknown') ? c.icon : guessIcon(c.hostname, c.macVendor);
+      const icon = effectiveIcon(c);
       if (c.ipAddress) map[c.ipAddress] = icon;
     }
     return map;
@@ -397,24 +401,29 @@ export function DnsPage() {
               ) : (
                 <>
                   <div className={styles.rankList}>
-                    {topClients.items.map((c, i) => (
+                    {topClients.items.map((c, i) => {
+                      const key = (c.addresses?.length ? c.addresses : [c.clientIp]).join(',');
+                      const extra = (c.addresses?.length ?? 1) - 1;
+                      return (
                       <div
-                        key={c.clientIp}
-                        className={`${styles.rankItem} ${selectedClient === c.clientIp ? styles.selected : ''}`}
-                        onClick={() => selectClient(selectedClient === c.clientIp ? null : c.clientIp)}
+                        key={key}
+                        className={`${styles.rankItem} ${selectedClient === key ? styles.selected : ''}`}
+                        onClick={() => selectClient(selectedClient === key ? null : key)}
+                        title={c.addresses?.join('\n')}
                       >
                         <span className={styles.rankNum}>{i + 1}</span>
                         {clientIconMap[c.clientIp] && <DeviceIcon icon={clientIconMap[c.clientIp]} size={14} />}
                         <div className={styles.rankInfo}>
                           <div className={`${styles.rankName} mono`}>{c.clientIp}{clientNames[c.clientIp] && <><span className={styles.clientNameSep}>·</span><span className={styles.clientName}>{clientNames[c.clientIp]}</span></>}</div>
-                          <div className={styles.rankMeta}>{c.domainCount} domain{c.domainCount !== 1 ? 's' : ''} · {formatRelative(c.lastSeen)}</div>
+                          <div className={styles.rankMeta}>{c.domainCount} domain{c.domainCount !== 1 ? 's' : ''}{extra > 0 && <> · +{extra} address{extra !== 1 ? 'es' : ''}</>} · {formatRelative(c.lastSeen)}</div>
                         </div>
                         <div className={styles.rankBar}>
                           <div className={styles.rankBarFill} style={{ width: `${Math.round((c.queryCount / maxClientCount) * 100)}%` }} />
                         </div>
                         <span className={styles.rankCount}>{c.queryCount.toLocaleString()}</span>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
                   {/* Client drill-down */}
@@ -422,7 +431,7 @@ export function DnsPage() {
                     <div style={{ marginTop: 16, borderTop: '1px solid var(--border-default)', paddingTop: 12 }}>
                       <div className={styles.detailHeader}>
                         <MdiIcon path={mdiAccount} size={14} />
-                        Domains queried by <span className={styles.detailTitle}>{clientNames[selectedClient] ?? selectedClient}</span>
+                        Domains queried by <span className={styles.detailTitle}>{selectedClientLabel}</span>
                       </div>
                       {clientDomains.length === 0 ? (
                         <div className={styles.noData}>No domain data</div>
@@ -462,7 +471,7 @@ export function DnsPage() {
           </div>
 
           {/* ── Query Log ── */}
-          <div ref={queryLogRef}><Card title={selectedClient ? `Query log — ${clientNames[selectedClient] ?? selectedClient}` : 'Query Log'}>
+          <div ref={queryLogRef}><Card title={selectedClient ? `Query log — ${selectedClientLabel}` : 'Query Log'}>
             <div className={styles.toolbar}>
               <div className={styles.searchWrap}>
                 <MdiIcon path={mdiMagnify} size={14} className={styles.searchIcon} />
@@ -475,9 +484,9 @@ export function DnsPage() {
               </div>
               {selectedClient && (
                 <button className={styles.pageBtn} onClick={() => selectClient(null)}>
-                  {clientNames[selectedClient]
-                    ? <>× {clientNames[selectedClient]} <span className={styles.filterIp}>({selectedClient})</span></>
-                    : <>× {selectedClient}</>}
+                  {selectedClientIp && clientNames[selectedClientIp]
+                    ? <>× {clientNames[selectedClientIp]} <span className={styles.filterIp}>({selectedClientIp}{selectedAddressCount > 1 ? ` +${selectedAddressCount - 1}` : ''})</span></>
+                    : <>× {selectedClientIp}{selectedAddressCount > 1 ? ` +${selectedAddressCount - 1}` : ''}</>}
                 </button>
               )}
             </div>

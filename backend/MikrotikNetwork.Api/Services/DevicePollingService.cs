@@ -408,6 +408,7 @@ public partial class DevicePollingService(
 
             // --- Sync unified Client records ---
             await SyncMikrotikClientsAsync(db, device, result.DhcpHostnames.ToDictionary(StringComparer.OrdinalIgnoreCase),
+                result.DhcpVendorClasses.ToDictionary(StringComparer.OrdinalIgnoreCase),
                 perClientBytes, localSubnets, routerOwnBytes,
                 result.OwnIpAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase),
                 result.UnresolvedArpIps.ToHashSet(StringComparer.OrdinalIgnoreCase),
@@ -1370,6 +1371,7 @@ public partial class DevicePollingService(
     private async Task SyncMikrotikClientsAsync(
         AppDbContext db, Device device,
         Dictionary<string, string> dhcpHostnames,
+        Dictionary<string, string> dhcpVendorClasses,
         Dictionary<string, (long TxBytes, long RxBytes)> perClientBytes,
         List<(byte[] Network, int Prefix)> localSubnets,
         (long TxBytes, long RxBytes) routerOwnBytes,
@@ -1465,6 +1467,8 @@ public partial class DevicePollingService(
                 if (arp.IpAddress != null) arpKnownIps.Add(arp.IpAddress);
                 foreach (var ip6 in arpIp6s) arpKnownIps.Add(ip6);
 
+                dhcpVendorClasses.TryGetValue(macUpper, out var vendorClass);
+
                 // Also register secondary IPv4 addresses for this MAC (if any) so they
                 // don't create spurious synthetic clients from connection-tracking fallback.
                 if (secondaryIpsByMac.TryGetValue(macUpper, out var secIps))
@@ -1516,6 +1520,7 @@ public partial class DevicePollingService(
                     client.Ipv6Address = arp.Ipv6Address;
                     if (arp.LinkLocalIpv6 != null) client.LinkLocalIpv6 = arp.LinkLocalIpv6;
                     if (hostname != null) client.Hostname = hostname;
+                    if (vendorClass != null) client.DhcpVendorClass = vendorClass;
                     // Prefer interface info from routers over switches
                     if (device.DeviceType == DeviceType.RouterOsRouter || client.Interface == null)
                         client.Interface = arp.Interface;
@@ -1560,6 +1565,7 @@ public partial class DevicePollingService(
                         Ipv6Address = arp.Ipv6Address,
                         LinkLocalIpv6 = arp.LinkLocalIpv6,
                         Hostname = hostname,
+                        DhcpVendorClass = vendorClass,
                         Interface = arp.Interface,
                         Source = "Mikrotik",
                         MacVendor = macVendor.Lookup(arp.MacAddress),
@@ -2324,7 +2330,9 @@ public partial class DevicePollingService(
             {
                 try
                 {
-                    var addresses = await System.Net.Dns.GetHostAddressesAsync(host.Host, ct);
+                    // Cached: this runs every poll, and an uncached lookup per probe made the
+                    // latency targets the most-resolved names in the router's DNS log
+                    var addresses = await CachedDnsResolver.ResolveAsync(host.Host, ct);
                     if (addresses.Length > 0)
                         target = addresses[0].ToString();
                     else

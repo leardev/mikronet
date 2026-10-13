@@ -84,4 +84,19 @@ public class MacVendorServiceTests
         var result = service.Lookup(mac);
         Assert.Equal(expected, result);
     }
+
+    [Theory]
+    [InlineData("02:2A:00:60:20:4E", true)]  // randomized private Wi-Fi address
+    [InlineData("DA:A1:19:00:00:01", true)]
+    [InlineData("3e:22:fb:00:00:01", true)]
+    [InlineData("00:0C:42:12:34:56", false)] // Mikrotik OUI
+    [InlineData("B8:27:EB:00:00:01", false)]
+    [InlineData("03:00:00:00:00:01", false)] // multicast, not a host
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    [InlineData("zz:00:00:00:00:00", false)]
+    public void IsLocallyAdministered_DetectsRandomizedMacs(string? mac, bool expected)
+    {
+        Assert.Equal(expected, MacVendorService.IsLocallyAdministered(mac));
+    }
 }

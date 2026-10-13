@@ -29,7 +29,7 @@ public class NetworkReportService(
         {
             try
             {
-                await GenerateDueReportsAsync(stoppingToken);
+                await GenerateDueReportsAsync(DateTime.UtcNow, stoppingToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -40,27 +40,35 @@ public class NetworkReportService(
         }
     }
 
-    /// <summary>Generates any 7-day periods that have elapsed since the last network-wide report.</summary>
-    private async Task GenerateDueReportsAsync(CancellationToken ct)
+    /// <summary>Generates any 7-day periods that have elapsed since the last scheduled network-wide report.</summary>
+    public async Task GenerateDueReportsAsync(DateTime utcNow, CancellationToken ct = default)
     {
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var now = DateTime.UtcNow.Date;
+        var now = utcNow.Date;
 
         while (true)
         {
             var last = await db.NetworkReports
-                .Where(r => r.DeviceId == null)
+                .Where(r => r.DeviceId == null && !r.IsManual)
                 .OrderByDescending(r => r.PeriodEnd)
                 .FirstOrDefaultAsync(ct);
 
-            var periodStart = last?.PeriodEnd ?? now.Subtract(ReportPeriod);
+            var periodStart = last is null ? now.Subtract(ReportPeriod) : NextMidnight(last.PeriodEnd);
             var periodEnd = periodStart.Add(ReportPeriod);
             if (periodEnd > now) break;
 
-            await GenerateReportsForPeriodAsync(db, periodStart, periodEnd, ct);
+            await GenerateReportsForPeriodAsync(db, periodStart, periodEnd, isManual: false, ct);
         }
     }
+
+    /// <summary>
+    /// Scheduled periods run midnight to midnight. A chain that drifted off midnight (manual runs
+    /// used to be chained from) snaps forward to the next midnight: skipping a few hours once is
+    /// better than double-counting them in two reports.
+    /// </summary>
+    private static DateTime NextMidnight(DateTime value) =>
+        value.TimeOfDay == TimeSpan.Zero ? value : value.Date.AddDays(1);
 
     /// <summary>Generates a report for an explicit period right now (used by the admin "Generate now" action).</summary>
     public async Task<Guid> GenerateNowAsync(CancellationToken ct = default)
@@ -69,10 +77,10 @@ public class NetworkReportService(
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var periodEnd = DateTime.UtcNow;
         var periodStart = periodEnd.Subtract(ReportPeriod);
-        return await GenerateReportsForPeriodAsync(db, periodStart, periodEnd, ct);
+        return await GenerateReportsForPeriodAsync(db, periodStart, periodEnd, isManual: true, ct);
     }
 
-    private async Task<Guid> GenerateReportsForPeriodAsync(AppDbContext db, DateTime periodStart, DateTime periodEnd, CancellationToken ct)
+    private async Task<Guid> GenerateReportsForPeriodAsync(AppDbContext db, DateTime periodStart, DateTime periodEnd, bool isManual, CancellationToken ct)
     {
         var networkData = await BuildReportDataAsync(db, null, periodStart, periodEnd, ct);
         var networkReport = new NetworkReport
@@ -83,6 +91,7 @@ public class NetworkReportService(
             PeriodEnd = periodEnd,
             GeneratedAt = DateTime.UtcNow,
             DataJson = JsonSerializer.Serialize(networkData),
+            IsManual = isManual,
         };
         db.NetworkReports.Add(networkReport);
 
@@ -100,6 +109,7 @@ public class NetworkReportService(
                 PeriodEnd = periodEnd,
                 GeneratedAt = DateTime.UtcNow,
                 DataJson = JsonSerializer.Serialize(deviceData),
+                IsManual = isManual,
             });
         }
 

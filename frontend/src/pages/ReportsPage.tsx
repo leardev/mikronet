@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
 import { api, type NetworkReportSummaryDto, type NetworkReportDetailDto, type ReportSettingsDto, type ClientDto } from '../api';
-import { Card, Button, Input, Select, EmptyState, SkeletonTable, SkeletonChart, StatCard } from '../components/ui';
+import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, StatCard } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { MdiIcon } from '../components/MdiIcon';
 import { DeviceIcon, effectiveIcon } from '../components/DeviceIcon';
@@ -11,7 +11,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../components/Toast';
 import { useUrlState, useSetUrlState } from '../hooks/useUrlState';
 import { formatBytes } from '../utils';
-import { mdiChartBoxOutline, mdiPlus, mdiEmailCheckOutline, mdiAlertCircleOutline, mdiCheckCircleOutline } from '@mdi/js';
+import { mdiChartBoxOutline, mdiPlus, mdiEmailCheckOutline, mdiAlertCircleOutline, mdiCheckCircleOutline, mdiDelete } from '@mdi/js';
 import styles from './ReportsPage.module.css';
 
 function formatPeriod(start: string, end: string): string {
@@ -54,6 +54,18 @@ export function ReportsPage() {
     onError: (e) => toast.error(String(e)),
   });
 
+  const [pendingDelete, setPendingDelete] = useState<NetworkReportSummaryDto | null>(null);
+  const deleteMut = useMutation({
+    mutationFn: (id: string) => api.deleteReport(id),
+    onSuccess: (_, id) => {
+      queryClient.invalidateQueries({ queryKey: ['reports'] });
+      if (id === selectedId) setUrlState({ report: null });
+      setPendingDelete(null);
+      toast.success('Report deleted');
+    },
+    onError: (e) => toast.error(String(e)),
+  });
+
   return (
     <div className={styles.page}>
       <PageHeader title="Reports" icon={mdiChartBoxOutline} subtitle="Weekly network summary">
@@ -86,10 +98,37 @@ export function ReportsPage() {
               description={isAdmin ? 'Click "Generate now" to create the first report, or wait for the weekly schedule.' : 'Reports are generated automatically every 7 days.'}
             />
           ) : (
-            <ReportsTable reports={reports} selectedId={selectedId} onSelect={(id) => setReportId(id)} />
+            <ReportsTable
+              reports={reports}
+              selectedId={selectedId}
+              onSelect={(id) => setReportId(id)}
+              onDelete={isAdmin ? setPendingDelete : undefined}
+            />
           )}
         </Card>
       </div>
+
+      <Modal
+        open={pendingDelete !== null}
+        onClose={() => setPendingDelete(null)}
+        title="Delete report?"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setPendingDelete(null)}>Cancel</Button>
+            <Button variant="danger" disabled={deleteMut.isPending} onClick={() => pendingDelete && deleteMut.mutate(pendingDelete.id)}>
+              Delete
+            </Button>
+          </>
+        }
+      >
+        {pendingDelete && (
+          <p className={styles.confirmText}>
+            The report for {formatPeriod(pendingDelete.periodStart, pendingDelete.periodEnd)}
+            {pendingDelete.deviceId === null ? ' and its per-device reports' : ''} will be removed permanently.
+            Traffic older than the retention window cannot be re-reported.
+          </p>
+        )}
+      </Modal>
 
       {detailLoading ? (
         <SkeletonChart height={240} />
@@ -100,7 +139,12 @@ export function ReportsPage() {
   );
 }
 
-function ReportsTable({ reports, selectedId, onSelect }: { reports: NetworkReportSummaryDto[]; selectedId: string | null; onSelect: (id: string) => void }) {
+function ReportsTable({ reports, selectedId, onSelect, onDelete }: {
+  reports: NetworkReportSummaryDto[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  onDelete?: (report: NetworkReportSummaryDto) => void;
+}) {
   return (
     <div className={styles.tableWrap}>
       <table className={styles.table}>
@@ -110,6 +154,7 @@ function ReportsTable({ reports, selectedId, onSelect }: { reports: NetworkRepor
             <th>Data</th>
             <th>Uptime</th>
             <th>Emailed</th>
+            {onDelete && <th aria-label="Actions" />}
           </tr>
         </thead>
         <tbody>
@@ -119,7 +164,10 @@ function ReportsTable({ reports, selectedId, onSelect }: { reports: NetworkRepor
               className={r.id === selectedId ? styles.rowSelected : ''}
               onClick={() => onSelect(r.id)}
             >
-              <td>{formatPeriod(r.periodStart, r.periodEnd)}</td>
+              <td>
+                {formatPeriod(r.periodStart, r.periodEnd)}
+                {r.isManual && <span className={styles.manualTag} title="Created with “Generate now” — a rolling 7-day window, not a scheduled week">Manual</span>}
+              </td>
               <td>{formatBytes(r.totalTxBytes + r.totalRxBytes)}</td>
               <td>{r.uptimePercent != null ? `${r.uptimePercent.toFixed(1)}%` : '\u2014'}</td>
               <td>
@@ -127,6 +175,19 @@ function ReportsTable({ reports, selectedId, onSelect }: { reports: NetworkRepor
                   <MdiIcon path={mdiEmailCheckOutline} size={16} className={styles.emailedIcon} />
                 ) : '\u2014'}
               </td>
+              {onDelete && (
+                <td className={styles.actionCell}>
+                  <button
+                    type="button"
+                    className={styles.iconBtn}
+                    onClick={(e) => { e.stopPropagation(); onDelete(r); }}
+                    aria-label={`Delete report ${formatPeriod(r.periodStart, r.periodEnd)}`}
+                    title="Delete report"
+                  >
+                    <MdiIcon path={mdiDelete} size={15} />
+                  </button>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>

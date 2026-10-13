@@ -5,9 +5,9 @@ import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { api, type ActiveConnectionDto, type ClassificationExplainDto, type ClientDto } from '../api';
 import { Card, EmptyState, SkeletonTable, NumberStepper } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiRouter, mdiEarth, mdiFlagOffOutline, mdiBug } from '@mdi/js';
+import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiRouter, mdiEarth, mdiFlagOffOutline, mdiBug, mdiAlert, mdiAlertOctagon, mdiInformationOutline } from '@mdi/js';
 import { AppIcon, FaviconImg, AsnIcon, isProtocolIcon } from '../components/AppIcons';
-import { DeviceIcon, guessIcon } from '../components/DeviceIcon';
+import { DeviceIcon, effectiveIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec, buildFaviconDomains, asnToFaviconDomain } from '../utils';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
@@ -15,7 +15,20 @@ import { SortableHeader } from '../components/SortableHeader';
 import { FilterCombobox, type FilterComboboxOption } from '../components/FilterCombobox';
 import { ColumnPicker } from '../components/ColumnPicker';
 import { useResizableColumns } from '../hooks/useResizableColumns';
-import { useUrlState, useUrlArrayState } from '../hooks/useUrlState';
+import { useUrlState, useUrlArrayState, useSetUrlState } from '../hooks/useUrlState';
+import { ConnectionInsights } from '../components/connections/ConnectionInsights';
+import {
+  advanceTracking,
+  clientKey,
+  clientLabel,
+  detect,
+  initialTracking,
+  isNewFlow,
+  NEW_FLOW_WINDOW_MS,
+  type Detection,
+  type DetectionSeverity,
+  type TrackingState,
+} from '../components/connections/connectionAnalysis';
 import styles from './ConnectionsPage.module.css';
 
 type SortKey = 'client' | 'destination' | 'application' | 'protocol' | 'port' | 'sourcePort' | 'asn' | 'connections' | 'rxBytes' | 'txBytes' | 'totalBytes' | 'rate' | 'idle';
@@ -79,10 +92,6 @@ function formatSeconds(seconds: number | null): string {
   return `${Math.floor(seconds / 86400)}d ${Math.floor((seconds % 86400) / 3600)}h`;
 }
 
-function clientLabel(c: ActiveConnectionDto): string {
-  return c.clientName ?? c.clientIp;
-}
-
 type ClientInfo = { icon: string; name: string };
 type ClientLookup = { byMac: Map<string, ClientInfo>; byIp: Map<string, ClientInfo> };
 
@@ -96,7 +105,7 @@ function buildClientLookup(clientsList: ClientDto[] | undefined): ClientLookup {
   const byIp = new Map<string, ClientInfo>();
   for (const c of clientsList ?? []) {
     const info: ClientInfo = {
-      icon: c.icon && c.icon !== 'unknown' ? c.icon : guessIcon(c.hostname, c.macVendor),
+      icon: effectiveIcon(c),
       name: c.displayName ?? c.hostname ?? c.macAddress,
     };
     byMac.set(c.macAddress.toUpperCase(), info);
@@ -120,16 +129,34 @@ function resolveClientIcon(conn: ActiveConnectionDto, map: ClientLookup): string
   return lookupClient(conn, map)?.icon ?? conn.clientIcon ?? 'unknown';
 }
 
-/**
- * Stable identity for a client across all of its addresses. MAC is the merge key used
- * throughout the backend, so a dual-stack host collapses into a single entry.
- */
-function clientKey(c: ActiveConnectionDto): string {
-  return c.clientMac?.toUpperCase() ?? c.clientIp;
-}
-
 function destinationLabel(c: ActiveConnectionDto): string {
   return c.domain ?? c.peerIp;
+}
+
+type RowFlag = { severity: DetectionSeverity; titles: string[] };
+
+const SEVERITY_RANK: Record<DetectionSeverity, number> = { critical: 0, warning: 1, info: 2 };
+
+/**
+ * Remembers when each flow first appeared and keeps a rolling history of totals, so the page
+ * can badge new flows and chart the last few minutes without a server-side time series.
+ * Uses the "adjust state while rendering" pattern: a poll is folded in exactly once, on the
+ * render that first sees it. Placeholder data (the previous filter's rows) is skipped so a
+ * filter change doesn't mark every row of the new selection as new.
+ */
+function useConnectionTracking(
+  data: ActiveConnectionDto[] | undefined,
+  isPlaceholder: boolean,
+  resetKey: string,
+  updatedAt: number,
+): TrackingState {
+  const [state, setState] = useState<TrackingState>(() => initialTracking(resetKey));
+  if (data && !isPlaceholder && (data !== state.data || resetKey !== state.resetKey)) {
+    const next = advanceTracking(state, data, resetKey, updatedAt);
+    setState(next);
+    return next;
+  }
+  return state;
 }
 
 function getSortValue(c: ActiveConnectionDto, key: SortKey): string | number {
@@ -163,6 +190,9 @@ export function ConnectionsPage() {
   const [asnFilter, setAsnFilter] = useUrlArrayState('asn');
   const [closedLimit, setClosedLimit] = useUrlState<string>('closed', DEFAULT_CLOSED_LIMIT);
   const [hideIdle, setHideIdle] = useUrlState<string>('hideIdle');
+  const [countryFilter, setCountryFilter] = useUrlArrayState('country');
+  const [onlyNew, setOnlyNew] = useUrlState<string>('new');
+  const [onlyFlagged, setOnlyFlagged] = useUrlState<string>('flagged');
   const [visibleColumns, setVisibleColumns] = useState<Set<SortKey>>(loadVisibleColumns);
 
   useEffect(() => {
@@ -175,7 +205,7 @@ export function ConnectionsPage() {
   // quiet host's flows can fall outside the cap and the table looks empty until the next poll.
   const clientFilterParam = useMemo(() => [...clientFilter].sort(), [clientFilter]);
 
-  const { data, isLoading, isFetching } = useQuery({
+  const { data, isLoading, isFetching, isPlaceholderData, dataUpdatedAt } = useQuery({
     queryKey: ['connections-active', closedLimit, clientFilterParam],
     queryFn: () => api.getActiveConnections(2000, Number(closedLimit ?? DEFAULT_CLOSED_LIMIT), false, clientFilterParam),
     refetchInterval: REFRESH_SECONDS * 1000,
@@ -190,6 +220,14 @@ export function ConnectionsPage() {
   });
   const clientLookup = useMemo(() => buildClientLookup(clientsList), [clientsList]);
 
+  // Changing the client filter swaps the row set, so "new" and the trend restart from scratch
+  const tracking = useConnectionTracking(data, isPlaceholderData, clientFilterParam.join(','), dataUpdatedAt);
+  const now = dataUpdatedAt;
+  const newFlowCount = useMemo(
+    () => tracking.history.filter(h => now - h.t < NEW_FLOW_WINDOW_MS).reduce((s, h) => s + h.newFlows, 0),
+    [tracking.history, now],
+  );
+
   // A flow can be reported before its client row exists server-side, which leaves the name blank
   // until the next poll. Filling it from the roster keeps the label stable from the first render.
   const connections = useMemo(() => {
@@ -197,6 +235,24 @@ export function ConnectionsPage() {
     if (rows.every(c => c.clientName)) return rows;
     return rows.map(c => (c.clientName ? c : { ...c, clientName: lookupClient(c, clientLookup)?.name ?? null }));
   }, [data, clientLookup]);
+
+  // Detections run on everything the server returned (not the table filters), so narrowing the
+  // table never hides an alert — clicking one is how you narrow it.
+  const detections = useMemo(() => detect(connections, formatBytes, formatBitsPerSec), [connections]);
+  const flagsById = useMemo(() => {
+    const map = new Map<string, RowFlag>();
+    for (const d of detections) {
+      for (const id of d.flowIds) {
+        const flag = map.get(id);
+        if (!flag) map.set(id, { severity: d.severity, titles: [d.title] });
+        else {
+          if (SEVERITY_RANK[d.severity] < SEVERITY_RANK[flag.severity]) flag.severity = d.severity;
+          if (!flag.titles.includes(d.title)) flag.titles.push(d.title);
+        }
+      }
+    }
+    return map;
+  }, [detections]);
 
   // Options for the client picker — keyed by MAC so every address of a host shares one entry.
   // The connected roster seeds the list because the payload only carries the selected clients
@@ -211,7 +267,7 @@ export function ConnectionsPage() {
       map.set(c.macAddress.toUpperCase(), {
         label: c.displayName ?? c.hostname ?? c.macAddress,
         addresses,
-        icon: <DeviceIcon icon={c.icon && c.icon !== 'unknown' ? c.icon : guessIcon(c.hostname, c.macVendor)} size={14} />,
+        icon: <DeviceIcon icon={effectiveIcon(c)} size={14} />,
       });
     }
     for (const c of connections) {
@@ -262,6 +318,22 @@ export function ConnectionsPage() {
       .map(([asName, asDomain]) => ({ value: asName, label: asName, icon: <AsnIcon asName={asName} asDomain={asDomain} size={14} /> }));
   }, [connections]);
 
+  const countries = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of connections) {
+      if (c.countryCode && !map.has(c.countryCode)) map.set(c.countryCode, c.countryName ?? c.countryCode);
+    }
+    for (const code of countryFilter) if (!map.has(code)) map.set(code, code);
+    return [...map]
+      .sort(([, a], [, b]) => a.localeCompare(b))
+      .map(([code, name]) => ({
+        value: code,
+        label: name,
+        sublabel: code,
+        icon: <img src={`https://flagcdn.com/w20/${code.toLowerCase()}.png`} alt="" width={16} height={11} loading="lazy" />,
+      }));
+  }, [connections, countryFilter]);
+
   const filtered = useMemo(() => {
     const srcPort = srcPortFilter ? Number(srcPortFilter) : null;
     const dstPort = dstPortFilter ? Number(dstPortFilter) : null;
@@ -275,9 +347,12 @@ export function ConnectionsPage() {
       if (destination && !`${c.domain ?? ''} ${c.peerIp}`.toLowerCase().includes(destination)) return false;
       if (asnFilter.size > 0 && (!c.asName || !asnFilter.has(c.asName))) return false;
       if (clientFilter.size > 0 && !clientFilter.has(clientKey(c))) return false;
+      if (countryFilter.size > 0 && (!c.countryCode || !countryFilter.has(c.countryCode))) return false;
+      if (onlyNew && !isNewFlow(tracking, c.id, now)) return false;
+      if (onlyFlagged && !flagsById.has(c.id)) return false;
       return true;
     });
-  }, [connections, clientFilter, destinationFilter, protocolFilter, applicationFilter, srcPortFilter, dstPortFilter, asnFilter, hideIdle]);
+  }, [connections, clientFilter, destinationFilter, protocolFilter, applicationFilter, srcPortFilter, dstPortFilter, asnFilter, countryFilter, hideIdle, onlyNew, onlyFlagged, tracking, now, flagsById]);
 
   const sorted = useMemo(() => {
     return [...filtered].sort((a, b) => {
@@ -302,17 +377,38 @@ export function ConnectionsPage() {
     else { setSortKey(key); setSortDir(key === 'client' || key === 'destination' || key === 'application' || key === 'asn' ? 'asc' : 'desc'); }
   }
 
-  const hasFilters = clientFilter.size > 0 || !!destinationFilter || protocolFilter.size > 0 || applicationFilter.size > 0 || !!srcPortFilter || !!dstPortFilter || asnFilter.size > 0 || !!hideIdle;
+  const hasFilters = clientFilter.size > 0 || !!destinationFilter || protocolFilter.size > 0 || applicationFilter.size > 0 || !!srcPortFilter || !!dstPortFilter || asnFilter.size > 0 || countryFilter.size > 0 || !!hideIdle || !!onlyNew || !!onlyFlagged;
+
+  // Several filters change at once here, so they go through one URL update — separate setters
+  // each start from the same stale query string and only the last one would stick.
+  const setUrlState = useSetUrlState();
+  const CLEARED_FILTERS = {
+    client: null, destination: null, protocol: null, application: null, srcPort: null,
+    dstPort: null, asn: null, country: null, hideIdle: null, new: null, flagged: null,
+  };
 
   function clearFilters() {
-    setClientFilter(new Set());
-    setDestinationFilter(null);
-    setProtocolFilter(new Set());
-    setApplicationFilter(new Set());
-    setSrcPortFilter(null);
-    setDstPortFilter(null);
-    setAsnFilter(new Set());
-    setHideIdle(null);
+    setUrlState(CLEARED_FILTERS);
+  }
+
+  function toggleIn(current: Set<string>, value: string, set: (next: Set<string>) => void) {
+    const next = new Set(current);
+    if (next.has(value)) next.delete(value);
+    else next.add(value);
+    set(next);
+  }
+
+  const tableRef = useRef<HTMLDivElement>(null);
+
+  function selectDetection(d: Detection) {
+    // A detection describes one specific situation, so it replaces the current filters
+    setUrlState({
+      ...CLEARED_FILTERS,
+      client: d.filter.client ?? null,
+      dstPort: d.filter.dstPort !== undefined ? String(d.filter.dstPort) : null,
+      destination: d.filter.destination ?? null,
+    });
+    tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   const { widths: colWidths, startResize, activeCol } = useResizableColumns(
@@ -390,6 +486,7 @@ export function ConnectionsPage() {
           aria-label="Destination port"
         />
         <FilterCombobox label="ASN" options={asns} selected={asnFilter} onChange={setAsnFilter} />
+        <FilterCombobox label="Countries" options={countries} selected={countryFilter} onChange={setCountryFilter} />
         <label className={styles.idleLabel}>
           Keep closed
           <select className={styles.filterSelect} value={closedLimit ?? DEFAULT_CLOSED_LIMIT} onChange={e => setClosedLimit(e.target.value)}>
@@ -399,6 +496,14 @@ export function ConnectionsPage() {
         <label className={styles.idleLabel}>
           <input type="checkbox" checked={!!hideIdle} onChange={e => setHideIdle(e.target.checked ? '1' : null)} />
           Only transferring
+        </label>
+        <label className={styles.idleLabel} title="Client → destination pairs that appeared in the last minute">
+          <input type="checkbox" checked={!!onlyNew} onChange={e => setOnlyNew(e.target.checked ? '1' : null)} />
+          Only new
+        </label>
+        <label className={styles.idleLabel} title="Flows that triggered a detection">
+          <input type="checkbox" checked={!!onlyFlagged} onChange={e => setOnlyFlagged(e.target.checked ? '1' : null)} />
+          Only flagged
         </label>
         {hasFilters && (
           <button className={styles.clearBtn} onClick={clearFilters}>Clear filters</button>
@@ -437,6 +542,26 @@ export function ConnectionsPage() {
         </div>
       </div>
 
+      {!isLoading && (
+      <ConnectionInsights
+        rows={filtered}
+        history={tracking.history}
+        detections={detections}
+        newFlowCount={newFlowCount}
+        trendScope={clientFilterParam.length === 0 ? 'all clients' : clientFilterParam.length === 1 ? '1 client' : `${clientFilterParam.length} clients`}
+        renderClientIcon={c => (c.isRouterOriginated
+          ? <MdiIcon path={mdiRouter} size={14} />
+          : <DeviceIcon icon={resolveClientIcon(c, clientLookup)} size={14} />)}
+        selected={{ applications: applicationFilter, clients: clientFilter, countries: countryFilter, asns: asnFilter }}
+        onToggleApplication={app => toggleIn(applicationFilter, app, setApplicationFilter)}
+        onToggleClient={key => toggleIn(clientFilter, key, setClientFilter)}
+        onToggleCountry={code => toggleIn(countryFilter, code, setCountryFilter)}
+        onToggleAsn={asn => toggleIn(asnFilter, asn, setAsnFilter)}
+        onSelectDetection={selectDetection}
+      />
+      )}
+
+      <div ref={tableRef} className={styles.tableAnchor}>
       <Card>
         {isLoading ? (
           <SkeletonTable cols={columns.length + 1} rows={12} />
@@ -483,6 +608,8 @@ export function ConnectionsPage() {
                     columns={columns}
                     clientLookup={clientLookup}
                     isClientFiltered={clientFilter.has(clientKey(c))}
+                    isNew={isNewFlow(tracking, c.id, now)}
+                    flag={flagsById.get(c.id)}
                     onSelectClient={key => {
                       const next = new Set(clientFilter);
                       if (next.has(key)) next.delete(key);
@@ -496,15 +623,24 @@ export function ConnectionsPage() {
           </div>
         )}
       </Card>
+      </div>
     </div>
   );
 }
 
-function ConnectionRow({ conn, columns, clientLookup, isClientFiltered, onSelectClient }: {
+const FLAG_ICONS: Record<DetectionSeverity, { path: string; className: string }> = {
+  critical: { path: mdiAlertOctagon, className: styles.flagCritical },
+  warning: { path: mdiAlert, className: styles.flagWarning },
+  info: { path: mdiInformationOutline, className: styles.flagInfo },
+};
+
+function ConnectionRow({ conn, columns, clientLookup, isClientFiltered, isNew, flag, onSelectClient }: {
   conn: ActiveConnectionDto;
   columns: readonly { id: SortKey; label: string; align?: 'right' }[];
   clientLookup: ClientLookup;
   isClientFiltered: boolean;
+  isNew: boolean;
+  flag: RowFlag | undefined;
   onSelectClient: (clientKey: string) => void;
 }) {
   // Domains the ASN and Application columns' icons would use — if the destination's
@@ -587,6 +723,12 @@ function ConnectionRow({ conn, columns, clientLookup, isClientFiltered, onSelect
                 ) : null}
                 <span className={styles.cellText}>{conn.domain ?? conn.peerIp}</span>
                 {conn.domain && <span className={styles.subtle}>{conn.peerIp}</span>}
+                {isNew && <span className={styles.newBadge} title="Appeared in the last minute">New</span>}
+                {flag && (
+                  <span className={`${styles.rowFlag} ${FLAG_ICONS[flag.severity].className}`} title={flag.titles.join(' · ')}>
+                    <MdiIcon path={FLAG_ICONS[flag.severity].path} size={13} />
+                  </span>
+                )}
               </div>
             </td>
           );

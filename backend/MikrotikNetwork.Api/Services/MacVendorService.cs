@@ -205,6 +205,19 @@ public class MacVendorService
     }
 
     /// <summary>
+    /// True when the MAC has the locally-administered bit set and is unicast — the format used by
+    /// randomized "private Wi-Fi addresses" (iOS, Android, Windows), VMs and containers. Such
+    /// addresses carry no manufacturer, so an OUI lookup can never identify them.
+    /// </summary>
+    public static bool IsLocallyAdministered(string? macAddress)
+    {
+        if (string.IsNullOrWhiteSpace(macAddress) || macAddress.Length < 2) return false;
+        if (!byte.TryParse(macAddress.AsSpan(0, 2), System.Globalization.NumberStyles.HexNumber, null, out var first))
+            return false;
+        return (first & 0x02) != 0 && (first & 0x01) == 0;
+    }
+
+    /// <summary>
     /// Try to load the full IEEE OUI database from the network.
     /// Called once on startup by the polling service.
     /// </summary>

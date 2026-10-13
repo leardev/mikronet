@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type TopologyDto, type TopologyNodeDto, type TopologyLinkDto } from '../api';
 import { SkeletonChart, EmptyState } from '../components/ui';
@@ -9,6 +9,15 @@ import { deviceTypeIconPath, tierForType, formatDeviceType } from '../deviceType
 import styles from './TopologyPage.module.css';
 
 const INTERNET_ID = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+/** Long client names (e.g. appliance serial hostnames) are cut here; the full name shows on hover. */
+const CLIENT_LABEL_MAX = 20;
+
+function nodeLabel(n: { name: string; deviceType: string }): string {
+  return n.deviceType === 'Client' && n.name.length > CLIENT_LABEL_MAX ? `${n.name.slice(0, CLIENT_LABEL_MAX - 1)}…` : n.name;
+}
+
+/** Below this the labels stop being readable, so fit-to-view zooms out no further. */
+const MIN_FIT_ZOOM = 0.5;
 
 /* ── Node layout types ── */
 interface LayoutNode {
@@ -261,7 +270,7 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
     const count = clients.length;
 
     // Estimate widest label in this cluster (~7px per char)
-    const maxLabelW = clients.reduce((max, c) => Math.max(max, c.name.length * 7), 0);
+    const maxLabelW = clients.reduce((max, c) => Math.max(max, nodeLabel(c).length * 7), 0);
 
     // Row spacing (radial direction): when the radial vector is mostly horizontal,
     // adjacent rows need enough horizontal separation for labels not to overlap.
@@ -296,6 +305,8 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
       });
     }
   }
+
+  resolveOverlaps(positions, tiered, rootId);
 
   // ── Compute bounding box ──
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -387,6 +398,67 @@ function buildLayout(rawNodes: TopologyNodeDto[], rawLinks: TopologyLinkDto[]): 
   };
 }
 
+/* ── Collision removal ── */
+
+const NODE_RADIUS = { infra: 24, client: 16 };
+const OVERLAP_GAP = 10;
+const OVERLAP_ITERATIONS = 400;
+
+/** Footprint of a node: its circle plus the horizontal label(s) rendered underneath. */
+function nodeBox(n: { name: string; host?: string | null; deviceType: string }) {
+  const isClient = n.deviceType === 'Client';
+  const r = isClient ? NODE_RADIUS.client : NODE_RADIUS.infra;
+  // ~7 px per character at the label font size; the host line only renders on infra nodes
+  const labelW = Math.max(nodeLabel(n).length * 7, !isClient && n.host ? n.host.length * 6.5 : 0);
+  return {
+    halfW: Math.max(r, labelW / 2),
+    above: r,
+    below: r + (isClient ? 20 : 32),
+    // Infra anchors the picture, so clients do most of the moving
+    mobility: isClient ? 1 : 0.35,
+  };
+}
+
+/**
+ * The radial infra rings and the client grids are placed independently, so a discovered peer
+ * on a ring can land inside a router's client grid. Repeatedly push overlapping footprints
+ * apart along whichever axis needs the smaller move until nothing overlaps.
+ */
+function resolveOverlaps(
+  positions: Map<string, { x: number; y: number }>,
+  nodes: readonly { id: string; name: string; host?: string | null; deviceType: string }[],
+  rootId: string,
+) {
+  const items = nodes
+    .filter(n => positions.has(n.id))
+    .map(n => ({ id: n.id, pos: positions.get(n.id)!, ...nodeBox(n), mobility: n.id === rootId ? 0 : nodeBox(n).mobility }));
+
+  for (let iter = 0; iter < OVERLAP_ITERATIONS; iter++) {
+    let moved = false;
+    for (let i = 0; i < items.length; i++) {
+      for (let j = i + 1; j < items.length; j++) {
+        const a = items[i], b = items[j];
+        const overlapX = Math.min(a.pos.x + a.halfW, b.pos.x + b.halfW) - Math.max(a.pos.x - a.halfW, b.pos.x - b.halfW) + OVERLAP_GAP;
+        const overlapY = Math.min(a.pos.y + a.below, b.pos.y + b.below) - Math.max(a.pos.y - a.above, b.pos.y - b.above) + OVERLAP_GAP;
+        if (overlapX <= 0 || overlapY <= 0) continue;
+        const total = a.mobility + b.mobility;
+        if (total === 0) continue;
+        moved = true;
+        if (overlapX < overlapY) {
+          const dir = Math.sign(b.pos.x - a.pos.x) || 1;
+          a.pos.x -= dir * overlapX * (a.mobility / total);
+          b.pos.x += dir * overlapX * (b.mobility / total);
+        } else {
+          const dir = Math.sign(b.pos.y - a.pos.y) || 1;
+          a.pos.y -= dir * overlapY * (a.mobility / total);
+          b.pos.y += dir * overlapY * (b.mobility / total);
+        }
+      }
+    }
+    if (!moved) break;
+  }
+}
+
 /* ── Smooth edge path from dagre waypoints ── */
 function edgePath(points: { x: number; y: number }[]): string {
   if (points.length === 0) return '';
@@ -442,9 +514,14 @@ function labelPosition(points: { x: number; y: number }[], t: number): { x: numb
 
 /* ── Main graph component ── */
 function TopologyGraph({ nodes: rawNodes, links: rawLinks }: { nodes: TopologyNodeDto[]; links: TopologyLinkDto[] }) {
-  const [baseLayout, setBaseLayout] = useState<ReturnType<typeof buildLayout> | null>(null);
-  // Dragged positions override dagre positions
+  const baseLayout = useMemo(() => buildLayout(rawNodes, rawLinks), [rawNodes, rawLinks]);
+  // Dragged positions override the computed layout; a fresh layout discards them
   const [dragOffsets, setDragOffsets] = useState<Map<string, { x: number; y: number }>>(new Map());
+  const [dragLayout, setDragLayout] = useState(baseLayout);
+  if (dragLayout !== baseLayout) {
+    setDragLayout(baseLayout);
+    setDragOffsets(new Map());
+  }
   const [tooltip, setTooltip] = useState<{ node: LayoutNode; x: number; y: number } | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -458,42 +535,40 @@ function TopologyGraph({ nodes: rawNodes, links: rawLinks }: { nodes: TopologyNo
   // Drag state
   const dragState = useRef<{ nodeId: string; startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
 
-  useEffect(() => {
-    const layout = buildLayout(rawNodes, rawLinks);
-    setBaseLayout(layout);
-    setDragOffsets(new Map());
-  }, [rawNodes, rawLinks]);
+  // Effective node positions (base + drag offsets)
+  const nodePositions = useMemo(() => {
+    const map = new Map<string, { x: number; y: number }>();
+    for (const n of baseLayout.nodes) map.set(n.id, dragOffsets.get(n.id) ?? { x: n.x, y: n.y });
+    return map;
+  }, [baseLayout, dragOffsets]);
+  // Pointer handlers read positions outside render
+  const nodePositionsRef = useRef(nodePositions);
+  useEffect(() => { nodePositionsRef.current = nodePositions; }, [nodePositions]);
 
-  // Compute effective node positions (base + drag offsets)
-  const nodePositions = useRef(new Map<string, { x: number; y: number }>());
-  if (baseLayout) {
-    nodePositions.current.clear();
-    for (const n of baseLayout.nodes) {
-      const offset = dragOffsets.get(n.id);
-      nodePositions.current.set(n.id, offset ?? { x: n.x, y: n.y });
-    }
-  }
-
-  // Fit-to-view on initial load — focus on infrastructure tiers (0-3)
-  useEffect(() => {
-    if (!baseLayout || !wrapRef.current) return;
-    const infraNodes = baseLayout.nodes.filter(n => n.tier < 4);
-    const fitNodes = infraNodes.length > 0 ? infraNodes : baseLayout.nodes;
-    if (fitNodes.length === 0) return;
-    const minX = Math.min(...fitNodes.map(n => n.x)) - 60;
-    const maxX = Math.max(...fitNodes.map(n => n.x)) + 60;
-    const minY = Math.min(...fitNodes.map(n => n.y)) - 40;
-    const maxY = Math.max(...fitNodes.map(n => n.y)) + 60;
-    const contentW = maxX - minX;
-    const contentH = maxY - minY;
-    const containerW = wrapRef.current.clientWidth;
-    const containerH = wrapRef.current.clientHeight;
-    const fitZoom = Math.min(containerW / contentW, containerH / contentH, 1.2);
-    setView({
-      zoom: fitZoom,
-      panX: (containerW - contentW * fitZoom) / 2 - minX * fitZoom,
-      panY: (containerH - contentH * fitZoom) / 2 - minY * fitZoom,
-    });
+  // Fit-to-view on load: frame every node including its label. If that would shrink the graph
+  // below a readable zoom, keep the floor zoom and centre on the infrastructure instead.
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap || baseLayout.nodes.length === 0) return;
+    const bounds = (nodes: LayoutNode[]) => {
+      const boxes = nodes.map(n => ({ n, b: nodeBox(n) }));
+      return {
+        minX: Math.min(...boxes.map(({ n, b }) => n.x - b.halfW)) - 20,
+        maxX: Math.max(...boxes.map(({ n, b }) => n.x + b.halfW)) + 20,
+        minY: Math.min(...boxes.map(({ n, b }) => n.y - b.above)) - 20,
+        maxY: Math.max(...boxes.map(({ n, b }) => n.y + b.below)) + 20,
+      };
+    };
+    const containerW = wrap.clientWidth;
+    const containerH = wrap.clientHeight;
+    const all = bounds(baseLayout.nodes);
+    const allZoom = Math.min(containerW / (all.maxX - all.minX), containerH / (all.maxY - all.minY), 1.2);
+    const infra = baseLayout.nodes.filter(n => n.tier < 4);
+    const target = allZoom >= MIN_FIT_ZOOM || infra.length === 0 ? all : bounds(infra);
+    const zoom = Math.max(Math.min(allZoom, 1.2), MIN_FIT_ZOOM);
+    const cxContent = (target.minX + target.maxX) / 2;
+    const cyContent = (target.minY + target.maxY) / 2;
+    setView({ zoom, panX: containerW / 2 - cxContent * zoom, panY: containerH / 2 - cyContent * zoom });
   }, [baseLayout]);
 
   const handleWheel = useCallback((e: React.WheelEvent) => {
@@ -556,7 +631,7 @@ function TopologyGraph({ nodes: rawNodes, links: rawLinks }: { nodes: TopologyNo
   // Node drag start
   const handleNodePointerDown = useCallback((nodeId: string, e: React.PointerEvent) => {
     e.stopPropagation();
-    const pos = nodePositions.current.get(nodeId);
+    const pos = nodePositionsRef.current.get(nodeId);
     if (!pos) return;
     dragState.current = {
       nodeId,
@@ -576,7 +651,7 @@ function TopologyGraph({ nodes: rawNodes, links: rawLinks }: { nodes: TopologyNo
     setTooltip(prev => prev?.node.id === node.id ? null : { node, x: e.clientX, y: e.clientY });
   }, []);
 
-  if (!baseLayout || baseLayout.nodes.length === 0) return null;
+  if (baseLayout.nodes.length === 0) return null;
 
   const viewWidth = baseLayout.width;
   const viewHeight = baseLayout.height;
@@ -601,8 +676,8 @@ function TopologyGraph({ nodes: rawNodes, links: rawLinks }: { nodes: TopologyNo
       >
         {/* Links */}
         {baseLayout.links.map((link, i) => {
-          const srcPos = nodePositions.current.get(link.sourceId);
-          const tgtPos = nodePositions.current.get(link.targetId);
+          const srcPos = nodePositions.get(link.sourceId);
+          const tgtPos = nodePositions.get(link.targetId);
           if (!srcPos || !tgtPos) return null;
 
           const srcNode = baseLayout.nodes.find(n => n.id === link.sourceId)!;
@@ -658,7 +733,7 @@ function TopologyGraph({ nodes: rawNodes, links: rawLinks }: { nodes: TopologyNo
 
         {/* Nodes */}
         {baseLayout.nodes.map((node) => {
-          const pos = nodePositions.current.get(node.id);
+          const pos = nodePositions.get(node.id);
           if (!pos) return null;
           const isInternet = node.id === INTERNET_ID;
           const isClient = node.deviceType === 'Client';
@@ -688,8 +763,9 @@ function TopologyGraph({ nodes: rawNodes, links: rawLinks }: { nodes: TopologyNo
                   />
                 </div>
               </foreignObject>
+              <title>{node.host ? `${node.name} · ${node.host}` : node.name}</title>
               <text x={pos.x} y={pos.y + radius + 14} className={isClient ? styles.clientLabel : styles.nodeLabel}>
-                {node.name}
+                {nodeLabel(node)}
               </text>
               {node.host && !isInternet && !isClient && (
                 <text x={pos.x} y={pos.y + radius + 26} className={styles.nodeHost}>

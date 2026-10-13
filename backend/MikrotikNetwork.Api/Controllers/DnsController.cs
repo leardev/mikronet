@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Http;
@@ -101,6 +102,11 @@ public class DnsController(
     private record TopDomainRow(string Domain, long QueryCount, int ClientCount, DateTime LastSeen, long TotalCount);
 
     // ── GET /api/v1/dns/top-clients?hours=24 ─────────────────────────────────
+    /// <summary>
+    /// Top DNS clients, merged per device: a host that resolves over IPv4, a global IPv6 and its
+    /// fe80:: link-local address is one row, not three. Addresses lists every IP that was merged,
+    /// most important first, so the drill-down endpoints can be queried with all of them.
+    /// </summary>
     [HttpGet("top-clients")]
     public async Task<ActionResult<DnsPagedResult<DnsTopClientDto>>> TopClients(
         [FromQuery] double hours = 24,
@@ -108,41 +114,99 @@ public class DnsController(
         [FromQuery] int pageSize = 20)
     {
         var since = DateTime.UtcNow.AddHours(-hours);
-        var offset = (page - 1) * pageSize;
 
-        // Same fix as TopDomains: aggregate to (ClientIp, Domain) first instead of
-        // COUNT(DISTINCT "Domain") under GROUP BY "ClientIp", and fold the total count in
-        // via COUNT(*) OVER() instead of a second full scan.
-        var rows = await db.Database
-            .SqlQuery<TopClientRow>($"""
+        // Aggregate to (ClientIp, Domain) first instead of COUNT(DISTINCT "Domain") under
+        // GROUP BY "ClientIp". Distinct client IPs number in the hundreds at most, so the
+        // device merge and paging happen in memory.
+        var perIp = await db.Database
+            .SqlQuery<TopClientIpRow>($"""
                 WITH pairs AS (
                     SELECT "ClientIp", "Domain", COUNT(*) AS cnt, MAX("Timestamp") AS last_seen
                     FROM "DnsQueries"
                     WHERE "Timestamp" >= {since}
                     GROUP BY "ClientIp", "Domain"
-                ),
-                per_client AS (
-                    SELECT "ClientIp",
-                           CAST(SUM(cnt) AS BIGINT) AS "QueryCount",
-                           CAST(COUNT(*) AS INTEGER) AS "DomainCount",
-                           MAX(last_seen) AS "LastSeen"
-                    FROM pairs
-                    GROUP BY "ClientIp"
                 )
-                SELECT "ClientIp", "QueryCount", "DomainCount", "LastSeen",
-                       CAST(COUNT(*) OVER () AS BIGINT) AS "TotalCount"
-                FROM per_client
-                ORDER BY "QueryCount" DESC
-                LIMIT {pageSize} OFFSET {offset}
+                SELECT "ClientIp",
+                       CAST(SUM(cnt) AS BIGINT) AS "QueryCount",
+                       CAST(COUNT(*) AS INTEGER) AS "DomainCount",
+                       MAX(last_seen) AS "LastSeen"
+                FROM pairs
+                GROUP BY "ClientIp"
                 """)
             .ToListAsync();
 
-        var total = rows.Count > 0 ? rows[0].TotalCount : 0;
-        var items = rows.Select(r => new DnsTopClientDto(r.ClientIp, r.QueryCount, r.DomainCount, r.LastSeen)).ToList();
-        return Ok(new DnsPagedResult<DnsTopClientDto>(items, total, page, pageSize));
+        var deviceOf = await BuildIpToDeviceMapAsync();
+        var groups = perIp
+            .GroupBy(r => TryNormalizeIpKey(r.ClientIp, out var ip) && deviceOf.TryGetValue(ip, out var device)
+                ? device.Key
+                : r.ClientIp)
+            .ToList();
+
+        // A device's distinct-domain count is the union across its addresses, not the sum
+        var mergedIps = groups.Where(g => g.Count() > 1).SelectMany(g => g.Select(r => r.ClientIp)).ToList();
+        var domainsByIp = mergedIps.Count == 0
+            ? Enumerable.Empty<string>().ToLookup(x => x, x => x)
+            : (await db.DnsQueries
+                .Where(q => q.Timestamp >= since && mergedIps.Contains(q.ClientIp))
+                .Select(q => new { q.ClientIp, q.Domain })
+                .Distinct()
+                .ToListAsync())
+                .ToLookup(x => x.ClientIp, x => x.Domain);
+
+        var merged = groups.Select(g =>
+        {
+            var rows = g.ToList();
+            var device = TryNormalizeIpKey(rows[0].ClientIp, out var first) && deviceOf.TryGetValue(first, out var d) ? d : null;
+            // The device's own IPv4 leads (it is the stable, recognisable address), then by volume
+            var addresses = rows
+                .OrderByDescending(r => device != null && TryNormalizeIpKey(r.ClientIp, out var ip) && ip == device.Ipv4)
+                .ThenByDescending(r => r.QueryCount)
+                .Select(r => r.ClientIp)
+                .ToList();
+            var domainCount = rows.Count == 1
+                ? rows[0].DomainCount
+                : rows.SelectMany(r => domainsByIp[r.ClientIp]).Distinct().Count();
+            return new DnsTopClientDto(addresses[0], rows.Sum(r => r.QueryCount), domainCount, rows.Max(r => r.LastSeen), addresses);
+        })
+            .OrderByDescending(c => c.QueryCount)
+            .ThenBy(c => c.ClientIp)
+            .ToList();
+
+        var items = merged.Skip((Math.Max(page, 1) - 1) * pageSize).Take(pageSize).ToList();
+        return Ok(new DnsPagedResult<DnsTopClientDto>(items, merged.Count, page, pageSize));
     }
 
-    private record TopClientRow(string ClientIp, long QueryCount, int DomainCount, DateTime LastSeen, long TotalCount);
+    private record TopClientIpRow(string ClientIp, long QueryCount, int DomainCount, DateTime LastSeen);
+
+    private sealed record DeviceAddresses(string Key, string? Ipv4);
+
+    /// <summary>Every known address (IPv4, global IPv6, link-local IPv6) → the client it belongs to.</summary>
+    private async Task<Dictionary<string, DeviceAddresses>> BuildIpToDeviceMapAsync()
+    {
+        var clients = await db.Clients
+            .Select(c => new { c.MacAddress, c.IpAddress, c.Ipv6Address, c.LinkLocalIpv6 })
+            .ToListAsync();
+
+        var map = new Dictionary<string, DeviceAddresses>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in clients)
+        {
+            var ipv4 = TryNormalizeIpKey(c.IpAddress, out var ip4) ? ip4 : null;
+            var device = new DeviceAddresses(c.MacAddress.ToUpperInvariant(), ipv4);
+            if (ipv4 != null) map.TryAdd(ipv4, device);
+            if (TryNormalizeIpKey(c.LinkLocalIpv6, out var ll6)) map.TryAdd(ll6, device);
+            if (c.Ipv6Address != null)
+                foreach (var addr in c.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    if (TryNormalizeIpKey(addr, out var ip6)) map.TryAdd(ip6, device);
+        }
+        return map;
+    }
+
+    /// <summary>The client filter accepts one address or a comma-separated list (a merged device).</summary>
+    private static List<string> ParseClientList(string client) =>
+        client.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(64)
+            .ToList();
 
     // ── GET /api/v1/dns/queries?hours=24&page=1&pageSize=50&client=x&domain=x ─
     [HttpGet("queries")]
@@ -158,7 +222,10 @@ public class DnsController(
         var q = db.DnsQueries.Where(x => x.Timestamp >= since);
 
         if (!string.IsNullOrWhiteSpace(client))
-            q = q.Where(x => x.ClientIp == client);
+        {
+            var clientIps = ParseClientList(client);
+            q = q.Where(x => clientIps.Contains(x.ClientIp));
+        }
         if (!string.IsNullOrWhiteSpace(domain))
             q = q.Where(x => EF.Functions.ILike(x.Domain, $"%{domain}%"));
         if (!string.IsNullOrWhiteSpace(type))
@@ -201,16 +268,19 @@ public class DnsController(
         [FromQuery] int pageSize = 50)
     {
         var since = DateTime.UtcNow.AddHours(-hours);
+        var clientIps = ParseClientList(client);
+        if (clientIps.Count == 0) return Ok(Array.Empty<DnsClientDomainDto>());
 
         // Aggregate to (Domain, QueryType) in Postgres and rank the top query type per domain
         // via a window function, instead of pulling every raw row for the client into app memory
         // just to compute this in C# — a busy client can have 90k+ rows in a 24h window.
-        var rows = await db.Database
-            .SqlQuery<ClientDomainRow>($"""
+        // One parameter per address keeps this portable (no Postgres-only ANY(array))
+        var inList = string.Join(", ", clientIps.Select((_, i) => $"{{{i + 2}}}"));
+        var sql = FormattableStringFactory.Create($$"""
                 WITH pairs AS (
                     SELECT "Domain", "QueryType", COUNT(*) AS cnt, MAX("Timestamp") AS last_seen
                     FROM "DnsQueries"
-                    WHERE "Timestamp" >= {since} AND "ClientIp" = {client}
+                    WHERE "Timestamp" >= {0} AND "ClientIp" IN ({{inList}})
                     GROUP BY "Domain", "QueryType"
                 ),
                 ranked AS (
@@ -225,9 +295,9 @@ public class DnsController(
                 FROM domain_totals d
                 JOIN ranked r ON r."Domain" = d."Domain" AND r."Rank" = 1
                 ORDER BY d."QueryCount" DESC
-                LIMIT {pageSize}
-                """)
-            .ToListAsync();
+                LIMIT {1}
+                """, [since, pageSize, .. clientIps]);
+        var rows = await db.Database.SqlQuery<ClientDomainRow>(sql).ToListAsync();
 
         var items = rows.Select(r => new DnsClientDomainDto(r.Domain, r.QueryCount, r.TopQueryType, r.LastSeen)).ToList();
         return Ok(items);

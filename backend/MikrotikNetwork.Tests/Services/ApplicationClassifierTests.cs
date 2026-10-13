@@ -352,6 +352,24 @@ public class ApplicationClassifierTests : IClassFixture<ApplicationClassifierTes
     [InlineData("TCP", 443, "CLOUDFLARENET", "cloudflare.com", null, "Cloudflare")]
     [InlineData("TCP", 443, "OVH SAS", "ovh.com", null, "OVHcloud")]
     [InlineData("TCP", 80, null, null, null, "HTTP")]
+    // Samples from exported traffic that previously fell back to a bare port or a broad ASN label
+    [InlineData("TCP", 135, null, null, "dc01.focken.loc", "MS-RPC")]
+    [InlineData("TCP", 3000, "Atruvia AG", null, "fints1.atruvia.de", "FinTS / HBCI Banking")]
+    [InlineData("TCP", 3000, "EWE TEL GmbH", null, "hbci.olb.de", "FinTS / HBCI Banking")]
+    [InlineData("TCP", 5001, null, null, "pbx01.focken.loc", "3CX Phone System")]
+    [InlineData("TCP", 5001, null, null, "surveillance01.focken.loc", "Synology Surveillance Station")]
+    [InlineData("TCP", 5001, null, null, null, "Synology DSM (HTTPS)")]
+    [InlineData("TCP", 11443, null, null, "unifi01.appeldorn.loc", "UniFi")]
+    [InlineData("TCP", 8000, null, null, "cmk01.int.leardev.de", "CheckMK Agent")]
+    [InlineData("TCP", 443, "Cloudflare, Inc.", "cloudflare.com", "speed.cloudflare.com", "Cloudflare Speed Test")]
+    [InlineData("UDP", 443, "Apple Inc.", "apple.com", "mask.apple-dns.net", "iCloud Private Relay")]
+    [InlineData("UDP", 61792, "EWE TEL GmbH", null, "14wfaz6q0fzha8zt.myfritz.net", "AVM / FRITZ!Box")]
+    [InlineData("UDP", 5102, "EWE TEL GmbH", null, "hg309gq06nz.sn.mynetname.net", "MikroTik")]
+    [InlineData("TCP", 8876, "Google LLC", "google.com", "push.myteamspeak.com", "TeamSpeak")]
+    [InlineData("TCP", 443, "Google LLC", "google.com", "us5.datadoghq.com", "Datadog")]
+    [InlineData("TCP", 443, "Microsoft Corporation", "microsoft.com", "zne1-ib.adnxs.com", "Xandr (Microsoft Advertising)")]
+    [InlineData("TCP", 443, "Amazon.com, Inc.", "amazonaws.com", "v2.homeconnectegw.com", "Home Connect")]
+    [InlineData("TCP", 443, "Cloudflare, Inc.", "cloudflare.com", "eventtracking-eu1.hubapi.com", "HubSpot")]
     public void Classify_RealWorldSamples(string proto, int port, string? asName, string? asDomain, string? host, string expected)
     {
         Assert.Equal(expected, ApplicationClassifier.Classify(proto, port, asName, asDomain, host));

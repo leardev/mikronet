@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Dtos;
@@ -12,7 +13,7 @@ namespace MikrotikNetwork.Api.Controllers;
 [ApiController]
 [Route("api/v1/[controller]")]
 [Authorize(Policy = AuthConstants.ViewerPolicy)]
-public class ReportsController(AppDbContext db) : ControllerBase
+public class ReportsController(AppDbContext db, IHubContext<NetworkHub> hub) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<List<NetworkReportSummaryDto>>> GetReports([FromQuery] Guid? deviceId, [FromQuery] int limit = 20)
@@ -52,6 +53,29 @@ public class ReportsController(AppDbContext db) : ControllerBase
         var id = await reportService.GenerateNowAsync(HttpContext.RequestAborted);
         var report = await db.NetworkReports.Include(r => r.Device).FirstOrDefaultAsync(r => r.Id == id);
         return report is null ? NotFound() : Ok(ToDetailDto(report));
+    }
+
+    /// <summary>
+    /// Deletes a report. Deleting a network-wide report also removes the per-device reports
+    /// generated for the same period, since they were produced together and are never shown alone.
+    /// </summary>
+    [HttpDelete("{id:guid}")]
+    [Authorize(Policy = AuthConstants.AdminPolicy)]
+    public async Task<IActionResult> DeleteReport(Guid id)
+    {
+        var report = await db.NetworkReports.FindAsync(id);
+        if (report is null) return NotFound();
+
+        var batch = report.DeviceId is null
+            ? await db.NetworkReports
+                .Where(r => r.PeriodStart == report.PeriodStart && r.PeriodEnd == report.PeriodEnd)
+                .ToListAsync()
+            : [report];
+        db.NetworkReports.RemoveRange(batch);
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Delete", "NetworkReport", id.ToString(),
+            $"Deleted report {report.PeriodStart:yyyy-MM-dd HH:mm} – {report.PeriodEnd:yyyy-MM-dd HH:mm} ({batch.Count} incl. per-device)");
+        await db.SaveChangesAsync();
+        return NoContent();
     }
 
     [HttpGet("settings")]
@@ -94,7 +118,7 @@ public class ReportsController(AppDbContext db) : ControllerBase
         var data = JsonSerializer.Deserialize<NetworkReportDataDto>(r.DataJson);
         return new NetworkReportSummaryDto(
             r.Id, r.DeviceId, r.Device?.Name, r.PeriodStart, r.PeriodEnd, r.GeneratedAt, r.Emailed,
-            data?.TotalTxBytes ?? 0, data?.TotalRxBytes ?? 0, data?.UptimePercent);
+            data?.TotalTxBytes ?? 0, data?.TotalRxBytes ?? 0, data?.UptimePercent, r.IsManual);
     }
 
     private static NetworkReportDetailDto ToDetailDto(NetworkReport r)

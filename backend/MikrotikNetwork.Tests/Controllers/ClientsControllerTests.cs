@@ -57,6 +57,32 @@ public class ClientsControllerTests
     }
 
     [Fact]
+    public async Task GetAll_FlagsRandomizedMacs_ButNotPollerPlaceholders()
+    {
+        var db = TestDbContextFactory.Create();
+        var privateMac = CreateClient(1, "02:2A:00:60:20:4E", "192.168.1.1");
+        privateMac.DhcpVendorClass = "android-dhcp-14";
+        db.Clients.AddRange(
+            privateMac,
+            CreateClient(2, "00:0C:42:12:34:56", "192.168.1.2"),
+            CreateClient(3, "02:00:C0:A8:01:03", "192.168.1.3"), // synthetic IP-only client
+            CreateClient(4, "02:FF:12:34:56:78", "192.168.1.4")  // router without a MAC
+        );
+        await db.SaveChangesAsync();
+
+        var controller = new ClientsController(db);
+        var result = await controller.GetAll();
+        var okResult = Assert.IsType<OkObjectResult>(result.Result);
+        var clients = Assert.IsAssignableFrom<IReadOnlyList<ClientDto>>(okResult.Value).ToDictionary(c => c.Id);
+
+        Assert.True(clients[1].IsRandomizedMac);
+        Assert.Equal("android-dhcp-14", clients[1].DhcpVendorClass);
+        Assert.False(clients[2].IsRandomizedMac);
+        Assert.False(clients[3].IsRandomizedMac);
+        Assert.False(clients[4].IsRandomizedMac);
+    }
+
+    [Fact]
     public async Task GetAll_SearchByHostname_FiltersCorrectly()
     {
         var db = TestDbContextFactory.Create();

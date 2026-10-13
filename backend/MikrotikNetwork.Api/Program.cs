@@ -22,12 +22,18 @@ builder.Services.AddDataProtection()
     .SetApplicationName("MikrotikNetwork");
 builder.Services.AddSingleton<CredentialProtectionService>();
 
-// HttpClient for UniFi API — SSL validation configured dynamically per-request
-builder.Services.AddHttpClient("UnifiApi");
-builder.Services.AddHttpClient("UnifiApiTrustSelfSigned")
-    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+// HttpClient for UniFi API — SSL validation configured dynamically per-request. Polling runs
+// every few seconds, so names resolve through the shared cache rather than once per connection.
+builder.Services.AddHttpClient("UnifiApi")
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
     {
-        ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+        ConnectCallback = CachedDnsResolver.ConnectAsync,
+    });
+builder.Services.AddHttpClient("UnifiApiTrustSelfSigned")
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        ConnectCallback = CachedDnsResolver.ConnectAsync,
+        SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true },
     });
 builder.Services.AddHttpClient("FaviconProxy", client => client.Timeout = TimeSpan.FromSeconds(5))
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler

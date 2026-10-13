@@ -47,7 +47,7 @@ public sealed class RouterOsPoller : IDevicePoller
         var (arpEntries, unresolvedArpIps) = await PollArpEntriesAsync(client, device, lanInterfaces, ownIps, context.KnownMacIps, ct);
 
         // DHCP hostnames
-        var dhcpHostnames = await FetchDhcpHostnamesAsync(client, ct);
+        var dhcpLeases = await FetchDhcpHostnamesAsync(client, ct);
 
         // LLDP/CDP neighbors
         var neighbors = await PollNeighborsAsync(client, ct);
@@ -70,7 +70,8 @@ public sealed class RouterOsPoller : IDevicePoller
             ArpEntries = arpEntries,
             UnresolvedArpIps = unresolvedArpIps,
             Neighbors = neighbors,
-            DhcpHostnames = dhcpHostnames,
+            DhcpHostnames = dhcpLeases.Hostnames,
+            DhcpVendorClasses = dhcpLeases.VendorClasses,
             LanInterfaces = lanInterfaces,
             OwnIpAddresses = ownIps,
             WanInfo = wanInfo,
@@ -213,6 +214,12 @@ public sealed class RouterOsPoller : IDevicePoller
             catch { /* interface lists may not exist */ }
         }
 
+        // No WAN list configured: auto-detection would otherwise treat the uplink port as LAN and
+        // list the ISP's gateway as a client
+        var autoWan = wanIfaces.Count == 0;
+        if (autoWan)
+            wanIfaces.UnionWith(await DetectWanInterfacesAsync(client, ct));
+
         if (!string.IsNullOrWhiteSpace(device.LanInterfaceList))
         {
             var configuredLists = device.LanInterfaceList
@@ -230,8 +237,8 @@ public sealed class RouterOsPoller : IDevicePoller
             }
             catch { /* interface lists may not exist */ }
 
-            // Remove any WAN interfaces that overlap
-            lanIfaces.ExceptWith(wanIfaces);
+            // Remove any configured WAN interfaces that overlap; an explicit LAN list beats a guess
+            if (!autoWan) lanIfaces.ExceptWith(wanIfaces);
 
             if (lanIfaces.Count > 0)
             {
@@ -257,11 +264,86 @@ public sealed class RouterOsPoller : IDevicePoller
         }
         catch { /* non-critical */ }
 
-        // Exclude WAN interfaces from auto-detected set
-        lanIfaces.ExceptWith(wanIfaces);
+        // Exclude WAN interfaces from auto-detected set — unless a guessed WAN would remove every
+        // LAN interface, which means the guess is wrong (e.g. an AP whose default route is its bridge)
+        var withoutWan = new HashSet<string>(lanIfaces, StringComparer.OrdinalIgnoreCase);
+        withoutWan.ExceptWith(wanIfaces);
+        if (withoutWan.Count > 0 || !autoWan) lanIfaces = withoutWan;
+        else if (wanIfaces.Count > 0)
+            _logger.LogDebug("Device {Name}: ignoring auto-detected WAN {Wan} — it would leave no LAN interfaces",
+                device.Name, string.Join(", ", wanIfaces));
 
         _logger.LogDebug("LAN interfaces (auto-detect fallback): {Interfaces}", string.Join(", ", lanIfaces));
         return lanIfaces;
+    }
+
+    /// <summary>Queries the router for the evidence <see cref="DetectWanInterfaces"/> needs; each table is optional.</summary>
+    private async Task<HashSet<string>> DetectWanInterfacesAsync(RouterOsClient client, CancellationToken ct)
+    {
+        async Task<List<Dictionary<string, string>>> TryFetch(string command)
+        {
+            try { return await client.ExecuteAsync(command, ct); }
+            catch { return []; } // IPv6, DHCP or PPPoE may simply not be configured
+        }
+
+        var wan = DetectWanInterfaces(
+            await TryFetch("/ip/route/print"),
+            await TryFetch("/ipv6/route/print"),
+            await TryFetch("/ip/dhcp-client/print"),
+            await TryFetch("/interface/pppoe-client/print"),
+            await TryFetch("/ip/dhcp-server/print"));
+        if (wan.Count > 0)
+            _logger.LogDebug("WAN interfaces (auto-detected): {Interfaces}", string.Join(", ", wan));
+        return wan;
+    }
+
+    /// <summary>
+    /// Infers the uplink interfaces when no WAN interface list is configured: the interface of every
+    /// active default route (IPv4 and IPv6), DHCP-client interfaces, and PPPoE clients together with
+    /// the port they run over. An interface that serves DHCP is a LAN by definition and never counts.
+    /// </summary>
+    public static HashSet<string> DetectWanInterfaces(
+        IEnumerable<Dictionary<string, string>> routes,
+        IEnumerable<Dictionary<string, string>> routes6,
+        IEnumerable<Dictionary<string, string>> dhcpClients,
+        IEnumerable<Dictionary<string, string>> pppoeClients,
+        IEnumerable<Dictionary<string, string>> dhcpServers)
+    {
+        var wan = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        static bool IsTrue(Dictionary<string, string> row, string key) => row.TryGetValue(key, out var v) && v == "true";
+
+        foreach (var (rows, defaultDst) in new[] { (routes, "0.0.0.0/0"), (routes6, "::/0") })
+        {
+            foreach (var r in rows)
+            {
+                if (!r.TryGetValue("dst-address", out var dst) || dst != defaultDst || !IsTrue(r, "active")) continue;
+                // Only the main table describes the uplink; policy tables may route out of a LAN
+                if (r.TryGetValue("routing-table", out var table) && table != "main") continue;
+                var iface = r.TryGetValue("interface", out var i) && !string.IsNullOrEmpty(i) ? i
+                    : r.TryGetValue("immediate-gw", out var igw) ? InterfaceFromGateway(igw)
+                    : null;
+                if (iface == null && r.TryGetValue("gateway", out var gw)) iface = InterfaceFromGateway(gw);
+                if (!string.IsNullOrWhiteSpace(iface)) wan.Add(iface);
+            }
+        }
+
+        foreach (var c in dhcpClients)
+            if (!IsTrue(c, "disabled") && c.TryGetValue("interface", out var iface) && !string.IsNullOrWhiteSpace(iface))
+                wan.Add(iface);
+
+        foreach (var p in pppoeClients)
+        {
+            if (IsTrue(p, "disabled")) continue;
+            if (p.TryGetValue("name", out var name) && !string.IsNullOrWhiteSpace(name)) wan.Add(name);
+            if (p.TryGetValue("interface", out var port) && !string.IsNullOrWhiteSpace(port)) wan.Add(port);
+        }
+
+        foreach (var server in dhcpServers)
+            if (!IsTrue(server, "disabled") && server.TryGetValue("interface", out var lan))
+                wan.Remove(lan);
+
+        return wan;
     }
 
     // ========== Own IPs ==========
@@ -477,35 +559,57 @@ public sealed class RouterOsPoller : IDevicePoller
 
     // ========== DHCP Hostnames ==========
 
-    private static async Task<Dictionary<string, string>> FetchDhcpHostnamesAsync(RouterOsClient client, CancellationToken ct)
+    private static async Task<DhcpLeaseIdentities> FetchDhcpHostnamesAsync(RouterOsClient client, CancellationToken ct)
     {
-        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        // A MAC can have several leases (e.g. a static reservation plus the dynamic one). Only a
-        // bound lease describes the machine currently holding the address, so it wins over the rest.
-        var boundMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             var leases = await client.ExecuteAsync("/ip/dhcp-server/lease/print", ct);
-            foreach (var lease in leases)
-            {
-                if (!lease.TryGetValue("mac-address", out var mac) ||
-                    !lease.TryGetValue("host-name", out var hostname) ||
-                    string.IsNullOrWhiteSpace(hostname))
-                {
-                    continue;
-                }
-
-                var macUpper = mac.ToUpperInvariant();
-                var isBound = lease.TryGetValue("status", out var leaseStatus) &&
-                    string.Equals(leaseStatus, "bound", StringComparison.OrdinalIgnoreCase);
-
-                if (boundMacs.Contains(macUpper) && !isBound) continue;
-                if (isBound) boundMacs.Add(macUpper);
-                result[macUpper] = hostname;
-            }
+            return ParseDhcpLeases(leases);
         }
         catch { /* Device may not have DHCP server configured */ }
-        return result;
+        return new DhcpLeaseIdentities(
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+    }
+
+    public record DhcpLeaseIdentities(Dictionary<string, string> Hostnames, Dictionary<string, string> VendorClasses);
+
+    /// <summary>
+    /// Extracts per-MAC identity hints from DHCP leases: the client-sent host-name (falling back to
+    /// the admin's lease comment) and the DHCP vendor class (option 60, e.g. "android-dhcp-14").
+    /// </summary>
+    public static DhcpLeaseIdentities ParseDhcpLeases(IEnumerable<Dictionary<string, string>> leases)
+    {
+        var hostnames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var vendorClasses = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // A MAC can have several leases (e.g. a static reservation plus the dynamic one). Only a
+        // bound lease describes the machine currently holding the address, so it wins over the rest.
+        var boundMacs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var lease in leases)
+        {
+            if (!lease.TryGetValue("mac-address", out var mac) || string.IsNullOrWhiteSpace(mac)) continue;
+
+            // Devices with privacy settings (randomized MACs especially) often send no host-name;
+            // the comment an admin put on the lease is the next best name.
+            var hostname = NonBlank(lease, "host-name") ?? NonBlank(lease, "comment");
+            var vendorClass = NonBlank(lease, "class-id");
+            if (hostname == null && vendorClass == null) continue;
+
+            var macUpper = mac.ToUpperInvariant();
+            var isBound = lease.TryGetValue("status", out var leaseStatus) &&
+                string.Equals(leaseStatus, "bound", StringComparison.OrdinalIgnoreCase);
+
+            if (boundMacs.Contains(macUpper) && !isBound) continue;
+            if (isBound) boundMacs.Add(macUpper);
+            if (hostname != null) hostnames[macUpper] = hostname;
+            else if (isBound) hostnames.Remove(macUpper);
+            if (vendorClass != null) vendorClasses[macUpper] = vendorClass;
+            else if (isBound) vendorClasses.Remove(macUpper);
+        }
+        return new DhcpLeaseIdentities(hostnames, vendorClasses);
+
+        static string? NonBlank(Dictionary<string, string> row, string key) =>
+            row.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v.Trim() : null;
     }
 
     // ========== LLDP/CDP Neighbors ==========

@@ -136,6 +136,23 @@ function formatProtocolLabel(protocol: string | null): string | null {
 }
 
 /** True when any wireless indicator is present; null isWired without WiFi metadata → wired. */
+const PRIVATE_MAC_HINT = 'Randomized / private MAC address — the device hides its manufacturer';
+
+function VendorLabel({ client }: { client: ClientDto }) {
+  if (client.macVendor) {
+    return (
+      <span className={styles.vendorInner}>
+        <VendorIcon vendor={client.macVendor} size={14} />
+        {client.macVendor}
+      </span>
+    );
+  }
+  if (client.isRandomizedMac) {
+    return <span className={styles.vendorPrivate} title={PRIVATE_MAC_HINT}>Private address</span>;
+  }
+  return <>—</>;
+}
+
 function isWirelessClient(c: ClientDto): boolean {
   return c.isWired === false ||
     (c.isWired !== true && (
@@ -165,7 +182,7 @@ function getSortValue(c: ClientDto, key: SortKey): string | number {
   switch (key) {
     case 'name': return (c.displayName || c.hostname || c.macAddress).toLowerCase();
     case 'ipAddress': return ipToNum(c.ipAddress);
-    case 'vendor': return (c.macVendor ?? '').toLowerCase();
+    case 'vendor': return (c.macVendor ?? (c.isRandomizedMac ? 'private address' : '')).toLowerCase();
     case 'connection': return getConnectionLabel(c);
     case 'rxRate': return c.rxRate;
     case 'txRate': return c.txRate;
@@ -554,14 +571,15 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
               <div className={styles.detailGridItem}>
                 <span className={styles.detailGridLabel}>Vendor</span>
                 <span className={styles.detailGridValue}>
-                  {client.macVendor ? (
-                    <span className={styles.vendorInner}>
-                      <VendorIcon vendor={client.macVendor} size={14} />
-                      {client.macVendor}
-                    </span>
-                  ) : '—'}
+                  <VendorLabel client={client} />
                 </span>
               </div>
+              {client.dhcpVendorClass && (
+                <div className={styles.detailGridItem}>
+                  <span className={styles.detailGridLabel}>DHCP Class</span>
+                  <span className={`${styles.detailGridValue} mono`}>{client.dhcpVendorClass}</span>
+                </div>
+              )}
               <div className={styles.detailGridItem}>
                 <span className={styles.detailGridLabel}>Source</span>
                 <SourceBadge source={displaySource(client)} />
@@ -1015,13 +1033,8 @@ function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: 
         {' '}
         <span className={styles.macSuffix}>{suffix}</span>
       </td>
-      <td className={styles.vendorCell} title={c.macVendor ?? ''}>
-        {c.macVendor ? (
-          <span className={styles.vendorInner}>
-            <VendorIcon vendor={c.macVendor} size={14} />
-            {c.macVendor}
-          </span>
-        ) : '—'}
+      <td className={styles.vendorCell} title={c.macVendor ?? (c.isRandomizedMac ? PRIVATE_MAC_HINT : '')}>
+        <VendorLabel client={c} />
       </td>
       <td className={styles.connectionCell}>
         <span className={styles.connectionIcon}>

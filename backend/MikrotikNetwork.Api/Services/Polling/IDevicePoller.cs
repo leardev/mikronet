@@ -58,6 +58,9 @@ public class DevicePollResult
     // DHCP hostname enrichment (MAC → hostname)
     public IReadOnlyDictionary<string, string> DhcpHostnames { get; init; } = new Dictionary<string, string>();
 
+    // DHCP vendor class / option 60 (MAC → class-id, e.g. "android-dhcp-14", "MSFT 5.0")
+    public IReadOnlyDictionary<string, string> DhcpVendorClasses { get; init; } = new Dictionary<string, string>();
+
     // Detected LAN interfaces
     public IReadOnlySet<string> LanInterfaces { get; init; } = new HashSet<string>();
 

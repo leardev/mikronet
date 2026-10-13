@@ -424,3 +424,40 @@ tr:hover .debugBtn,
     max-width: none;
   }
 }
+
+/* ── Detection markers ── */
+.tableAnchor {
+  scroll-margin-top: 16px;
+  min-width: 0;
+}
+
+.newBadge {
+  flex-shrink: 0;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-primary);
+  background: var(--color-primary-subtle);
+}
+
+.rowFlag {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.flagCritical {
+  color: var(--color-error);
+}
+
+.flagWarning {
+  color: var(--color-warning);
+}
+
+.flagInfo {
+  color: var(--color-info);
+}

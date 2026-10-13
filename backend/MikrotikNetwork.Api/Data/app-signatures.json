@@ -1081,6 +1081,66 @@
       "srcPorts": [
         6672
       ]
+    },
+    {
+      "app": "FinTS / HBCI Banking",
+      "hostContains": [
+        "fints",
+        "hbci"
+      ]
+    },
+    {
+      "app": "3CX Phone System",
+      "protocols": [
+        "TCP"
+      ],
+      "ports": [
+        5001
+      ],
+      "hostContains": [
+        "3cx",
+        "pbx"
+      ]
+    },
+    {
+      "app": "Synology Surveillance Station",
+      "protocols": [
+        "TCP"
+      ],
+      "ports": [
+        5000,
+        5001,
+        9900
+      ],
+      "hostContains": [
+        "surveillance"
+      ]
+    },
+    {
+      "app": "UniFi",
+      "protocols": [
+        "TCP"
+      ],
+      "ports": [
+        8443,
+        11443
+      ],
+      "hostContains": [
+        "unifi"
+      ]
+    },
+    {
+      "app": "CheckMK Agent",
+      "protocols": [
+        "TCP"
+      ],
+      "ports": [
+        8000
+      ],
+      "hostContains": [
+        "checkmk",
+        "cmk"
+      ]
     }
   ],
   "_portRules": "Shorthand for destination port/protocol rules. \"generic\": true marks ports that identify no specific service (80/443/8080/...), so ASN or hostname evidence outranks them. Ports with no rule fall back to \"<PROTO>/<port>\" (>= 1024) or \"Other\".",
@@ -2138,6 +2198,16 @@
         "ports": [
           8448
         ]
+      },
+      {
+        "app": "MS-RPC",
+        "protocols": [
+          "TCP",
+          "UDP"
+        ],
+        "ports": [
+          135
+        ]
       }
     ]
   },
@@ -2392,7 +2462,8 @@
       "office.com",
       "office365.com",
       "officecdnmac.microsoft.com",
-      "office.net"
+      "office.net",
+      "cloud.microsoft"
     ],
     "OneDrive / SharePoint": [
       "onedrive.com",
@@ -2463,7 +2534,8 @@
       "apple.news"
     ],
     "TeamSpeak": [
-      "teamspeak.com"
+      "teamspeak.com",
+      "myteamspeak.com"
     ],
     "Steam": [
       "steampowered.com",
@@ -2682,7 +2754,9 @@
       "mozilla.org",
       "mozilla.com",
       "mozilla.net",
-      "firefox.com"
+      "firefox.com",
+      "mozgcp.net",
+      "firefox-portal-detection.com"
     ],
     "Automattic / WordPress": [
       "wordpress.com",
@@ -2701,7 +2775,9 @@
       "windows.net",
       "msauth.net",
       "msftauth.net",
-      "msecnd.net"
+      "msecnd.net",
+      "trafficmanager.net",
+      "azurefd.net"
     ],
     "New Relic": [
       "newrelic.com",
@@ -2731,7 +2807,8 @@
       "mikrotikls.com",
       "help.mikrotik.com",
       "download.mikrotik.com",
-      "forum.mikrotik.com"
+      "forum.mikrotik.com",
+      "mynetname.net"
     ],
     "Internet Radio": [
       "streamabc.net",
@@ -2770,7 +2847,8 @@
       "googlesyndication.com",
       "googleadservices.com",
       "adservice.google.com",
-      "2mdn.net"
+      "2mdn.net",
+      "app-measurement.com"
     ],
     "Google Fonts": [
       "fonts.googleapis.com",
@@ -2812,7 +2890,8 @@
     "iCloud Private Relay": [
       "mask.icloud.com",
       "mask-h2.icloud.com",
-      "mask-api.icloud.com"
+      "mask-api.icloud.com",
+      "mask.apple-dns.net"
     ],
     "MASQUE Proxy (Fastly)": [
       "fastly-masque.net"
@@ -3149,11 +3228,13 @@
     "AVM / FRITZ!Box": [
       "avm.de",
       "fritz.box",
-      "fritz.nas"
+      "fritz.nas",
+      "myfritz.net"
     ],
     "Synology": [
       "synology.com",
-      "quickconnect.to"
+      "quickconnect.to",
+      "synologyupdate.com"
     ],
     "QNAP": [
       "qnap.com",
@@ -3211,6 +3292,63 @@
     ],
     "Bethesda": [
       "bethesda.net"
+    ],
+    "Cloudflare Speed Test": [
+      "speed.cloudflare.com"
+    ],
+    "3CX Phone System": [
+      "3cx.com",
+      "3cx.net"
+    ],
+    "Datadog": [
+      "datadoghq.com",
+      "datadoghq.eu",
+      "datadog.com"
+    ],
+    "Sentry": [
+      "sentry.io"
+    ],
+    "HubSpot": [
+      "hubspot.com",
+      "hubspot.net",
+      "hubapi.com",
+      "hs-scripts.com",
+      "hs-analytics.net",
+      "hs-banner.com",
+      "hsforms.com",
+      "hs-data.com",
+      "hscoscdn10.net",
+      "hscoscdn20.net",
+      "hscoscdn30.net",
+      "hscoscdn40.net"
+    ],
+    "Criteo": [
+      "criteo.com",
+      "criteo.net"
+    ],
+    "Xandr (Microsoft Advertising)": [
+      "adnxs.com"
+    ],
+    "Amazon Ads": [
+      "amazon-adsystem.com"
+    ],
+    "Adjust": [
+      "adjust.com"
+    ],
+    "Home Connect": [
+      "home-connect.com",
+      "homeconnectegw.com",
+      "bosch-iot-rollouts.com"
+    ],
+    "Life360": [
+      "life360.com"
+    ],
+    "Nextcloud": [
+      "nextcloud.com",
+      "nextcloud.org"
+    ],
+    "RoboForm": [
+      "roboform.com"
     ]
   },
   "_asDomains": "Shorthand for exact matches on the IPinfo 'as_domain' field -> application name.",
@@ -3908,7 +4046,21 @@
     "Stack Exchange": "stackexchange.com",
     "TeamViewer": "teamviewer.com",
     "Docker": "docker.com",
-    "Kubernetes API": "kubernetes.io"
+    "Kubernetes API": "kubernetes.io",
+    "Cloudflare Speed Test": "speed.cloudflare.com",
+    "3CX Phone System": "3cx.com",
+    "HubSpot": "hubspot.com",
+    "Criteo": "criteo.com",
+    "Xandr (Microsoft Advertising)": "xandr.com",
+    "Amazon Ads": "advertising.amazon.com",
+    "Adjust": "adjust.com",
+    "Home Connect": "home-connect.com",
+    "Life360": "life360.com",
+    "Nextcloud": "nextcloud.com",
+    "RoboForm": "roboform.com",
+    "FinTS / HBCI Banking": "hbci-zka.de",
+    "Synology Surveillance Station": "synology.com",
+    "MS-RPC": "microsoft.com"
   },
   "vendorDomains": {
     "_comment": "Keyword (lowercase substring match) → domain for MAC vendor favicon lookup. Checked in order; first match wins.",

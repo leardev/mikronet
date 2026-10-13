@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Dtos;
+using MikrotikNetwork.Api.Models;
 using MikrotikNetwork.Api.Services;
 
 namespace MikrotikNetwork.Api.Controllers;
@@ -24,7 +25,7 @@ public class ClientsController(AppDbContext db) : ControllerBase
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<ClientDto>>> GetAll([FromQuery] string? search = null, [FromQuery] string? source = null)
     {
-        var query = db.Clients.AsQueryable();
+        var query = db.Clients.AsNoTracking();
 
         if (!string.IsNullOrWhiteSpace(source))
             query = query.Where(c => c.Source == source);
@@ -38,19 +39,15 @@ public class ClientsController(AppDbContext db) : ControllerBase
                 c.MacAddress.ToLower().Contains(term) ||
                 (c.Hostname != null && c.Hostname.ToLower().Contains(term)) ||
                 (c.DisplayName != null && c.DisplayName.ToLower().Contains(term)) ||
-                (c.MacVendor != null && c.MacVendor.ToLower().Contains(term)));
+                (c.MacVendor != null && c.MacVendor.ToLower().Contains(term)) ||
+                (c.DhcpVendorClass != null && c.DhcpVendorClass.ToLower().Contains(term)));
         }
 
-        var clients = await query
+        var clients = (await query
             .OrderByDescending(c => c.LastSeenAt)
-            .Select(c => new ClientDto(
-                c.Id, c.MacAddress, c.IpAddress, c.Ipv6Address, c.Hostname, c.DisplayName,
-                c.Icon, c.MacVendor, c.Source, c.Interface,
-                c.IsWired, c.WifiTechnology, c.WifiChannel, c.LinkSpeedMbps,
-                c.Rssi, c.Signal, c.IsConnected, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,
-                c.UptimeSeconds, c.FirstSeenAt, c.LastSeenAt
-            ))
-            .ToListAsync();
+            .ToListAsync())
+            .Select(ToDto)
+            .ToList();
 
         return Ok(clients);
     }
@@ -61,13 +58,7 @@ public class ClientsController(AppDbContext db) : ControllerBase
         var c = await db.Clients.FindAsync(id);
         if (c is null) return NotFound();
 
-        return Ok(new ClientDto(
-            c.Id, c.MacAddress, c.IpAddress, c.Ipv6Address, c.Hostname, c.DisplayName,
-            c.Icon, c.MacVendor, c.Source, c.Interface,
-            c.IsWired, c.WifiTechnology, c.WifiChannel, c.LinkSpeedMbps,
-            c.Rssi, c.Signal, c.IsConnected, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,
-            c.UptimeSeconds, c.FirstSeenAt, c.LastSeenAt
-        ));
+        return Ok(ToDto(c));
     }
 
     [HttpPut("{id:long}")]
@@ -86,14 +77,25 @@ public class ClientsController(AppDbContext db) : ControllerBase
 
         await db.SaveChangesAsync();
 
-        return Ok(new ClientDto(
-            c.Id, c.MacAddress, c.IpAddress, c.Ipv6Address, c.Hostname, c.DisplayName,
-            c.Icon, c.MacVendor, c.Source, c.Interface,
-            c.IsWired, c.WifiTechnology, c.WifiChannel, c.LinkSpeedMbps,
-            c.Rssi, c.Signal, c.IsConnected, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,
-            c.UptimeSeconds, c.FirstSeenAt, c.LastSeenAt
-        ));
+        return Ok(ToDto(c));
     }
+
+    private static ClientDto ToDto(Client c) => new(
+        c.Id, c.MacAddress, c.IpAddress, c.Ipv6Address, c.Hostname, c.DisplayName,
+        c.Icon, c.MacVendor, c.DhcpVendorClass, IsRandomizedMac(c.MacAddress), c.Source, c.Interface,
+        c.IsWired, c.WifiTechnology, c.WifiChannel, c.LinkSpeedMbps,
+        c.Rssi, c.Signal, c.IsConnected, c.TxRate, c.RxRate, c.TxBytes, c.RxBytes,
+        c.UptimeSeconds, c.FirstSeenAt, c.LastSeenAt
+    );
+
+    /// <summary>
+    /// A locally-administered MAC we did not invent ourselves. The poller's placeholders for
+    /// IP-only clients ("02:00:…") and routers without a MAC ("02:FF:…") are excluded.
+    /// </summary>
+    internal static bool IsRandomizedMac(string mac) =>
+        MacVendorService.IsLocallyAdministered(mac)
+        && !mac.StartsWith("02:00:", StringComparison.OrdinalIgnoreCase)
+        && !mac.StartsWith("02:FF:", StringComparison.OrdinalIgnoreCase);
 
     [HttpGet("icons")]
     public ActionResult<string[]> GetIcons() => Ok(AvailableIcons);

@@ -76,7 +76,9 @@ public record NetworkReportSummaryDto(
     bool Emailed,
     long TotalTxBytes,
     long TotalRxBytes,
-    double? UptimePercent
+    double? UptimePercent,
+    // Created by "Generate now" (a rolling 7-day window) rather than the weekly schedule
+    bool IsManual
 );
 
 public record NetworkReportDetailDto(
@@ -207,7 +209,9 @@ public record DnsTopClientDto(
     string ClientIp,
     long QueryCount,
     int DomainCount,
-    DateTime LastSeen
+    DateTime LastSeen,
+    // Every address merged into this row (the device's IPv4, IPv6 and link-local), ClientIp first
+    IReadOnlyList<string> Addresses
 );
 
 public record DnsQueryDto(
@@ -600,6 +604,8 @@ public record ClientDto(
     string? DisplayName,
     string Icon,
     string? MacVendor,
+    string? DhcpVendorClass,
+    bool IsRandomizedMac,
     string Source,
     string? Interface,
     bool? IsWired,

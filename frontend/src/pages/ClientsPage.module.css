@@ -241,6 +241,11 @@
   gap: 6px;
 }
 
+.vendorPrivate {
+  color: var(--text-tertiary);
+  font-style: italic;
+}
+
 .connectionCell {
   white-space: nowrap;
   font-size: 12px;

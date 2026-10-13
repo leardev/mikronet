@@ -411,6 +411,10 @@ export interface ClientDto {
   displayName: string | null;
   icon: string;
   macVendor: string | null;
+  /** DHCP vendor class (option 60) from the lease, e.g. "android-dhcp-14" or "MSFT 5.0". */
+  dhcpVendorClass: string | null;
+  /** Locally-administered MAC (e.g. a phone's private Wi-Fi address) — no vendor can be looked up. */
+  isRandomizedMac: boolean;
   source: string;
   interface: string | null;
   isWired: boolean | null;
@@ -676,6 +680,8 @@ export interface NetworkReportSummaryDto {
   totalTxBytes: number;
   totalRxBytes: number;
   uptimePercent: number | null;
+  /** Created by "Generate now" (rolling 7-day window) rather than the weekly schedule. */
+  isManual: boolean;
 }
 
 export interface NetworkReportDetailDto {
@@ -984,6 +990,7 @@ export const api = {
   getLatestReport: (deviceId?: string | null) =>
     fetchJson<NetworkReportDetailDto>(`/reports/latest${deviceId ? `?deviceId=${deviceId}` : ''}`),
   generateReportNow: () => postJson<NetworkReportDetailDto>('/reports/generate', {}),
+  deleteReport: (id: string) => deleteReq(`/reports/${id}`),
   getReportSettings: () => fetchJson<ReportSettingsDto>('/reports/settings'),
   updateReportSettings: (dto: ReportSettingsUpdateDto) => putJson<ReportSettingsDto>('/reports/settings', dto),
 };
@@ -1008,6 +1015,8 @@ export interface DnsTopClientDto {
   queryCount: number;
   domainCount: number;
   lastSeen: string;
+  /** Every address merged into this row (IPv4, IPv6, link-local), clientIp first. */
+  addresses: string[];
 }
 export interface DnsQueryDto {
   id: number;

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
@@ -18,7 +19,15 @@ public partial class IconsController : ControllerBase
     private readonly IMemoryCache _cache;
     private readonly IconService _iconService;
     private readonly AppDbContext _db;
+    private readonly IServiceScopeFactory _scopeFactory;
     private static readonly TimeSpan CacheDuration = TimeSpan.FromDays(1);
+    // "This domain has no icon" is cached too: most hostnames seen in traffic (PTR names, cloud
+    // instance names, internal hosts) have none, and without this every page view re-ran the full
+    // provider chain for each of them, seconds per name.
+    private static readonly TimeSpan MissingCacheDuration = TimeSpan.FromDays(1);
+    // When no provider answered at all the network may simply be down — retry sooner, don't persist
+    private static readonly TimeSpan UnreachableCacheDuration = TimeSpan.FromMinutes(10);
+    private static readonly CachedIcon MissingIcon = new([], "");
     private static readonly TimeSpan ResolveCacheDuration = TimeSpan.FromDays(7);
     private static readonly CachedIcon BuiltInFallbackIcon = new(
         Encoding.UTF8.GetBytes("""
@@ -30,12 +39,13 @@ public partial class IconsController : ControllerBase
             """),
         "image/svg+xml");
 
-    public IconsController(IHttpClientFactory httpClientFactory, IMemoryCache cache, IconService iconService, AppDbContext db)
+    public IconsController(IHttpClientFactory httpClientFactory, IMemoryCache cache, IconService iconService, AppDbContext db, IServiceScopeFactory scopeFactory)
     {
         _httpClientFactory = httpClientFactory;
         _cache = cache;
         _iconService = iconService;
         _db = db;
+        _scopeFactory = scopeFactory;
     }
 
     /// <summary>
@@ -165,70 +175,156 @@ public partial class IconsController : ControllerBase
         ("direct", domain => $"https://{domain}/favicon.ico", false),
     ];
 
+    private sealed class InFlightFetch
+    {
+        public required Task<CachedIcon?> Task { get; init; }
+        public required CancellationTokenSource Cts { get; init; }
+        public int Waiters;
+    }
+
+    /// <summary>
+    /// Fetches in progress, keyed by cache key. Concurrent requests for the same icon share one
+    /// upstream lookup, and the lookup is cancelled once every request waiting on it has gone —
+    /// navigating away from a page full of icons no longer leaves their fetches holding the gate.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, InFlightFetch> InFlight = new();
+    private static readonly object InFlightLock = new();
+
     private async Task<CachedIcon?> FetchFavicon(string domain)
     {
         var cacheKey = $"favicon:{domain}";
+        var requestAborted = HttpContext?.RequestAborted ?? CancellationToken.None;
 
         if (_cache.TryGetValue(cacheKey, out CachedIcon? cached) && cached != null)
-            return cached;
+            return ReferenceEquals(cached, MissingIcon) ? null : cached;
 
         // L2: persistent DB-backed cache — survives pod restarts/redeploys, so a crash
         // or routine redeploy no longer re-triggers a burst of outbound favicon fetches
-        // for domains we've already resolved.
-        var dbEntry = await _db.IconCacheEntries.AsNoTracking().FirstOrDefaultAsync(e => e.CacheKey == cacheKey);
+        // for domains we've already resolved. An empty row records "no icon exists".
+        var dbEntry = await _db.IconCacheEntries.AsNoTracking().FirstOrDefaultAsync(e => e.CacheKey == cacheKey, requestAborted);
         if (dbEntry != null && dbEntry.ExpiresAt > DateTime.UtcNow)
         {
+            if (dbEntry.Data.Length == 0)
+            {
+                _cache.Set(cacheKey, MissingIcon, dbEntry.ExpiresAt - DateTime.UtcNow);
+                return null;
+            }
             var dbIcon = new CachedIcon(dbEntry.Data, dbEntry.ContentType);
             _cache.Set(cacheKey, dbIcon, CacheDuration);
             return dbIcon;
         }
 
-        await NativeResolverGate.IconFetch.WaitAsync();
+        InFlightFetch fetch;
+        lock (InFlightLock)
+        {
+            // A finished entry can linger for a moment before it removes itself — never join one
+            if (!InFlight.TryGetValue(cacheKey, out fetch!) || fetch.Task.IsCompleted)
+            {
+                var cts = new CancellationTokenSource();
+                fetch = new InFlightFetch
+                {
+                    Cts = cts,
+                    Task = FetchUpstreamAsync(domain, cacheKey, _httpClientFactory, _cache, _scopeFactory, cts.Token),
+                };
+                InFlight[cacheKey] = fetch;
+            }
+            fetch.Waiters++;
+        }
+
         try
         {
-            var client = _httpClientFactory.CreateClient("FaviconProxy");
-
-            // Lazy-load the default globe icon on first call (for default detection)
-            if (!_defaultGlobeLoaded)
+            return await fetch.Task.WaitAsync(requestAborted);
+        }
+        catch (OperationCanceledException)
+        {
+            return null; // this request (or every request) went away
+        }
+        finally
+        {
+            lock (InFlightLock)
             {
-                try
-                {
-                    var globeResp = await client.GetAsync(
-                        "https://www.google.com/s2/favicons?domain=this-domain-does-not-exist.invalid&sz=32");
-                    if (globeResp.IsSuccessStatusCode)
-                        _defaultGlobeData = await globeResp.Content.ReadAsByteArrayAsync();
-                }
-                catch { /* skip default detection if fetch fails */ }
-                _defaultGlobeLoaded = true;
+                if (--fetch.Waiters == 0 && !fetch.Task.IsCompleted)
+                    fetch.Cts.Cancel();
             }
+        }
+    }
 
-            foreach (var provider in FaviconProviders)
+    /// <summary>The upstream provider chain. Runs once per icon no matter how many requests want it.</summary>
+    private static async Task<CachedIcon?> FetchUpstreamAsync(
+        string domain, string cacheKey, IHttpClientFactory httpClientFactory, IMemoryCache cache,
+        IServiceScopeFactory scopeFactory, CancellationToken ct)
+    {
+        try
+        {
+            await NativeResolverGate.IconFetch.WaitAsync(ct);
+            try
             {
-                byte[] data;
-                string contentType;
-                try
+                var client = httpClientFactory.CreateClient("FaviconProxy");
+
+                // Lazy-load the default globe icon on first call (for default detection)
+                if (!_defaultGlobeLoaded)
                 {
-                    var response = await client.GetAsync(provider.BuildUrl(domain));
-                    if (!response.IsSuccessStatusCode) continue; // 429/404/etc — try the next provider
-
-                    data = await response.Content.ReadAsByteArrayAsync();
-                    contentType = response.Content.Headers.ContentType?.MediaType ?? "image/png";
+                    try
+                    {
+                        var globeResp = await client.GetAsync(
+                            "https://www.google.com/s2/favicons?domain=this-domain-does-not-exist.invalid&sz=32", ct);
+                        if (globeResp.IsSuccessStatusCode)
+                            _defaultGlobeData = await globeResp.Content.ReadAsByteArrayAsync(ct);
+                    }
+                    catch (Exception) when (!ct.IsCancellationRequested) { /* skip default detection if fetch fails */ }
+                    _defaultGlobeLoaded = true;
                 }
-                catch
+
+                var anyProviderAnswered = false;
+                foreach (var provider in FaviconProviders)
                 {
-                    continue; // this provider is unreachable — try the next one
+                    if (provider.Name == "direct" && !MightServeOwnFavicon(domain)) continue;
+
+                    byte[] data;
+                    string contentType;
+                    try
+                    {
+                        var response = await client.GetAsync(provider.BuildUrl(domain), ct);
+                        anyProviderAnswered = true;
+                        if (!response.IsSuccessStatusCode) continue; // 429/404/etc — try the next provider
+
+                        data = await response.Content.ReadAsByteArrayAsync(ct);
+                        contentType = response.Content.Headers.ContentType?.MediaType ?? "image/png";
+                    }
+                    catch (Exception) when (!ct.IsCancellationRequested)
+                    {
+                        continue; // this provider is unreachable — try the next one
+                    }
+
+                    if (data.Length == 0) continue;
+                    if (provider.CheckGoogleDefault && IsDefaultFavicon(data)) continue;
+
+                    var icon = new CachedIcon(data, contentType);
+                    cache.Set(cacheKey, icon, CacheDuration);
+                    await UpsertDbCacheAsync(scopeFactory, cacheKey, data, contentType, missing: false);
+                    return icon;
                 }
 
-                if (data.Length == 0) continue;
-                if (provider.CheckGoogleDefault && IsDefaultFavicon(data)) continue;
-
-                var icon = new CachedIcon(data, contentType);
-                _cache.Set(cacheKey, icon, CacheDuration);
-                await UpsertDbCacheAsync(cacheKey, data, contentType);
-                return icon;
+                if (anyProviderAnswered)
+                {
+                    // A provider answered and none had an icon: a real verdict, keep it for a day
+                    cache.Set(cacheKey, MissingIcon, MissingCacheDuration);
+                    await UpsertDbCacheAsync(scopeFactory, cacheKey, [], "", missing: true);
+                }
+                else
+                {
+                    cache.Set(cacheKey, MissingIcon, UnreachableCacheDuration);
+                }
+                return null;
             }
-
-            return null;
+            finally
+            {
+                NativeResolverGate.IconFetch.Release();
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return null; // abandoned by every requester: nothing is cached, the next request retries
         }
         catch
         {
@@ -236,25 +332,69 @@ public partial class IconsController : ControllerBase
         }
         finally
         {
-            NativeResolverGate.IconFetch.Release();
+            lock (InFlightLock)
+            {
+                // The source is not disposed: a departing requester may still Cancel() it, and it
+                // holds no timer or unmanaged state worth releasing early
+                if (InFlight.TryGetValue(cacheKey, out var entry) && entry.Cts.Token == ct)
+                    InFlight.TryRemove(cacheKey, out _);
+            }
         }
     }
 
-    /// <summary>
-    /// Writes a fetched icon to the persistent cache table with the configurable TTL
-    /// ("retention.iconCache.days", default 30). Best-effort: a concurrent insert from
-    /// another throttled request is not an error, the data is cached either way.
-    /// </summary>
-    private async Task UpsertDbCacheAsync(string cacheKey, byte[] data, string contentType)
-    {
-        var ttlDaysRaw = await _db.AppSettings
-            .Where(s => s.Key == "retention.iconCache.days")
-            .Select(s => s.Value)
-            .FirstOrDefaultAsync();
-        var ttlDays = int.TryParse(ttlDaysRaw, out var parsed) && parsed > 0 ? parsed : 30;
-        var expiresAt = DateTime.UtcNow.AddDays(ttlDays);
+    [GeneratedRegex(@"\d{1,3}[-.]\d{1,3}[-.]\d{1,3}[-.]\d{1,3}")]
+    private static partial Regex EmbeddedIpRegex();
 
-        var existing = await _db.IconCacheEntries.FirstOrDefaultAsync(e => e.CacheKey == cacheKey);
+    private static readonly string[] NoWebsiteSuffixes =
+    [
+        // Private / internal namespaces
+        ".loc", ".local", ".lan", ".internal", ".int", ".home", ".home.arpa", ".localdomain", ".arpa", ".invalid",
+        // Infrastructure names that never host a site of their own
+        ".compute.amazonaws.com", ".cloudfront.net", ".akamaitechnologies.com", ".akamaiedge.net", ".akadns.net",
+        ".1e100.net", ".googleusercontent.com", ".mcast.net", ".root-servers.net", ".cloudapp.azure.com",
+        ".fastly.net", ".awsglobalaccelerator.com", ".anchors.atlas.ripe.net",
+    ];
+
+    /// <summary>
+    /// Whether fetching https://{domain}/favicon.ico directly is worth a try. Reverse-DNS names,
+    /// cloud instance hostnames and internal hosts never serve one, and trying cost a TLS failure
+    /// or a full timeout each — the slowest part of the chain for exactly the names that have no icon.
+    /// </summary>
+    public static bool MightServeOwnFavicon(string domain)
+    {
+        var d = domain.ToLowerInvariant();
+        if (!d.Contains('.')) return false;
+        if (EmbeddedIpRegex().IsMatch(d)) return false;
+        return !NoWebsiteSuffixes.Any(suffix => d.EndsWith(suffix, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Writes a fetch result to the persistent cache table — an icon with the configurable TTL
+    /// ("retention.iconCache.days", default 30), or an empty row meaning "no icon" for a day.
+    /// Uses its own scope because the fetch can outlive the request that started it. Best-effort:
+    /// a concurrent insert is not an error, the data is cached either way.
+    /// </summary>
+    private static async Task UpsertDbCacheAsync(IServiceScopeFactory scopeFactory, string cacheKey, byte[] data, string contentType, bool missing)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        DateTime expiresAt;
+        if (missing)
+        {
+            expiresAt = DateTime.UtcNow + MissingCacheDuration;
+        }
+        else
+        {
+            var ttlDaysRaw = await db.AppSettings
+                .Where(s => s.Key == "retention.iconCache.days")
+                .Select(s => s.Value)
+                .FirstOrDefaultAsync();
+            var ttlDays = int.TryParse(ttlDaysRaw, out var parsed) && parsed > 0 ? parsed : 30;
+            expiresAt = DateTime.UtcNow.AddDays(ttlDays);
+        }
+
+        var existing = await db.IconCacheEntries.FirstOrDefaultAsync(e => e.CacheKey == cacheKey);
         if (existing != null)
         {
             existing.Data = data;
@@ -264,7 +404,7 @@ public partial class IconsController : ControllerBase
         }
         else
         {
-            _db.IconCacheEntries.Add(new IconCacheEntry
+            db.IconCacheEntries.Add(new IconCacheEntry
             {
                 CacheKey = cacheKey,
                 Data = data,
@@ -276,11 +416,11 @@ public partial class IconsController : ControllerBase
 
         try
         {
-            await _db.SaveChangesAsync();
+            await db.SaveChangesAsync();
         }
         catch (DbUpdateException)
         {
-            // Concurrent insert from another throttled request — already cached, ignore
+            // Concurrent insert from another request — already cached, ignore
         }
     }
 

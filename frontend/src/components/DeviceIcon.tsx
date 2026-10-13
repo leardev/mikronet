@@ -39,8 +39,26 @@ export function getIconPath(icon: string): string {
   return ICON_MAP[icon] ?? ICON_MAP.unknown;
 }
 
+export interface IconHints {
+  /** DHCP vendor class (option 60), e.g. "android-dhcp-14", "MSFT 5.0", "udhcp 1.36.1". */
+  dhcpVendorClass?: string | null;
+  /** Locally-administered (randomized / private) MAC address. */
+  isRandomizedMac?: boolean;
+}
+
+/** Map a DHCP vendor class to an icon, or null when it says nothing about the device type. */
+function iconFromVendorClass(vendorClass: string): string | null {
+  const vc = vendorClass.toLowerCase();
+  if (/^android-dhcp/.test(vc)) return 'phone';
+  if (/^msft/.test(vc)) return 'laptop';
+  if (/^(udhcp|esp32|esp8266|espressif|shelly|tasmota|wled)/.test(vc)) return 'iot';
+  if (/xbox/.test(vc)) return 'console';
+  if (/^(hp|hewlett|canon|epson|brother|xerox|lexmark)/.test(vc)) return 'printer';
+  return null;
+}
+
 /** Auto-guess an icon based on hostname, MAC vendor, or other hints. */
-export function guessIcon(hostname: string | null, vendor: string | null): string {
+export function guessIcon(hostname: string | null, vendor: string | null, hints: IconHints = {}): string {
   const h = (hostname ?? '').toLowerCase();
   const v = (vendor ?? '').toLowerCase();
 
@@ -112,6 +130,12 @@ export function guessIcon(hostname: string | null, vendor: string | null): strin
   // Desktops
   if (/imac|mac\s?mini|mac\s?pro|optiplex|precision|desktop|workstation|-pc$|_pc$/i.test(h)) return 'desktop';
 
+  // DHCP vendor class names the OS / firmware; stronger than an OUI guess
+  if (hints.dhcpVendorClass) {
+    const fromClass = iconFromVendorClass(hints.dhcpVendorClass);
+    if (fromClass) return fromClass;
+  }
+
   // Vendor-based phone detection
   if (/apple/i.test(v) && !/(macbook|imac|mac\s?mini|mac\s?pro|apple\s?tv|homepod|airpod)/i.test(h))
     return 'phone';  // Apple devices without specific hostname are often iPhones
@@ -126,6 +150,10 @@ export function guessIcon(hostname: string | null, vendor: string | null): strin
   if (/raspberry|pi\s?foundation/i.test(v)) return 'iot';
   if (/tp-link|netgear|asus.*tek|d-link|zyxel|linksys/i.test(v)) return 'router';
 
+  // Private Wi-Fi addresses are on by default on iOS and Android, so an otherwise
+  // anonymous randomized MAC is most likely a phone.
+  if (hints.isRandomizedMac) return 'phone';
+
   return 'unknown';
 }
 
@@ -139,7 +167,7 @@ export function DeviceIcon({ icon, size = 16, className }: { icon: string; size?
 }
 
 /** Get the effective icon: use the user-set icon, or auto-guess from hostname/vendor. */
-export function effectiveIcon(client: { icon: string; hostname: string | null; macVendor: string | null }): string {
+export function effectiveIcon(client: { icon: string; hostname: string | null; macVendor: string | null } & IconHints): string {
   if (client.icon && client.icon !== 'unknown') return client.icon;
-  return guessIcon(client.hostname, client.macVendor);
+  return guessIcon(client.hostname, client.macVendor, client);
 }

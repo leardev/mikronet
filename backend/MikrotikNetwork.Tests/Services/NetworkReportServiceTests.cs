@@ -101,4 +101,62 @@ public class NetworkReportServiceTests
         Assert.True(data.UptimePercent < 100);
         Assert.Equal(1, data.OutageCount);
     }
+
+    private static NetworkReport ScheduledReport(DateTime start, DateTime end) =>
+        new() { Id = Guid.NewGuid(), PeriodStart = start, PeriodEnd = end };
+
+    private static async Task<List<NetworkReport>> NetworkWideReportsAsync(AppDbContext db) =>
+        (await db.NetworkReports.AsNoTracking().Where(r => r.DeviceId == null).ToListAsync())
+            .OrderBy(r => r.PeriodStart)
+            .ToList();
+
+    [Fact]
+    public async Task GenerateNowAsync_IsMarkedManual_AndDoesNotShiftTheWeeklySchedule()
+    {
+        var (service, db) = CreateService();
+        var aug16 = new DateTime(2026, 8, 16, 0, 0, 0, DateTimeKind.Utc);
+        db.NetworkReports.Add(ScheduledReport(aug16.AddDays(-7), aug16));
+        await db.SaveChangesAsync();
+
+        // A manual run mid-afternoon used to become the anchor for every later scheduled period
+        await service.GenerateNowAsync();
+        await service.GenerateDueReportsAsync(aug16.AddDays(7).AddHours(1));
+
+        var reports = await NetworkWideReportsAsync(db);
+        Assert.Single(reports, r => r.IsManual);
+        var scheduled = reports.Where(r => !r.IsManual).ToList();
+        Assert.Equal(2, scheduled.Count);
+        Assert.Equal(aug16, scheduled[1].PeriodStart);
+        Assert.Equal(aug16.AddDays(7), scheduled[1].PeriodEnd);
+    }
+
+    [Fact]
+    public async Task GenerateDueReportsAsync_RealignsADriftedScheduleToMidnight()
+    {
+        var (service, db) = CreateService();
+        // The production chain drifted to 14:15:45 after a manual run that predates the IsManual flag
+        var driftedEnd = new DateTime(2026, 10, 11, 14, 15, 45, DateTimeKind.Utc);
+        db.NetworkReports.Add(ScheduledReport(driftedEnd.AddDays(-7), driftedEnd));
+        await db.SaveChangesAsync();
+
+        await service.GenerateDueReportsAsync(new DateTime(2026, 10, 19, 3, 0, 0, DateTimeKind.Utc));
+
+        var next = (await NetworkWideReportsAsync(db)).Last();
+        Assert.Equal(new DateTime(2026, 10, 12, 0, 0, 0, DateTimeKind.Utc), next.PeriodStart);
+        Assert.Equal(new DateTime(2026, 10, 19, 0, 0, 0, DateTimeKind.Utc), next.PeriodEnd);
+        Assert.Equal(TimeSpan.Zero, next.PeriodEnd.TimeOfDay);
+    }
+
+    [Fact]
+    public async Task GenerateDueReportsAsync_DoesNothingBeforeThePeriodEnds()
+    {
+        var (service, db) = CreateService();
+        var end = new DateTime(2026, 10, 12, 0, 0, 0, DateTimeKind.Utc);
+        db.NetworkReports.Add(ScheduledReport(end.AddDays(-7), end));
+        await db.SaveChangesAsync();
+
+        await service.GenerateDueReportsAsync(end.AddDays(6).AddHours(23));
+
+        Assert.Single(await NetworkWideReportsAsync(db));
+    }
 }
