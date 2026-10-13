@@ -298,6 +298,7 @@ public partial class DevicePollingService(
             return;
         }
 
+        var prevStatus = device.Status;
         try
         {
             var now = DateTime.UtcNow;
@@ -417,7 +418,6 @@ public partial class DevicePollingService(
             // --- Persist topology from neighbors ---
             await PersistTopologyAsync(db, device, result.Neighbors, ct);
 
-            var prevStatus = device.Status;
             device.Status = DeviceStatus.Online;
             device.LastSeenAt = DateTime.UtcNow;
 
@@ -446,7 +446,9 @@ public partial class DevicePollingService(
             poller.DisposeConnection(device.Id);
             device.Status = DeviceStatus.Offline;
             alertService.Enqueue(AlertEventType.DeviceOffline, $"Device '{device.Name}' timed out", device.Id.ToString());
-            await hub.DeviceStatusChanged(device.Id, device.Name, "Offline");
+            // Only on change: an unreachable device fails every poll, and each broadcast is a toast in every open UI
+            if (prevStatus != DeviceStatus.Offline)
+                await hub.DeviceStatusChanged(device.Id, device.Name, "Offline");
             logger.LogDebug("Device {Name} timed out", device.Name);
         }
         catch (SocketException)
@@ -454,7 +456,8 @@ public partial class DevicePollingService(
             poller.DisposeConnection(device.Id);
             device.Status = DeviceStatus.Offline;
             alertService.Enqueue(AlertEventType.DeviceOffline, $"Device '{device.Name}' is offline (socket error)", device.Id.ToString());
-            await hub.DeviceStatusChanged(device.Id, device.Name, "Offline");
+            if (prevStatus != DeviceStatus.Offline)
+                await hub.DeviceStatusChanged(device.Id, device.Name, "Offline");
             logger.LogDebug("Device {Name} is offline (socket error)", device.Name);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -462,7 +465,8 @@ public partial class DevicePollingService(
             poller.DisposeConnection(device.Id);
             device.Status = DeviceStatus.Error;
             alertService.Enqueue(AlertEventType.DeviceOffline, $"Device '{device.Name}' error: {ex.Message}", device.Id.ToString());
-            await hub.DeviceStatusChanged(device.Id, device.Name, "Error");
+            if (prevStatus != DeviceStatus.Error)
+                await hub.DeviceStatusChanged(device.Id, device.Name, "Error");
             logger.LogWarning(ex, "Error polling device {Name}", device.Name);
         }
     }

@@ -96,7 +96,7 @@ public class MobileResponsiveTests : MobileTestBase
         if (totalTargets > 0)
         {
             var ratio = (double)smallTargets.Length / totalTargets;
-            Assert.True(ratio <= -1 /*TEMP*/,
+            Assert.True(ratio <= 0.2,
                 $"{name}: {smallTargets.Length}/{totalTargets} ({ratio:P0}) touch targets under 24px:\n  "
                 + string.Join("\n  ", smallTargets));
         }
