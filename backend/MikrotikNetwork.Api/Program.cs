@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Services;
+using MikrotikNetwork.Api.Services.Ids;
 
 using MikrotikNetwork.Api.Services.Polling;
 
@@ -46,6 +47,11 @@ builder.Services.AddHttpClient("FaviconProxy", client => client.Timeout = TimeSp
     });
 builder.Services.AddHttpClient("WanLookup");
 builder.Services.AddHttpClient("CloudflareIntel");
+builder.Services.AddHttpClient("ThreatIntel", client =>
+{
+    client.Timeout = TimeSpan.FromMinutes(2);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("MikroNet-IDS/1.0");
+});
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<UnifiApiService>();
 builder.Services.AddSingleton<GeoIpService>();
@@ -76,6 +82,11 @@ builder.Services.AddHostedService<FirmwareCheckService>();
 builder.Services.AddHostedService<DnsSyslogListener>();
 builder.Services.AddSingleton<AlertService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AlertService>());
+builder.Services.AddSingleton<ThreatIntelService>();
+builder.Services.AddSingleton<IThreatIntelLookup>(sp => sp.GetRequiredService<ThreatIntelService>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ThreatIntelService>());
+builder.Services.AddSingleton<IdsService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<IdsService>());
 builder.Services.AddSingleton<WatchdogDnsResolver>();
 builder.Services.AddSingleton<WatchdogService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<WatchdogService>());

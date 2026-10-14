@@ -1,0 +1,330 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using MikrotikNetwork.Api.Data;
+using MikrotikNetwork.Api.Models;
+
+namespace MikrotikNetwork.Api.Services.Ids;
+
+/// <summary>
+/// Downloads public threat-intel blocklists (IPs, CIDRs and domains), caches them next to the
+/// GeoIP database and matches peers against them in memory. Each feed can be turned off in
+/// Settings ("ids.feed.&lt;id&gt;.enabled"); a disabled feed is dropped from memory.
+/// </summary>
+public sealed partial class ThreatIntelService(
+    IServiceScopeFactory scopeFactory,
+    IHttpClientFactory httpClientFactory,
+    IConfiguration config,
+    ILogger<ThreatIntelService> logger) : BackgroundService, IThreatIntelLookup
+{
+    public enum FeedKind { Ip, Domain }
+    public enum FeedFormat { Plain, SpamhausJson, Hosts, Onionoo }
+
+    public sealed record FeedDefinition(
+        string Id, string Name, string Description, FeedKind Kind, FeedFormat Format,
+        IdsSeverity Severity, string Category, string[] Urls, string InfoUrl);
+
+    public sealed record FeedStatus(FeedDefinition Feed, bool Enabled, int Entries, DateTime? UpdatedAt, string? Error);
+
+    public static readonly IReadOnlyList<FeedDefinition> Feeds =
+    [
+        new("spamhaus-drop", "Spamhaus DROP", "Netblocks hijacked or leased by spam and cybercrime operations. Free for non-commercial use.",
+            FeedKind.Ip, FeedFormat.SpamhausJson, IdsSeverity.Critical, "hijacked",
+            ["https://www.spamhaus.org/drop/drop_v4.json", "https://www.spamhaus.org/drop/drop_v6.json"], "https://www.spamhaus.org/blocklists/do-not-route-or-peer/"),
+        new("firehol-level1", "FireHOL Level 1", "Aggregate of the most reliable attack/abuse lists, safe for blocking.",
+            FeedKind.Ip, FeedFormat.Plain, IdsSeverity.Warning, "abuse",
+            ["https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset"], "https://iplists.firehol.org/?ipset=firehol_level1"),
+        new("feodo", "abuse.ch Feodo Tracker", "Botnet command-and-control servers (Dridex, Emotet, QakBot…).",
+            FeedKind.Ip, FeedFormat.Plain, IdsSeverity.Critical, "botnet-c2",
+            ["https://feodotracker.abuse.ch/downloads/ipblocklist.txt"], "https://feodotracker.abuse.ch/"),
+        new("urlhaus", "abuse.ch URLhaus", "Hosts currently distributing malware.",
+            FeedKind.Domain, FeedFormat.Hosts, IdsSeverity.Critical, "malware",
+            ["https://urlhaus.abuse.ch/downloads/hostfile/"], "https://urlhaus.abuse.ch/"),
+        new("threatfox", "abuse.ch ThreatFox", "Domains of malware C2 and payload infrastructure.",
+            FeedKind.Domain, FeedFormat.Hosts, IdsSeverity.Critical, "malware",
+            ["https://threatfox.abuse.ch/downloads/hostfile/"], "https://threatfox.abuse.ch/"),
+        new("tor-exit", "Tor exit nodes", "Addresses that relay Tor traffic to the internet — inbound connections from these are anonymous.",
+            FeedKind.Ip, FeedFormat.Plain, IdsSeverity.Info, "tor-exit",
+            ["https://check.torproject.org/torbulkexitlist"], "https://metrics.torproject.org/"),
+        new("tor-relay", "Tor relays", "All running Tor relays — outbound connections to these mean a Tor client on the LAN.",
+            FeedKind.Ip, FeedFormat.Onionoo, IdsSeverity.Warning, "tor-relay",
+            ["https://onionoo.torproject.org/details?type=relay&running=true&fields=or_addresses"], "https://metrics.torproject.org/"),
+    ];
+
+    public static readonly TimeSpan RefreshInterval = TimeSpan.FromHours(6);
+
+    // Shared hosting that occasionally lands on malware host lists; a listing there must not flag the whole platform
+    private static readonly HashSet<string> SharedHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "github.com", "githubusercontent.com", "raw.githubusercontent.com", "google.com", "drive.google.com",
+        "docs.google.com", "dropbox.com", "dl.dropboxusercontent.com", "discord.com", "discordapp.com",
+        "cdn.discordapp.com", "onedrive.live.com", "1drv.ms", "bitbucket.org", "gitlab.com", "mediafire.com",
+        "pastebin.com", "sharepoint.com", "amazonaws.com", "cloudfront.net", "azureedge.net", "windows.net",
+    };
+
+    private sealed class FeedState
+    {
+        public IpRangeSet Ips = IpRangeSet.Empty;
+        public HashSet<string> Domains = new(StringComparer.OrdinalIgnoreCase);
+        public int Entries;
+        public DateTime? UpdatedAt;
+        public string? Error;
+        public bool Loaded;
+    }
+
+    private readonly ConcurrentDictionary<string, FeedState> _states = new();
+    private volatile HashSet<string> _enabled = [];
+    private readonly SemaphoreSlim _refreshGate = new(1, 1);
+
+    [GeneratedRegex(@"""cidr""\s*:\s*""([^""]+)""")]
+    private static partial Regex SpamhausCidrRegex();
+
+    // The array holds quoted strings that themselves contain brackets ("[2001:db8::1]:9001")
+    [GeneratedRegex(@"""or_addresses""\s*:\s*\[((?:\s*""[^""]*""\s*,?)*)\s*\]")]
+    private static partial Regex OnionooAddressesRegex();
+
+    [GeneratedRegex(@"""([^""]+)""")]
+    private static partial Regex QuotedRegex();
+
+    private string CacheDirectory =>
+        config["ThreatIntel:CachePath"]
+        ?? Path.Combine(Path.GetDirectoryName(config["GeoIp:MmdbPath"] ?? "") is { Length: > 0 } dir ? dir : Path.GetTempPath(), "threat-intel");
+
+    public static string SettingKey(string feedId) => $"ids.feed.{feedId}.enabled";
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(20), stoppingToken);
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await RefreshAsync(force: false, stoppingToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "Threat-intel refresh failed");
+            }
+            await Task.Delay(TimeSpan.FromMinutes(30), stoppingToken);
+        }
+    }
+
+    public IReadOnlyList<FeedStatus> GetStatus()
+    {
+        var enabled = _enabled;
+        return [.. Feeds.Select(f =>
+        {
+            _states.TryGetValue(f.Id, out var s);
+            return new FeedStatus(f, enabled.Contains(f.Id), s?.Entries ?? 0, s?.UpdatedAt, s?.Error);
+        })];
+    }
+
+    /// <summary>Re-reads the enabled flags and downloads stale (or, with force, all) enabled feeds.</summary>
+    public async Task RefreshAsync(bool force, CancellationToken ct)
+    {
+        await _refreshGate.WaitAsync(ct);
+        try
+        {
+            using (var scope = scopeFactory.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var settings = await db.AppSettings
+                    .Where(s => s.Key.StartsWith("ids.feed."))
+                    .ToDictionaryAsync(s => s.Key, s => s.Value, ct);
+                _enabled = [.. Feeds.Where(f => settings.GetValueOrDefault(SettingKey(f.Id), "true") == "true").Select(f => f.Id)];
+            }
+
+            foreach (var feed in Feeds)
+            {
+                if (!_enabled.Contains(feed.Id))
+                {
+                    _states.TryRemove(feed.Id, out _);
+                    continue;
+                }
+                await RefreshFeedAsync(feed, force, ct);
+            }
+        }
+        finally
+        {
+            _refreshGate.Release();
+        }
+    }
+
+    private async Task RefreshFeedAsync(FeedDefinition feed, bool force, CancellationToken ct)
+    {
+        _states.TryGetValue(feed.Id, out var current);
+        var path = Path.Combine(CacheDirectory, feed.Id + ".txt");
+        var fileAge = File.Exists(path) ? DateTime.UtcNow - File.GetLastWriteTimeUtc(path) : (TimeSpan?)null;
+
+        if (!force && fileAge < RefreshInterval)
+        {
+            if (current?.Loaded == true) return;
+            try
+            {
+                var cached = Parse(feed, await File.ReadAllTextAsync(path, ct), File.GetLastWriteTimeUtc(path));
+                if (cached.Entries > 0)
+                {
+                    _states[feed.Id] = cached;
+                    return;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogDebug(ex, "Could not read cached feed {Feed}", feed.Id);
+            }
+        }
+
+        try
+        {
+            var http = httpClientFactory.CreateClient("ThreatIntel");
+            var body = new StringBuilder();
+            foreach (var url in feed.Urls)
+                body.AppendLine(await http.GetStringAsync(url, ct));
+            var content = body.ToString();
+            // Parsed into a fresh state and swapped in whole, so a broken download never empties a working feed
+            var fresh = Parse(feed, content, DateTime.UtcNow);
+            if (fresh.Entries == 0) throw new InvalidDataException("Feed parsed to zero entries");
+            _states[feed.Id] = fresh;
+
+            try
+            {
+                Directory.CreateDirectory(CacheDirectory);
+                await File.WriteAllTextAsync(path, content, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Read-only filesystem: the feed still works, it just re-downloads after a restart
+                logger.LogDebug(ex, "Could not cache feed {Feed} to {Path}", feed.Id, path);
+            }
+            logger.LogInformation("Threat-intel feed {Feed} loaded: {Count} entries", feed.Id, fresh.Entries);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning("Threat-intel feed {Feed} download failed: {Error}", feed.Id, ex.Message);
+            var state = current ?? new FeedState();
+            // A stale cache is better than nothing
+            if (!state.Loaded && File.Exists(path))
+            {
+                try { state = Parse(feed, await File.ReadAllTextAsync(path, ct), File.GetLastWriteTimeUtc(path)); }
+                catch (Exception readEx) when (readEx is not OperationCanceledException) { logger.LogDebug(readEx, "Could not read cached feed {Feed}", feed.Id); }
+            }
+            state.Error = ex.Message.Length > 300 ? ex.Message[..300] : ex.Message;
+            _states[feed.Id] = state;
+        }
+    }
+
+    private static FeedState Parse(FeedDefinition feed, string content, DateTime updatedAt)
+    {
+        var state = new FeedState { UpdatedAt = updatedAt, Loaded = true };
+        if (feed.Kind == FeedKind.Ip)
+        {
+            var builder = new IpRangeSet.Builder();
+            foreach (var entry in ParseEntries(feed.Format, content)) builder.Add(entry);
+            state.Ips = builder.Build();
+            state.Entries = builder.Count;
+        }
+        else
+        {
+            foreach (var entry in ParseEntries(feed.Format, content))
+            {
+                var d = entry.Trim().TrimEnd('.').ToLowerInvariant();
+                if (d.Length == 0 || !d.Contains('.') || d == "localhost" || IPAddress.TryParse(d, out _)) continue;
+                if (SharedHosts.Contains(d) || SharedHosts.Contains(DnsAnalyzer.BaseDomain(d))) continue;
+                state.Domains.Add(d);
+            }
+            state.Entries = state.Domains.Count;
+        }
+        return state;
+    }
+
+    public static IEnumerable<string> ParseEntries(FeedFormat format, string content)
+    {
+        switch (format)
+        {
+            case FeedFormat.SpamhausJson:
+                foreach (Match m in SpamhausCidrRegex().Matches(content)) yield return m.Groups[1].Value;
+                yield break;
+
+            case FeedFormat.Onionoo:
+                foreach (Match list in OnionooAddressesRegex().Matches(content))
+                {
+                    foreach (Match q in QuotedRegex().Matches(list.Groups[1].Value))
+                    {
+                        var endpoint = q.Groups[1].Value;
+                        if (endpoint.StartsWith('['))
+                        {
+                            var close = endpoint.IndexOf(']');
+                            if (close > 1) yield return endpoint[1..close];
+                        }
+                        else
+                        {
+                            var colon = endpoint.LastIndexOf(':');
+                            yield return colon > 0 ? endpoint[..colon] : endpoint;
+                        }
+                    }
+                }
+                yield break;
+
+            default:
+                foreach (var raw in content.Split('\n'))
+                {
+                    var line = raw;
+                    var hash = line.IndexOfAny(['#', ';']);
+                    if (hash >= 0) line = line[..hash];
+                    var tokens = line.Split([' ', '\t', ','], StringSplitOptions.RemoveEmptyEntries);
+                    if (tokens.Length == 0) continue;
+                    if (format == FeedFormat.Hosts)
+                    {
+                        // "127.0.0.1  evil.example" — the first column is the sinkhole address
+                        if (tokens.Length >= 2) yield return tokens[1];
+                    }
+                    else
+                    {
+                        yield return tokens[0];
+                    }
+                }
+                yield break;
+        }
+    }
+
+    public IReadOnlyList<ThreatMatch> MatchIp(string ip)
+    {
+        if (!IPAddress.TryParse(ip, out var addr) || !NetworkHelpers.IsPublicIp(addr)) return [];
+        List<ThreatMatch>? matches = null;
+        foreach (var feed in Feeds)
+        {
+            if (feed.Kind != FeedKind.Ip || !_states.TryGetValue(feed.Id, out var state) || !state.Loaded) continue;
+            if (state.Ips.Contains(addr))
+                (matches ??= []).Add(new ThreatMatch(feed.Id, feed.Name, feed.Severity, feed.Category));
+        }
+        return matches ?? (IReadOnlyList<ThreatMatch>)[];
+    }
+
+    public IReadOnlyList<ThreatMatch> MatchDomain(string domain)
+    {
+        List<ThreatMatch>? matches = null;
+        foreach (var feed in Feeds)
+        {
+            if (feed.Kind != FeedKind.Domain || !_states.TryGetValue(feed.Id, out var state) || !state.Loaded) continue;
+            if (ContainsDomainOrParent(state.Domains, domain))
+                (matches ??= []).Add(new ThreatMatch(feed.Id, feed.Name, feed.Severity, feed.Category));
+        }
+        return matches ?? (IReadOnlyList<ThreatMatch>)[];
+    }
+
+    public static bool ContainsDomainOrParent(HashSet<string> set, string domain)
+    {
+        if (set.Count == 0) return false;
+        var d = domain.TrimEnd('.');
+        while (true)
+        {
+            if (set.Contains(d)) return true;
+            var dot = d.IndexOf('.');
+            // Stop before the bare TLD
+            if (dot < 0 || d.IndexOf('.', dot + 1) < 0) return false;
+            d = d[(dot + 1)..];
+        }
+    }
+}

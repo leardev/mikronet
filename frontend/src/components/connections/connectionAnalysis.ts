@@ -1,9 +1,8 @@
-import type { ActiveConnectionDto } from '../../api';
+import type { ActiveConnectionDto, IdsLiveFindingDto } from '../../api';
 
 /**
- * Pure analysis over the live connection snapshot: breakdowns for the insight cards and
- * heuristic detections. Everything here works on the payload the Connections page already
- * polls, so it costs no extra API calls and always agrees with the table underneath.
+ * Pure analysis over the live connection snapshot: breakdowns for the insight cards. Detections
+ * come from the backend IDS (see fromLiveFindings).
  */
 
 /** Stable identity for a client across all of its addresses (MAC is the backend merge key). */
@@ -47,11 +46,6 @@ export function isPublicIp(ip: string): boolean {
   if (a === 169 && b === 254) return false;
   if (a === 100 && b >= 64 && b <= 127) return false; // CGNAT
   return true;
-}
-
-/** Fallback labels look like "TCP/12345" — the classifier had nothing better. */
-export function isUnclassified(app: string): boolean {
-  return /^(TCP|UDP|ICMP|GRE|ESP)(\/\d+)?$/i.test(app);
 }
 
 // ── Breakdowns ──
@@ -170,223 +164,35 @@ export interface Detection {
   filter: { client?: string; dstPort?: number; destination?: string };
   /** Rows that triggered it, so the table can flag them. */
   flowIds: string[];
+  /** Recorded incident on the Security page; null for live-only hints or before the first save. */
+  incidentId: number | null;
 }
-
-/** Services that should rarely leave the LAN; seeing them on a public peer deserves a look. */
-const RISKY_PORTS: Record<number, string> = {
-  21: 'FTP',
-  23: 'Telnet',
-  135: 'MS-RPC',
-  139: 'NetBIOS',
-  445: 'SMB',
-  1433: 'MS SQL',
-  3306: 'MySQL',
-  3389: 'RDP',
-  4444: 'Port 4444 (common backdoor)',
-  5432: 'PostgreSQL',
-  5900: 'VNC',
-  6379: 'Redis',
-  6667: 'IRC',
-  9200: 'Elasticsearch',
-  27017: 'MongoDB',
-};
-
-/** Thresholds are deliberately conservative: a detection that fires every day gets ignored. */
-export const DETECTION_THRESHOLDS = {
-  /** Distinct destination ports on one peer before it looks like a port scan. */
-  portScanPorts: 15,
-  /** Distinct peers on one port with no reply before it looks like a host sweep. */
-  sweepPeers: 25,
-  /** Unanswered TCP handshakes per client before it is worth mentioning. */
-  unansweredAttempts: 10,
-  /** Conntrack entries held by a single client. */
-  connectionFlood: 1500,
-  /** Upload that dwarfs the download to a host we could not name. */
-  bulkUploadBytes: 100 * 1024 * 1024,
-  /** An unclassified flow this busy is worth a signature. */
-  unclassifiedRate: 125_000, // 1 Mbps
-  unclassifiedBytes: 250 * 1024 * 1024,
-};
 
 const SEVERITY_ORDER: Record<DetectionSeverity, number> = { critical: 0, warning: 1, info: 2 };
 
-function plural(n: number, word: string): string {
-  return `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
-}
-
-interface ClientBucket {
-  key: string;
-  label: string;
-  rows: ActiveConnectionDto[];
-}
-
-export function detect(rows: readonly ActiveConnectionDto[], formatBytes: (n: number) => string, formatRate: (n: number) => string): Detection[] {
-  const t = DETECTION_THRESHOLDS;
-  const out: Detection[] = [];
-
-  // Router-originated flows are the router's own business (NTP, updates, tunnels) — not a client signal
-  const open = rows.filter(c => c.isOpen && !c.isRouterOriginated);
-
-  const byClient = new Map<string, ClientBucket>();
-  for (const c of open) {
-    const key = clientKey(c);
-    let b = byClient.get(key);
-    if (!b) { b = { key, label: clientLabel(c), rows: [] }; byClient.set(key, b); }
-    b.rows.push(c);
-  }
-
-  for (const b of byClient.values()) {
-    // Vertical scan: many destination ports on a single peer, mostly unanswered. TCP only —
-    // WebRTC, TURN and game traffic legitimately spray UDP ports at one peer.
-    const portsByPeer = new Map<string, ActiveConnectionDto[]>();
-    for (const c of b.rows) {
-      if (c.port === null || c.protocol.toUpperCase() !== 'TCP') continue;
-      const list = portsByPeer.get(c.peerIp) ?? [];
-      list.push(c);
-      portsByPeer.set(c.peerIp, list);
-    }
-    for (const [peer, list] of portsByPeer) {
-      const ports = new Set(list.map(c => c.port));
-      if (ports.size < t.portScanPorts) continue;
-      const silent = list.filter(c => c.rxBytes === 0 || c.tcpState === 'syn-sent').length;
-      if (silent * 2 < list.length) continue;
-      const host = list.find(c => c.domain)?.domain ?? peer;
-      out.push({
-        id: `scan|${b.key}|${peer}`,
-        severity: 'critical',
-        title: 'Possible port scan',
-        detail: `${b.label} touched ${plural(ports.size, 'port')} on ${host}`,
-        clientKey: b.key,
-        clientLabel: b.label,
-        filter: { client: b.key, destination: peer },
-        flowIds: list.map(c => c.id),
-      });
-    }
-
-    // Unanswered handshakes: SYN went out, nothing ever came back
-    const unanswered = b.rows.filter(c => c.protocol.toUpperCase() === 'TCP' && c.tcpState === 'syn-sent' && c.rxBytes === 0);
-    if (unanswered.length > 0) {
-      const byPort = new Map<number, ActiveConnectionDto[]>();
-      for (const c of unanswered) {
-        if (c.port === null) continue;
-        const list = byPort.get(c.port) ?? [];
-        list.push(c);
-        byPort.set(c.port, list);
-      }
-      let swept = false;
-      for (const [port, list] of byPort) {
-        const peers = new Set(list.map(c => c.peerIp));
-        if (peers.size < t.sweepPeers) continue;
-        swept = true;
-        out.push({
-          id: `sweep|${b.key}|${port}`,
-          severity: 'critical',
-          title: 'Possible host sweep',
-          detail: `${b.label} tried port ${port} on ${plural(peers.size, 'host')} without a reply`,
-          clientKey: b.key,
-          clientLabel: b.label,
-          filter: { client: b.key, dstPort: port },
-          flowIds: list.map(c => c.id),
-        });
-      }
-      const attempts = unanswered.reduce((s, c) => s + c.connectionCount, 0);
-      if (!swept && attempts >= t.unansweredAttempts) {
-        const ports = [...byPort.keys()].sort((a, b2) => a - b2);
-        out.push({
-          id: `unanswered|${b.key}`,
-          severity: 'warning',
-          title: 'Unanswered connection attempts',
-          detail: `${b.label} has ${plural(attempts, 'pending handshake')}${ports.length > 0 ? ` (port${ports.length === 1 ? '' : 's'} ${ports.slice(0, 5).join(', ')}${ports.length > 5 ? ', …' : ''})` : ''} — blocked service, dead host or misbehaving app`,
-          clientKey: b.key,
-          clientLabel: b.label,
-          filter: { client: b.key, dstPort: ports.length === 1 ? ports[0] : undefined },
-          flowIds: unanswered.map(c => c.id),
-        });
-      }
-    }
-
-    // Connection flood: one host holding a large share of the router's conntrack table
-    const entries = b.rows.reduce((s, c) => s + c.connectionCount, 0);
-    if (entries >= t.connectionFlood) {
-      out.push({
-        id: `flood|${b.key}`,
-        severity: 'warning',
-        title: 'High connection count',
-        detail: `${b.label} holds ${plural(entries, 'tracked connection')} across ${plural(new Set(b.rows.map(c => c.peerIp)).size, 'peer')}`,
-        clientKey: b.key,
-        clientLabel: b.label,
-        filter: { client: b.key },
-        flowIds: [],
-      });
-    }
-
-    // DNS that bypasses the router — the DNS log and any filtering on the router never see it
-    const externalDns = b.rows.filter(c => (c.port === 53 || c.port === 853) && isPublicIp(c.peerIp));
-    if (externalDns.length > 0) {
-      const dot = externalDns.some(c => c.port === 853);
-      const resolvers = [...new Set(externalDns.map(c => c.domain ?? c.peerIp))];
-      out.push({
-        id: `dns|${b.key}`,
-        severity: 'info',
-        title: dot ? 'DNS-over-TLS to external resolver' : 'Bypasses router DNS',
-        detail: `${b.label} resolves via ${resolvers.slice(0, 3).join(', ')}${resolvers.length > 3 ? ` +${resolvers.length - 3}` : ''} — these lookups are missing from the DNS log`,
-        clientKey: b.key,
-        clientLabel: b.label,
-        filter: { client: b.key, dstPort: dot ? 853 : 53 },
-        flowIds: externalDns.map(c => c.id),
-      });
-    }
-  }
-
-  for (const c of open) {
-    const key = clientKey(c);
-    const label = clientLabel(c);
-    const host = c.domain ?? c.peerIp;
-    const publicPeer = isPublicIp(c.peerIp);
-
-    const risky = c.port !== null ? RISKY_PORTS[c.port] : undefined;
-    if (risky && publicPeer) {
-      out.push({
-        id: `risky|${c.id}`,
-        severity: 'warning',
-        title: `${risky} over the internet`,
-        detail: `${label} ↔ ${host}:${c.port}${c.countryName ? ` (${c.countryName})` : ''}`,
-        clientKey: key,
-        clientLabel: label,
-        filter: { client: key, dstPort: c.port! },
-        flowIds: [c.id],
-      });
-    }
-
-    if (publicPeer && !c.domain && c.txBytes >= t.bulkUploadBytes && c.txBytes > c.rxBytes * 4) {
-      out.push({
-        id: `upload|${c.id}`,
-        severity: 'warning',
-        title: 'Large upload to unnamed host',
-        detail: `${label} sent ${formatBytes(c.txBytes)} to ${c.peerIp}${c.asName ? ` (${c.asName})` : ''} — no DNS name was seen for it`,
-        clientKey: key,
-        clientLabel: label,
-        filter: { client: key, destination: c.peerIp },
-        flowIds: [c.id],
-      });
-    }
-
-    const rate = c.rxRate + c.txRate;
-    if (isUnclassified(c.application) && (rate >= t.unclassifiedRate || c.totalBytes >= t.unclassifiedBytes)) {
-      out.push({
-        id: `unclassified|${c.id}`,
-        severity: 'info',
-        title: 'Busy unclassified flow',
-        detail: `${label} → ${host} as ${c.application}: ${rate >= t.unclassifiedRate ? formatRate(rate) : formatBytes(c.totalBytes)} — add a signature to label it`,
-        clientKey: key,
-        clientLabel: label,
-        filter: { client: key, destination: c.peerIp },
-        flowIds: [c.id],
-      });
-    }
-  }
-
-  return out.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.title.localeCompare(b.title));
+/**
+ * Detections are computed server-side by the IDS over the router's full connection table (the
+ * page only receives a capped slice), so they keep running with no browser open and are
+ * recorded as incidents. The live finding's client/port/peer double as the table filter.
+ */
+export function fromLiveFindings(findings: readonly IdsLiveFindingDto[]): Detection[] {
+  return findings
+    .map(f => ({
+      id: f.key,
+      severity: f.severity,
+      title: f.title,
+      detail: f.detail,
+      clientKey: f.clientKey,
+      clientLabel: f.clientName ?? f.clientIp,
+      filter: {
+        client: f.clientKey ?? undefined,
+        dstPort: f.port ?? undefined,
+        destination: f.peerIp ?? undefined,
+      },
+      flowIds: f.flowIds,
+      incidentId: f.incidentId,
+    }))
+    .sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.title.localeCompare(b.title));
 }
 
 // ── Live tracking (new flows + rolling history) ──

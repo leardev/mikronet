@@ -633,7 +633,8 @@ public enum AlertEventType
     WatchdogDnsChanged,
     WatchdogLatencyChanged,
     WatchdogUnreachable,
-    WatchdogRecovered
+    WatchdogRecovered,
+    IdsIncident
 }
 
 public class AlertRule
@@ -647,7 +648,7 @@ public class AlertRule
 
     public AlertChannel Channel { get; set; }
 
-    /// <summary>Threshold value (e.g. CPU %, latency ms). Null for non-threshold events.</summary>
+    /// <summary>Threshold value (e.g. CPU %, latency ms; minimum IdsSeverity for IDS incidents). Null for non-threshold events.</summary>
     public double? Threshold { get; set; }
 
     /// <summary>Cooldown in minutes between repeated alerts of same type/target.</summary>
@@ -964,4 +965,112 @@ public class NetworkReport
     /// from these, otherwise one manual run would shift every later period off midnight.
     /// </summary>
     public bool IsManual { get; set; }
+}
+
+// === Intrusion detection ===
+
+public enum IdsSeverity
+{
+    Info = 1,
+    Warning = 2,
+    Critical = 3
+}
+
+/// <summary>
+/// One continuous occurrence of a detection: opened the first time a rule fires for a key,
+/// refreshed while it keeps firing, and resolved once it has been quiet for a while. The same
+/// situation recurring later becomes a new incident, so the table reads as a timeline.
+/// </summary>
+public class IdsIncident
+{
+    public long Id { get; set; }
+
+    /// <summary>Deduplication key, e.g. "scan|AA:BB:CC:DD:EE:FF|203.0.113.7".</summary>
+    [Required, MaxLength(300)]
+    public string Key { get; set; } = string.Empty;
+
+    [Required, MaxLength(50)]
+    public string RuleId { get; set; } = string.Empty;
+
+    public IdsSeverity Severity { get; set; }
+
+    [MaxLength(200)]
+    public string Title { get; set; } = string.Empty;
+
+    [MaxLength(1000)]
+    public string Detail { get; set; } = string.Empty;
+
+    public Guid? DeviceId { get; set; }
+
+    /// <summary>MAC (upper case) when known, otherwise the IP — the same key the Connections page filters on.</summary>
+    [MaxLength(45)]
+    public string? ClientKey { get; set; }
+
+    [MaxLength(45)]
+    public string? ClientIp { get; set; }
+
+    [MaxLength(17)]
+    public string? ClientMac { get; set; }
+
+    [MaxLength(45)]
+    public string? PeerIp { get; set; }
+
+    [MaxLength(255)]
+    public string? PeerDomain { get; set; }
+
+    public int? Port { get; set; }
+
+    [MaxLength(10)]
+    public string? Protocol { get; set; }
+
+    public DateTime FirstSeenAt { get; set; }
+
+    public DateTime LastSeenAt { get; set; }
+
+    public DateTime? ResolvedAt { get; set; }
+
+    /// <summary>Polls or events that reported this incident.</summary>
+    public int HitCount { get; set; }
+
+    /// <summary>Largest magnitude seen (ports scanned, failed logins, bytes uploaded…), rule-specific.</summary>
+    public double? PeakMetric { get; set; }
+
+    /// <summary>Serialized List&lt;IdsEvidenceDto&gt; captured at the peak (snapshot rules) or the latest events (event rules).</summary>
+    public string? EvidenceJson { get; set; }
+
+    public DateTime? AcknowledgedAt { get; set; }
+
+    [MaxLength(100)]
+    public string? AcknowledgedBy { get; set; }
+}
+
+/// <summary>
+/// Mutes findings that match every non-null field. A rule-only suppression disables that rule.
+/// </summary>
+public class IdsSuppression
+{
+    public Guid Id { get; set; }
+
+    [MaxLength(50)]
+    public string? RuleId { get; set; }
+
+    /// <summary>Matches the incident's client MAC or IP.</summary>
+    [MaxLength(45)]
+    public string? Client { get; set; }
+
+    /// <summary>Matches the peer IP exactly or the peer domain and its subdomains.</summary>
+    [MaxLength(255)]
+    public string? Peer { get; set; }
+
+    public int? Port { get; set; }
+
+    [MaxLength(500)]
+    public string? Reason { get; set; }
+
+    [MaxLength(100)]
+    public string? CreatedBy { get; set; }
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    public DateTime? ExpiresAt { get; set; }
 }

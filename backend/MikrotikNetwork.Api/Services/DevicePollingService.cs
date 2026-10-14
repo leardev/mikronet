@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Dtos;
 using MikrotikNetwork.Api.Models;
+using MikrotikNetwork.Api.Services.Ids;
 using MikrotikNetwork.Api.Services.Polling;
 
 namespace MikrotikNetwork.Api.Services;
@@ -18,6 +19,7 @@ public partial class DevicePollingService(
     MacVendorService macVendor,
     CredentialProtectionService credentials,
     AlertService alertService,
+    IdsService ids,
     IHttpClientFactory httpClientFactory,
     IHubContext<NetworkHub> hub,
     ILogger<DevicePollingService> logger) : BackgroundService
@@ -104,6 +106,14 @@ public partial class DevicePollingService(
 
     // Cap on the number of connections published per device — keeps the payload bounded on busy routers
     private const int MaxLiveConnections = 2000;
+
+    // Flows an IDS rule flagged are published even beyond the cap: scans are zero-byte flows and
+    // would otherwise be the first thing a bytes-sorted cap drops.
+    private const int MaxFlaggedBeyondCap = 500;
+
+    // Address lists change slowly and can be large, so they are read far less often than conntrack
+    private static readonly TimeSpan AddressListPollInterval = TimeSpan.FromSeconds(60);
+    private readonly ConcurrentDictionary<Guid, DateTime> _lastAddressListPoll = new();
 
     // Set of MAC addresses reported as connected by the UniFi API (shared between polls)
     private volatile HashSet<string> _unifiConnectedMacs = new(StringComparer.OrdinalIgnoreCase);
@@ -215,6 +225,12 @@ public partial class DevicePollingService(
             if (!knownDeviceIds.Contains(id)) _deviceLastPollTime.TryRemove(id, out _);
         foreach (var id in _deviceLastPollStart.Keys)
             if (!knownDeviceIds.Contains(id)) _deviceLastPollStart.TryRemove(id, out _);
+        foreach (var id in _lastAddressListPoll.Keys)
+            if (!knownDeviceIds.Contains(id))
+            {
+                _lastAddressListPoll.TryRemove(id, out _);
+                ids.ForgetDevice(id);
+            }
     }
 
     /// <summary>
@@ -345,6 +361,10 @@ public partial class DevicePollingService(
             // --- Persist ARP entries ---
             var secondaryIpsByMac = await PersistArpEntriesAsync(db, device, result.ArpEntries, ct);
 
+            // Switches' ARP rows are partly borrowed from other devices, so only a router's own table is evidence
+            if (device.DeviceType == DeviceType.RouterOsRouter)
+                ids.ObserveArp(device.Id, result.ArpEntries, now);
+
             // --- Apply DHCP hostnames to ARP entries, and build IP → MAC lookup ---
             // The lease host-name is re-applied on every poll, never just when missing: one MAC can
             // serve different machines over time (docking stations, USB NICs, swapped SD cards), and
@@ -405,6 +425,9 @@ public partial class DevicePollingService(
                 (perClientBytes, localSubnets, routerOwnBytes) = await PollConnectionsWithClientBytesAsync(
                     rosClient, db, device, result.LanInterfaces.ToHashSet(StringComparer.OrdinalIgnoreCase),
                     result.OwnIpAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase), ipToMac, elapsedSeconds, ct);
+
+                if (device.DeviceType == DeviceType.RouterOsRouter)
+                    await PollAddressListsAsync(rosClient, device, ct);
             }
 
             // --- Sync unified Client records ---
@@ -819,6 +842,34 @@ public partial class DevicePollingService(
         }
     }
 
+    // ========== Address lists (IDS) ==========
+
+    /// <summary>
+    /// Reads dynamic address-list entries (added by the router's own firewall rules) for the IDS.
+    /// Only dynamic entries are requested: static lists can hold whole imported blocklists.
+    /// </summary>
+    private async Task PollAddressListsAsync(RouterOsClient client, Device device, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        if (_lastAddressListPoll.TryGetValue(device.Id, out var last) && now - last < AddressListPollInterval) return;
+        _lastAddressListPoll[device.Id] = now;
+
+        string[] words = ["?dynamic=true", "=.proplist=list,address,dynamic,timeout,comment"];
+        var rows = new List<Dictionary<string, string>>();
+        try
+        {
+            rows.AddRange(await client.ExecuteWordsAsync("/ip/firewall/address-list/print", words, ct));
+            try { rows.AddRange(await client.ExecuteWordsAsync("/ipv6/firewall/address-list/print", words, ct)); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { /* IPv6 disabled */ }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogDebug(ex, "Device {Name}: address-list poll failed", device.Name);
+            return;
+        }
+        ids.ObserveAddressLists(device.Id, rows, now);
+    }
+
     // ========== Connection Tracking → Traffic + Geo + Per-Client Bytes ==========
 
     private async Task<(Dictionary<string, (long TxBytes, long RxBytes)>, List<(byte[] Network, int Prefix)>, (long TxBytes, long RxBytes))> PollConnectionsWithClientBytesAsync(
@@ -878,7 +929,7 @@ public partial class DevicePollingService(
             var liveConns = new Dictionary<(string ClientIp, string PeerIp, int Port, string Proto),
                 (string? Mac, string? Domain, string App, string? AsName, string? AsDomain, string? CountryCode,
                  string? CountryName, long Tx, long Rx, long DeltaTx, long DeltaRx, int Count, string? TcpState,
-                 bool IsRouterOwn, int? SrcPort, bool HasNewConn, double? Timeout)>();
+                 bool IsRouterOwn, int? SrcPort, bool HasNewConn, double? Timeout, bool IsInbound)>();
 
             int skippedNoProto = 0, skippedSrcNotLocal = 0;
             foreach (var conn in allConnections)
@@ -1018,13 +1069,13 @@ public partial class DevicePollingService(
                         // Ephemeral source ports differ per connection — only keep a shared one
                         lc.SrcPort == srcPort ? lc.SrcPort : null, lc.HasNewConn || isNewConn,
                         // Freshest member wins: the aggregate lives as long as its longest-lived connection
-                        lc.Timeout is null || timeout > lc.Timeout ? timeout : lc.Timeout);
+                        lc.Timeout is null || timeout > lc.Timeout ? timeout : lc.Timeout, lc.IsInbound);
                 }
                 else
                 {
                     liveConns[connAggKey] = (clientMac, dstDomain, app, dstAsn, geo?.AsDomain,
                         geo?.CountryCode == "??" ? null : geo?.CountryCode, geo?.CountryName,
-                        totalTx, totalRx, deltaForTx, deltaForRx, 1, tcpState, isRouterOwn, srcPort, isNewConn, timeout);
+                        totalTx, totalRx, deltaForTx, deltaForRx, 1, tcpState, isRouterOwn, srcPort, isNewConn, timeout, isDstNat);
                 }
 
                 // Skip if no new bytes (connection was already tracked)
@@ -1186,7 +1237,7 @@ public partial class DevicePollingService(
             // Publish live connection snapshot — capped so busy routers can't blow up the payload.
             var snapshotTime = DateTime.UtcNow;
             var lastActive = _connLastActive.GetOrAdd(device.Id, _ => new ConcurrentDictionary<string, DateTime>());
-            var openConnections = liveConns
+            var allOpenConnections = liveConns
                 .Select(kv =>
                 {
                     var key = $"{kv.Key.ClientIp}|{kv.Key.PeerIp}|{kv.Key.Port}|{kv.Key.Proto}";
@@ -1229,11 +1280,18 @@ public partial class DevicePollingService(
                         IdleSeconds: idleSeconds,
                         IsOpen: true,
                         ClosedSeconds: null,
-                        TimeoutSeconds: kv.Value.Timeout);
+                        TimeoutSeconds: kv.Value.Timeout,
+                        IsInbound: kv.Value.IsInbound);
                 })
                 .OrderByDescending(c => c.TotalBytes)
-                .Take(MaxLiveConnections)
                 .ToList();
+
+            // IDS rules see the whole table; only the published snapshot is capped
+            var flagged = ids.EvaluateConnections(device.Id, allOpenConnections, snapshotTime);
+            var openConnections = allOpenConnections.Count <= MaxLiveConnections
+                ? allOpenConnections
+                : [.. allOpenConnections.Take(MaxLiveConnections),
+                   .. allOpenConnections.Skip(MaxLiveConnections).Where(c => flagged.Contains(c.Id)).Take(MaxFlaggedBeyondCap)];
 
             // Must run before the snapshot is replaced — it diffs against the previous one.
             var closedConnections = TrackClosedConnections(device.Id, openConnections, snapshotTime);

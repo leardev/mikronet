@@ -15,6 +15,7 @@ public sealed class RouterLogStreamService(
     IServiceScopeFactory scopeFactory,
     CredentialProtectionService credentials,
     IHubContext<NetworkHub> hub,
+    Ids.IdsService ids,
     ILogger<RouterLogStreamService> logger) : BackgroundService
 {
     private const int BufferSize = 5000;
@@ -100,6 +101,8 @@ public sealed class RouterLogStreamService(
             _buffer.Enqueue(logEntry);
             while (_buffer.Count > BufferSize)
                 _buffer.TryDequeue(out _);
+
+            ids.ObserveRouterLog(logEntry);
 
             // Broadcast via SignalR
             await hub.Clients.Group("network").SendAsync("RouterLog", logEntry, ct);

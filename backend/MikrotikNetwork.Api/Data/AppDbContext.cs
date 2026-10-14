@@ -51,6 +51,8 @@ public class AppDbContext : DbContext
     public DbSet<DomainCategoryCache> DomainCategoryCache => Set<DomainCategoryCache>();
     public DbSet<IconCacheEntry> IconCacheEntries => Set<IconCacheEntry>();
     public DbSet<NetworkReport> NetworkReports => Set<NetworkReport>();
+    public DbSet<IdsIncident> IdsIncidents => Set<IdsIncident>();
+    public DbSet<IdsSuppression> IdsSuppressions => Set<IdsSuppression>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -323,6 +325,22 @@ public class AppDbContext : DbContext
             // composite indexes previously added, which are now redundant subsets of this one.
             e.HasIndex(q => q.Timestamp, "IX_DnsQueries_Timestamp_Covering")
                 .IncludeProperties(q => new { q.ClientIp, q.Domain });
+        });
+
+        modelBuilder.Entity<IdsIncident>(e =>
+        {
+            e.HasKey(i => i.Id);
+            // Stored as int so "severity >= warning" stays a plain range filter
+            e.HasIndex(i => i.LastSeenAt);
+            e.HasIndex(i => i.FirstSeenAt);
+            e.HasIndex(i => new { i.Key, i.ResolvedAt });
+            e.HasIndex(i => i.RuleId);
+            e.HasIndex(i => i.ClientKey);
+        });
+
+        modelBuilder.Entity<IdsSuppression>(e =>
+        {
+            e.HasKey(s => s.Id);
         });
 
         modelBuilder.Entity<DomainCategoryCache>(e =>

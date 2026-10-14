@@ -306,6 +306,7 @@ export interface AppSettingsDto {
   retentionDnsQueriesDays: number;
   retentionLogsDays: number;
   retentionIconCacheDays: number;
+  retentionIdsDays: number;
 }
 
 export interface AppSettingsUpdateDto {
@@ -319,6 +320,7 @@ export interface AppSettingsUpdateDto {
   retentionDnsQueriesDays?: number;
   retentionLogsDays?: number;
   retentionIconCacheDays?: number;
+  retentionIdsDays?: number;
 }
 
 export interface DataPurgeResultDto {
@@ -392,6 +394,182 @@ export interface ActiveConnectionDto {
   closedSeconds: number | null;
   /** RouterOS conntrack countdown until the router discards the entry; reset on every packet. */
   timeoutSeconds: number | null;
+  /** Initiated from the internet through a port forward; the client is the local server. */
+  isInbound: boolean;
+}
+
+// === Intrusion detection ===
+
+export type IdsSeverity = 'info' | 'warning' | 'critical';
+
+export interface IdsEvidenceDto {
+  time: string;
+  clientIp: string | null;
+  peerIp: string | null;
+  port: number | null;
+  protocol: string | null;
+  domain: string | null;
+  application: string | null;
+  txBytes: number | null;
+  rxBytes: number | null;
+  connections: number | null;
+  state: string | null;
+  country: string | null;
+  note: string | null;
+}
+
+export interface IdsIncidentDto {
+  id: number;
+  ruleId: string;
+  ruleTitle: string;
+  source: string;
+  severity: IdsSeverity;
+  title: string;
+  detail: string;
+  deviceId: string | null;
+  clientKey: string | null;
+  clientIp: string | null;
+  clientMac: string | null;
+  clientName: string | null;
+  clientId: number | null;
+  peerIp: string | null;
+  peerDomain: string | null;
+  port: number | null;
+  protocol: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  resolvedAt: string | null;
+  isOpen: boolean;
+  hitCount: number;
+  peakMetric: number | null;
+  acknowledgedAt: string | null;
+  acknowledgedBy: string | null;
+}
+
+export interface IdsIncidentDetailDto {
+  incident: IdsIncidentDto;
+  evidence: IdsEvidenceDto[];
+}
+
+export interface IdsIncidentPageDto {
+  items: IdsIncidentDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface IdsCountDto {
+  key: string;
+  label: string;
+  count: number;
+}
+
+export interface IdsTimelineBucketDto {
+  time: string;
+  info: number;
+  warning: number;
+  critical: number;
+}
+
+export interface IdsSummaryDto {
+  openCritical: number;
+  openWarning: number;
+  openInfo: number;
+  unacknowledged: number;
+  inRange: number;
+  byRule: IdsCountDto[];
+  byClient: IdsCountDto[];
+  timeline: IdsTimelineBucketDto[];
+}
+
+export interface IdsLiveFindingDto {
+  key: string;
+  ruleId: string;
+  severity: IdsSeverity;
+  title: string;
+  detail: string;
+  clientKey: string | null;
+  clientIp: string | null;
+  clientName: string | null;
+  peerIp: string | null;
+  peerDomain: string | null;
+  port: number | null;
+  flowIds: string[];
+  incidentId: number | null;
+  /** False for hints shown live but never recorded. */
+  persisted: boolean;
+}
+
+export interface IdsRuleDto {
+  id: string;
+  title: string;
+  source: string;
+  defaultSeverity: IdsSeverity;
+  description: string;
+  muted: boolean;
+}
+
+export interface IdsSuppressionDto {
+  id: string;
+  ruleId: string | null;
+  client: string | null;
+  peer: string | null;
+  port: number | null;
+  reason: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  expiresAt: string | null;
+}
+
+export interface IdsSuppressionCreateDto {
+  ruleId?: string | null;
+  client?: string | null;
+  peer?: string | null;
+  port?: number | null;
+  reason?: string | null;
+  durationHours?: number | null;
+  acknowledgeOpen?: boolean;
+}
+
+export interface IdsFeedDto {
+  id: string;
+  name: string;
+  description: string;
+  kind: 'Ip' | 'Domain';
+  severity: IdsSeverity;
+  infoUrl: string;
+  enabled: boolean;
+  entries: number;
+  updatedAt: string | null;
+  error: string | null;
+}
+
+export interface IdsSettingsDto {
+  addressListPatterns: string[];
+}
+
+export interface IdsIncidentFilter {
+  hours?: number;
+  severity?: IdsSeverity | null;
+  rule?: string[];
+  client?: string | null;
+  status?: 'open' | 'resolved' | 'all';
+  unacknowledged?: boolean;
+  search?: string | null;
+}
+
+function idsQuery(filter: IdsIncidentFilter, extra?: Record<string, string>): string {
+  const params = new URLSearchParams();
+  if (filter.hours) params.set('hours', String(filter.hours));
+  if (filter.severity) params.set('severity', filter.severity);
+  if (filter.rule && filter.rule.length > 0) params.set('rule', filter.rule.join(','));
+  if (filter.client) params.set('client', filter.client);
+  if (filter.status && filter.status !== 'all') params.set('status', filter.status);
+  if (filter.unacknowledged) params.set('unacknowledged', 'true');
+  if (filter.search) params.set('search', filter.search);
+  for (const [k, v] of Object.entries(extra ?? {})) params.set(k, v);
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
 }
 
 export interface ArpEntryDto {
@@ -749,6 +927,23 @@ export const api = {
     putJson<WatchdogTargetDto>(`/watchdog/targets/${id}`, dto),
   deleteWatchdogTarget: (id: string) => deleteReq(`/watchdog/targets/${id}`),
   runWatchdogCheck: (id: string) => postJson<WatchdogTargetDto>(`/watchdog/targets/${id}/check`, {}),
+
+  getIdsIncidents: (filter: IdsIncidentFilter, page = 1, pageSize = 50) =>
+    fetchJson<IdsIncidentPageDto>(`/ids/incidents${idsQuery(filter, { page: String(page), pageSize: String(pageSize) })}`),
+  getIdsIncident: (id: number) => fetchJson<IdsIncidentDetailDto>(`/ids/incidents/${id}`),
+  acknowledgeIdsIncident: (id: number) => postJson<IdsIncidentDto>(`/ids/incidents/${id}/acknowledge`, {}),
+  acknowledgeIdsIncidents: (filter: IdsIncidentFilter) => postJson<number>(`/ids/incidents/acknowledge${idsQuery(filter)}`, {}),
+  getIdsSummary: (hours: number) => fetchJson<IdsSummaryDto>(`/ids/summary?hours=${hours}`),
+  getIdsLive: () => fetchJson<IdsLiveFindingDto[]>('/ids/live'),
+  getIdsRules: () => fetchJson<IdsRuleDto[]>('/ids/rules'),
+  getIdsSuppressions: () => fetchJson<IdsSuppressionDto[]>('/ids/suppressions'),
+  createIdsSuppression: (dto: IdsSuppressionCreateDto) => postJson<IdsSuppressionDto>('/ids/suppressions', dto),
+  deleteIdsSuppression: (id: string) => deleteReq(`/ids/suppressions/${id}`),
+  getIdsFeeds: () => fetchJson<IdsFeedDto[]>('/ids/feeds'),
+  setIdsFeedEnabled: (id: string, enabled: boolean) => putJson<IdsFeedDto[]>(`/ids/feeds/${id}?enabled=${enabled}`, {}),
+  refreshIdsFeeds: () => postJson<void>('/ids/feeds/refresh', {}),
+  getIdsSettings: () => fetchJson<IdsSettingsDto>('/ids/settings'),
+  updateIdsSettings: (dto: IdsSettingsDto) => putJson<IdsSettingsDto>('/ids/settings', dto),
 
   getTrafficApplications: (hours?: number, deviceId?: string, externalOnly?: boolean) => {
     const params = new URLSearchParams();

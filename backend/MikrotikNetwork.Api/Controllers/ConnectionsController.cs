@@ -10,7 +10,7 @@ namespace MikrotikNetwork.Api.Controllers;
 [ApiController]
 [Route("api/v1/[controller]")]
 [Authorize(Policy = AuthConstants.ViewerPolicy)]
-public class ConnectionsController(AppDbContext db, DevicePollingService pollingService) : ControllerBase
+public class ConnectionsController(AppDbContext db, DevicePollingService pollingService, Services.Ids.IdsService ids) : ControllerBase
 {
     /// <summary>
     /// Live snapshot of the router connection table, aggregated per client/peer/port/protocol
@@ -71,11 +71,19 @@ public class ConnectionsController(AppDbContext db, DevicePollingService polling
         }
 
         // The cap must drop the least interesting flows rather than an arbitrary slice: an unsorted
-        // truncation makes rows appear and vanish between polls for no visible reason.
-        return Ok(result
+        // truncation makes rows appear and vanish between polls for no visible reason. Flows an IDS
+        // rule flagged always stay — scans are zero-rate and would otherwise be cut first.
+        var cap = Math.Clamp(limit, 1, 2000);
+        var flagged = ids.GetLiveFlowIds();
+        var evidence = result.Where(c => flagged.Contains(c.Id)).Take(cap).ToList();
+        var rest = result
+            .Where(c => !flagged.Contains(c.Id))
             .OrderByDescending(c => c.TxRate + c.RxRate)
             .ThenByDescending(c => c.TotalBytes)
-            .Take(Math.Clamp(limit, 1, 2000))
+            .Take(cap - evidence.Count);
+        return Ok(evidence.Concat(rest)
+            .OrderByDescending(c => c.TxRate + c.RxRate)
+            .ThenByDescending(c => c.TotalBytes)
             .ToList());
     }
 

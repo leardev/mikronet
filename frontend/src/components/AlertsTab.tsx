@@ -9,9 +9,22 @@ import styles from './AlertsTab.module.css';
 
 const EVENT_TYPES = [
   'DeviceOffline', 'DeviceOnline', 'HighCpu', 'HighMemory', 'LatencyThreshold', 'FirmwareAvailable',
-  'WatchdogDnsChanged', 'WatchdogLatencyChanged', 'WatchdogUnreachable', 'WatchdogRecovered',
+  'WatchdogDnsChanged', 'WatchdogLatencyChanged', 'WatchdogUnreachable', 'WatchdogRecovered', 'IdsIncident',
 ] as const;
 const CHANNELS = ['Email', 'Webhook', 'Telegram'] as const;
+
+/** IDS incidents use the threshold as a minimum severity (IdsSeverity on the backend). */
+const IDS_SEVERITY_LEVELS = [
+  { value: 1, label: 'Info and above' },
+  { value: 2, label: 'Warning and above' },
+  { value: 3, label: 'Critical only' },
+];
+
+function formatThreshold(eventType: string, threshold: number | null): string {
+  if (threshold === null) return '—';
+  if (eventType === 'IdsIncident') return IDS_SEVERITY_LEVELS.find(l => l.value === threshold)?.label ?? String(threshold);
+  return String(threshold);
+}
 
 export function AlertsTab() {
   return (
@@ -68,7 +81,7 @@ function AlertRulesSection() {
                   <td>{r.name}</td>
                   <td>{r.eventType}</td>
                   <td>{r.channel}</td>
-                  <td>{r.threshold ?? '—'}</td>
+                  <td>{formatThreshold(r.eventType, r.threshold)}</td>
                   <td>{r.cooldownMinutes}m</td>
                   <td>
                     <button
@@ -126,13 +139,22 @@ function AddRuleModal({ open, onClose }: { open: boolean; onClose: () => void })
     }>
       <div className={styles.form}>
         <Input label="Name" value={form.name} onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))} placeholder="e.g. Router offline alert" />
-        <Select label="Event Type" value={form.eventType} onChange={(e) => setForm(f => ({ ...f, eventType: e.target.value }))}>
+        <Select label="Event Type" value={form.eventType} onChange={(e) => {
+          const eventType = e.target.value;
+          setForm(f => ({ ...f, eventType, threshold: eventType === 'IdsIncident' ? 2 : undefined }));
+        }}>
           {EVENT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
         </Select>
         <Select label="Channel" value={form.channel} onChange={(e) => setForm(f => ({ ...f, channel: e.target.value }))}>
           {CHANNELS.map(c => <option key={c} value={c}>{c}</option>)}
         </Select>
-        <Input label="Threshold (optional)" type="number" value={form.threshold ?? ''} onChange={(e) => setForm(f => ({ ...f, threshold: e.target.value ? Number(e.target.value) : undefined }))} placeholder="e.g. 90" />
+        {form.eventType === 'IdsIncident' ? (
+          <Select label="Minimum severity" value={form.threshold ?? 2} onChange={(e) => setForm(f => ({ ...f, threshold: Number(e.target.value) }))}>
+            {IDS_SEVERITY_LEVELS.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}
+          </Select>
+        ) : (
+          <Input label="Threshold (optional)" type="number" value={form.threshold ?? ''} onChange={(e) => setForm(f => ({ ...f, threshold: e.target.value ? Number(e.target.value) : undefined }))} placeholder="e.g. 90" />
+        )}
         <Input label="Cooldown (minutes)" type="number" value={form.cooldownMinutes ?? 15} onChange={(e) => setForm(f => ({ ...f, cooldownMinutes: Number(e.target.value) || 15 }))} />
       </div>
     </Modal>

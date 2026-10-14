@@ -33,4 +33,29 @@ public static class NetworkHelpers
             : (byte)0;
         return (firstOctet & 0x02) != 0;
     }
+
+    /// <summary>
+    /// True for addresses routed on the public internet. Private, CGNAT, loopback, link-local,
+    /// ULA and multicast ranges are all local. IPv6 counts only 2000::/3. Mirrors the frontend's
+    /// isPublicIp so both sides agree on what "internet" means.
+    /// </summary>
+    public static bool IsPublicIp(string ip) => IPAddress.TryParse(ip, out var addr) && IsPublicIp(addr);
+
+    public static bool IsPublicIp(IPAddress addr)
+    {
+        if (addr.IsIPv4MappedToIPv6) addr = addr.MapToIPv4();
+        var b = addr.GetAddressBytes();
+        if (b.Length == 16) return (b[0] & 0xE0) == 0x20;
+        if (b.Length != 4) return false;
+        return b[0] switch
+        {
+            0 or 10 or 127 => false,
+            >= 224 => false,
+            100 => b[1] < 64 || b[1] > 127,
+            169 => b[1] != 254,
+            172 => b[1] < 16 || b[1] > 31,
+            192 => b[1] != 168,
+            _ => true,
+        };
+    }
 }

@@ -21,7 +21,7 @@ import {
   advanceTracking,
   clientKey,
   clientLabel,
-  detect,
+  fromLiveFindings,
   initialTracking,
   isNewFlow,
   NEW_FLOW_WINDOW_MS,
@@ -236,9 +236,15 @@ export function ConnectionsPage() {
     return rows.map(c => (c.clientName ? c : { ...c, clientName: lookupClient(c, clientLookup)?.name ?? null }));
   }, [data, clientLookup]);
 
-  // Detections run on everything the server returned (not the table filters), so narrowing the
-  // table never hides an alert — clicking one is how you narrow it.
-  const detections = useMemo(() => detect(connections, formatBytes, formatBitsPerSec), [connections]);
+  // Detections come from the backend IDS, which sees the router's whole connection table rather
+  // than this capped slice. Narrowing the table never hides one — clicking one is how you narrow it.
+  const { data: liveFindings } = useQuery({
+    queryKey: ['ids-live'],
+    queryFn: () => api.getIdsLive(),
+    refetchInterval: REFRESH_SECONDS * 1000,
+    placeholderData: keepPreviousData,
+  });
+  const detections = useMemo(() => fromLiveFindings(liveFindings ?? []), [liveFindings]);
   const flagsById = useMemo(() => {
     const map = new Map<string, RowFlag>();
     for (const d of detections) {

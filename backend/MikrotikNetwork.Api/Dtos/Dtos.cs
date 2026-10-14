@@ -12,7 +12,8 @@ public record AppSettingsDto(
     int RetentionClientSessionsDays,
     int RetentionDnsQueriesDays,
     int RetentionLogsDays,
-    int RetentionIconCacheDays
+    int RetentionIconCacheDays,
+    int RetentionIdsDays = 90
 );
 
 public record AppSettingsUpdateDto(
@@ -25,7 +26,8 @@ public record AppSettingsUpdateDto(
     int? RetentionClientSessionsDays,
     int? RetentionDnsQueriesDays,
     int? RetentionLogsDays,
-    int? RetentionIconCacheDays
+    int? RetentionIconCacheDays,
+    int? RetentionIdsDays = null
 );
 
 public record DataPurgeResultDto(
@@ -576,7 +578,9 @@ public record ActiveConnectionDto(
     double? ClosedSeconds,
     // RouterOS conntrack countdown: seconds until the router discards the entry by itself.
     // Reset on every packet, so a low value on a long timeout means the flow is long dead.
-    double? TimeoutSeconds
+    double? TimeoutSeconds,
+    // Initiated from the internet through a port forward (DSTNAT); the client is the local server
+    bool IsInbound = false
 );
 
 // === ARP / Clients DTOs ===
@@ -731,3 +735,121 @@ public record UnifiWifiBroadcastDto(
     string? BroadcastingDeviceFilterType,
     DateTime LastUpdatedAt
 );
+
+// === Intrusion detection ===
+
+public record IdsEvidenceDto(
+    DateTime Time,
+    string? ClientIp,
+    string? PeerIp,
+    int? Port,
+    string? Protocol,
+    string? Domain,
+    string? Application,
+    long? TxBytes,
+    long? RxBytes,
+    int? Connections,
+    string? State,
+    string? Country,
+    string? Note);
+
+public record IdsIncidentDto(
+    long Id,
+    string RuleId,
+    string RuleTitle,
+    string Source,
+    // "info", "warning" or "critical"
+    string Severity,
+    string Title,
+    string Detail,
+    Guid? DeviceId,
+    string? ClientKey,
+    string? ClientIp,
+    string? ClientMac,
+    string? ClientName,
+    long? ClientId,
+    string? PeerIp,
+    string? PeerDomain,
+    int? Port,
+    string? Protocol,
+    DateTime FirstSeenAt,
+    DateTime LastSeenAt,
+    DateTime? ResolvedAt,
+    bool IsOpen,
+    int HitCount,
+    double? PeakMetric,
+    DateTime? AcknowledgedAt,
+    string? AcknowledgedBy);
+
+public record IdsIncidentDetailDto(IdsIncidentDto Incident, List<IdsEvidenceDto> Evidence);
+
+public record IdsIncidentPageDto(List<IdsIncidentDto> Items, int Total, int Page, int PageSize);
+
+public record IdsCountDto(string Key, string Label, int Count);
+
+public record IdsTimelineBucketDto(DateTime Time, int Info, int Warning, int Critical);
+
+public record IdsSummaryDto(
+    int OpenCritical,
+    int OpenWarning,
+    int OpenInfo,
+    int Unacknowledged,
+    int InRange,
+    List<IdsCountDto> ByRule,
+    List<IdsCountDto> ByClient,
+    List<IdsTimelineBucketDto> Timeline);
+
+public record IdsLiveFindingDto(
+    string Key,
+    string RuleId,
+    string Severity,
+    string Title,
+    string Detail,
+    string? ClientKey,
+    string? ClientIp,
+    string? ClientName,
+    string? PeerIp,
+    string? PeerDomain,
+    int? Port,
+    List<string> FlowIds,
+    long? IncidentId,
+    // False for hints that are shown live but never recorded
+    bool Persisted);
+
+public record IdsRuleDto(string Id, string Title, string Source, string DefaultSeverity, string Description, bool Muted);
+
+public record IdsSuppressionDto(
+    Guid Id,
+    string? RuleId,
+    string? Client,
+    string? Peer,
+    int? Port,
+    string? Reason,
+    string? CreatedBy,
+    DateTime CreatedAt,
+    DateTime? ExpiresAt);
+
+public record IdsSuppressionCreateDto(
+    string? RuleId,
+    string? Client,
+    string? Peer,
+    int? Port,
+    string? Reason,
+    // Mute for this many hours; null mutes until removed
+    int? DurationHours,
+    // Also acknowledge matching incidents that are still open
+    bool AcknowledgeOpen = true);
+
+public record IdsFeedDto(
+    string Id,
+    string Name,
+    string Description,
+    string Kind,
+    string Severity,
+    string InfoUrl,
+    bool Enabled,
+    int Entries,
+    DateTime? UpdatedAt,
+    string? Error);
+
+public record IdsSettingsDto(List<string> AddressListPatterns);

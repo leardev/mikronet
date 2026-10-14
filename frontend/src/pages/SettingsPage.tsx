@@ -956,6 +956,7 @@ const RETENTION_FIELDS = [
   { key: 'retentionDnsQueriesDays' as const, label: 'DNS Queries', desc: 'DNS query log entries captured from the router syslog.', icon: mdiDatabase },
   { key: 'retentionLogsDays' as const, label: 'Router Logs', desc: 'Live router log entries streamed via the RouterOS API.', icon: mdiDatabase },
   { key: 'retentionIconCacheDays' as const, label: 'Icon Cache', desc: 'Cached favicons/app icons, persisted in the database so a restart doesn\'t re-fetch them all at once.', icon: mdiDatabase },
+  { key: 'retentionIdsDays' as const, label: 'Security Incidents', desc: 'Resolved intrusion-detection incidents and their evidence. Open incidents are never purged.', icon: mdiDatabase },
 ];
 
 function DataRetentionTab() {

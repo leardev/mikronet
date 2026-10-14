@@ -113,6 +113,19 @@ public sealed class RouterOsClient : IDisposable
         return await ReadResponseAsync(token);
     }
 
+    /// <summary>Execute a command with raw API words, e.g. "?dynamic=true" queries or "=.proplist=a,b".</summary>
+    public async Task<List<Dictionary<string, string>>> ExecuteWordsAsync(string command, IEnumerable<string> words, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(CommandTimeout);
+        var token = cts.Token;
+        await SendWordAsync(command, token);
+        foreach (var word in words)
+            await SendWordAsync(word, token);
+        await SendWordAsync("", token);
+        return await ReadResponseAsync(token);
+    }
+
     private async Task<List<Dictionary<string, string>>> ReadResponseAsync(CancellationToken ct)
     {
         var results = new List<Dictionary<string, string>>();

@@ -1,0 +1,191 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using MikrotikNetwork.Api.Data;
+using MikrotikNetwork.Api.Dtos;
+using MikrotikNetwork.Api.Models;
+using MikrotikNetwork.Api.Services;
+using MikrotikNetwork.Api.Services.Ids;
+using Moq;
+
+namespace MikrotikNetwork.Tests.Services;
+
+public sealed class IdsServiceTests : IDisposable
+{
+    private readonly SqliteConnection _connection;
+    private readonly ServiceProvider _provider;
+    private readonly IdsService _service;
+
+    public IdsServiceTests()
+    {
+        _connection = new SqliteConnection("DataSource=:memory:");
+        _connection.Open();
+        var services = new ServiceCollection();
+        services.AddScoped(_ => new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options));
+        _provider = services.BuildServiceProvider();
+        using (var scope = _provider.CreateScope())
+            scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
+
+        var scopeFactory = _provider.GetRequiredService<IServiceScopeFactory>();
+        var hub = MockHub.Create();
+        var alerts = new AlertService(scopeFactory, Mock.Of<IHttpClientFactory>(), hub, NullLogger<AlertService>.Instance);
+        _service = new IdsService(scopeFactory, alerts, hub, NoThreatIntel.Instance, NullLogger<IdsService>.Instance);
+    }
+
+    public void Dispose()
+    {
+        _provider.Dispose();
+        _connection.Dispose();
+    }
+
+    private AppDbContext Db() => _provider.CreateScope().ServiceProvider.GetRequiredService<AppDbContext>();
+
+    private static IdsFinding Finding(string key = "scan|AA|8.8.8.8", IdsSeverity severity = IdsSeverity.Warning, double? metric = 10, string note = "a") =>
+        new(key, IdsRuleCatalog.PortScan, severity, "Possible port scan", $"touched {metric} ports")
+        {
+            ClientKey = "AA:BB:CC:00:00:01",
+            ClientIp = "192.168.1.10",
+            PeerIp = "8.8.8.8",
+            Metric = metric,
+            Evidence = [new IdsEvidence(DateTime.UtcNow, Note: note)],
+        };
+
+    [Fact]
+    public async Task Report_ThenFlush_InsertsOneIncident()
+    {
+        _service.Report([Finding()], DateTime.UtcNow);
+        await _service.FlushAsync(CancellationToken.None);
+
+        var incident = Assert.Single(await Db().IdsIncidents.ToListAsync());
+        Assert.Equal(IdsRuleCatalog.PortScan, incident.RuleId);
+        Assert.Equal("AA:BB:CC:00:00:01", incident.ClientKey);
+        Assert.Null(incident.ResolvedAt);
+        Assert.Equal(1, incident.HitCount);
+        Assert.Contains("\"note\":\"a\"", incident.EvidenceJson);
+    }
+
+    [Fact]
+    public async Task RepeatedFindings_FoldIntoOneIncident_KeepingPeakEvidenceAndWorstSeverity()
+    {
+        var now = DateTime.UtcNow;
+        _service.Report([Finding(metric: 10, note: "first")], now);
+        await _service.FlushAsync(CancellationToken.None);
+        _service.Report([Finding(metric: 30, note: "peak", severity: IdsSeverity.Critical)], now.AddSeconds(5));
+        _service.Report([Finding(metric: 12, note: "later")], now.AddSeconds(10));
+        await _service.FlushAsync(CancellationToken.None);
+
+        var incident = Assert.Single(await Db().IdsIncidents.ToListAsync());
+        Assert.Equal(3, incident.HitCount);
+        Assert.Equal(30, incident.PeakMetric);
+        Assert.Equal(IdsSeverity.Critical, incident.Severity);
+        Assert.Contains("peak", incident.EvidenceJson);
+        Assert.DoesNotContain("later", incident.EvidenceJson);
+    }
+
+    [Fact]
+    public async Task QuietIncident_IsResolved_AndRecurrenceOpensANewOne()
+    {
+        var past = DateTime.UtcNow - IdsService.QuietPeriod - TimeSpan.FromMinutes(5);
+        _service.Report([Finding()], past);
+        await _service.FlushAsync(CancellationToken.None);
+
+        var resolved = Assert.Single(await Db().IdsIncidents.ToListAsync());
+        Assert.Equal(past, resolved.ResolvedAt);
+
+        _service.Report([Finding()], DateTime.UtcNow);
+        await _service.FlushAsync(CancellationToken.None);
+
+        Assert.Equal(2, await Db().IdsIncidents.CountAsync());
+    }
+
+    [Fact]
+    public async Task Suppressed_Findings_AreNotRecorded()
+    {
+        using (var db = Db())
+        {
+            db.IdsSuppressions.Add(new IdsSuppression { Id = Guid.NewGuid(), RuleId = IdsRuleCatalog.PortScan, Client = "AA:BB:CC:00:00:01" });
+            await db.SaveChangesAsync();
+        }
+        await _service.ReloadSuppressionsAsync(CancellationToken.None);
+
+        _service.Report([Finding()], DateTime.UtcNow);
+        await _service.FlushAsync(CancellationToken.None);
+
+        Assert.Empty(await Db().IdsIncidents.ToListAsync());
+    }
+
+    [Fact]
+    public async Task NewSuppression_ResolvesMatchingOpenIncident()
+    {
+        _service.Report([Finding()], DateTime.UtcNow);
+        await _service.FlushAsync(CancellationToken.None);
+
+        using (var db = Db())
+        {
+            db.IdsSuppressions.Add(new IdsSuppression { Id = Guid.NewGuid(), Peer = "8.8.8.8" });
+            await db.SaveChangesAsync();
+        }
+        await _service.ReloadSuppressionsAsync(CancellationToken.None);
+        await _service.FlushAsync(CancellationToken.None);
+
+        Assert.NotNull(Assert.Single(await Db().IdsIncidents.ToListAsync()).ResolvedAt);
+    }
+
+    [Fact]
+    public async Task LiveOnlyFindings_AreNeverStored()
+    {
+        _service.Report([Finding() with { Persist = false }], DateTime.UtcNow);
+        await _service.FlushAsync(CancellationToken.None);
+
+        Assert.Empty(await Db().IdsIncidents.ToListAsync());
+    }
+
+    [Fact]
+    public void EvaluateConnections_ReturnsFlaggedFlows_AndPublishesLiveFindings()
+    {
+        var device = Guid.NewGuid();
+        var rows = Enumerable.Range(2000, 20).Select(p => new ActiveConnectionDto(
+            $"{device}|192.168.1.10|8.8.4.4|{p}|TCP", device, "router", "TCP", "192.168.1.10", null, null, null, null,
+            "8.8.4.4", p, null, null, "HTTPS", null, null, null, null, 60, 0, 60, 0, 0, 1, "syn-sent",
+            false, true, 0, true, null, 5)).ToList();
+
+        var flagged = _service.EvaluateConnections(device, rows, DateTime.UtcNow);
+
+        Assert.Equal(20, flagged.Count);
+        Assert.Contains(_service.GetLiveFindings(), l => l.Finding.RuleId == IdsRuleCatalog.PortScan);
+    }
+
+    [Theory]
+    [InlineData(null, "AA:BB:CC:00:00:01", null, null, true)]
+    [InlineData(IdsRuleCatalog.PortScan, null, null, null, true)]
+    [InlineData(IdsRuleCatalog.HostSweep, null, null, null, false)]
+    [InlineData(null, null, "example.com", null, true)]
+    [InlineData(null, null, "other.com", null, false)]
+    [InlineData(null, "192.168.1.10", null, 443, true)]
+    [InlineData(null, "192.168.1.10", null, 80, false)]
+    public void Suppression_Matching(string? rule, string? client, string? peer, int? port, bool expected)
+    {
+        var s = new IdsSuppression { RuleId = rule, Client = client, Peer = peer, Port = port };
+        var f = Finding() with { PeerDomain = "cdn.example.com", Port = 443 };
+
+        Assert.Equal(expected, IdsService.Matches(s, f, DateTime.UtcNow));
+    }
+
+    [Fact]
+    public void Suppression_Expired_DoesNotMatch()
+    {
+        var s = new IdsSuppression { RuleId = IdsRuleCatalog.PortScan, ExpiresAt = DateTime.UtcNow.AddMinutes(-1) };
+
+        Assert.False(IdsService.Matches(s, Finding(), DateTime.UtcNow));
+    }
+
+    [Theory]
+    [InlineData("""[{"id":80,"name":"Malware"}]""", IdsSeverity.Critical)]
+    [InlineData("""[{"id":1,"name":"Technology"},{"id":2,"name":"Cryptomining"}]""", IdsSeverity.Warning)]
+    [InlineData("""[{"id":1,"name":"Technology"}]""", null)]
+    public void RiskOf_CloudflareCategories(string json, IdsSeverity? expected)
+    {
+        Assert.Equal(expected, IdsService.RiskOf(json).Severity);
+    }
+}

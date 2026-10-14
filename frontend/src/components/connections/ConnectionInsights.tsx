@@ -20,7 +20,9 @@ import {
   mdiShieldCheckOutline,
   mdiFlagOffOutline,
   mdiRouter,
+  mdiHistory,
 } from '@mdi/js';
+import { Link } from 'react-router';
 import type { ActiveConnectionDto } from '../../api';
 import { MdiIcon } from '../MdiIcon';
 import { AppIcon, AsnIcon } from '../AppIcons';
@@ -456,14 +458,16 @@ function DetectionsCard({ detections, onSelect }: { detections: readonly Detecti
     <div className={`${styles.card} ${styles.detectionsCard}`}>
       <div className={styles.cardHead}>
         <span className={styles.cardTitle}>Detections</span>
-        <span className={styles.cardHint}>Heuristics over the live table — click one to filter</span>
+        <span className={styles.cardHint}>
+          IDS over the router's full table — click one to filter, <Link to="/security">history on Security</Link>
+        </span>
       </div>
       {detections.length === 0 ? (
         <div className={styles.clearState}>
           <MdiIcon path={mdiShieldCheckOutline} size={20} />
           <div>
             <div className={styles.clearTitle}>Nothing unusual right now</div>
-            <div className={styles.clearText}>Watching for port scans, unanswered handshakes, risky services on the internet, DNS bypass, bulk uploads and busy unclassified flows.</div>
+            <div className={styles.clearText}>Watching for scans and sweeps, threat-intel matches, Tor, risky services on the internet, DNS bypass, lateral movement, mining pools, bulk uploads and busy unclassified flows.</div>
           </div>
         </div>
       ) : (
@@ -471,7 +475,7 @@ function DetectionsCard({ detections, onSelect }: { detections: readonly Detecti
           {shown.map(d => {
             const meta = SEVERITY_META[d.severity];
             return (
-              <li key={d.id}>
+              <li key={d.id} className={styles.detectionRow}>
                 <button type="button" className={styles.detection} onClick={() => onSelect(d)} title="Filter the table to this detection">
                   <span className={`${styles.detectionIcon} ${meta.className}`} aria-label={meta.label}>
                     <MdiIcon path={meta.icon} size={14} />
@@ -481,6 +485,11 @@ function DetectionsCard({ detections, onSelect }: { detections: readonly Detecti
                     <span className={styles.detectionDetail}>{d.detail}</span>
                   </span>
                 </button>
+                {d.incidentId !== null && (
+                  <Link to={`/security?incident=${d.incidentId}`} className={styles.detectionLink} title="Open the recorded incident" aria-label="Open the recorded incident">
+                    <MdiIcon path={mdiHistory} size={14} />
+                  </Link>
+                )}
               </li>
             );
           })}

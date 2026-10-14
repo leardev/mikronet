@@ -23,6 +23,7 @@ namespace MikrotikNetwork.Api.Services;
 public partial class DnsSyslogListener(
     IServiceScopeFactory scopeFactory,
     IConfiguration configuration,
+    Ids.IdsService ids,
     ILogger<DnsSyslogListener> logger) : BackgroundService
 {
     private const int DefaultPort = 5353;
@@ -100,6 +101,7 @@ public partial class DnsSyslogListener(
             Domain = domain,
             QueryType = queryType,
         });
+        ids.ObserveDnsQuery(clientIp, domain, queryType);
 
         logger.LogDebug("DNS: {Client} → {Domain} ({Type})", clientIp, domain, queryType);
     }

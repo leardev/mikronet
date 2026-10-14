@@ -22,9 +22,10 @@ public class AlertService(
     private readonly ConcurrentQueue<AlertEvent> _eventQueue = new();
     private readonly ConcurrentDictionary<string, DateTime> _cooldowns = new();
 
-    public void Enqueue(AlertEventType eventType, string message, string? targetId = null, string? details = null)
+    /// <param name="level">Graded events (IDS severity 1-3) are only dispatched to rules whose Threshold is at most this level.</param>
+    public void Enqueue(AlertEventType eventType, string message, string? targetId = null, string? details = null, string? title = null, double? level = null)
     {
-        _eventQueue.Enqueue(new AlertEvent(eventType, message, targetId, DateTime.UtcNow, details));
+        _eventQueue.Enqueue(new AlertEvent(eventType, message, targetId, DateTime.UtcNow, details, title, level));
     }
 
     /// <summary>
@@ -76,6 +77,9 @@ public class AlertService(
 
             foreach (var rule in matchingRules)
             {
+                if (evt.Level is double level && rule.Threshold is double minLevel && level < minLevel)
+                    continue;
+
                 // Check cooldown
                 var cooldownKey = $"{rule.Id}:{evt.TargetId ?? "global"}";
                 if (_cooldowns.TryGetValue(cooldownKey, out var lastFired) &&
@@ -204,7 +208,7 @@ public class AlertService(
     public static string Humanize(AlertEventType eventType)
     {
         var spaced = System.Text.RegularExpressions.Regex.Replace(eventType.ToString(), "(?<=[a-z])(?=[A-Z])", " ");
-        return spaced.Replace("Dns", "DNS").Replace("Cpu", "CPU");
+        return spaced.Replace("Dns", "DNS").Replace("Cpu", "CPU").Replace("Ids ", "IDS ");
     }
 
     private static string EmojiFor(AlertEventType eventType) => eventType switch
@@ -221,10 +225,11 @@ public class AlertService(
         AlertEventType.WatchdogLatencyChanged => "📈",
         AlertEventType.WatchdogUnreachable => "🚫",
         AlertEventType.WatchdogRecovered => "✅",
+        AlertEventType.IdsIncident => "🛡",
         _ => "🔔"
     };
 
-    private record AlertEvent(AlertEventType EventType, string Message, string? TargetId, DateTime Timestamp, string? Details = null, string? Title = null)
+    private record AlertEvent(AlertEventType EventType, string Message, string? TargetId, DateTime Timestamp, string? Details = null, string? Title = null, double? Level = null)
     {
         public string DisplayTitle => Title ?? Humanize(EventType);
     }
