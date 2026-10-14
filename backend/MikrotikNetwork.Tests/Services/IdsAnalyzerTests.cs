@@ -221,6 +221,20 @@ public class IdsAnalyzerTests
         Assert.Equal("45.9.148.50", finding.PeerIp);
     }
 
+    [Fact]
+    public void Log_FirewallHitsFromManyInternetSources_RollUpIntoOneIncident()
+    {
+        var analyzer = LogAnalyzer();
+        var keys = Enumerable.Range(1, 50)
+            .SelectMany(i => analyzer.Observe(Log("firewall,info",
+                $"WAN-DROP input: in:ether1 out:(unknown 0), proto TCP (SYN), 45.9.148.{i}:51234->93.184.216.34:22, len 60")))
+            .Select(f => f.Key)
+            .Distinct()
+            .ToList();
+
+        Assert.Equal(["fwlog|WAN-DROP|*"], keys);
+    }
+
     [Theory]
     [InlineData("1.2.3.4:80", "1.2.3.4", 80)]
     [InlineData("1.2.3.4", "1.2.3.4", null)]

@@ -19,6 +19,8 @@ public sealed class DnsAnalyzer(IThreatIntelLookup intel, Func<string, IdsClient
     public const int TunnelUniqueNames = 100;
     public const double TunnelAvgLength = 20;
     public const int DgaDomains = 10;
+    public const int MinTunnelLabelLength = 10;
+    private const int MaxNamesPerWindow = TunnelUniqueNames * 4;
     private const int MaxTrackedKeys = 20_000;
 
     // Legitimate services that encode data in DNS labels (AV reputation lookups, DNSBLs, CDNs)
@@ -96,25 +98,25 @@ public sealed class DnsAnalyzer(IThreatIntelLookup intel, Func<string, IdsClient
     {
         domain = domain.Trim().TrimEnd('.').ToLowerInvariant();
         if (domain.Length == 0 || !domain.Contains('.')) return [];
-        if (LocalSuffixes.Any(s => domain.EndsWith(s, StringComparison.Ordinal))) return [];
+        foreach (var suffix in LocalSuffixes)
+            if (domain.EndsWith(suffix, StringComparison.Ordinal)) return [];
 
-        var findings = new List<IdsFinding>();
+        List<IdsFinding>? findings = null;
         var client = resolveClient(clientIp);
-        var evidence = new IdsEvidence(now, ClientIp: clientIp, Domain: domain, Note: queryType);
         IdsFinding Base(string key, string rule, IdsSeverity sev, string title, string detail) =>
             new(key, rule, sev, title, detail)
             {
                 ClientKey = client.Key,
                 ClientIp = clientIp,
                 ClientMac = client.Mac,
-                Evidence = [evidence],
+                Evidence = [new IdsEvidence(now, ClientIp: clientIp, Domain: domain, Note: queryType)],
                 AppendEvidence = true,
             };
 
         var matches = intel.MatchDomain(domain);
         if (matches.Count > 0)
         {
-            findings.Add(Base($"dns-intel|{client.Key}|{domain}", DnsThreat, matches.Max(m => m.Severity),
+            (findings ??= []).Add(Base($"dns-intel|{client.Key}|{domain}", DnsThreat, matches.Max(m => m.Severity),
                 "Blocklisted domain lookup",
                 $"{client.Label} looked up {domain} — listed by {string.Join(", ", matches.Select(m => m.FeedName).Distinct())}") with
             { PeerDomain = domain });
@@ -130,20 +132,21 @@ public sealed class DnsAnalyzer(IThreatIntelLookup intel, Func<string, IdsClient
                 _recent[domain] = (now, r.Clients);
             }
 
-            // Tunnelling: what varies is the part left of the registrable domain
-            var sub = domain.Length > baseDomain.Length ? domain[..(domain.Length - baseDomain.Length - 1)] : "";
-            if (sub.Length > 0 && !TunnelAllowlist.Contains(baseDomain)
-                && TrackTunnel(clientIp, baseDomain, sub, now) is { } stats
+            // Tunnelling: what varies is the part left of the registrable domain. Short labels
+            // (www, api, cdn…) can't carry a payload, and skipping them keeps the state small.
+            var subLength = domain.Length - baseDomain.Length - 1;
+            if (subLength >= MinTunnelLabelLength && !TunnelAllowlist.Contains(baseDomain)
+                && TrackTunnel(clientIp, baseDomain, domain[..subLength], now) is { } stats
                 && stats.Unique >= TunnelUniqueNames && stats.AvgLength >= TunnelAvgLength)
             {
-                findings.Add(Base($"dns-tunnel|{client.Key}|{baseDomain}", DnsTunnel, IdsSeverity.Warning,
+                (findings ??= []).Add(Base($"dns-tunnel|{client.Key}|{baseDomain}", DnsTunnel, IdsSeverity.Warning,
                     "Possible DNS tunnelling",
                     $"{client.Label} queried {Plural(stats.Unique, "unique subdomain")} of {baseDomain} (avg {stats.AvgLength:0} chars) within {TunnelWindow.TotalMinutes:0} minutes") with
                 { PeerDomain = baseDomain, Metric = stats.Unique });
             }
 
-            var label = baseDomain.Split('.')[0];
-            if (LooksGenerated(label))
+            var dot = baseDomain.IndexOf('.');
+            if (dot >= 12 && LooksGenerated(baseDomain[..dot]))
             {
                 if (!_dga.TryGetValue(clientIp, out var dga) || now - dga.Start > DgaWindow)
                 {
@@ -153,14 +156,14 @@ public sealed class DnsAnalyzer(IThreatIntelLookup intel, Func<string, IdsClient
                 dga.Domains.Add(baseDomain);
                 if (dga.Domains.Count >= DgaDomains)
                 {
-                    findings.Add(Base($"dga|{client.Key}", Dga, IdsSeverity.Warning, "Possible DGA lookups",
+                    (findings ??= []).Add(Base($"dga|{client.Key}", Dga, IdsSeverity.Warning, "Possible DGA lookups",
                         $"{client.Label} resolved {Plural(dga.Domains.Count, "random-looking domain")} within {DgaWindow.TotalMinutes:0} minutes, e.g. {string.Join(", ", dga.Domains.Take(3))}") with
                     { Metric = dga.Domains.Count });
                 }
             }
         }
 
-        return findings;
+        return (IReadOnlyList<IdsFinding>?)findings ?? [];
     }
 
     /// <summary>Adds one subdomain to the client's window; null when the tracking table is full. Caller holds the lock.</summary>
@@ -173,7 +176,8 @@ public sealed class DnsAnalyzer(IThreatIntelLookup intel, Func<string, IdsClient
             state = new TunnelState(now);
             _tunnel[key] = state;
         }
-        if (state.Names.Add(sub)) state.TotalLength += sub.Length;
+        // Past this the verdict can't change within the window; stop growing the set
+        if (state.Names.Count < MaxNamesPerWindow && state.Names.Add(sub)) state.TotalLength += sub.Length;
         return (state.Names.Count, (double)state.TotalLength / state.Names.Count);
     }
 

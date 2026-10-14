@@ -47,27 +47,31 @@ public sealed partial class RouterLogAnalyzer(Func<string, IdsClientRef> resolve
         public DateTime Start = start;
         public int Hits;
         public readonly HashSet<int> Ports = [];
+        public readonly HashSet<string> Sources = new(StringComparer.OrdinalIgnoreCase);
     }
 
     public IReadOnlyList<IdsFinding> Observe(RouterLogEntry entry)
     {
         var now = entry.Timestamp == default ? DateTime.UtcNow : entry.Timestamp;
         var message = entry.Message.Trim();
-        var evidence = new IdsEvidence(now, Note: IdsText.Truncate($"{entry.Topics}: {message}", 400));
+        IdsEvidence Evidence() => new(now, Note: IdsText.Truncate($"{entry.Topics}: {message}", 400));
 
-        if (LoginFailureRegex().Match(message) is { Success: true } fail)
-            return [OnLoginFailure(fail, now, evidence)];
+        // Firewall lines are the high-volume ones; route them straight to their own regex
+        if (entry.Topics.Contains("firewall", StringComparison.OrdinalIgnoreCase))
+            return FirewallRegex().Match(message) is { Success: true } fw && OnFirewall(fw, now, Evidence()) is { } f ? [f] : [];
 
-        if (LoginRegex().Match(message) is { Success: true } login)
-            return OnLogin(login, evidence) is { } f ? [f] : [];
+        // Cheap substring checks keep the unanchored regexes off the bulk of ordinary log lines
+        if (message.Contains("login failure", StringComparison.OrdinalIgnoreCase)
+            && LoginFailureRegex().Match(message) is { Success: true } fail)
+            return [OnLoginFailure(fail, now, Evidence())];
 
-        if (entry.Topics.Contains("firewall", StringComparison.OrdinalIgnoreCase)
-            && FirewallRegex().Match(message) is { Success: true } fw)
-            return OnFirewall(fw, now, evidence) is { } f ? [f] : [];
+        if (message.Contains("logged in", StringComparison.OrdinalIgnoreCase)
+            && LoginRegex().Match(message) is { Success: true } login)
+            return OnLogin(login, Evidence()) is { } l ? [l] : [];
 
-        if (ConfigChangeRegex().Match(message) is { Success: true } change
-            && !entry.Topics.Contains("firewall", StringComparison.OrdinalIgnoreCase))
-            return [OnConfigChange(change, evidence)];
+        if (message.Contains(" by ", StringComparison.OrdinalIgnoreCase)
+            && ConfigChangeRegex().Match(message) is { Success: true } change)
+            return [OnConfigChange(change, Evidence())];
 
         return [];
     }
@@ -189,6 +193,36 @@ public sealed partial class RouterLogAnalyzer(Func<string, IdsClientRef> resolve
         var srcPublic = NetworkHelpers.IsPublicIp(src);
         var aggregated = key.EndsWith("|*", StringComparison.Ordinal);
         var scan = !aggregated && ports >= FirewallScanPorts;
+
+        // A logged WAN drop rule sees background radiation from thousands of addresses a day; one
+        // incident per address would bury everything else. Only scanners keep their own incident.
+        if (srcPublic && !scan)
+        {
+            aggregated = true;
+            key = $"fwlog|{ruleName}|*";
+            int sources;
+            lock (_lock)
+            {
+                if (!_firewall.TryGetValue(key, out var total) || now - total.Start > Window)
+                {
+                    total = new FirewallState(now);
+                    _firewall[key] = total;
+                }
+                total.Hits++;
+                if (total.Sources.Count < 10_000) total.Sources.Add(src);
+                hits = total.Hits;
+                sources = total.Sources.Count;
+            }
+            return new IdsFinding(key, FirewallLog, IdsSeverity.Info, $"Firewall: {ruleName}",
+                $"{Plural(hits, "packet")} from {Plural(sources, "internet address", "internet addresses")} logged ({chain}), latest {src} → {dst}{(dport != null ? $":{dport}" : "")} {proto}")
+            {
+                Protocol = proto.Length <= 10 ? proto : null,
+                Metric = hits,
+                Evidence = [evidence with { ClientIp = dst, PeerIp = src, Port = dport, Protocol = proto }],
+                AppendEvidence = true,
+            };
+        }
+
         var source = aggregated ? "many sources" : srcPublic ? src : resolveClient(src).Label;
         var finding = new IdsFinding(key, FirewallLog, scan ? IdsSeverity.Warning : IdsSeverity.Info,
             scan ? $"Port scan blocked by firewall ({ruleName})" : $"Firewall: {ruleName}",

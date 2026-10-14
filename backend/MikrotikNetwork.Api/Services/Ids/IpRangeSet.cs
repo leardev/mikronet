@@ -49,8 +49,22 @@ public sealed class IpRangeSet
         return idx >= 0 && value <= _ends[idx];
     }
 
-    public static UInt128 ToUInt128(IPAddress ip) =>
-        BinaryPrimitives.ReadUInt128BigEndian(ip.MapToIPv6().GetAddressBytes());
+    public static UInt128 ToUInt128(IPAddress ip)
+    {
+        Span<byte> buf = stackalloc byte[16];
+        buf.Clear();
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            // IPv4-mapped (::ffff:a.b.c.d) without the MapToIPv6()/GetAddressBytes() allocations
+            buf[10] = buf[11] = 0xFF;
+            ip.TryWriteBytes(buf[12..], out _);
+        }
+        else
+        {
+            ip.TryWriteBytes(buf, out _);
+        }
+        return BinaryPrimitives.ReadUInt128BigEndian(buf);
+    }
 
     /// <summary>
     /// Parses "1.2.3.4", "1.2.3.0/24", "2001:db8::1" or "2001:db8::/32". Ranges whose network

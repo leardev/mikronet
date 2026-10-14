@@ -119,6 +119,7 @@ public static partial class ConnectionRules
 
         // Router-originated flows are the router's own business (NTP, updates, tunnels) — not a client signal
         var open = rows.Where(c => c.IsOpen && !c.IsRouterOriginated).ToList();
+        var clients = new List<(string Key, string Label, List<ActiveConnectionDto> Flows)>();
 
         foreach (var group in open.GroupBy(ClientKeyOf))
         {
@@ -126,6 +127,7 @@ public static partial class ConnectionRules
             var list = group.ToList();
             var first = list[0];
             var label = ctx.Label(first);
+            clients.Add((clientKey, label, list));
             IdsFinding Base(string key, string rule, IdsSeverity sev, string title, string detail) =>
                 new(key, rule, sev, title, detail)
                 {
@@ -260,21 +262,20 @@ public static partial class ConnectionRules
         }
 
         // Feeds are matched once per peer, not once per flow
-        var intelCache = new Dictionary<string, IReadOnlyList<ThreatMatch>>(StringComparer.OrdinalIgnoreCase);
+        var intelCache = new Dictionary<(string Ip, string? Domain), IReadOnlyList<ThreatMatch>>();
         IReadOnlyList<ThreatMatch> IntelFor(ActiveConnectionDto c)
         {
-            var cacheKey = c.PeerIp + "|" + c.Domain;
-            if (intelCache.TryGetValue(cacheKey, out var cached)) return cached;
-            var matches = new List<ThreatMatch>(ctx.Intel.MatchIp(c.PeerIp));
-            if (c.Domain != null) matches.AddRange(ctx.Intel.MatchDomain(c.Domain));
-            intelCache[cacheKey] = matches;
+            if (intelCache.TryGetValue((c.PeerIp, c.Domain), out var cached)) return cached;
+            var byIp = ctx.Intel.MatchIp(c.PeerIp);
+            var byDomain = c.Domain != null ? ctx.Intel.MatchDomain(c.Domain) : [];
+            IReadOnlyList<ThreatMatch> matches = byDomain.Count == 0 ? byIp : byIp.Count == 0 ? byDomain : [.. byIp, .. byDomain];
+            intelCache[(c.PeerIp, c.Domain)] = matches;
             return matches;
         }
 
-        foreach (var c in open)
+        foreach (var (clientKey, label, flows) in clients)
+        foreach (var c in flows)
         {
-            var clientKey = ClientKeyOf(c);
-            var label = ctx.Label(c);
             var host = c.Domain ?? c.PeerIp;
             var publicPeer = NetworkHelpers.IsPublicIp(c.PeerIp);
             IdsFinding Flow(string key, string rule, IdsSeverity sev, string title, string detail) =>

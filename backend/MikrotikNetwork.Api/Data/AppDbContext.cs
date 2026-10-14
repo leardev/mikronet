@@ -333,7 +333,8 @@ public class AppDbContext : DbContext
             // Stored as int so "severity >= warning" stays a plain range filter
             e.HasIndex(i => i.LastSeenAt);
             e.HasIndex(i => i.FirstSeenAt);
-            e.HasIndex(i => new { i.Key, i.ResolvedAt });
+            // Open incidents are a tiny slice of the table: startup load and the summary's open counts
+            e.HasIndex(i => i.Severity, "IX_IdsIncidents_Open").HasFilter("\"ResolvedAt\" IS NULL");
             e.HasIndex(i => i.RuleId);
             e.HasIndex(i => i.ClientKey);
         });

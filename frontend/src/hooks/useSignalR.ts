@@ -55,6 +55,11 @@ export function useSignalR() {
         queryClient.invalidateQueries({ queryKey: ['audit'] });
       });
 
+      // Only mounted queries refetch, so this costs nothing when the Security page is closed
+      connection.on('IdsIncident', () => {
+        queryClient.invalidateQueries({ queryKey: ['ids'] });
+      });
+
       await connection.start();
       connectionRef.current = connection;
     } catch {

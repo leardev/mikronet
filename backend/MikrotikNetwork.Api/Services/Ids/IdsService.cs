@@ -61,6 +61,7 @@ public sealed class IdsService : BackgroundService
     private volatile IReadOnlyList<IdsSuppression> _suppressions = [];
     private volatile Roster _roster = Roster.Empty;
     private volatile bool _loaded;
+    private bool _capWarned;
     private DateTime _lastRosterRefresh = DateTime.MinValue;
     private DateTime _lastCategoryScan = DateTime.UtcNow;
 
@@ -116,6 +117,15 @@ public sealed class IdsService : BackgroundService
         return new IdsClientRef(mac, mac, _roster.ByMac.TryGetValue(mac, out var name) ? name : mac);
     }
 
+    /// <summary>Roster name for a MAC (or client key) and/or IP; null when the client is unknown.</summary>
+    public string? ClientName(string? macOrKey, string? ip)
+    {
+        var roster = _roster;
+        if (macOrKey != null && roster.ByMac.TryGetValue(macOrKey, out var byMac)) return byMac;
+        if (macOrKey != null && roster.ByIp.TryGetValue(macOrKey, out var byKey)) return byKey.Name;
+        return ip != null && roster.ByIp.TryGetValue(ip, out var byIp) ? byIp.Name : null;
+    }
+
     private string LabelOf(ActiveConnectionDto c)
     {
         if (c.ClientName != null) return c.ClientName;
@@ -146,12 +156,15 @@ public sealed class IdsService : BackgroundService
             now, LabelOf, intel, id => firstSeen.TryGetValue(id, out var t) ? t : null, Thresholds));
 
         lock (_lock) _live[deviceId] = (now, findings);
-        Report(findings, now);
 
         var flagged = new HashSet<string>(StringComparer.Ordinal);
         foreach (var f in findings)
-            if (!IsSuppressed(f, now))
-                flagged.UnionWith(f.FlowIds);
+        {
+            if (IsSuppressed(f, now)) continue;
+            flagged.UnionWith(f.FlowIds);
+            if (f.Persist)
+                lock (_lock) Fold(f, now);
+        }
         return flagged;
     }
 
@@ -238,7 +251,15 @@ public sealed class IdsService : BackgroundService
     {
         if (!_open.TryGetValue(f.Key, out var inc))
         {
-            if (_open.Count >= MaxOpenIncidents) return;
+            if (_open.Count >= MaxOpenIncidents)
+            {
+                if (!_capWarned)
+                {
+                    _capWarned = true;
+                    logger.LogWarning("IDS has {Max} open incidents; new ones are dropped until some resolve", MaxOpenIncidents);
+                }
+                return;
+            }
             inc = new OpenIncident
             {
                 Key = f.Key,
@@ -316,20 +337,18 @@ public sealed class IdsService : BackgroundService
     {
         if (s.ExpiresAt is DateTime exp && exp <= now) return false;
         if (s.RuleId != null && s.RuleId != ruleId) return false;
-        if (s.Client != null && !EqualsAny(s.Client, clientKey, clientIp, clientMac)) return false;
+        if (s.Client != null && !(SameText(s.Client, clientKey) || SameText(s.Client, clientIp) || SameText(s.Client, clientMac))) return false;
         if (s.Port != null && s.Port != port) return false;
-        if (s.Peer != null)
-        {
-            var peerMatch = string.Equals(s.Peer, peerIp, StringComparison.OrdinalIgnoreCase)
-                || (peerDomain != null && (peerDomain.Equals(s.Peer, StringComparison.OrdinalIgnoreCase)
-                    || peerDomain.EndsWith("." + s.Peer, StringComparison.OrdinalIgnoreCase)));
-            if (!peerMatch) return false;
-        }
+        if (s.Peer != null && !(SameText(s.Peer, peerIp) || IsSameOrSubdomain(peerDomain, s.Peer))) return false;
         return s.RuleId != null || s.Client != null || s.Peer != null || s.Port != null;
     }
 
-    private static bool EqualsAny(string value, params string?[] candidates) =>
-        candidates.Any(c => c != null && string.Equals(c, value, StringComparison.OrdinalIgnoreCase));
+    private static bool SameText(string value, string? candidate) =>
+        candidate != null && string.Equals(value, candidate, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsSameOrSubdomain(string? domain, string parent) =>
+        domain != null && domain.EndsWith(parent, StringComparison.OrdinalIgnoreCase)
+        && (domain.Length == parent.Length || domain[^(parent.Length + 1)] == '.');
 
     private bool IsSuppressed(IdsFinding f, DateTime now)
     {
@@ -486,7 +505,8 @@ public sealed class IdsService : BackgroundService
         var now = DateTime.UtcNow;
         foreach (var chunk in recent.Chunk(500))
         {
-            var names = chunk.Select(r => r.Domain).ToList();
+            var clientsByDomain = chunk.ToDictionary(r => r.Domain, r => r.Clients, StringComparer.OrdinalIgnoreCase);
+            var names = clientsByDomain.Keys.ToList();
             var cached = await db.DomainCategoryCache.AsNoTracking()
                 .Where(c => names.Contains(c.Domain))
                 .Select(c => new { c.Domain, c.CategoriesJson })
@@ -494,8 +514,8 @@ public sealed class IdsService : BackgroundService
             foreach (var hit in cached)
             {
                 var (severity, category) = RiskOf(hit.CategoriesJson);
-                if (severity == null) continue;
-                foreach (var clientIp in chunk.First(r => r.Domain == hit.Domain).Clients)
+                if (severity == null || !clientsByDomain.TryGetValue(hit.Domain, out var clients)) continue;
+                foreach (var clientIp in clients)
                 {
                     var client = ResolveIp(clientIp);
                     Report([new IdsFinding($"dns-cat|{client.Key}|{hit.Domain}", IdsRuleCatalog.DnsCategory, severity.Value,
@@ -549,6 +569,15 @@ public sealed class IdsService : BackgroundService
 
     private sealed record PendingWrite(OpenIncident Incident, IdsIncident Snapshot, bool Resolve, bool Escalated);
 
+    private static readonly string[] UpdatedColumns =
+    [
+        nameof(IdsIncident.Severity), nameof(IdsIncident.Title), nameof(IdsIncident.Detail),
+        nameof(IdsIncident.ClientKey), nameof(IdsIncident.ClientIp), nameof(IdsIncident.ClientMac),
+        nameof(IdsIncident.PeerIp), nameof(IdsIncident.PeerDomain), nameof(IdsIncident.Port),
+        nameof(IdsIncident.LastSeenAt), nameof(IdsIncident.HitCount), nameof(IdsIncident.PeakMetric),
+        nameof(IdsIncident.EvidenceJson), nameof(IdsIncident.ResolvedAt),
+    ];
+
     public async Task FlushAsync(CancellationToken ct)
     {
         var now = DateTime.UtcNow;
@@ -559,21 +588,23 @@ public sealed class IdsService : BackgroundService
             foreach (var inc in _open.Values.ToList())
             {
                 var resolve = inc.Suppressed || now - inc.LastSeen > QuietPeriod;
-                var escalated = inc.Severity > inc.NotifiedSeverity;
-                var write = new PendingWrite(inc, Snapshot(inc, resolve), resolve, escalated);
                 if (resolve) _open.Remove(inc.Key);
 
+                List<PendingWrite> target;
                 if (inc.DbId == 0)
                 {
                     // Muted before it was ever written: nothing to record
-                    if (!inc.Suppressed) inserts.Add(write);
+                    if (inc.Suppressed) continue;
+                    target = inserts;
                 }
                 else if (resolve || inc.Significant || (inc.Dirty && now - inc.LastWritten > RefreshWriteInterval))
                 {
-                    updates.Add(write);
+                    target = updates;
                 }
                 else continue;
 
+                // Snapshot only what gets written — it serializes the evidence
+                target.Add(new PendingWrite(inc, Snapshot(inc, resolve), resolve, inc.Severity > inc.NotifiedSeverity));
                 inc.Dirty = false;
                 inc.Significant = false;
                 inc.LastWritten = now;
@@ -607,28 +638,22 @@ public sealed class IdsService : BackgroundService
 
         if (updates.Count > 0)
         {
-            var ids = updates.Select(w => w.Incident.DbId).ToList();
-            var rows = await db.IdsIncidents.Where(i => ids.Contains(i.Id)).ToDictionaryAsync(i => i.Id, ct);
+            // Attach-and-mark instead of read-then-modify: one round trip, and the acknowledgement
+            // columns (owned by the controller) are never written from here.
+            db.ChangeTracker.Clear();
             foreach (var w in updates)
             {
-                if (!rows.TryGetValue(w.Incident.DbId, out var row)) continue;
-                var s = w.Snapshot;
-                row.Severity = s.Severity;
-                row.Title = s.Title;
-                row.Detail = s.Detail;
-                row.ClientKey = s.ClientKey;
-                row.ClientIp = s.ClientIp;
-                row.ClientMac = s.ClientMac;
-                row.PeerIp = s.PeerIp;
-                row.PeerDomain = s.PeerDomain;
-                row.Port = s.Port;
-                row.LastSeenAt = s.LastSeenAt;
-                row.HitCount = s.HitCount;
-                row.PeakMetric = s.PeakMetric;
-                row.EvidenceJson = s.EvidenceJson;
-                row.ResolvedAt = s.ResolvedAt;
+                var entry = db.IdsIncidents.Attach(w.Snapshot);
+                foreach (var p in UpdatedColumns) entry.Property(p).IsModified = true;
             }
-            await db.SaveChangesAsync(ct);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateConcurrencyException ex)
+            {
+                logger.LogDebug(ex, "IDS incident vanished before its update");
+            }
         }
 
         foreach (var w in inserts)

@@ -44,9 +44,10 @@ public static class NetworkHelpers
     public static bool IsPublicIp(IPAddress addr)
     {
         if (addr.IsIPv4MappedToIPv6) addr = addr.MapToIPv4();
-        var b = addr.GetAddressBytes();
-        if (b.Length == 16) return (b[0] & 0xE0) == 0x20;
-        if (b.Length != 4) return false;
+        Span<byte> b = stackalloc byte[16];
+        if (!addr.TryWriteBytes(b, out var length)) return false;
+        if (length == 16) return (b[0] & 0xE0) == 0x20;
+        if (length != 4) return false;
         return b[0] switch
         {
             0 or 10 or 127 => false,

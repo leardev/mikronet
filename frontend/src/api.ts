@@ -24,6 +24,8 @@ async function extractErrorMessage(res: Response): Promise<string> {
   try {
     const data = await res.clone().json();
     if (data && typeof data.error === 'string') return data.error;
+    // RFC 7807 problem details
+    if (data && typeof data.title === 'string') return typeof data.detail === 'string' ? `${data.title}: ${data.detail}` : data.title;
   } catch { /* body wasn't JSON */ }
   return `API error: ${res.status}`;
 }

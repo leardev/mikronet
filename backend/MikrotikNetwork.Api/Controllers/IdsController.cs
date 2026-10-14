@@ -22,8 +22,7 @@ public class IdsController(
     AppDbContext db,
     IdsService ids,
     ThreatIntelService threatIntel,
-    IHubContext<NetworkHub> hub,
-    ILogger<IdsController> logger) : ControllerBase
+    IHubContext<NetworkHub> hub) : ControllerBase
 {
     private const int MaxHours = 24 * 3650;
 
@@ -44,30 +43,31 @@ public class IdsController(
         [FromQuery] bool unacknowledged = false,
         [FromQuery] string? search = null,
         [FromQuery] int page = 1,
-        [FromQuery] int pageSize = 50)
+        [FromQuery] int pageSize = 50,
+        CancellationToken ct = default)
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 200);
         var query = Filter(db.IdsIncidents.AsNoTracking(), hours, severity, rule, client, status, unacknowledged, search);
 
-        var total = await query.CountAsync();
+        var total = await query.CountAsync(ct);
         var rows = await query
             .OrderByDescending(i => i.FirstSeenAt)
             .ThenByDescending(i => i.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .ToListAsync();
+            .ToListAsync(ct);
 
-        var names = await LoadClientNamesAsync();
+        var names = await LoadClientNamesAsync(ct);
         return Ok(new IdsIncidentPageDto([.. rows.Select(r => ToDto(r, names))], total, page, pageSize));
     }
 
     [HttpGet("incidents/{id:long}")]
-    public async Task<ActionResult<IdsIncidentDetailDto>> GetIncident(long id)
+    public async Task<ActionResult<IdsIncidentDetailDto>> GetIncident(long id, CancellationToken ct)
     {
-        var row = await db.IdsIncidents.AsNoTracking().FirstOrDefaultAsync(i => i.Id == id);
+        var row = await db.IdsIncidents.AsNoTracking().FirstOrDefaultAsync(i => i.Id == id, ct);
         if (row is null) return NotFound();
-        var names = await LoadClientNamesAsync();
+        var names = await LoadClientNamesAsync(ct);
         var evidence = IdsService.DeserializeEvidence(row.EvidenceJson)
             .Select(e => new IdsEvidenceDto(e.Time, e.ClientIp, e.PeerIp, e.Port, e.Protocol, e.Domain, e.Application,
                 e.TxBytes, e.RxBytes, e.Connections, e.State, e.Country, e.Note))
@@ -111,7 +111,7 @@ public class IdsController(
     }
 
     [HttpGet("summary")]
-    public async Task<ActionResult<IdsSummaryDto>> GetSummary([FromQuery] int hours = 24)
+    public async Task<ActionResult<IdsSummaryDto>> GetSummary([FromQuery] int hours = 24, CancellationToken ct = default)
     {
         hours = Math.Clamp(hours, 1, MaxHours);
         var now = DateTime.UtcNow;
@@ -121,43 +121,68 @@ public class IdsController(
             .Where(i => i.ResolvedAt == null)
             .GroupBy(i => i.Severity)
             .Select(g => new { Severity = g.Key, Count = g.Count() })
-            .ToListAsync();
+            .ToListAsync(ct);
 
-        var inRange = await db.IdsIncidents.AsNoTracking()
-            .Where(i => i.LastSeenAt >= since)
-            .Select(i => new { i.FirstSeenAt, i.Severity, i.RuleId, i.ClientKey, i.ClientIp, i.AcknowledgedAt })
-            .ToListAsync();
+        // Aggregated in SQL: a logged WAN drop rule alone can produce thousands of incidents a day,
+        // and this endpoint is polled. Only the timeline needs per-row data, and only two columns.
+        var inRange = db.IdsIncidents.AsNoTracking().Where(i => i.LastSeenAt >= since);
+        var totals = await inRange
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Count = g.Count(),
+                Unacknowledged = g.Count(i => i.AcknowledgedAt == null && i.Severity >= IdsSeverity.Warning),
+            })
+            .FirstOrDefaultAsync(ct);
+        var ruleCounts = await inRange
+            .GroupBy(i => i.RuleId)
+            .Select(g => new { g.Key, Count = g.Count() })
+            .OrderByDescending(g => g.Count).Take(10)
+            .ToListAsync(ct);
+        var clientCounts = await inRange
+            .Where(i => i.ClientKey != null)
+            .GroupBy(i => i.ClientKey!)
+            .Select(g => new { g.Key, Ip = g.Max(i => i.ClientIp), Count = g.Count() })
+            .OrderByDescending(g => g.Count).Take(10)
+            .ToListAsync(ct);
+        var starts = await inRange
+            .Where(i => i.FirstSeenAt >= since)
+            .Select(i => new { i.FirstSeenAt, i.Severity })
+            .ToListAsync(ct);
 
         var bucket = hours <= 48 ? TimeSpan.FromHours(1) : hours <= 24 * 14 ? TimeSpan.FromHours(6) : TimeSpan.FromDays(1);
         DateTime Floor(DateTime t) => new(t.Ticks - t.Ticks % bucket.Ticks, DateTimeKind.Utc);
+        var buckets = new Dictionary<DateTime, (int Info, int Warning, int Critical)>();
+        foreach (var s in starts)
+        {
+            var b = buckets.GetValueOrDefault(Floor(s.FirstSeenAt));
+            buckets[Floor(s.FirstSeenAt)] = s.Severity switch
+            {
+                IdsSeverity.Critical => (b.Info, b.Warning, b.Critical + 1),
+                IdsSeverity.Warning => (b.Info, b.Warning + 1, b.Critical),
+                _ => (b.Info + 1, b.Warning, b.Critical),
+            };
+        }
         var timeline = new List<IdsTimelineBucketDto>();
-        var counts = inRange
-            .Where(i => i.FirstSeenAt >= since)
-            .GroupBy(i => Floor(i.FirstSeenAt))
-            .ToDictionary(g => g.Key, g => g.ToList());
         for (var t = Floor(since); t <= now; t += bucket)
         {
-            var list = counts.GetValueOrDefault(t) ?? [];
-            timeline.Add(new IdsTimelineBucketDto(t,
-                list.Count(i => i.Severity == IdsSeverity.Info),
-                list.Count(i => i.Severity == IdsSeverity.Warning),
-                list.Count(i => i.Severity == IdsSeverity.Critical)));
+            var b = buckets.GetValueOrDefault(t);
+            timeline.Add(new IdsTimelineBucketDto(t, b.Info, b.Warning, b.Critical));
         }
 
-        var names = await LoadClientNamesAsync();
-        var byRule = inRange.GroupBy(i => i.RuleId)
-            .Select(g => new IdsCountDto(g.Key, IdsRuleCatalog.Find(g.Key)?.Title ?? g.Key, g.Count()))
-            .OrderByDescending(c => c.Count).Take(10).ToList();
-        var byClient = inRange.Where(i => i.ClientKey != null).GroupBy(i => i.ClientKey!)
-            .Select(g => new IdsCountDto(g.Key, names.Resolve(g.Key, g.First().ClientIp)?.Name ?? g.First().ClientIp ?? g.Key, g.Count()))
-            .OrderByDescending(c => c.Count).Take(10).ToList();
+        var byRule = ruleCounts
+            .Select(g => new IdsCountDto(g.Key, IdsRuleCatalog.Find(g.Key)?.Title ?? g.Key, g.Count))
+            .ToList();
+        var byClient = clientCounts
+            .Select(g => new IdsCountDto(g.Key, ids.ClientName(g.Key, g.Ip) ?? g.Ip ?? g.Key, g.Count))
+            .ToList();
 
         return Ok(new IdsSummaryDto(
             open.Where(o => o.Severity == IdsSeverity.Critical).Sum(o => o.Count),
             open.Where(o => o.Severity == IdsSeverity.Warning).Sum(o => o.Count),
             open.Where(o => o.Severity == IdsSeverity.Info).Sum(o => o.Count),
-            inRange.Count(i => i.AcknowledgedAt == null && i.Severity >= IdsSeverity.Warning),
-            inRange.Count,
+            totals?.Unacknowledged ?? 0,
+            totals?.Count ?? 0,
             byRule,
             byClient,
             timeline));
@@ -165,16 +190,16 @@ public class IdsController(
 
     // ── Live (Connections page) ──
 
+    // Polled every 5 s by every open Connections page: names come from the IDS's cached roster, not the database
     [HttpGet("live")]
-    public async Task<ActionResult<List<IdsLiveFindingDto>>> GetLive()
+    public ActionResult<List<IdsLiveFindingDto>> GetLive()
     {
-        var names = await LoadClientNamesAsync();
         var result = ids.GetLiveFindings()
             .Select(l =>
             {
                 var f = l.Finding;
                 return new IdsLiveFindingDto(f.Key, f.RuleId, SeverityName(f.Severity), f.Title, f.Detail,
-                    f.ClientKey, f.ClientIp, names.Resolve(f.ClientMac, f.ClientIp)?.Name,
+                    f.ClientKey, f.ClientIp, ids.ClientName(f.ClientMac, f.ClientIp),
                     f.PeerIp, f.PeerDomain, f.Port, [.. f.FlowIds], l.IncidentId, f.Persist);
             })
             .OrderByDescending(f => SeverityRank(f.Severity))
@@ -282,7 +307,7 @@ public class IdsController(
         else setting.Value = enabled ? "true" : "false";
         await AuditHelper.LogAsync(db, hub, HttpContext, "Update", "ThreatIntelFeed", id, enabled ? "Enabled" : "Disabled");
         await db.SaveChangesAsync();
-        StartRefresh(force: false);
+        threatIntel.RequestRefresh(force: false);
         return Ok(FeedDtos());
     }
 
@@ -291,7 +316,7 @@ public class IdsController(
     [Authorize(Policy = AuthConstants.AdminPolicy)]
     public ActionResult RefreshFeeds()
     {
-        StartRefresh(force: true);
+        threatIntel.RequestRefresh(force: true);
         return Accepted();
     }
 
@@ -366,11 +391,11 @@ public class IdsController(
         }
     }
 
-    private async Task<ClientNames> LoadClientNamesAsync()
+    private async Task<ClientNames> LoadClientNamesAsync(CancellationToken ct = default)
     {
         var clients = await db.Clients.AsNoTracking()
             .Select(c => new { c.Id, c.MacAddress, c.IpAddress, c.Ipv6Address, c.DisplayName, c.Hostname })
-            .ToListAsync();
+            .ToListAsync(ct);
         var byMac = new Dictionary<string, (long, string)>(StringComparer.OrdinalIgnoreCase);
         var byIp = new Dictionary<string, (long, string)>(StringComparer.OrdinalIgnoreCase);
         foreach (var c in clients)
@@ -401,15 +426,6 @@ public class IdsController(
     private List<IdsFeedDto> FeedDtos() => [.. threatIntel.GetStatus().Select(s => new IdsFeedDto(
         s.Feed.Id, s.Feed.Name, s.Feed.Description, s.Feed.Kind.ToString(), SeverityName(s.Feed.Severity), s.Feed.InfoUrl,
         s.Enabled, s.Entries, s.UpdatedAt, s.Error))];
-
-    private void StartRefresh(bool force)
-    {
-        _ = Task.Run(async () =>
-        {
-            try { await threatIntel.RefreshAsync(force, CancellationToken.None); }
-            catch (Exception ex) { logger.LogWarning(ex, "Threat-intel refresh failed"); }
-        });
-    }
 
     private static string Describe(IdsSuppression s) =>
         string.Join(", ", new[]

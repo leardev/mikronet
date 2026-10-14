@@ -34,6 +34,9 @@ type StatusFilter = 'all' | 'open' | 'resolved';
 
 const PAGE_SIZE = 50;
 
+/** New incidents arrive over SignalR; polling only catches resolutions and hit counts. */
+const FALLBACK_POLL_MS = 60_000;
+
 const SEVERITY_META: Record<IdsSeverity, { icon: string; label: string; className: string }> = {
   critical: { icon: mdiAlertOctagon, label: 'Critical', className: styles.sevCritical },
   warning: { icon: mdiAlert, label: 'Warning', className: styles.sevWarning },
@@ -162,13 +165,13 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
   const { data: summary, isLoading: summaryLoading } = useQuery({
     queryKey: ['ids', 'summary', hours],
     queryFn: () => api.getIdsSummary(hours),
-    refetchInterval: 15_000,
+    refetchInterval: FALLBACK_POLL_MS,
   });
 
   const { data: incidents, isLoading, dataUpdatedAt } = useQuery({
     queryKey: ['ids', 'incidents', filter, page],
     queryFn: () => api.getIdsIncidents(filter, page, PAGE_SIZE),
-    refetchInterval: 15_000,
+    refetchInterval: FALLBACK_POLL_MS,
     placeholderData: keepPreviousData,
   });
 
@@ -700,7 +703,7 @@ function MutesTab({ isAdmin }: { isAdmin: boolean }) {
 function FeedsTab({ isAdmin }: { isAdmin: boolean }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const { data: feeds, isLoading } = useQuery({ queryKey: ['ids', 'feeds'], queryFn: () => api.getIdsFeeds(), refetchInterval: 10_000 });
+  const { data: feeds, isLoading } = useQuery({ queryKey: ['ids', 'feeds'], queryFn: () => api.getIdsFeeds(), refetchInterval: 30_000 });
   const { data: settings } = useQuery({ queryKey: ['ids', 'settings'], queryFn: () => api.getIdsSettings() });
   const [patternsDraft, setPatternsDraft] = useState<string | null>(null);
 

@@ -77,6 +77,8 @@ public sealed partial class ThreatIntelService(
     private readonly ConcurrentDictionary<string, FeedState> _states = new();
     private volatile HashSet<string> _enabled = [];
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private readonly SemaphoreSlim _wake = new(0, 1);
+    private int _forcePending;
 
     [GeneratedRegex(@"""cidr""\s*:\s*""([^""]+)""")]
     private static partial Regex SpamhausCidrRegex();
@@ -101,13 +103,24 @@ public sealed partial class ThreatIntelService(
         {
             try
             {
-                await RefreshAsync(force: false, stoppingToken);
+                await RefreshAsync(force: Interlocked.Exchange(ref _forcePending, 0) == 1, stoppingToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 logger.LogWarning(ex, "Threat-intel refresh failed");
             }
-            await Task.Delay(TimeSpan.FromMinutes(30), stoppingToken);
+            await _wake.WaitAsync(TimeSpan.FromMinutes(30), stoppingToken);
+        }
+    }
+
+    /// <summary>Wakes the background loop (e.g. after a feed was toggled) instead of refreshing on the caller's thread.</summary>
+    public void RequestRefresh(bool force)
+    {
+        if (force) Volatile.Write(ref _forcePending, 1);
+        if (_wake.CurrentCount == 0)
+        {
+            try { _wake.Release(); }
+            catch (SemaphoreFullException) { /* already signalled */ }
         }
     }
 
@@ -317,13 +330,16 @@ public sealed partial class ThreatIntelService(
     public static bool ContainsDomainOrParent(HashSet<string> set, string domain)
     {
         if (set.Count == 0) return false;
-        var d = domain.TrimEnd('.');
+        // Span lookups: this runs per DNS query and per named flow, so no substring allocations
+        if (!set.TryGetAlternateLookup<ReadOnlySpan<char>>(out var lookup))
+            lookup = new HashSet<string>(set, StringComparer.OrdinalIgnoreCase).GetAlternateLookup<ReadOnlySpan<char>>();
+        var d = domain.AsSpan().TrimEnd('.');
         while (true)
         {
-            if (set.Contains(d)) return true;
+            if (lookup.Contains(d)) return true;
             var dot = d.IndexOf('.');
             // Stop before the bare TLD
-            if (dot < 0 || d.IndexOf('.', dot + 1) < 0) return false;
+            if (dot < 0 || d[(dot + 1)..].IndexOf('.') < 0) return false;
             d = d[(dot + 1)..];
         }
     }

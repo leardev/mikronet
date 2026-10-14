@@ -886,7 +886,8 @@ namespace MikrotikNetwork.Api.Migrations
 
                     b.HasIndex("RuleId");
 
-                    b.HasIndex("Key", "ResolvedAt");
+                    b.HasIndex(new[] { "Severity" }, "IX_IdsIncidents_Open")
+                        .HasFilter("\"ResolvedAt\" IS NULL");
 
                     b.ToTable("IdsIncidents");
                 });
