@@ -149,6 +149,37 @@ public class AlertsControllerTests
     }
 
     [Fact]
+    public async Task UpdateRule_ClearThreshold_RemovesIt()
+    {
+        var db = TestDbContextFactory.Create();
+        var controller = new AlertsController(db, MockHub.Create());
+
+        var created = Assert.IsType<CreatedAtActionResult>((await controller.CreateRule(new AlertRuleCreateDto("Cpu", "HighCpu", "Email", 90, 5))).Result);
+        var id = Assert.IsType<AlertRuleDto>(created.Value).Id;
+
+        var result = await controller.UpdateRule(id, new AlertRuleUpdateDto(null, "DeviceOffline", null, null, null, null, ClearThreshold: true));
+        var updated = Assert.IsType<AlertRuleDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+
+        Assert.Null(updated.Threshold);
+        Assert.Equal("DeviceOffline", updated.EventType);
+    }
+
+    [Fact]
+    public async Task UpdateRule_InvalidEventType_ReturnsBadRequestAndKeepsRule()
+    {
+        var db = TestDbContextFactory.Create();
+        var controller = new AlertsController(db, MockHub.Create());
+
+        var created = Assert.IsType<CreatedAtActionResult>((await controller.CreateRule(new AlertRuleCreateDto("Cpu", "HighCpu", "Email", 90, 5))).Result);
+        var id = Assert.IsType<AlertRuleDto>(created.Value).Id;
+
+        var result = await controller.UpdateRule(id, new AlertRuleUpdateDto("Renamed", "Bogus", null, null, null, null));
+
+        Assert.IsType<BadRequestObjectResult>(result.Result);
+        Assert.Equal("Cpu", (await db.AlertRules.FindAsync(id))!.Name);
+    }
+
+    [Fact]
     public async Task UpdateRule_NonExistent_ReturnsNotFound()
     {
         var db = TestDbContextFactory.Create();

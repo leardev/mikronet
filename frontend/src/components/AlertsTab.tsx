@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type AlertRuleCreateDto } from '../api';
+import { api, type AlertRuleCreateDto, type AlertRuleDto } from '../api';
 import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart } from './ui';
 import { MdiIcon } from './MdiIcon';
-import { mdiPlus, mdiDelete, mdiChevronDown, mdiChevronRight, mdiEmail, mdiWebhook, mdiSend, mdiBellOutline } from '@mdi/js';
+import { mdiPlus, mdiDelete, mdiPencil, mdiChevronDown, mdiChevronRight, mdiEmail, mdiWebhook, mdiSend, mdiBellOutline } from '@mdi/js';
 import { useToast } from './Toast';
 import styles from './AlertsTab.module.css';
 
@@ -42,6 +42,7 @@ function AlertRulesSection() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [showAdd, setShowAdd] = useState(false);
+  const [editing, setEditing] = useState<AlertRuleDto | null>(null);
 
   const { data: rules, isLoading } = useQuery({ queryKey: ['alert-rules'], queryFn: api.getAlertRules });
 
@@ -72,7 +73,7 @@ function AlertRulesSection() {
                 <th>Threshold</th>
                 <th>Cooldown</th>
                 <th>Enabled</th>
-                <th style={{ width: 40 }} />
+                <th style={{ width: 72 }} />
               </tr>
             </thead>
             <tbody>
@@ -91,9 +92,14 @@ function AlertRulesSection() {
                     />
                   </td>
                   <td>
-                    <button className={styles.deleteBtn} onClick={() => deleteMut.mutate(r.id)} title="Delete">
-                      <MdiIcon path={mdiDelete} size={16} />
-                    </button>
+                    <div className={styles.rowActions}>
+                      <button className={styles.editBtn} onClick={() => setEditing(r)} title="Edit">
+                        <MdiIcon path={mdiPencil} size={16} />
+                      </button>
+                      <button className={styles.deleteBtn} onClick={() => deleteMut.mutate(r.id)} title="Delete">
+                        <MdiIcon path={mdiDelete} size={16} />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -102,38 +108,44 @@ function AlertRulesSection() {
         </div>
       )}
 
-      <AddRuleModal open={showAdd} onClose={() => setShowAdd(false)} />
+      {showAdd && <RuleModal onClose={() => setShowAdd(false)} />}
+      {editing && <RuleModal rule={editing} onClose={() => setEditing(null)} />}
     </Card>
   );
 }
 
-function AddRuleModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+const EMPTY_RULE: AlertRuleCreateDto = { name: '', eventType: 'DeviceOffline', channel: 'Email', cooldownMinutes: 15 };
+
+function RuleModal({ rule, onClose }: { rule?: AlertRuleDto; onClose: () => void }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [form, setForm] = useState<AlertRuleCreateDto>({ name: '', eventType: 'DeviceOffline', channel: 'Email', cooldownMinutes: 15 });
+  const [form, setForm] = useState<AlertRuleCreateDto>(() => rule
+    ? { name: rule.name, eventType: rule.eventType, channel: rule.channel, threshold: rule.threshold ?? undefined, cooldownMinutes: rule.cooldownMinutes }
+    : EMPTY_RULE);
 
-  const createMut = useMutation({
-    mutationFn: (dto: AlertRuleCreateDto) => api.createAlertRule(dto),
+  const saveMut = useMutation({
+    mutationFn: (dto: AlertRuleCreateDto) => rule
+      ? api.updateAlertRule(rule.id, { ...dto, clearThreshold: dto.threshold === undefined })
+      : api.createAlertRule(dto),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['alert-rules'] });
-      toast.success('Rule created');
+      toast.success(rule ? 'Rule updated' : 'Rule created');
       onClose();
-      setForm({ name: '', eventType: 'DeviceOffline', channel: 'Email', cooldownMinutes: 15 });
     },
     onError: (e) => toast.error(String(e)),
   });
 
   const handleSubmit = () => {
     if (!form.name.trim()) return;
-    createMut.mutate(form);
+    saveMut.mutate({ ...form, name: form.name.trim() });
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Add Alert Rule" footer={
+    <Modal open onClose={onClose} title={rule ? 'Edit Alert Rule' : 'Add Alert Rule'} footer={
       <div className={styles.formActions}>
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button onClick={handleSubmit} disabled={createMut.isPending || !form.name.trim()}>
-          {createMut.isPending ? 'Creating...' : 'Create'}
+        <Button onClick={handleSubmit} disabled={saveMut.isPending || !form.name.trim()}>
+          {saveMut.isPending ? 'Saving...' : rule ? 'Save' : 'Create'}
         </Button>
       </div>
     }>

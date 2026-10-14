@@ -185,6 +185,27 @@
   background: var(--color-error-subtle);
 }
 
+.rowActions {
+  display: flex;
+  gap: 4px;
+}
+
+.editBtn {
+  background: none;
+  border: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+}
+
+.editBtn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
 .checkboxRow {
   display: flex;
   align-items: center;

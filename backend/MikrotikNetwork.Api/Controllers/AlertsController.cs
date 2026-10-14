@@ -54,10 +54,28 @@ public class AlertsController(AppDbContext db, IHubContext<NetworkHub> hub) : Co
         var rule = await db.AlertRules.FindAsync(id);
         if (rule is null) return NotFound();
 
-        if (dto.Name is not null) rule.Name = dto.Name;
-        if (dto.EventType is not null && Enum.TryParse<AlertEventType>(dto.EventType, true, out var et)) rule.EventType = et;
-        if (dto.Channel is not null && Enum.TryParse<AlertChannel>(dto.Channel, true, out var ch)) rule.Channel = ch;
-        if (dto.Threshold.HasValue) rule.Threshold = dto.Threshold;
+        if (dto.Name is not null && string.IsNullOrWhiteSpace(dto.Name))
+            return BadRequest(new { error = "Name must not be empty" });
+        AlertEventType? eventType = null;
+        if (dto.EventType is not null)
+        {
+            if (!Enum.TryParse<AlertEventType>(dto.EventType, true, out var et))
+                return BadRequest(new { error = $"Invalid event type: {dto.EventType}" });
+            eventType = et;
+        }
+        AlertChannel? channel = null;
+        if (dto.Channel is not null)
+        {
+            if (!Enum.TryParse<AlertChannel>(dto.Channel, true, out var ch))
+                return BadRequest(new { error = $"Invalid channel: {dto.Channel}" });
+            channel = ch;
+        }
+
+        if (dto.Name is not null) rule.Name = dto.Name.Trim();
+        if (eventType.HasValue) rule.EventType = eventType.Value;
+        if (channel.HasValue) rule.Channel = channel.Value;
+        if (dto.ClearThreshold) rule.Threshold = null;
+        else if (dto.Threshold.HasValue) rule.Threshold = dto.Threshold;
         if (dto.CooldownMinutes.HasValue) rule.CooldownMinutes = dto.CooldownMinutes.Value;
         if (dto.Enabled.HasValue) rule.Enabled = dto.Enabled.Value;
 
@@ -151,6 +169,6 @@ public class AlertsController(AppDbContext db, IHubContext<NetworkHub> hub) : Co
 // DTOs
 public record AlertRuleDto(Guid Id, string Name, string EventType, string Channel, double? Threshold, int CooldownMinutes, bool Enabled, DateTime CreatedAt);
 public record AlertRuleCreateDto(string Name, string EventType, string Channel, double? Threshold, int? CooldownMinutes);
-public record AlertRuleUpdateDto(string? Name, string? EventType, string? Channel, double? Threshold, int? CooldownMinutes, bool? Enabled);
+public record AlertRuleUpdateDto(string? Name, string? EventType, string? Channel, double? Threshold, int? CooldownMinutes, bool? Enabled, bool ClearThreshold = false);
 public record AlertNotificationDto(long Id, string EventType, string Channel, string Message, bool Delivered, string? Error, DateTime CreatedAt);
 public record AlertTestDto(string Channel);

@@ -1102,7 +1102,7 @@ export const api = {
   // === Alerts ===
   getAlertRules: () => fetchJson<AlertRuleDto[]>('/alerts/rules'),
   createAlertRule: (dto: AlertRuleCreateDto) => postJson<AlertRuleDto>('/alerts/rules', dto),
-  updateAlertRule: (id: string, dto: Partial<AlertRuleCreateDto> & { enabled?: boolean }) =>
+  updateAlertRule: (id: string, dto: Partial<AlertRuleCreateDto> & { enabled?: boolean; clearThreshold?: boolean }) =>
     putJson<AlertRuleDto>(`/alerts/rules/${id}`, dto),
   deleteAlertRule: (id: string) => deleteReq(`/alerts/rules/${id}`),
   getAlertSettings: () => fetchJson<Record<string, string>>('/alerts/settings'),
