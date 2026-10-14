@@ -2,7 +2,6 @@ using MikrotikNetwork.E2eTests.Infrastructure;
 
 namespace MikrotikNetwork.E2eTests.Tests;
 
-[Collection(E2eTestCollection.Name)]
 public class MobileScrollAndOverflowTests : MobileTestBase
 {
     public MobileScrollAndOverflowTests(AspireAppFixture app) : base(app) { }

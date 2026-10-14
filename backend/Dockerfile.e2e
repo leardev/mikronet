@@ -14,6 +14,6 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # Same Playwright version as the Microsoft.Playwright package, so the browser revision matches
-RUN npx -y playwright@${PLAYWRIGHT_VERSION} install --with-deps chromium \
+RUN npx -y playwright@${PLAYWRIGHT_VERSION} install --with-deps --only-shell chromium \
     && chmod -R a+rx /ms-playwright \
     && rm -rf /var/lib/apt/lists/* /root/.npm

@@ -2,7 +2,6 @@ using MikrotikNetwork.E2eTests.Infrastructure;
 
 namespace MikrotikNetwork.E2eTests.Tests;
 
-[Collection(E2eTestCollection.Name)]
 public class AuthRolesTests : E2eTestBase
 {
     public AuthRolesTests(AspireAppFixture app) : base(app) { }
@@ -173,15 +172,7 @@ public class AuthRolesTests : E2eTestBase
     private async Task<Dictionary<string, string>> GetAuthHeaders(string role)
     {
         var username = role == "admin" ? "e2e-admin" : "e2e-viewer";
-        var response = await Page.APIRequest.PostAsync(
-            $"{App.BackendUrl}/api/v1/auth/test-token",
-            new APIRequestContextOptions
-            {
-                DataObject = new { username, role }
-            });
-
-        var body = await response.JsonAsync();
-        var token = body?.GetProperty("token").GetString()!;
+        var token = await App.GetTokenAsync(username, role);
         return new Dictionary<string, string>
         {
             ["Authorization"] = $"Bearer {token}"

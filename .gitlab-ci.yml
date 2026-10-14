@@ -96,19 +96,32 @@ e2e-tests:
   variables:
     DOCKER_HOST: tcp://docker:2375
     DOCKER_TLS_CERTDIR: ""
+    NUGET_PACKAGES: $CI_PROJECT_DIR/.cache/nuget
+    npm_config_cache: $CI_PROJECT_DIR/.cache/npm
+    PLAYWRIGHT_BROWSERS_PATH: $CI_PROJECT_DIR/.cache/ms-playwright
+  cache:
+    - key:
+        prefix: e2e-nuget
+        files:
+          - backend/MikrotikNetwork.E2eTests/MikrotikNetwork.E2eTests.csproj
+          - backend/MikrotikNetwork.Api/MikrotikNetwork.Api.csproj
+      paths: [.cache/nuget]
+    - key:
+        prefix: e2e-npm-playwright
+        files:
+          - frontend/package-lock.json
+          - backend/MikrotikNetwork.E2eTests/MikrotikNetwork.E2eTests.csproj
+      paths: [.cache/npm, .cache/ms-playwright]
   before_script:
-    # Install Docker CLI for Aspire container orchestration (postgres)
-    - apt-get update && apt-get install -y docker.io
-    # Install Node.js for Vite frontend dev server
+    # Docker CLI for Aspire's container orchestration (postgres) and Node.js for the frontend, in one apt run
     - curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-    - apt-get install -y nodejs
-    # Install frontend dependencies
-    - cd frontend && npm ci && cd ..
-    # Install Playwright browser dependencies
-    - dotnet tool install --global Microsoft.Playwright.CLI || true
-    - export PATH="$PATH:$HOME/.dotnet/tools"
+    - apt-get install -y --no-install-recommends docker.io nodejs
+    # Pull the database image while everything else is being set up
+    - (docker pull -q timescale/timescaledb:latest-pg18 > /tmp/db-pull.log 2>&1 &)
+    - (cd frontend && npm ci --prefer-offline --no-audit --no-fund)
     - dotnet build backend/MikrotikNetwork.E2eTests/MikrotikNetwork.E2eTests.csproj
-    - pwsh backend/MikrotikNetwork.E2eTests/bin/Debug/net10.0/playwright.ps1 install --with-deps chromium
+    # Headless tests only need the headless shell, not the full Chrome build
+    - pwsh backend/MikrotikNetwork.E2eTests/bin/Debug/net10.0/playwright.ps1 install --with-deps --only-shell chromium
   script:
     - dotnet test backend/MikrotikNetwork.E2eTests/MikrotikNetwork.E2eTests.csproj
       --logger "trx;LogFileName=e2e-results.trx"

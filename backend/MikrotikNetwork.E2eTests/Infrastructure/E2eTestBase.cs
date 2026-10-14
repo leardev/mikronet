@@ -3,7 +3,7 @@ namespace MikrotikNetwork.E2eTests.Infrastructure;
 /// <summary>
 /// Base class for all e2e tests. Provides page creation, auth, and common assertions.
 /// </summary>
-public abstract class E2eTestBase : IAsyncLifetime
+public abstract class E2eTestBase : IAsyncLifetime, IClassFixture<AspireAppFixture>
 {
     protected readonly AspireAppFixture App;
     protected IPage Page { get; private set; } = null!;
@@ -35,60 +35,23 @@ public abstract class E2eTestBase : IAsyncLifetime
 
     protected async Task Authenticate()
     {
-        var token = await FetchTestToken("e2e-admin", "admin");
+        var token = await App.GetTokenAsync("e2e-admin", "admin");
 
-        // Navigate to frontend and inject token into localStorage
+        // Seeded before the app's scripts run, so the first page load is already signed in;
+        // a token set later (AuthenticateAsViewer) is left alone
+        await Context.AddInitScriptAsync(
+            $"if (!localStorage.getItem('test_jwt_token')) localStorage.setItem('test_jwt_token', '{token}')");
         await Page.GotoAsync("/");
-        await Page.EvaluateAsync($"localStorage.setItem('test_jwt_token', '{token}')");
-        await Page.ReloadAsync();
     }
 
     protected async Task AuthenticateAsViewer()
     {
-        var token = await FetchTestToken("e2e-viewer", "viewer");
+        var token = await App.GetTokenAsync("e2e-viewer", "viewer");
         await Page.EvaluateAsync($"localStorage.setItem('test_jwt_token', '{token}')");
         await Page.ReloadAsync();
     }
 
-    private async Task<string> FetchTestToken(string username, string role)
-    {
-        const int maxAttempts = 3;
-        Exception? lastEx = null;
-
-        for (int attempt = 1; attempt <= maxAttempts; attempt++)
-        {
-            try
-            {
-                var response = await Page.APIRequest.PostAsync(
-                    $"{App.BackendUrl}/api/v1/auth/test-token",
-                    new APIRequestContextOptions
-                    {
-                        DataObject = new { username, role }
-                    });
-
-                if (!response.Ok)
-                {
-                    var text = await response.TextAsync();
-                    throw new InvalidOperationException(
-                        $"test-token returned HTTP {response.Status}: {text}");
-                }
-
-                var body = await response.JsonAsync();
-                return body?.GetProperty("token").GetString()
-                    ?? throw new InvalidOperationException("test-token response had no 'token' field");
-            }
-            catch (Exception ex) when (attempt < maxAttempts)
-            {
-                lastEx = ex;
-                await Task.Delay(TimeSpan.FromSeconds(2 * attempt));
-            }
-        }
-
-        throw new InvalidOperationException(
-            $"Failed to obtain test token after {maxAttempts} attempts", lastEx);
-    }
-
-    protected async Task WaitForLoading()
+    protected async Task WaitForLoading(float timeoutMs = 10000)
     {
         // Wait for any spinners/skeletons to disappear; swallow timeout in case of persistent
         // loading states (e.g. Devices page with no real device connected in CI)
@@ -97,7 +60,7 @@ public abstract class E2eTestBase : IAsyncLifetime
             await Page.WaitForFunctionAsync(@"() => {
                 const spinners = document.querySelectorAll('[class*=""spinner""], [class*=""skeleton""], [class*=""loading""]');
                 return spinners.length === 0 || [...spinners].every(el => getComputedStyle(el).display === 'none');
-            }", null, new PageWaitForFunctionOptions { Timeout = 10000 });
+            }", null, new PageWaitForFunctionOptions { Timeout = timeoutMs });
         }
         catch (TimeoutException) { /* ignore — page may have persistent loading indicators */ }
     }

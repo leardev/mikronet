@@ -15,7 +15,11 @@ var backend = builder.AddProject<Projects.MikrotikNetwork_Api>("backend", launch
     .WithHttpHealthCheck("/api/v1/auth/status")
     .WaitFor(postgres);
 
-var frontend = builder.AddViteApp("frontend", "../../frontend")
+// "preview" serves a production build (used by the e2e tests): the dev server transforms every module
+// for each fresh browser context, which dominates page-load time under test
+var frontendScript = builder.Configuration["Frontend:Mode"] == "preview" ? "preview:e2e" : "dev";
+
+var frontend = builder.AddViteApp("frontend", "../../frontend", frontendScript)
     .WithNpm(install: false)
     .WithExternalHttpEndpoints()
     .WithEnvironment("API_TARGET", backend.GetEndpoint("http"))
