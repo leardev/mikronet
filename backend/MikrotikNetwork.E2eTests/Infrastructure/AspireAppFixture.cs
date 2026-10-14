@@ -14,6 +14,8 @@ namespace MikrotikNetwork.E2eTests.Infrastructure;
 public class AspireAppFixture : IAsyncLifetime
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
+    // A failed start is shared too, so the remaining classes fail fast instead of retrying it
+    private static Task<SharedStack>? _starting;
     private static SharedStack? _shared;
     private static int _users;
 
@@ -31,7 +33,8 @@ public class AspireAppFixture : IAsyncLifetime
         await Gate.WaitAsync();
         try
         {
-            _shared ??= await SharedStack.StartAsync();
+            _starting ??= SharedStack.StartAsync();
+            _shared = await _starting;
             _users++;
         }
         finally { Gate.Release(); }
@@ -45,6 +48,7 @@ public class AspireAppFixture : IAsyncLifetime
             if (--_users > 0 || _shared is null) return;
             await _shared.DisposeAsync();
             _shared = null;
+            _starting = null;
         }
         finally { Gate.Release(); }
     }
