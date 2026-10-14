@@ -18,11 +18,19 @@ public sealed class RouterOsClient : IDisposable
 
     private readonly TcpClient _tcp;
     private readonly NetworkStream _stream;
+    // Every API word starts with a 1-5 byte length; unbuffered, each of those is its own socket read
+    private readonly BufferedStream _reader;
+    private readonly byte[] _oneByte = new byte[1];
+    private readonly Dictionary<string, List<Dictionary<string, string>>> _pollCache = new(StringComparer.Ordinal);
+
+    /// <summary>When the router last answered a command; lets callers skip a liveness probe on a busy connection.</summary>
+    public DateTime LastActivityUtc { get; private set; } = DateTime.UtcNow;
 
     private RouterOsClient(TcpClient tcp)
     {
         _tcp = tcp;
         _stream = tcp.GetStream();
+        _reader = new BufferedStream(_stream, 64 * 1024);
     }
 
     public static async Task<RouterOsClient> ConnectAsync(string host, int port, TimeSpan timeout, CancellationToken ct)
@@ -33,6 +41,8 @@ public sealed class RouterOsClient : IDisposable
         await tcp.ConnectAsync(host, port, cts.Token);
         tcp.ReceiveTimeout = (int)timeout.TotalMilliseconds;
         tcp.SendTimeout = (int)timeout.TotalMilliseconds;
+        // Request/response protocol: Nagle + the router's delayed ACK would stall every command ~40 ms
+        tcp.NoDelay = true;
 
         // Enable TCP keepalive to prevent cloud NAT/firewall idle timeouts
         // from silently dropping long-lived streaming connections (e.g. /log/listen)
@@ -57,10 +67,7 @@ public sealed class RouterOsClient : IDisposable
     public async Task LoginAsync(string username, string password, CancellationToken ct)
     {
         // Post-6.43 plaintext login
-        await SendWordAsync("/login", ct);
-        await SendWordAsync($"=name={username}", ct);
-        await SendWordAsync($"=password={password}", ct);
-        await SendWordAsync("", ct); // end of sentence
+        await SendSentenceAsync(["/login", $"=name={username}", $"=password={password}"], ct);
 
         var response = await ReadSentenceAsync(ct);
 
@@ -74,10 +81,7 @@ public sealed class RouterOsClient : IDisposable
             var challenge = retWord[5..];
             var hash = ComputeMd5Hash(password, challenge);
 
-            await SendWordAsync("/login", ct);
-            await SendWordAsync($"=name={username}", ct);
-            await SendWordAsync($"=response={hash}", ct);
-            await SendWordAsync("", ct);
+            await SendSentenceAsync(["/login", $"=name={username}", $"=response={hash}"], ct);
 
             response = await ReadSentenceAsync(ct);
         }
@@ -95,8 +99,7 @@ public sealed class RouterOsClient : IDisposable
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(CommandTimeout);
         var token = cts.Token;
-        await SendWordAsync(command, token);
-        await SendWordAsync("", token);
+        await SendSentenceAsync([command], token);
         return await ReadResponseAsync(token);
     }
 
@@ -106,10 +109,7 @@ public sealed class RouterOsClient : IDisposable
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(CommandTimeout);
         var token = cts.Token;
-        await SendWordAsync(command, token);
-        foreach (var (k, v) in args)
-            await SendWordAsync($"={k}={v}", token);
-        await SendWordAsync("", token);
+        await SendSentenceAsync([command, .. args.Select(a => $"={a.Key}={a.Value}")], token);
         return await ReadResponseAsync(token);
     }
 
@@ -119,12 +119,26 @@ public sealed class RouterOsClient : IDisposable
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(CommandTimeout);
         var token = cts.Token;
-        await SendWordAsync(command, token);
-        foreach (var word in words)
-            await SendWordAsync(word, token);
-        await SendWordAsync("", token);
+        await SendSentenceAsync([command, .. words], token);
         return await ReadResponseAsync(token);
     }
+
+    /// <summary>
+    /// Like <see cref="ExecuteWordsAsync"/>, but answered from memory if the same read already ran since
+    /// <see cref="ClearPollCache"/>. For configuration tables that several pollers read within one cycle
+    /// (addresses, interfaces, routes). Callers must treat the result as read-only.
+    /// </summary>
+    public async Task<List<Dictionary<string, string>>> ExecuteCachedAsync(string command, CancellationToken ct, params string[] words)
+    {
+        var key = words.Length == 0 ? command : $"{command}\n{string.Join('\n', words)}";
+        if (_pollCache.TryGetValue(key, out var cached)) return cached;
+        var result = await ExecuteWordsAsync(command, words, ct);
+        _pollCache[key] = result;
+        return result;
+    }
+
+    /// <summary>Forget memoized reads; call at the start of each poll cycle.</summary>
+    public void ClearPollCache() => _pollCache.Clear();
 
     private async Task<List<Dictionary<string, string>>> ReadResponseAsync(CancellationToken ct)
     {
@@ -156,6 +170,7 @@ public sealed class RouterOsClient : IDisposable
             }
             else if (sentence[0] == "!done")
             {
+                LastActivityUtc = DateTime.UtcNow;
                 // Also capture attributes from !done (e.g., single-result commands)
                 if (sentence.Count > 1 && results.Count == 0)
                 {
@@ -217,8 +232,7 @@ public sealed class RouterOsClient : IDisposable
         string command,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
-        await SendWordAsync(command, ct);
-        await SendWordAsync("", ct); // end of sentence
+        await SendSentenceAsync([command], ct);
 
         while (!ct.IsCancellationRequested)
         {
@@ -267,13 +281,23 @@ public sealed class RouterOsClient : IDisposable
 
     // --- Protocol implementation ---
 
-    private async Task SendWordAsync(string word, CancellationToken ct)
+    /// <summary>Encodes the whole sentence (words + empty terminator) and sends it in a single write.</summary>
+    private async Task SendSentenceAsync(IReadOnlyList<string> words, CancellationToken ct)
     {
-        var bytes = Encoding.UTF8.GetBytes(word);
-        var lenBytes = EncodeLength(bytes.Length);
-        await _stream.WriteAsync(lenBytes, ct);
-        if (bytes.Length > 0)
-            await _stream.WriteAsync(bytes, ct);
+        await _stream.WriteAsync(EncodeSentence(words), ct);
+    }
+
+    public static byte[] EncodeSentence(IReadOnlyList<string> words)
+    {
+        using var ms = new MemoryStream();
+        foreach (var word in words)
+        {
+            var bytes = Encoding.UTF8.GetBytes(word);
+            ms.Write(EncodeLength(bytes.Length));
+            ms.Write(bytes);
+        }
+        ms.WriteByte(0);
+        return ms.ToArray();
     }
 
     private async Task<List<string>> ReadSentenceAsync(CancellationToken ct)
@@ -297,7 +321,7 @@ public sealed class RouterOsClient : IDisposable
         var read = 0;
         while (read < len)
         {
-            var n = await _stream.ReadAsync(buf.AsMemory(read, (int)(len - read)), ct);
+            var n = await _reader.ReadAsync(buf.AsMemory(read, (int)(len - read)), ct);
             if (n == 0) throw new IOException("Connection closed");
             read += n;
         }
@@ -342,10 +366,10 @@ public sealed class RouterOsClient : IDisposable
 
     private async Task<byte> ReadByteAsync(CancellationToken ct)
     {
-        var buf = new byte[1];
-        var n = await _stream.ReadAsync(buf, ct);
+        // Completes synchronously from the buffer for all but the first byte of each network chunk
+        var n = await _reader.ReadAsync(_oneByte, ct);
         if (n == 0) throw new IOException("Connection closed");
-        return buf[0];
+        return _oneByte[0];
     }
 
     private static byte[] EncodeLength(int length)
@@ -375,6 +399,7 @@ public sealed class RouterOsClient : IDisposable
 
     public void Dispose()
     {
+        _reader.Dispose();
         _stream.Dispose();
         _tcp.Dispose();
     }

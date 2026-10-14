@@ -120,4 +120,66 @@ public class RouterOsClientTests
         Assert.NotNull(result);
         Assert.InRange(result.Length, 1, 5);
     }
+
+    [Fact]
+    public void EncodeSentence_LengthPrefixedWordsAndTerminator()
+    {
+        var bytes = RouterOsClient.EncodeSentence(["/ip/address/print", "?dynamic=true"]);
+
+        Assert.Equal([17, .. "/ip/address/print"u8.ToArray(), 13, .. "?dynamic=true"u8.ToArray(), 0], bytes);
+    }
+
+    /// <summary>Minimal fake router: answers every sentence with two !re rows and !done in a single write.</summary>
+    private static async Task<(int Port, Func<List<List<string>>> Received, Task Server)> StartFakeRouterAsync(CancellationToken ct)
+    {
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        var received = new List<List<string>>();
+        var server = Task.Run(async () =>
+        {
+            using var socket = await listener.AcceptTcpClientAsync(ct);
+            var stream = socket.GetStream();
+            while (!ct.IsCancellationRequested)
+            {
+                var sentence = new List<string>();
+                while (true)
+                {
+                    var len = stream.ReadByte();
+                    if (len <= 0) break;
+                    var buf = new byte[len];
+                    await stream.ReadExactlyAsync(buf, ct);
+                    sentence.Add(System.Text.Encoding.UTF8.GetString(buf));
+                }
+                if (sentence.Count == 0) return;
+                lock (received) received.Add(sentence);
+                var reply = RouterOsClient.EncodeSentence(["!re", "=address=10.0.0.1/24", "=interface=bridge"])
+                    .Concat(RouterOsClient.EncodeSentence(["!re", "=address=192.168.1.1/24", "=interface=ether2"]))
+                    .Concat(RouterOsClient.EncodeSentence(["!done"]))
+                    .ToArray();
+                await stream.WriteAsync(reply, ct);
+            }
+            listener.Stop();
+        }, ct);
+        await Task.Yield();
+        return (port, () => { lock (received) return [.. received]; }, server);
+    }
+
+    [Fact]
+    public async Task ExecuteCachedAsync_ParsesRows_AndAsksTheRouterOncePerPoll()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var (port, received, _) = await StartFakeRouterAsync(cts.Token);
+        using var client = await RouterOsClient.ConnectAsync("127.0.0.1", port, TimeSpan.FromSeconds(5), cts.Token);
+
+        var first = await client.ExecuteCachedAsync("/ip/address/print", cts.Token);
+        var second = await client.ExecuteCachedAsync("/ip/address/print", cts.Token);
+        client.ClearPollCache();
+        var third = await client.ExecuteCachedAsync("/ip/route/print", cts.Token, "?dst-address=0.0.0.0/0");
+
+        Assert.Same(first, second);
+        Assert.Equal(["10.0.0.1/24", "192.168.1.1/24"], first.Select(r => r["address"]));
+        Assert.Equal(2, third.Count);
+        Assert.Equal([["/ip/address/print"], ["/ip/route/print", "?dst-address=0.0.0.0/0"]], received());
+    }
 }

@@ -21,6 +21,8 @@ public sealed class GeoIpService : IDisposable
     private Reader? _reader;
     private readonly string? _dbPath;
     private readonly ILogger<GeoIpService> _logger;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, GeoIpResult?> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxCacheEntries = 100_000;
 
     public GeoIpService(IConfiguration config, ILogger<GeoIpService> logger)
     {
@@ -43,6 +45,7 @@ public sealed class GeoIpService : IDisposable
             _reader?.Dispose();
             _reader = null;
             TryLoadReader();
+            _cache.Clear();
         }
         finally
         {
@@ -73,6 +76,17 @@ public sealed class GeoIpService : IDisposable
     public GeoIpResult? Lookup(string ipString)
     {
         if (_reader == null) return null;
+        // The connection poll asks for the same few thousand peers every 5 s; each miss deserializes
+        // an MMDB record into a dictionary. The data only changes when the database is reloaded.
+        if (_cache.TryGetValue(ipString, out var cached)) return cached;
+        var result = LookupUncached(ipString);
+        if (_cache.Count >= MaxCacheEntries) _cache.Clear();
+        _cache[ipString] = result;
+        return result;
+    }
+
+    private GeoIpResult? LookupUncached(string ipString)
+    {
         if (!IPAddress.TryParse(ipString, out var ip)) return null;
 
         if (IsPrivateIp(ip)) return null;

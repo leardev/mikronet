@@ -12,6 +12,11 @@ namespace MikrotikNetwork.Api.Services.Polling;
 public sealed class RouterOsPoller : IDevicePoller
 {
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan LivenessProbeAfter = TimeSpan.FromSeconds(30);
+
+    // Only the default routes matter here; filtering on the router keeps BGP/OSPF tables off the wire
+    private const string DefaultRoute4Query = "?dst-address=0.0.0.0/0";
+    private const string DefaultRoute6Query = "?dst-address=::/0";
 
     private static readonly HashSet<string> LanInterfaceTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -33,6 +38,7 @@ public sealed class RouterOsPoller : IDevicePoller
     {
         var device = context.Device;
         var client = await GetOrConnectAsync(device, context.DecryptedPassword, ct);
+        client.ClearPollCache();
 
         // System info
         var (cpu, memUsed, memTotal, uptime, model, firmware, serial, mac) = await PollSystemInfoAsync(client, device, ct);
@@ -110,6 +116,10 @@ public sealed class RouterOsPoller : IDevicePoller
     {
         if (_persistentClients.TryGetValue(device.Id, out var existing))
         {
+            // Answered within the last poll or two: the connection is alive, skip the probe round trip.
+            // A connection that died since then fails the poll, which disposes it (DevicePollingService).
+            if (DateTime.UtcNow - existing.LastActivityUtc < LivenessProbeAfter)
+                return existing;
             try
             {
                 await existing.ExecuteAsync("/system/identity/print", ct);
@@ -171,7 +181,7 @@ public sealed class RouterOsPoller : IDevicePoller
         {
             try
             {
-                var ifaces = await client.ExecuteAsync("/interface/print", ct);
+                var ifaces = await client.ExecuteCachedAsync("/interface/print", ct);
                 mac = ifaces
                     .Where(i => i.ContainsKey("mac-address") && i.TryGetValue("type", out var t) && t == "ether")
                     .Select(i => i["mac-address"])
@@ -199,7 +209,7 @@ public sealed class RouterOsPoller : IDevicePoller
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             try
             {
-                allListMembers = await client.ExecuteAsync("/interface/list/member/print", ct);
+                allListMembers = await client.ExecuteCachedAsync("/interface/list/member/print", ct);
                 foreach (var member in allListMembers)
                 {
                     if (!member.TryGetValue("list", out var list)) continue;
@@ -226,7 +236,7 @@ public sealed class RouterOsPoller : IDevicePoller
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             try
             {
-                allListMembers ??= await client.ExecuteAsync("/interface/list/member/print", ct);
+                allListMembers ??= await client.ExecuteCachedAsync("/interface/list/member/print", ct);
                 foreach (var member in allListMembers)
                 {
                     if (!member.TryGetValue("list", out var list)) continue;
@@ -252,7 +262,7 @@ public sealed class RouterOsPoller : IDevicePoller
 
         try
         {
-            var interfaces = await client.ExecuteAsync("/interface/print", ct);
+            var interfaces = await client.ExecuteCachedAsync("/interface/print", ct);
             foreach (var iface in interfaces)
             {
                 if (!iface.TryGetValue("name", out var name)) continue;
@@ -280,15 +290,15 @@ public sealed class RouterOsPoller : IDevicePoller
     /// <summary>Queries the router for the evidence <see cref="DetectWanInterfaces"/> needs; each table is optional.</summary>
     private async Task<HashSet<string>> DetectWanInterfacesAsync(RouterOsClient client, CancellationToken ct)
     {
-        async Task<List<Dictionary<string, string>>> TryFetch(string command)
+        async Task<List<Dictionary<string, string>>> TryFetch(string command, params string[] words)
         {
-            try { return await client.ExecuteAsync(command, ct); }
+            try { return await client.ExecuteCachedAsync(command, ct, words); }
             catch { return []; } // IPv6, DHCP or PPPoE may simply not be configured
         }
 
         var wan = DetectWanInterfaces(
-            await TryFetch("/ip/route/print"),
-            await TryFetch("/ipv6/route/print"),
+            await TryFetch("/ip/route/print", DefaultRoute4Query),
+            await TryFetch("/ipv6/route/print", DefaultRoute6Query),
             await TryFetch("/ip/dhcp-client/print"),
             await TryFetch("/interface/pppoe-client/print"),
             await TryFetch("/ip/dhcp-server/print"));
@@ -353,7 +363,7 @@ public sealed class RouterOsPoller : IDevicePoller
         var ownIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            var addresses = await client.ExecuteAsync("/ip/address/print", ct);
+            var addresses = await client.ExecuteCachedAsync("/ip/address/print", ct);
             foreach (var addr in addresses)
             {
                 if (!addr.TryGetValue("address", out var cidr)) continue;
@@ -366,7 +376,7 @@ public sealed class RouterOsPoller : IDevicePoller
 
         try
         {
-            var addresses6 = await client.ExecuteAsync("/ipv6/address/print", ct);
+            var addresses6 = await client.ExecuteCachedAsync("/ipv6/address/print", ct);
             foreach (var addr in addresses6)
             {
                 if (!addr.TryGetValue("address", out var cidr)) continue;
@@ -681,7 +691,7 @@ public sealed class RouterOsPoller : IDevicePoller
             // Primary: find the 0.0.0.0/0 route with the lowest distance (main route wins)
             try
             {
-                var routes = await client.ExecuteAsync("/ip/route/print", ct);
+                var routes = await client.ExecuteCachedAsync("/ip/route/print", ct, DefaultRoute4Query);
                 var defaultRoute = routes
                     .Where(r =>
                         r.TryGetValue("dst-address", out var dst) && dst == "0.0.0.0/0" &&
@@ -723,7 +733,7 @@ public sealed class RouterOsPoller : IDevicePoller
                     {
                         try
                         {
-                            var dhcpClients = await client.ExecuteAsync("/ip/dhcp-client/print", ct);
+                            var dhcpClients = await client.ExecuteCachedAsync("/ip/dhcp-client/print", ct);
                             var active = dhcpClients.FirstOrDefault(d =>
                                 d.TryGetValue("status", out var s) && s == "bound" &&
                                 d.TryGetValue("interface", out var di) &&
@@ -745,7 +755,7 @@ public sealed class RouterOsPoller : IDevicePoller
                     // Fallback: get IP from address list (skip disabled entries)
                     if (wanIp == null && wanIface != null)
                     {
-                        var addresses = await client.ExecuteAsync("/ip/address/print", ct);
+                        var addresses = await client.ExecuteCachedAsync("/ip/address/print", ct);
                         var wanAddr = addresses.FirstOrDefault(a =>
                             a.TryGetValue("interface", out var ai) &&
                             string.Equals(ai, wanIface, StringComparison.OrdinalIgnoreCase) &&
@@ -767,7 +777,7 @@ public sealed class RouterOsPoller : IDevicePoller
                 {
                     var wanListNames = device.WanInterfaceList
                         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    var listMembers = await client.ExecuteAsync("/interface/list/member/print", ct);
+                    var listMembers = await client.ExecuteCachedAsync("/interface/list/member/print", ct);
                     string? configuredWanIface = null;
                     foreach (var member in listMembers)
                     {
@@ -782,7 +792,7 @@ public sealed class RouterOsPoller : IDevicePoller
                     if (configuredWanIface != null)
                     {
                         wanIface = configuredWanIface;
-                        var addresses = await client.ExecuteAsync("/ip/address/print", ct);
+                        var addresses = await client.ExecuteCachedAsync("/ip/address/print", ct);
                         var wanAddr = addresses.FirstOrDefault(a =>
                             a.TryGetValue("interface", out var ai) &&
                             string.Equals(ai, wanIface, StringComparison.OrdinalIgnoreCase));
@@ -831,7 +841,7 @@ public sealed class RouterOsPoller : IDevicePoller
             {
                 try
                 {
-                    var ifaces = await client.ExecuteAsync("/interface/print", ct);
+                    var ifaces = await client.ExecuteCachedAsync("/interface/print", ct);
                     var wanIfaceData = ifaces.FirstOrDefault(i =>
                         i.TryGetValue("name", out var n) && string.Equals(n, wanIface, StringComparison.OrdinalIgnoreCase));
                     if (wanIfaceData != null && wanIfaceData.TryGetValue("last-link-up-time", out var linkUp))
@@ -866,7 +876,7 @@ public sealed class RouterOsPoller : IDevicePoller
 
         try
         {
-            var routes = await client.ExecuteAsync("/ipv6/route/print", ct);
+            var routes = await client.ExecuteCachedAsync("/ipv6/route/print", ct, DefaultRoute6Query);
             var defaultRoute = routes
                 .Where(r =>
                     r.TryGetValue("dst-address", out var dst) && dst == "::/0" &&
@@ -895,7 +905,7 @@ public sealed class RouterOsPoller : IDevicePoller
         string? ipv6Address = null;
         try
         {
-            var addresses = await client.ExecuteAsync("/ipv6/address/print", ct);
+            var addresses = await client.ExecuteCachedAsync("/ipv6/address/print", ct);
             var candidates = addresses.Where(a =>
                 !(a.TryGetValue("link-local", out var ll) && ll == "true") &&
                 !(a.TryGetValue("disabled", out var dis) && dis == "true") &&

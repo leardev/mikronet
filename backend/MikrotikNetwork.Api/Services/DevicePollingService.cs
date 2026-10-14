@@ -789,7 +789,7 @@ public partial class DevicePollingService(
         var countBefore = _dnsReverseMap.Count;
         try
         {
-            var entries = await client.ExecuteAsync("/ip/dns/cache/print", ct);
+            var entries = await client.ExecuteWordsAsync("/ip/dns/cache/print", DnsProplist, ct);
             foreach (var entry in entries)
             {
                 entry.TryGetValue("name", out var name);
@@ -818,7 +818,7 @@ public partial class DevicePollingService(
         // (e.g. servers/VMs with static IPs that are manually registered in RouterOS DNS)
         try
         {
-            var staticEntries = await client.ExecuteAsync("/ip/dns/static/print", ct);
+            var staticEntries = await client.ExecuteWordsAsync("/ip/dns/static/print", DnsProplist, ct);
             foreach (var entry in staticEntries)
             {
                 entry.TryGetValue("name", out var name);
@@ -843,6 +843,15 @@ public partial class DevicePollingService(
     }
 
     // ========== Address lists (IDS) ==========
+
+    // Conntrack rows carry ~30 fields (packet counters, rates, flags); only these are read. Asking for
+    // fewer cuts the router's serialization work and the payload of the largest table we poll.
+    private static readonly string[] ConnectionProplist =
+    [
+        "=.proplist=protocol,src-address,dst-address,src-port,dst-port,reply-src-address,orig-bytes,repl-bytes,orig-fasttrack-bytes,repl-fasttrack-bytes,tcp-state,timeout",
+    ];
+
+    private static readonly string[] DnsProplist = ["=.proplist=name,type,data,address"];
 
     /// <summary>
     /// Reads dynamic address-list entries (added by the router's own firewall rules) for the IDS.
@@ -893,11 +902,11 @@ public partial class DevicePollingService(
 
         try
         {
-            var connections = await client.ExecuteAsync("/ip/firewall/connection/print", ct);
+            var connections = await client.ExecuteWordsAsync("/ip/firewall/connection/print", ConnectionProplist, ct);
 
             // Also collect IPv6 connections; graceful no-op if IPv6 is disabled
             List<Dictionary<string, string>> connections6 = [];
-            try { connections6 = await client.ExecuteAsync("/ipv6/firewall/connection/print", ct); }
+            try { connections6 = await client.ExecuteWordsAsync("/ipv6/firewall/connection/print", ConnectionProplist, ct); }
             catch { /* IPv6 not enabled */ }
 
             // Merge both tables — processing is identical; addresses are just wider
@@ -917,7 +926,7 @@ public partial class DevicePollingService(
             var geoAgg = new Dictionary<string, (string? CountryName, long TxBytes, long RxBytes, long Count)>();
 
             // Debug: log first connection's raw fields to diagnose classification
-            if (allConnections.Count > 0)
+            if (allConnections.Count > 0 && logger.IsEnabled(LogLevel.Debug))
             {
                 var sample = allConnections[0];
                 var keys = string.Join(", ", sample.Select(kv => $"{kv.Key}={kv.Value}"));
@@ -932,6 +941,8 @@ public partial class DevicePollingService(
                  bool IsRouterOwn, int? SrcPort, bool HasNewConn, double? Timeout, bool IsInbound)>();
 
             int skippedNoProto = 0, skippedSrcNotLocal = 0;
+            // Keys of rows whose byte baseline is tracked; anything else in _prevConnectionBytes has closed
+            var activeKeys = new HashSet<string>(allConnections.Count, StringComparer.Ordinal);
             foreach (var conn in allConnections)
             {
                 conn.TryGetValue("protocol", out var protocol);
@@ -1015,6 +1026,7 @@ public partial class DevicePollingService(
 
                 // Build a unique key for this connection to track deltas
                 var connKey = $"{srcAddrRaw}:{srcPortStr}:{dstAddrRaw}:{dstPortStr}:{proto}";
+                activeKeys.Add(connKey);
                 var deviceConnBytes = _prevConnectionBytes.GetOrAdd(device.Id, _ => new ConcurrentDictionary<string, long>());
                 var isNewConn = !deviceConnBytes.TryGetValue(connKey, out var prevTotal);
                 var currentTotal = totalTx + totalRx;
@@ -1133,17 +1145,6 @@ public partial class DevicePollingService(
             }
 
             // Clean up stale connection keys (connections that have closed)
-            var activeKeys = new HashSet<string>();
-            foreach (var conn in allConnections)
-            {
-                conn.TryGetValue("protocol", out var p);
-                conn.TryGetValue("src-address", out var s);
-                conn.TryGetValue("dst-address", out var d);
-                conn.TryGetValue("src-port", out var sp);
-                conn.TryGetValue("dst-port", out var dpp);
-                if (s != null && d != null)
-                    activeKeys.Add($"{s}:{sp}:{d}:{dpp}:{p ?? "tcp"}");
-            }
             if (_prevConnectionBytes.TryGetValue(device.Id, out var devConnBytes))
             {
                 foreach (var key in devConnBytes.Keys)
@@ -2058,7 +2059,7 @@ public partial class DevicePollingService(
         // IPv4 addresses
         try
         {
-            var addresses = await client.ExecuteAsync("/ip/address/print", ct);
+            var addresses = await client.ExecuteCachedAsync("/ip/address/print", ct);
             foreach (var addr in addresses)
             {
                 if (lanInterfaces.Count > 0 && addr.TryGetValue("interface", out var iface) && !lanInterfaces.Contains(iface)) continue;
@@ -2070,7 +2071,7 @@ public partial class DevicePollingService(
         // IPv6 addresses — graceful no-op if IPv6 is disabled
         try
         {
-            var addresses6 = await client.ExecuteAsync("/ipv6/address/print", ct);
+            var addresses6 = await client.ExecuteCachedAsync("/ipv6/address/print", ct);
             foreach (var addr in addresses6)
             {
                 if (lanInterfaces.Count > 0 && addr.TryGetValue("interface", out var iface) && !lanInterfaces.Contains(iface)) continue;
