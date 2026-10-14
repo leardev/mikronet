@@ -13,7 +13,12 @@ import { SkeletonChart } from './components/ui';
  * globe alone is most of the bundle). The rest are prefetched once the browser is idle, so
  * clicking through the sidebar never waits on a download.
  */
-const pageLoaders = {
+type PageLoader = () => Promise<{ default: ComponentType }>;
+
+// Declared loader types: with `satisfies`, TS 7 may infer a union for entries that lazy() rejects
+const definePages = <K extends string>(loaders: Record<K, PageLoader>) => loaders;
+
+const pageLoaders = definePages({
   dashboard: () => import('./pages/DashboardPage').then(m => ({ default: m.DashboardPage })),
   clients: () => import('./pages/ClientsPage').then(m => ({ default: m.ClientsPage })),
   traffic: () => import('./pages/TrafficPage').then(m => ({ default: m.TrafficPage })),
@@ -26,7 +31,7 @@ const pageLoaders = {
   logs: () => import('./pages/LogsPage').then(m => ({ default: m.LogsPage })),
   reports: () => import('./pages/ReportsPage').then(m => ({ default: m.ReportsPage })),
   settings: () => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })),
-} satisfies Record<string, () => Promise<{ default: ComponentType }>>;
+});
 
 const DashboardPage = lazy(pageLoaders.dashboard);
 const ClientsPage = lazy(pageLoaders.clients);
