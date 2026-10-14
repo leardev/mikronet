@@ -254,4 +254,46 @@ public class TopologyControllerTests
         var clientLink = Assert.Single(topo.Links, l => l.LocalInterface == "ether5");
         Assert.Equal(switchId, clientLink.SourceDeviceId);
     }
+
+    [Fact]
+    public async Task GetTopology_NeighborMatchesKnownNodesByIdentityAndIp_NoDuplicates()
+    {
+        var db = TestDbContextFactory.Create();
+        var gwId = Guid.NewGuid();
+        var swId = Guid.NewGuid();
+        var configId = Guid.NewGuid();
+        db.Devices.AddRange(
+            new Device { Id = gwId, Name = "gw01.example.com", Host = "10.8.100.1", Port = 8728, Username = "admin", EncryptedPassword = "x", DeviceType = DeviceType.RouterOsRouter, Status = DeviceStatus.Online },
+            new Device { Id = swId, Name = "sw01.example.com", Host = "sw01.example.com", Port = 8728, Username = "admin", EncryptedPassword = "x", DeviceType = DeviceType.RouterOsSwitch, Status = DeviceStatus.Online }
+        );
+        db.UnifiConfigs.Add(new UnifiConfig
+        {
+            Id = configId, ApiHost = "https://10.0.1.1", EncryptedApiKey = "x",
+            SiteName = "default", ConnectionStatus = "Connected"
+        });
+        db.UnifiDevices.Add(new UnifiDevice
+        {
+            Id = 7, UnifiConfigId = configId, Mac = "AA:BB:CC:DD:EE:07", Name = "First Floor",
+            Ip = "10.8.100.11", DeviceType = "uap", Status = "Online"
+        });
+        db.TopologyLinks.AddRange(
+            // Switch seen from the gateway via link-local IPv6 only
+            new TopologyLink { DeviceId = gwId, LocalInterface = "sfp-sfpplus1", RemoteIdentity = "sw01.example.com", RemoteIp = "fe80::7a9a:18ff:fed5:719e", RemotePlatform = "MikroTik", LastSeenAt = DateTime.UtcNow },
+            // Gateway seen from the switch without an IP
+            new TopologyLink { DeviceId = swId, LocalInterface = "sfp-sfpplus1", RemoteIdentity = "gw01.example.com", RemotePlatform = "MikroTik", LastSeenAt = DateTime.UtcNow },
+            // UniFi AP advertises its identity without the space
+            new TopologyLink { DeviceId = swId, LocalInterface = "ether3", RemoteIdentity = "FirstFloor", RemoteIp = "10.8.100.11", LastSeenAt = DateTime.UtcNow }
+        );
+        await db.SaveChangesAsync();
+
+        var controller = new TopologyController(db);
+        var result = await controller.GetTopology();
+        var okResult = Assert.IsType<OkObjectResult>(result.Result);
+        var topo = Assert.IsType<TopologyDto>(okResult.Value);
+
+        Assert.DoesNotContain(topo.Nodes, n => n.IsDiscovered);
+        var apNodeId = Guid.Parse("00000000-0000-0000-0000-000000000007");
+        Assert.Contains(topo.Links, l => l.SourceDeviceId == swId && l.EffectiveTargetId == apNodeId);
+        Assert.Contains(topo.Links, l => l.EffectiveTargetId == swId || l.EffectiveTargetId == gwId);
+    }
 }

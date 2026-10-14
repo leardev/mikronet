@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -38,6 +39,7 @@ public class TopologyController(AppDbContext db) : ControllerBase
         // All known node IDs
         var allNodes = devices.Concat(unifiDevices).ToList();
         var knownIds = new HashSet<Guid>(allNodes.Select(n => n.Id));
+        var resolveNeighbor = BuildNeighborResolver(allNodes);
 
         // Synthesize nodes for unmatched LLDP/CDP neighbors.
         // Key on identity+platform (not IP) so IPv4 and IPv6 entries for the
@@ -46,6 +48,14 @@ public class TopologyController(AppDbContext db) : ControllerBase
         {
             if (link.TargetDeviceId != null && knownIds.Contains(link.TargetDeviceId.Value))
                 continue;
+
+            // The poller only matches by Host IP / base MAC, which misses devices added by
+            // hostname, neighbors reported via link-local IPv6, and all UniFi devices.
+            if (resolveNeighbor(link.RemoteIp, link.RemoteIdentity) is { } existingId)
+            {
+                link.ResolvedTargetId = existingId;
+                continue;
+            }
 
             // Identity-based key (IP-agnostic) so the same device seen via v4 and v6 merges
             var key = $"neighbor:{link.RemoteIdentity ?? link.RemoteIp ?? ""}:{link.RemotePlatform ?? ""}";
@@ -159,7 +169,7 @@ public class TopologyController(AppDbContext db) : ControllerBase
         foreach (var link in links)
         {
             devicesWithLinks.Add(link.SourceDeviceId);
-            if (link.TargetDeviceId != null) devicesWithLinks.Add(link.TargetDeviceId.Value);
+            if (link.EffectiveTargetId != null) devicesWithLinks.Add(link.EffectiveTargetId.Value);
         }
 
         var deviceTypeById = allNodes.ToDictionary(n => n.Id, n => n.DeviceType);
@@ -363,6 +373,65 @@ public class TopologyController(AppDbContext db) : ControllerBase
 
         return Ok(new TopologyDto(allNodes, links));
     }
+
+    /// <summary>
+    /// Matches an LLDP/CDP neighbor to a known node by IP, then by identity vs. node name/host.
+    /// Names are compared ignoring case and punctuation ("FirstFloor" == "First Floor"), and
+    /// by first DNS label ("sw01.example.com" == "sw01"). Ambiguous names never match.
+    /// </summary>
+    private static Func<string?, string?, Guid?> BuildNeighborResolver(IEnumerable<TopologyNodeDto> nodes)
+    {
+        var byIp = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        var byName = new Dictionary<string, Guid?>();
+
+        void AddName(string? name, Guid id)
+        {
+            foreach (var key in NameKeys(name))
+            {
+                if (byName.TryGetValue(key, out var existing) && existing != id)
+                    byName[key] = null;
+                else
+                    byName[key] = id;
+            }
+        }
+
+        foreach (var node in nodes)
+        {
+            if (IPAddress.TryParse(node.Host, out _))
+                byIp.TryAdd(node.Host, node.Id);
+            else
+                AddName(node.Host, node.Id);
+            AddName(node.Name, node.Id);
+        }
+
+        return (ip, identity) =>
+        {
+            if (!string.IsNullOrEmpty(ip) && byIp.TryGetValue(ip, out var ipMatch))
+                return ipMatch;
+            foreach (var key in NameKeys(identity))
+            {
+                if (byName.TryGetValue(key, out var nameMatch))
+                    return nameMatch;
+            }
+            return null;
+        };
+    }
+
+    private static IEnumerable<string> NameKeys(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) yield break;
+        var full = NormalizeName(name);
+        if (full.Length > 0) yield return full;
+        var dot = name.IndexOf('.');
+        if (dot > 0)
+        {
+            var label = NormalizeName(name[..dot]);
+            if (label.Length > 0 && label != full) yield return label;
+        }
+    }
+
+    private static string NormalizeName(string name) =>
+        new(name.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 
     private static Guid DeterministicGuid(string input)
     {
