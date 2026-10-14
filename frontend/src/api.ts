@@ -333,6 +333,7 @@ export interface DataPurgeResultDto {
   arpEntriesDeleted: number;
   clientSessionsDeleted: number;
   dnsQueriesDeleted: number;
+  idsIncidentsDeleted: number;
 }
 
 export interface ActiveGeoCountryDto {
@@ -935,6 +936,11 @@ export const api = {
   getIdsIncident: (id: number) => fetchJson<IdsIncidentDetailDto>(`/ids/incidents/${id}`),
   acknowledgeIdsIncident: (id: number) => postJson<IdsIncidentDto>(`/ids/incidents/${id}/acknowledge`, {}),
   acknowledgeIdsIncidents: (filter: IdsIncidentFilter) => postJson<number>(`/ids/incidents/acknowledge${idsQuery(filter)}`, {}),
+  purgeIdsIncidents: async (resolvedOnly: boolean) => {
+    const res = await fetch(`${BASE}/ids/incidents?resolvedOnly=${resolvedOnly}`, { method: 'DELETE', headers: authHeaders() });
+    if (!res.ok) throw new Error(await extractErrorMessage(res));
+    return parseJsonBody<number>(res);
+  },
   getIdsSummary: (hours: number) => fetchJson<IdsSummaryDto>(`/ids/summary?hours=${hours}`),
   getIdsLive: () => fetchJson<IdsLiveFindingDto[]>('/ids/live'),
   getIdsRules: () => fetchJson<IdsRuleDto[]>('/ids/rules'),

@@ -67,6 +67,7 @@ public class SettingsController(AppDbContext db, IHubContext<NetworkHub> hub) : 
         var arpCutoff = now.AddDays(-ParseDays(settings, "retention.arpEntries.days", 7));
         var sessionsCutoff = now.AddDays(-ParseDays(settings, "retention.clientSessions.days", 30));
         var dnsCutoff = now.AddDays(-ParseDays(settings, "retention.dnsQueries.days", 30));
+        var idsCutoff = now.AddDays(-ParseDays(settings, "retention.ids.days", 90));
 
         var m = await db.DeviceMetrics.Where(x => x.Timestamp < metricsCutoff).ExecuteDeleteAsync();
         var l = await db.LatencyMeasurements.Where(x => x.Timestamp < latencyCutoff).ExecuteDeleteAsync();
@@ -75,10 +76,12 @@ public class SettingsController(AppDbContext db, IHubContext<NetworkHub> hub) : 
         var a = await db.ArpEntries.Where(x => x.LastSeenAt < arpCutoff).ExecuteDeleteAsync();
         var cs = await db.ClientSessions.Where(x => x.ConnectedAt < sessionsCutoff).ExecuteDeleteAsync();
         var d = await db.DnsQueries.Where(x => x.Timestamp < dnsCutoff).ExecuteDeleteAsync();
+        // Same rule as the hourly job: open incidents stay, however old
+        var ids = await db.IdsIncidents.Where(x => x.LastSeenAt < idsCutoff && x.ResolvedAt != null).ExecuteDeleteAsync();
 
-        await AuditHelper.LogAsync(db, hub, HttpContext, "Purge", "Data", null, $"Purged expired data: {m+l+t+g+a+cs+d} rows");
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Purge", "Data", null, $"Purged expired data: {m+l+t+g+a+cs+d+ids} rows");
         await db.SaveChangesAsync();
-        return Ok(new DataPurgeResultDto(m, l, t, g, a, cs, d));
+        return Ok(new DataPurgeResultDto(m, l, t, g, a, cs, d, ids));
     }
 
     [HttpPost("purge/all")]

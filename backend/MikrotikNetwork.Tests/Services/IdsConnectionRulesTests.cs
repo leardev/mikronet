@@ -19,7 +19,7 @@ public class IdsConnectionRulesTests
 
     private sealed class FakeIntel(Dictionary<string, ThreatMatch[]> ips, Dictionary<string, ThreatMatch[]>? domains = null) : IThreatIntelLookup
     {
-        public IReadOnlyList<ThreatMatch> MatchIp(string ip) => ips.GetValueOrDefault(ip) ?? [];
+        public IReadOnlyList<ThreatMatch> MatchIp(string ip, int? port = null) => ips.GetValueOrDefault(ip) ?? [];
         public IReadOnlyList<ThreatMatch> MatchDomain(string domain) => domains?.GetValueOrDefault(domain) ?? [];
     }
 

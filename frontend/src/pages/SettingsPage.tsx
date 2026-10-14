@@ -995,6 +995,17 @@ function DataRetentionTab() {
     onSuccess: (data) => { setPurgeResult(data); setConfirmReset(false); },
   });
 
+  const [confirmPurgeIds, setConfirmPurgeIds] = useState(false);
+  const [idsPurged, setIdsPurged] = useState<number | null>(null);
+  const purgeIdsMut = useMutation({
+    mutationFn: (resolvedOnly: boolean) => api.purgeIdsIncidents(resolvedOnly),
+    onSuccess: (count) => {
+      setIdsPurged(count);
+      setConfirmPurgeIds(false);
+      queryClient.invalidateQueries({ queryKey: ['ids'] });
+    },
+  });
+
   function handleDaysChange(key: typeof RETENTION_FIELDS[number]['key'], value: string) {
     const days = parseInt(value, 10);
     if (!isNaN(days) && days >= 1 && days <= 3650) {
@@ -1003,7 +1014,7 @@ function DataRetentionTab() {
   }
 
   const totalDeleted = purgeResult
-    ? purgeResult.deviceMetricsDeleted + purgeResult.latencyDeleted + purgeResult.trafficDeleted + purgeResult.geoTrafficDeleted + purgeResult.arpEntriesDeleted + purgeResult.dnsQueriesDeleted
+    ? purgeResult.deviceMetricsDeleted + purgeResult.latencyDeleted + purgeResult.trafficDeleted + purgeResult.geoTrafficDeleted + purgeResult.arpEntriesDeleted + purgeResult.dnsQueriesDeleted + (purgeResult.idsIncidentsDeleted ?? 0)
     : 0;
 
   return (
@@ -1121,6 +1132,39 @@ function DataRetentionTab() {
             </Button>
           </div>
 
+          <div className={styles.purgeDivider} />
+
+          <div className={styles.purgeRow}>
+            <div className={styles.purgeInfo}>
+              <span className={styles.settingLabel}>Purge Security Incidents</span>
+              <p className={styles.settingDesc}>
+                Delete recorded intrusion-detection incidents and their evidence. <strong>Resolved</strong> keeps anything still active;
+                <strong> all</strong> also clears active ones, which are recorded again on their next hit. Mutes and feed settings are kept.
+                {idsPurged !== null && <> Deleted {idsPurged.toLocaleString()} incident{idsPurged === 1 ? '' : 's'}.</>}
+              </p>
+            </div>
+            {!confirmPurgeIds ? (
+              <div className={styles.confirmGroup}>
+                <Button variant="secondary" onClick={() => purgeIdsMut.mutate(true)} disabled={purgeIdsMut.isPending}>
+                  <MdiIcon path={mdiDatabase} size={14} />
+                  {purgeIdsMut.isPending ? 'Purging...' : 'Purge Resolved'}
+                </Button>
+                <Button variant="danger" onClick={() => setConfirmPurgeIds(true)} disabled={purgeIdsMut.isPending}>
+                  <MdiIcon path={mdiDelete} size={14} />
+                  Purge All
+                </Button>
+              </div>
+            ) : (
+              <div className={styles.confirmGroup}>
+                <Button variant="danger" onClick={() => purgeIdsMut.mutate(false)} disabled={purgeIdsMut.isPending}>
+                  <MdiIcon path={mdiAlertOutline} size={14} />
+                  {purgeIdsMut.isPending ? 'Deleting...' : 'Confirm Purge'}
+                </Button>
+                <Button variant="secondary" onClick={() => setConfirmPurgeIds(false)}>Cancel</Button>
+              </div>
+            )}
+          </div>
+
           {purgeResult && (
             <div className={styles.purgeResult}>
               <span className={styles.purgeResultTitle}>Purge complete — {totalDeleted.toLocaleString()} records deleted</span>
@@ -1131,6 +1175,7 @@ function DataRetentionTab() {
                 <span>Geo Traffic: {purgeResult.geoTrafficDeleted.toLocaleString()}</span>
                 <span>ARP Entries: {purgeResult.arpEntriesDeleted.toLocaleString()}</span>
                 <span>DNS Queries: {purgeResult.dnsQueriesDeleted.toLocaleString()}</span>
+                <span>Security Incidents: {(purgeResult.idsIncidentsDeleted ?? 0).toLocaleString()}</span>
               </div>
             </div>
           )}

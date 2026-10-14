@@ -55,6 +55,8 @@ public sealed class IdsService : BackgroundService
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
 
     private readonly Lock _lock = new();
+    // Flushes and purges touch the incident table in sequence, never interleaved
+    private readonly SemaphoreSlim _writeGate = new(1, 1);
     private readonly Dictionary<string, OpenIncident> _open = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, (DateTime At, IReadOnlyList<IdsFinding> Findings)> _live = [];
     private readonly Dictionary<Guid, Dictionary<string, DateTime>> _flowFirstSeen = [];
@@ -579,6 +581,40 @@ public sealed class IdsService : BackgroundService
     ];
 
     public async Task FlushAsync(CancellationToken ct)
+    {
+        await _writeGate.WaitAsync(ct);
+        try { await FlushCoreAsync(ct); }
+        finally { _writeGate.Release(); }
+    }
+
+    /// <summary>
+    /// Deletes recorded incidents. A full purge also drops the open ones held in memory, so anything
+    /// still happening is recorded again as a fresh incident on its next hit.
+    /// </summary>
+    public async Task<int> PurgeIncidentsAsync(bool resolvedOnly, CancellationToken ct)
+    {
+        await _writeGate.WaitAsync(ct);
+        try
+        {
+            using var scope = scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            if (resolvedOnly)
+                return await db.IdsIncidents.Where(i => i.ResolvedAt != null).ExecuteDeleteAsync(ct);
+
+            lock (_lock)
+            {
+                _open.Clear();
+                _capWarned = false;
+            }
+            return await db.IdsIncidents.ExecuteDeleteAsync(ct);
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
+    }
+
+    private async Task FlushCoreAsync(CancellationToken ct)
     {
         var now = DateTime.UtcNow;
         var inserts = new List<PendingWrite>();

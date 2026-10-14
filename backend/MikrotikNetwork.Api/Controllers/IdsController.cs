@@ -110,6 +110,19 @@ public class IdsController(
         return Ok(count);
     }
 
+    /// <summary>Deletes recorded incidents; mutes and feed settings are kept.</summary>
+    /// <param name="resolvedOnly">Keep incidents that are still active.</param>
+    [HttpDelete("incidents")]
+    [Authorize(Policy = AuthConstants.AdminPolicy)]
+    public async Task<ActionResult<int>> PurgeIncidents([FromQuery] bool resolvedOnly = false)
+    {
+        var count = await ids.PurgeIncidentsAsync(resolvedOnly, CancellationToken.None);
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Purge", "IdsIncident", null,
+            $"Purged {count} {(resolvedOnly ? "resolved " : "")}security incidents");
+        await db.SaveChangesAsync();
+        return Ok(count);
+    }
+
     [HttpGet("summary")]
     public async Task<ActionResult<IdsSummaryDto>> GetSummary([FromQuery] int hours = 24, CancellationToken ct = default)
     {

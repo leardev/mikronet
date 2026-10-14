@@ -37,7 +37,8 @@ public record DataPurgeResultDto(
     int GeoTrafficDeleted,
     int ArpEntriesDeleted,
     int ClientSessionsDeleted,
-    int DnsQueriesDeleted
+    int DnsQueriesDeleted,
+    int IdsIncidentsDeleted = 0
 );
 
 // === Network Reports (weekly FRITZ!Box-style summary) ===

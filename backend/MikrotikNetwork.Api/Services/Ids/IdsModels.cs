@@ -121,14 +121,15 @@ public sealed record ThreatMatch(string FeedId, string FeedName, IdsSeverity Sev
 /// <summary>Seam over ThreatIntelService so rules can be tested without downloading feeds.</summary>
 public interface IThreatIntelLookup
 {
-    IReadOnlyList<ThreatMatch> MatchIp(string ip);
+    /// <param name="port">Destination port; port-aware feeds (Tor relays) only match their advertised endpoints.</param>
+    IReadOnlyList<ThreatMatch> MatchIp(string ip, int? port = null);
     IReadOnlyList<ThreatMatch> MatchDomain(string domain);
 }
 
 public sealed class NoThreatIntel : IThreatIntelLookup
 {
     public static readonly NoThreatIntel Instance = new();
-    public IReadOnlyList<ThreatMatch> MatchIp(string ip) => [];
+    public IReadOnlyList<ThreatMatch> MatchIp(string ip, int? port = null) => [];
     public IReadOnlyList<ThreatMatch> MatchDomain(string domain) => [];
 }
 

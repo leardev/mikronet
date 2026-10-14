@@ -48,7 +48,7 @@ public sealed partial class ThreatIntelService(
         new("tor-exit", "Tor exit nodes", "Addresses that relay Tor traffic to the internet — inbound connections from these are anonymous.",
             FeedKind.Ip, FeedFormat.Plain, IdsSeverity.Info, "tor-exit",
             ["https://check.torproject.org/torbulkexitlist"], "https://metrics.torproject.org/"),
-        new("tor-relay", "Tor relays", "All running Tor relays — outbound connections to these mean a Tor client on the LAN.",
+        new("tor-relay", "Tor relays", "OR ports of all running Tor relays — outbound connections to these mean a Tor client on the LAN. Other services on the same host (often a Bitcoin node) don't match.",
             FeedKind.Ip, FeedFormat.Onionoo, IdsSeverity.Warning, "tor-relay",
             ["https://onionoo.torproject.org/details?type=relay&running=true&fields=or_addresses"], "https://metrics.torproject.org/"),
     ];
@@ -67,6 +67,8 @@ public sealed partial class ThreatIntelService(
     private sealed class FeedState
     {
         public IpRangeSet Ips = IpRangeSet.Empty;
+        // Port-aware feeds (Tor relays): canonical IP → advertised ports; when set, Ips is unused
+        public Dictionary<string, HashSet<int>>? Endpoints;
         public HashSet<string> Domains = new(StringComparer.OrdinalIgnoreCase);
         public int Entries;
         public DateTime? UpdatedAt;
@@ -231,7 +233,20 @@ public sealed partial class ThreatIntelService(
     private static FeedState Parse(FeedDefinition feed, string content, DateTime updatedAt)
     {
         var state = new FeedState { UpdatedAt = updatedAt, Loaded = true };
-        if (feed.Kind == FeedKind.Ip)
+        if (feed.Format == FeedFormat.Onionoo)
+        {
+            // Relays share hosts with other services; only their advertised OR endpoints identify Tor traffic
+            var endpoints = new Dictionary<string, HashSet<int>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (ip, port) in ParseOnionooEndpoints(content))
+            {
+                if (!IPAddress.TryParse(ip, out var addr) || !NetworkHelpers.IsPublicIp(addr)) continue;
+                var key = addr.ToString();
+                if (!endpoints.TryGetValue(key, out var ports)) endpoints[key] = ports = [];
+                if (ports.Add(port)) state.Entries++;
+            }
+            state.Endpoints = endpoints;
+        }
+        else if (feed.Kind == FeedKind.Ip)
         {
             var builder = new IpRangeSet.Builder();
             foreach (var entry in ParseEntries(feed.Format, content)) builder.Add(entry);
@@ -261,23 +276,7 @@ public sealed partial class ThreatIntelService(
                 yield break;
 
             case FeedFormat.Onionoo:
-                foreach (Match list in OnionooAddressesRegex().Matches(content))
-                {
-                    foreach (Match q in QuotedRegex().Matches(list.Groups[1].Value))
-                    {
-                        var endpoint = q.Groups[1].Value;
-                        if (endpoint.StartsWith('['))
-                        {
-                            var close = endpoint.IndexOf(']');
-                            if (close > 1) yield return endpoint[1..close];
-                        }
-                        else
-                        {
-                            var colon = endpoint.LastIndexOf(':');
-                            yield return colon > 0 ? endpoint[..colon] : endpoint;
-                        }
-                    }
-                }
+                foreach (var (ip, _) in ParseOnionooEndpoints(content)) yield return ip;
                 yield break;
 
             default:
@@ -302,14 +301,35 @@ public sealed partial class ThreatIntelService(
         }
     }
 
-    public IReadOnlyList<ThreatMatch> MatchIp(string ip)
+    /// <summary>"or_addresses" endpoints from an Onionoo details document: "1.2.3.4:9001", "[2001:db8::1]:443".</summary>
+    public static IEnumerable<(string Ip, int Port)> ParseOnionooEndpoints(string content)
+    {
+        foreach (Match list in OnionooAddressesRegex().Matches(content))
+        {
+            foreach (Match q in QuotedRegex().Matches(list.Groups[1].Value))
+            {
+                var endpoint = q.Groups[1].Value;
+                var colon = endpoint.LastIndexOf(':');
+                if (colon <= 0 || !int.TryParse(endpoint[(colon + 1)..], out var port)) continue;
+                var host = endpoint[..colon];
+                if (host.StartsWith('[') && host.EndsWith(']')) host = host[1..^1];
+                yield return (host, port);
+            }
+        }
+    }
+
+    public IReadOnlyList<ThreatMatch> MatchIp(string ip, int? port = null)
     {
         if (!IPAddress.TryParse(ip, out var addr) || !NetworkHelpers.IsPublicIp(addr)) return [];
         List<ThreatMatch>? matches = null;
+        string? canonical = null;
         foreach (var feed in Feeds)
         {
             if (feed.Kind != FeedKind.Ip || !_states.TryGetValue(feed.Id, out var state) || !state.Loaded) continue;
-            if (state.Ips.Contains(addr))
+            var hit = state.Endpoints is { } endpoints
+                ? port is int p && endpoints.TryGetValue(canonical ??= addr.ToString(), out var ports) && ports.Contains(p)
+                : state.Ips.Contains(addr);
+            if (hit)
                 (matches ??= []).Add(new ThreatMatch(feed.Id, feed.Name, feed.Severity, feed.Category));
         }
         return matches ?? (IReadOnlyList<ThreatMatch>)[];

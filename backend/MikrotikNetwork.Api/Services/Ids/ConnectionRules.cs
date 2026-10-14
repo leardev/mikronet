@@ -261,15 +261,16 @@ public static partial class ConnectionRules
             }
         }
 
-        // Feeds are matched once per peer, not once per flow
-        var intelCache = new Dictionary<(string Ip, string? Domain), IReadOnlyList<ThreatMatch>>();
+        // Feeds are matched once per peer endpoint, not once per flow
+        var intelCache = new Dictionary<(string Ip, int? Port, string? Domain), IReadOnlyList<ThreatMatch>>();
         IReadOnlyList<ThreatMatch> IntelFor(ActiveConnectionDto c)
         {
-            if (intelCache.TryGetValue((c.PeerIp, c.Domain), out var cached)) return cached;
-            var byIp = ctx.Intel.MatchIp(c.PeerIp);
+            var key = (c.PeerIp, c.Port, c.Domain);
+            if (intelCache.TryGetValue(key, out var cached)) return cached;
+            var byIp = ctx.Intel.MatchIp(c.PeerIp, c.Port);
             var byDomain = c.Domain != null ? ctx.Intel.MatchDomain(c.Domain) : [];
             IReadOnlyList<ThreatMatch> matches = byDomain.Count == 0 ? byIp : byIp.Count == 0 ? byDomain : [.. byIp, .. byDomain];
-            intelCache[(c.PeerIp, c.Domain)] = matches;
+            intelCache[key] = matches;
             return matches;
         }
 

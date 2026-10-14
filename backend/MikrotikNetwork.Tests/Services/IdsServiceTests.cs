@@ -142,6 +142,32 @@ public sealed class IdsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task PurgeResolvedOnly_KeepsActiveIncidents()
+    {
+        _service.Report([Finding(key: "old")], DateTime.UtcNow - IdsService.QuietPeriod - TimeSpan.FromMinutes(1));
+        _service.Report([Finding(key: "active")], DateTime.UtcNow);
+        await _service.FlushAsync(CancellationToken.None);
+
+        Assert.Equal(1, await _service.PurgeIncidentsAsync(resolvedOnly: true, CancellationToken.None));
+        Assert.Equal("active", Assert.Single(await Db().IdsIncidents.ToListAsync()).Key);
+    }
+
+    [Fact]
+    public async Task PurgeAll_ClearsActiveIncidents_WhichReopenOnTheirNextHit()
+    {
+        _service.Report([Finding()], DateTime.UtcNow);
+        await _service.FlushAsync(CancellationToken.None);
+
+        Assert.Equal(1, await _service.PurgeIncidentsAsync(resolvedOnly: false, CancellationToken.None));
+        await _service.FlushAsync(CancellationToken.None);
+        Assert.Empty(await Db().IdsIncidents.ToListAsync());
+
+        _service.Report([Finding()], DateTime.UtcNow);
+        await _service.FlushAsync(CancellationToken.None);
+        Assert.Equal(1, Assert.Single(await Db().IdsIncidents.ToListAsync()).HitCount);
+    }
+
+    [Fact]
     public void EvaluateConnections_ReturnsFlaggedFlows_AndPublishesLiveFindings()
     {
         var device = Guid.NewGuid();

@@ -1,7 +1,11 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using MikrotikNetwork.Api.Models;
 using MikrotikNetwork.Api.Services;
 using MikrotikNetwork.Api.Services.Ids;
 using MikrotikNetwork.Api.Services.Polling;
+using Moq;
 
 namespace MikrotikNetwork.Tests.Services;
 
@@ -48,6 +52,46 @@ public class IdsAnalyzerTests
             "# URLhaus\n127.0.0.1\tevil.example\n"));
         Assert.Equal(["185.220.101.5", "2001:db8::1"], ThreatIntelService.ParseEntries(ThreatIntelService.FeedFormat.Onionoo,
             """{"relays":[{"or_addresses":["185.220.101.5:9001","[2001:db8::1]:9001"]}]}"""));
+    }
+
+    [Fact]
+    public async Task TorRelayFeed_MatchesOnlyAdvertisedOrPorts()
+    {
+        // Cached feed file, every download fails: exercises the real parse + match path offline
+        var dir = Directory.CreateTempSubdirectory("ids-feeds").FullName;
+        await File.WriteAllTextAsync(Path.Combine(dir, "tor-relay.txt"),
+            """{"relays":[{"or_addresses":["185.220.101.5:9001","[2a0b:f4c2::5]:443"]}]}""");
+        try
+        {
+            using var db = TestDbContextFactory.Create();
+            var services = new ServiceCollection();
+            services.AddSingleton(db);
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["ThreatIntel:CachePath"] = dir })
+                .Build();
+            var http = new Mock<IHttpClientFactory>();
+            http.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(new HttpClient(new FailingHandler()));
+            var intel = new ThreatIntelService(services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
+                http.Object, config, NullLogger<ThreatIntelService>.Instance);
+
+            await intel.RefreshAsync(force: false, CancellationToken.None);
+
+            Assert.Contains(intel.MatchIp("185.220.101.5", 9001), m => m.Category == "tor-relay");
+            Assert.Contains(intel.MatchIp("2a0b:f4c2:0::5", 443), m => m.Category == "tor-relay");
+            // A Bitcoin node (8333) on the same host is not Tor traffic
+            Assert.DoesNotContain(intel.MatchIp("185.220.101.5", 8333), m => m.Category == "tor-relay");
+            Assert.DoesNotContain(intel.MatchIp("185.220.101.5"), m => m.Category == "tor-relay");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private sealed class FailingHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            throw new HttpRequestException("offline");
     }
 
     [Fact]
@@ -145,7 +189,7 @@ public class IdsAnalyzerTests
 
     private sealed class DomainIntel(string listed) : IThreatIntelLookup
     {
-        public IReadOnlyList<ThreatMatch> MatchIp(string ip) => [];
+        public IReadOnlyList<ThreatMatch> MatchIp(string ip, int? port = null) => [];
         public IReadOnlyList<ThreatMatch> MatchDomain(string domain) =>
             ThreatIntelService.ContainsDomainOrParent(new HashSet<string> { listed }, domain)
                 ? [new ThreatMatch("urlhaus", "URLhaus", IdsSeverity.Critical, "malware")]
