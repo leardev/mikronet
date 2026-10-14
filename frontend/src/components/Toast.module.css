@@ -70,14 +70,23 @@
   background: var(--bg-hover);
 }
 
+/* Drops in from just above rather than sliding in from the right: a toast that starts
+   off-screen pushes past the viewport edge for the length of the animation, which narrow
+   screens (and the mobile overflow E2E check) see as horizontal overflow. */
 @keyframes slideIn {
   from {
-    transform: translateX(100%);
+    transform: translateY(-8px);
     opacity: 0;
   }
   to {
-    transform: translateX(0);
+    transform: translateY(0);
     opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
   }
 }
 
