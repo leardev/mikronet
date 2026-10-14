@@ -1,4 +1,4 @@
-import { mdiRouterWireless, mdiLan, mdiServerNetwork, mdiWifiStrengthOutline, mdiEarth, mdiLanConnect, mdiHelpCircleOutline } from '@mdi/js';
+import { mdiRouterWireless, mdiLan, mdiServerNetwork, mdiWifiStrengthOutline, mdiEarth, mdiLanConnect, mdiHelpCircleOutline, mdiServer } from '@mdi/js';
 
 /* ---- Device type enum values ---- */
 export const DeviceTypes = {
@@ -18,6 +18,7 @@ const DEVICE_TYPE_LABELS: Record<string, string> = {
   SwitchOsSwitch: 'SwitchOS Switch',
   Client: 'Client',
   Internet: 'Internet',
+  Hypervisor: 'Hypervisor',
 };
 
 export function formatDeviceType(raw: string): string {
@@ -50,6 +51,7 @@ export function deviceTypeIconPath(deviceType: string, clientIcon?: string | nul
   // Special topology types
   const dt = deviceType.toLowerCase();
   if (dt === 'internet') return mdiEarth;
+  if (dt === 'hypervisor') return mdiServer;
   if (dt === 'client') return clientIcon ?? mdiLan;
 
   // UniFi types — fuzzy match on UAP (AP), USW (switch), UGW/UDM (gateway)

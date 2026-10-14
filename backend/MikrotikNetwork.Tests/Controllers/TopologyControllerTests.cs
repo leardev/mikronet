@@ -311,6 +311,7 @@ public class TopologyControllerTests
         var peer = Assert.Single(topo.Nodes, n => n.IsDiscovered);
         Assert.Equal("gw01.appeldorn.example", peer.Name);
         Assert.Equal("Router", peer.DeviceType);
+        Assert.True(Assert.Single(topo.Links).IsVpn);
     }
 
     /// <summary>
@@ -360,10 +361,13 @@ public class TopologyControllerTests
             return Assert.Single(topo.Links, l => l.EffectiveTargetId == node.Id);
         }
 
-        var vmLink = ClientLink(vm);
-        Assert.Equal(gwId, vmLink.SourceDeviceId);
-        Assert.Equal("sfp-sfpplus10-pve01", vmLink.LocalInterface);
-        Assert.Equal([10], vmLink.TaggedVlans!);
+        // Proxmox MAC prefix → a hypervisor node (named after the port) sits between gw01 and the VM
+        var pve = Assert.Single(topo.Nodes, n => n.DeviceType == "Hypervisor");
+        Assert.Equal(pve.Id, ClientLink(vm).SourceDeviceId);
+        var pveLink = Assert.Single(topo.Links, l => l.EffectiveTargetId == pve.Id);
+        Assert.Equal(gwId, pveLink.SourceDeviceId);
+        Assert.Equal("sfp-sfpplus10-pve01", pveLink.LocalInterface);
+        Assert.Equal([10], pveLink.TaggedVlans!);
         Assert.Equal(10, topo.Nodes.Single(n => n.Name == vm).VlanId);
 
         var pcLink = ClientLink(pc);
@@ -378,5 +382,46 @@ public class TopologyControllerTests
         var trunk = Assert.Single(topo.Links, l => l.SourceDeviceId == gwId && l.EffectiveTargetId == swId);
         Assert.Equal([10, 100], trunk.TaggedVlans!);
         Assert.Contains(topo.Vlans, v => v is { Id: 10, Name: "vlan10-kubernetes" });
+    }
+
+    [Fact]
+    public async Task GetTopology_VmMacsOnAPort_HangUnderHypervisorHost()
+    {
+        var db = TestDbContextFactory.Create();
+        var gwId = Guid.NewGuid();
+        db.Devices.Add(new Device { Id = gwId, Name = "gw01", Host = "10.8.100.1", Port = 8728, Username = "admin", EncryptedPassword = "x", DeviceType = DeviceType.RouterOsRouter, Status = DeviceStatus.Online });
+
+        // pve01: Mellanox host NIC, a Proxmox-OUI VM and a VM with a hand-assigned MAC
+        const string host = "00:02:C9:A6:09:B0", vm = "BC:24:11:40:73:DF", customVm = "02:A0:64:F2:D3:00";
+        // A port with only VMware VMs (host itself has no IP) and a plain workstation port
+        const string esxVm = "00:50:56:01:02:03", pc = "C8:4B:D6:CF:D1:49";
+        foreach (var (mac, port, vlan) in new[]
+        {
+            (host, "sfp-sfpplus10-pve01", 100), (vm, "sfp-sfpplus10-pve01", 119), (customVm, "sfp-sfpplus10-pve01", 151),
+            (esxVm, "ether5-esx01", 10), (pc, "ether1-dock", 100),
+        })
+        {
+            db.BridgeHostEntries.Add(new BridgeHostEntry { DeviceId = gwId, MacAddress = mac, Interface = port, VlanId = vlan });
+            db.Clients.Add(new Client { MacAddress = mac, IpAddress = "10.0.0.1", Icon = "desktop", IsConnected = true, LastSeenAt = DateTime.UtcNow });
+        }
+        await db.SaveChangesAsync();
+
+        var topo = Assert.IsType<TopologyDto>(Assert.IsType<OkObjectResult>((await new TopologyController(db).GetTopology()).Result).Value);
+        Guid IdOf(string name) => Assert.Single(topo.Nodes, n => n.Name == name).Id;
+        TopologyLinkDto LinkTo(Guid id) => Assert.Single(topo.Links, l => l.EffectiveTargetId == id);
+
+        var pve = Assert.Single(topo.Nodes, n => n.Name == "pve01");
+        Assert.Equal("Hypervisor", pve.DeviceType);
+        Assert.Equal("sfp-sfpplus10-pve01", LinkTo(pve.Id).LocalInterface);
+        Assert.Equal(pve.Id, LinkTo(IdOf(vm)).SourceDeviceId);
+        Assert.Equal(pve.Id, LinkTo(IdOf(customVm)).SourceDeviceId);
+
+        var esx = Assert.Single(topo.Nodes, n => n.Name == "esx01");
+        Assert.Equal("Hypervisor", esx.DeviceType);
+        Assert.Equal(gwId, LinkTo(esx.Id).SourceDeviceId);
+        Assert.Equal(esx.Id, LinkTo(IdOf(esxVm)).SourceDeviceId);
+
+        Assert.Equal(gwId, LinkTo(IdOf(pc)).SourceDeviceId);
+        Assert.Equal("Client", topo.Nodes.Single(n => n.Name == pc).DeviceType);
     }
 }

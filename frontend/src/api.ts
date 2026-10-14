@@ -1431,6 +1431,7 @@ export interface TopologyLinkDto {
   lastSeenAt: string;
   taggedVlans: number[] | null;
   untaggedVlans: number[] | null;
+  isVpn: boolean;
 }
 
 export interface TopologyVlanDto {

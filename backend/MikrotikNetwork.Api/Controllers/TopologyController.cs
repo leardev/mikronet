@@ -352,6 +352,7 @@ public class TopologyController(AppDbContext db) : ControllerBase
             return (unmanagedPeer != Guid.Empty ? unmanagedPeer : peers[0], "", vlanId);
         }
 
+        var edgeClients = new List<(Guid NodeId, string Mac, TopologyLinkDto Link)>();
         foreach (var client in connectedClients)
         {
             // Skip clients whose MAC matches a known managed device (already a node)
@@ -388,12 +389,14 @@ public class TopologyController(AppDbContext db) : ControllerBase
             // Priority 2: the bridge port the MAC was learned on
             else if (location is { } loc)
             {
-                links.Add(new TopologyLinkDto(
+                var link = new TopologyLinkDto(
                     loc.Parent,
                     loc.Port,
                     clientNodeId,
                     null, null, null, null,
-                    client.LastSeenAt));
+                    client.LastSeenAt);
+                links.Add(link);
+                if (loc.Port != "") edgeClients.Add((clientNodeId, clientMacUpper, link));
             }
             else if (arpByMac.TryGetValue(client.MacAddress, out var arp))
             {
@@ -416,6 +419,40 @@ public class TopologyController(AppDbContext db) : ControllerBase
                     clientNodeId,
                     null, null, null, null,
                     client.LastSeenAt));
+            }
+        }
+
+        // ── Hypervisors ──
+        // VM MAC prefixes on a port mean a hypervisor sits behind it. The one MAC from a real NIC
+        // vendor is the host itself; everything else on the port hangs under it.
+        foreach (var port in edgeClients.GroupBy(c => (c.Link.SourceDeviceId, c.Link.LocalInterface)))
+        {
+            if (!port.Any(c => IsVmMac(c.Mac))) continue;
+            var hosts = port.Where(c => !IsVmMac(c.Mac) && !IsLocallyAdministeredMac(c.Mac)).ToList();
+            if (hosts.Count > 1) continue;
+
+            var (parentId, portName) = port.Key;
+            var fallbackName = PortDescription(portName) ?? "Hypervisor";
+            Guid hostId;
+            if (hosts.Count == 1)
+            {
+                hostId = hosts[0].NodeId;
+                var index = allNodes.FindIndex(n => n.Id == hostId);
+                var host = allNodes[index];
+                var hasName = !string.Equals(host.Name, hosts[0].Mac, StringComparison.OrdinalIgnoreCase);
+                allNodes[index] = host with { DeviceType = "Hypervisor", Name = hasName ? host.Name : fallbackName };
+            }
+            else
+            {
+                hostId = DeterministicGuid($"hypervisor:{parentId}:{portName}");
+                allNodes.Add(new TopologyNodeDto(hostId, fallbackName, "", "Hypervisor", "Online", null, false));
+                links.Add(new TopologyLinkDto(parentId, portName, hostId, null, null, null, null, DateTime.UtcNow));
+            }
+
+            foreach (var vm in port.Where(c => c.NodeId != hostId))
+            {
+                vm.Link.SourceDeviceId = hostId;
+                vm.Link.LocalInterface = "";
             }
         }
 
@@ -521,6 +558,31 @@ public class TopologyController(AppDbContext db) : ControllerBase
     private static string NormalizeName(string name) =>
         new(name.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 
+    // OUIs hypervisors assign to virtual NICs
+    private static readonly string[] VmMacPrefixes =
+    [
+        "BC:24:11",                                     // Proxmox VE
+        "00:50:56", "00:0C:29", "00:05:69", "00:1C:14", // VMware
+        "00:15:5D",                                     // Hyper-V
+        "00:16:3E",                                     // Xen
+        "52:54:00",                                     // QEMU/KVM (libvirt)
+        "08:00:27",                                     // VirtualBox
+        "00:1C:42",                                     // Parallels
+    ];
+
+    private static bool IsVmMac(string mac) => VmMacPrefixes.Any(p => mac.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+
+    // Second-least-significant bit of the first octet: randomized / hand-assigned MACs
+    private static bool IsLocallyAdministeredMac(string mac) =>
+        mac.Length >= 2 && (Convert.ToByte(mac[..2], 16) & 0x02) != 0;
+
+    /// <summary>The admin's description in a renamed port, e.g. "pve01" from "sfp-sfpplus10-pve01".</summary>
+    private static string? PortDescription(string port)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(port, @"^.*?\d+-(?<name>[A-Za-z].*)$");
+        return match.Success ? match.Groups["name"].Value : null;
+    }
+
     private static Guid DeterministicGuid(string input)
     {
         var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(input));
@@ -575,6 +637,11 @@ public class TopologyLinkDto
     /// <summary>VLANs the local port carries tagged / untagged.</summary>
     public List<int>? TaggedVlans { get; set; }
     public List<int>? UntaggedVlans { get; set; }
+
+    /// <summary>The local side is a WireGuard tunnel rather than a cable.</summary>
+    public bool IsVpn =>
+        LocalInterface.StartsWith("wg-", StringComparison.OrdinalIgnoreCase)
+        || LocalInterface.StartsWith("wireguard-", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Set when a discovered node is synthesized for an unmatched neighbor.</summary>
     [System.Text.Json.Serialization.JsonIgnore]

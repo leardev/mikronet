@@ -35,6 +35,8 @@ const MAX_FIT_ZOOM = 1.2;
 const RADIUS = { infra: 24, client: 16 };
 const CLUSTER_PAD = 12;
 const CLUSTER_HEADER = 40;
+const CLUSTER_VLAN_LINE = 16;
+const SECTION_LABEL_H = 18;
 const CLIENT_CELL_H = 60;
 
 const ELK_OPTIONS = {
@@ -52,13 +54,13 @@ const elk = new ELK();
 
 type DeviceData = { device: TopologyNodeDto; radius: number; vlan: string | null };
 type DeviceNode = Node<DeviceData, 'device'>;
-type ClusterData = { count: number; port: string; vlans: string | null };
+type ClusterData = { count: number; noun: string[]; port: string; vlans: string | null; sections: { label: string; y: number }[] };
 type ClusterNode = Node<ClusterData, 'clients'>;
 type TopoNode = DeviceNode | ClusterNode;
-type LinkData = { localInterface: string; remoteInterface: string | null; toClients: boolean; vlans: string | null };
+type LinkData = { localInterface: string; remoteInterface: string | null; toClients: boolean; vlans: string | null; vpn: boolean };
 type LinkEdge = Edge<LinkData, 'link'>;
 type TopologyGraphModel = { nodes: TopoNode[]; edges: LinkEdge[] };
-type LinkMeta = { localInterface: string; remoteInterface: string | null; tagged: number[]; untagged: number[] };
+type LinkMeta = { localInterface: string; remoteInterface: string | null; tagged: number[]; untagged: number[]; vpn: boolean };
 
 function nodeLabel(n: { name: string; deviceType: string }): string {
   return n.deviceType === 'Client' && n.name.length > CLIENT_LABEL_MAX ? `${n.name.slice(0, CLIENT_LABEL_MAX - 1)}…` : n.name;
@@ -133,10 +135,10 @@ function assignParents(nodes: TopologyNodeDto[], links: TopologyLinkDto[]) {
     adj.get(target)!.add(link.sourceDeviceId);
     const tagged = link.taggedVlans ?? [];
     const untagged = link.untaggedVlans ?? [];
-    linkMeta.set(`${link.sourceDeviceId}-${target}`, { localInterface: link.localInterface, remoteInterface: link.remoteInterface, tagged, untagged });
+    linkMeta.set(`${link.sourceDeviceId}-${target}`, { localInterface: link.localInterface, remoteInterface: link.remoteInterface, tagged, untagged, vpn: link.isVpn });
     // The reverse direction only knows the far port; its VLANs come from the far device's own link, if any
     if (!linkMeta.has(`${target}-${link.sourceDeviceId}`)) {
-      linkMeta.set(`${target}-${link.sourceDeviceId}`, { localInterface: link.remoteInterface ?? '', remoteInterface: link.localInterface, tagged: [], untagged: [] });
+      linkMeta.set(`${target}-${link.sourceDeviceId}`, { localInterface: link.remoteInterface ?? '', remoteInterface: link.localInterface, tagged: [], untagged: [], vpn: link.isVpn });
     }
   }
 
@@ -202,6 +204,7 @@ async function buildGraph({ nodes, links, vlans }: TopologyDto): Promise<Topolog
   const vlanNames = new Map((vlans ?? []).map(v => [v.id, v.name]));
   const infra = nodes.filter(n => n.deviceType !== 'Client');
   const infraIds = new Set(infra.map(n => n.id));
+  const nodeById = new Map(nodes.map(n => [n.id, n]));
   const deviceData = (n: TopologyNodeDto, radius: number): DeviceData =>
     ({ device: n, radius, vlan: n.vlanId != null ? vlanLabel(n.vlanId, vlanNames) : null });
 
@@ -232,6 +235,7 @@ async function buildGraph({ nodes, links, vlans }: TopologyDto): Promise<Topolog
         remoteInterface: toClients ? null : meta?.remoteInterface ?? null,
         toClients,
         vlans: portVlansText(meta, vlanNames),
+        vpn: meta?.vpn ?? false,
       },
     });
     elkEdges.push({ id, sources: [source], targets: [target] });
@@ -253,29 +257,49 @@ async function buildGraph({ nodes, links, vlans }: TopologyDto): Promise<Topolog
   for (const { parent, port, clients } of clientGroups.values()) {
     clients.sort((a, b) => a.name.localeCompare(b.name));
     const clusterId = `clients:${parent}:${port}`;
-    const clientVlans = [...new Set(clients.map(c => c.vlanId).filter((v): v is number => v != null))].sort((a, b) => a - b);
-    const vlansText = clientVlans.length ? `VLAN ${clientVlans.map(id => vlanLabel(id, vlanNames)).join(', ')}` : null;
-    const sized = clients.map(c => ({ c, size: deviceSize(c) }));
-    const cellW = Math.max(...sized.map(s => s.size.width)) + 8;
-    const cols = Math.min(clients.length, Math.max(2, Math.ceil(Math.sqrt(clients.length))));
-    const rows = Math.ceil(clients.length / cols);
-    const width = Math.max(cols * cellW + CLUSTER_PAD * 2, port.length * 7 + 60);
-    const height = CLUSTER_HEADER + rows * CLIENT_CELL_H + CLUSTER_PAD;
+    // A port mixing VLANs (e.g. a hypervisor trunk) gets one section per VLAN
+    const byVlan = new Map<number | null, TopologyNodeDto[]>();
+    for (const c of clients) {
+      const key = c.vlanId ?? null;
+      if (!byVlan.has(key)) byVlan.set(key, []);
+      byVlan.get(key)!.push(c);
+    }
+    const sections = [...byVlan.entries()].sort(([a], [b]) => (a ?? Infinity) - (b ?? Infinity));
+    const sectioned = sections.length > 1;
+    const vlansText = !sectioned && sections[0][0] != null ? `VLAN ${vlanLabel(sections[0][0], vlanNames)}` : null;
+    const noun = nodeById.get(parent)?.deviceType === 'Hypervisor' ? ['VM', 'VMs'] : ['client', 'clients'];
+
+    const cellW = Math.max(...clients.map(c => deviceSize(c).width)) + 8;
+    const cols = Math.min(
+      Math.max(...sections.map(([, members]) => members.length)),
+      Math.max(2, Math.ceil(Math.sqrt(clients.length))),
+    );
+    const sectionLabels: { label: string; y: number }[] = [];
+    let y = vlansText ? CLUSTER_HEADER : CLUSTER_HEADER - CLUSTER_VLAN_LINE;
+    for (const [vlanId, members] of sections) {
+      if (sectioned) {
+        sectionLabels.push({ label: vlanId == null ? 'No VLAN' : `VLAN ${vlanLabel(vlanId, vlanNames)}`, y });
+        y += SECTION_LABEL_H;
+      }
+      members.forEach((c, i) => {
+        const size = deviceSize(c);
+        clientNodes.push({
+          id: c.id, type: 'device', parentId: clusterId, extent: 'parent',
+          position: { x: CLUSTER_PAD + (i % cols) * cellW + (cellW - size.width) / 2, y: y + Math.floor(i / cols) * CLIENT_CELL_H },
+          width: size.width, height: size.height,
+          data: deviceData(c, size.radius),
+        });
+      });
+      y += Math.ceil(members.length / cols) * CLIENT_CELL_H;
+    }
+    const widestText = Math.max(port.length * 7 + 60, ...sectionLabels.map(s => s.label.length * 6 + CLUSTER_PAD * 2));
+    const width = Math.max(cols * cellW + CLUSTER_PAD * 2, widestText);
+    const height = y + CLUSTER_PAD;
 
     elkChildren.push({ id: clusterId, width, height });
     topLevel.push({
       id: clusterId, type: 'clients', position: { x: 0, y: 0 }, width, height,
-      data: { count: clients.length, port, vlans: vlansText },
-    });
-    sized.forEach(({ c, size }, i) => {
-      const col = i % cols;
-      const row = Math.floor(i / cols);
-      clientNodes.push({
-        id: c.id, type: 'device', parentId: clusterId, extent: 'parent',
-        position: { x: CLUSTER_PAD + col * cellW + (cellW - size.width) / 2, y: CLUSTER_HEADER + row * CLIENT_CELL_H },
-        width: size.width, height: size.height,
-        data: deviceData(c, size.radius),
-      });
+      data: { count: clients.length, noun, port, vlans: vlansText, sections: sectionLabels },
     });
     if (infraIds.has(parent)) addTreeEdge(parent, clusterId, linkMeta.get(`${parent}-${clients[0].id}`), true);
   }
@@ -295,6 +319,7 @@ async function buildGraph({ nodes, links, vlans }: TopologyDto): Promise<Topolog
         remoteInterface: link.remoteInterface,
         toClients: false,
         vlans: portVlansText(linkMeta.get(`${link.sourceDeviceId}-${target}`), vlanNames),
+        vpn: link.isVpn,
       },
     });
   }
@@ -338,15 +363,18 @@ function DeviceNodeView({ data }: NodeProps<DeviceNode>) {
 }
 
 function ClientClusterView({ data }: NodeProps<ClusterNode>) {
-  const count = `${data.count} ${data.count === 1 ? 'client' : 'clients'}`;
+  const count = `${data.count} ${data.count === 1 ? data.noun[0] : data.noun[1]}`;
   return (
-    <div className={styles.cluster} title={data.vlans ?? undefined}>
+    <div className={styles.cluster}>
       <Handle type="target" position={Position.Top} className={styles.handle} isConnectable={false} />
       <div className={styles.clusterHeader}>
         <span className={styles.clusterPort}>{data.port || count}</span>
         {data.port && <span className={styles.clusterCount}>{count}</span>}
       </div>
       {data.vlans && <div className={styles.clusterVlans}>{data.vlans}</div>}
+      {data.sections.map(s => (
+        <div key={s.label} className={styles.clusterSection} style={{ top: s.y }}>{s.label}</div>
+      ))}
     </div>
   );
 }
@@ -375,19 +403,25 @@ function LinkEdgeView({ id, source, target, data }: EdgeProps<LinkEdge>) {
   const at = (f: number) => ({ x: sx + (tx - sx) * f, y: sy + (ty - sy) * f });
   const local = at(0.2);
   const remote = at(0.8);
+  const middle = at(0.5);
   const path = `M${sx},${sy}L${tx},${ty}`;
   const hover = [
+    data.vpn ? 'VPN (WireGuard)' : null,
     data.localInterface && data.remoteInterface ? `${data.localInterface} ↔ ${data.remoteInterface}` : data.localInterface,
     data.vlans,
   ].filter(Boolean).join('\n');
+  const lineCls = data.vpn ? styles.vpnLink : data.toClients ? styles.clientLink : styles.link;
 
   return (
     <>
-      <BaseEdge id={id} path={path} className={data.toClients ? styles.clientLink : styles.link} />
+      <BaseEdge id={id} path={path} className={lineCls} />
       {hover && (
         <path d={path} className={styles.linkHover}>
           <title>{hover}</title>
         </path>
+      )}
+      {data.vpn && (
+        <text x={middle.x} y={middle.y - 6} className={styles.vpnLabel}>VPN</text>
       )}
       {data.localInterface && (
         <text x={local.x + 6} y={local.y - 4} className={styles.linkLabel}>{data.localInterface}</text>
