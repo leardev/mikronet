@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using MikrotikNetwork.Api.Controllers;
 using MikrotikNetwork.Api.Dtos;
 using MikrotikNetwork.Api.Models;
+using MikrotikNetwork.Api.Services;
 
 namespace MikrotikNetwork.Tests.Controllers;
 
@@ -10,7 +11,7 @@ public class ClientsControllerTests
     private ClientsController CreateController(string? dbName = null)
     {
         var db = TestDbContextFactory.Create(dbName);
-        return new ClientsController(db);
+        return new ClientsController(db, ClientDirectory.For(db));
     }
 
     private static Client CreateClient(long id, string mac, string? ip = null, string? hostname = null, bool connected = true)
@@ -49,7 +50,7 @@ public class ClientsControllerTests
         );
         await db.SaveChangesAsync();
 
-        var controller = new ClientsController(db);
+        var controller = new ClientsController(db, ClientDirectory.For(db));
         var result = await controller.GetAll();
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var clients = Assert.IsAssignableFrom<IReadOnlyList<ClientDto>>(okResult.Value);
@@ -70,7 +71,7 @@ public class ClientsControllerTests
         );
         await db.SaveChangesAsync();
 
-        var controller = new ClientsController(db);
+        var controller = new ClientsController(db, ClientDirectory.For(db));
         var result = await controller.GetAll();
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var clients = Assert.IsAssignableFrom<IReadOnlyList<ClientDto>>(okResult.Value).ToDictionary(c => c.Id);
@@ -92,7 +93,7 @@ public class ClientsControllerTests
         );
         await db.SaveChangesAsync();
 
-        var controller = new ClientsController(db);
+        var controller = new ClientsController(db, ClientDirectory.For(db));
         var result = await controller.GetAll(search: "gaming");
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var clients = Assert.IsAssignableFrom<IReadOnlyList<ClientDto>>(okResult.Value);
@@ -110,7 +111,7 @@ public class ClientsControllerTests
         );
         await db.SaveChangesAsync();
 
-        var controller = new ClientsController(db);
+        var controller = new ClientsController(db, ClientDirectory.For(db));
         var result = await controller.GetAll(search: "10.0.0");
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var clients = Assert.IsAssignableFrom<IReadOnlyList<ClientDto>>(okResult.Value);
@@ -127,7 +128,7 @@ public class ClientsControllerTests
         );
         await db.SaveChangesAsync();
 
-        var controller = new ClientsController(db);
+        var controller = new ClientsController(db, ClientDirectory.For(db));
         var result = await controller.GetAll(search: "11:22:33");
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var clients = Assert.IsAssignableFrom<IReadOnlyList<ClientDto>>(okResult.Value);
@@ -144,7 +145,7 @@ public class ClientsControllerTests
         db.Clients.Add(unifiClient);
         await db.SaveChangesAsync();
 
-        var controller = new ClientsController(db);
+        var controller = new ClientsController(db, ClientDirectory.For(db));
         var result = await controller.GetAll(source: "Mikrotik");
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var clients = Assert.IsAssignableFrom<IReadOnlyList<ClientDto>>(okResult.Value);
@@ -158,7 +159,7 @@ public class ClientsControllerTests
         db.Clients.Add(CreateClient(42, "AA:BB:CC:DD:EE:01", "192.168.1.1", "my-pc"));
         await db.SaveChangesAsync();
 
-        var controller = new ClientsController(db);
+        var controller = new ClientsController(db, ClientDirectory.For(db));
         var result = await controller.GetById(42);
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var client = Assert.IsType<ClientDto>(okResult.Value);
@@ -180,7 +181,7 @@ public class ClientsControllerTests
         db.Clients.Add(CreateClient(1, "AA:BB:CC:DD:EE:01"));
         await db.SaveChangesAsync();
 
-        var controller = new ClientsController(db);
+        var controller = new ClientsController(db, ClientDirectory.For(db));
         var result = await controller.Update(1, new ClientUpdateDto("My PC", "laptop"));
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var client = Assert.IsType<ClientDto>(okResult.Value);
@@ -195,7 +196,7 @@ public class ClientsControllerTests
         db.Clients.Add(CreateClient(1, "AA:BB:CC:DD:EE:01"));
         await db.SaveChangesAsync();
 
-        var controller = new ClientsController(db);
+        var controller = new ClientsController(db, ClientDirectory.For(db));
         var result = await controller.Update(1, new ClientUpdateDto(null, "invalid-icon"));
         Assert.IsType<BadRequestObjectResult>(result.Result);
     }
@@ -241,7 +242,7 @@ public class ClientsControllerTests
         );
         await db.SaveChangesAsync();
 
-        var controller = new ClientsController(db);
+        var controller = new ClientsController(db, ClientDirectory.For(db));
         var result = await controller.GetSessions(1, limit: 2);
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var sessions = Assert.IsAssignableFrom<IReadOnlyList<ClientSessionDto>>(okResult.Value);

@@ -11,7 +11,7 @@ namespace MikrotikNetwork.Api.Controllers;
 [ApiController]
 [Route("api/v1/[controller]")]
 [Authorize(Policy = AuthConstants.ViewerPolicy)]
-public class TrafficController(AppDbContext db, DevicePollingService pollingService, GeoIpService geoIp) : ControllerBase
+public class TrafficController(AppDbContext db, DevicePollingService pollingService, GeoIpService geoIp, ClientDirectory clientDirectory) : ControllerBase
 {
     /// <summary>
     /// Explains how a connection is classified: the winning application plus every rule that matched,
@@ -334,21 +334,8 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             .ToListAsync();
 
         // Resolve client hostnames
-        var allIps = clientData.Select(c => c.SourceIp).Distinct().ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var clientLookup = await db.Clients
-            .Where(c => c.IpAddress != null || c.Ipv6Address != null)
-            .Select(c => new { c.IpAddress, c.Ipv6Address, Name = c.DisplayName ?? c.Hostname })
-            .ToListAsync();
-        var ipToName = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var c in clientLookup)
-        {
-            if (c.IpAddress != null && allIps.Contains(c.IpAddress))
-                ipToName.TryAdd(c.IpAddress, c.Name);
-            if (c.Ipv6Address != null)
-                foreach (var ip6 in c.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries))
-                    if (allIps.Contains(ip6))
-                        ipToName.TryAdd(ip6, c.Name);
-        }
+        var clients = await clientDirectory.GetAsync(HttpContext?.RequestAborted ?? CancellationToken.None);
+        string? NameOf(string ip) => clients.FindIp(ip) is { HasName: true } c ? c.Name : null;
 
         var clientsByApp = clientData
             .GroupBy(c => c.Application)
@@ -356,7 +343,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
                 g => g.Key,
                 g => g.OrderByDescending(c => c.TxBytes + c.RxBytes)
                     .Take(10)
-                    .Select(c => new TrafficByClientDto(c.SourceIp, ipToName.GetValueOrDefault(c.SourceIp), c.TxBytes, c.RxBytes))
+                    .Select(c => new TrafficByClientDto(c.SourceIp, NameOf(c.SourceIp), c.TxBytes, c.RxBytes))
                     .ToList() as IReadOnlyList<TrafficByClientDto>
             );
 
@@ -476,30 +463,12 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             .OrderByDescending(g => g.TxBytes + g.RxBytes)
             .ToListAsync();
 
-        // Resolve hostnames from Client table by MAC (primary) or IP (fallback)
-        var macSet = grouped.Where(g => g.Key.Contains(':')).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var ipSet = grouped.Select(g => g.SourceIp).Where(ip => ip != null).ToHashSet(StringComparer.OrdinalIgnoreCase)!;
-        var allClients = await db.Clients
-            .Where(c => c.IpAddress != null || c.Ipv6Address != null)
-            .Select(c => new { c.MacAddress, c.IpAddress, c.Ipv6Address, Name = c.DisplayName ?? c.Hostname })
-            .ToListAsync();
-        var macToName = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        var ipToName = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var c in allClients)
-        {
-            if (macSet.Contains(c.MacAddress))
-                macToName.TryAdd(c.MacAddress.ToUpperInvariant(), c.Name);
-            if (c.IpAddress != null && ipSet.Contains(c.IpAddress))
-                ipToName.TryAdd(c.IpAddress, c.Name);
-            if (c.Ipv6Address != null)
-                foreach (var ip6 in c.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries))
-                    if (ipSet.Contains(ip6))
-                        ipToName.TryAdd(ip6, c.Name);
-        }
+        // Resolve hostnames by MAC (primary) or IP (fallback)
+        var clients = await clientDirectory.GetAsync(HttpContext?.RequestAborted ?? CancellationToken.None);
 
         var result = grouped.Select(g => new TrafficByClientDto(
             g.SourceIp ?? g.Key,
-            macToName.GetValueOrDefault(g.Key) ?? ipToName.GetValueOrDefault(g.SourceIp ?? ""),
+            clients.Resolve(g.Key, g.SourceIp) is { HasName: true } c ? c.Name : null,
             g.TxBytes,
             g.RxBytes
         )).ToList();
@@ -1015,50 +984,18 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
 
         var candidateKeySet = candidateTalkers.Select(t => t.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        // Resolve hostnames + icons — build key → canonical name mapping
-        var allClients = await db.Clients
-            .Where(c => c.IpAddress != null || c.Ipv6Address != null)
-            .Select(c => new { c.MacAddress, c.IpAddress, c.Ipv6Address, Name = c.DisplayName ?? c.Hostname, c.Icon })
-            .ToListAsync();
-
-        // Map each key (MAC or IP) to a canonical display name
+        // Resolve hostnames + icons — build key → canonical name mapping. Keys are MACs or IPs;
+        // every address of one MAC resolves to the same client, so its IPv4 and IPv6 traffic merge.
+        var clients = await clientDirectory.GetAsync(HttpContext?.RequestAborted ?? CancellationToken.None);
         var keyToName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var keyToIcon = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var c in allClients)
+        foreach (var key in candidateKeySet)
         {
-            var hasName = !string.IsNullOrEmpty(c.Name);
-            // Match by MAC
-            if (candidateKeySet.Contains(c.MacAddress))
-            {
-                if (hasName)
-                {
-                    keyToName.TryAdd(c.MacAddress.ToUpperInvariant(), c.Name!);
-                    keyToIcon.TryAdd(c.Name!, c.Icon);
-                }
-                keyToIcon.TryAdd(c.MacAddress.ToUpperInvariant(), c.Icon);
-            }
-            // Match by IPv4
-            if (c.IpAddress != null && candidateKeySet.Contains(c.IpAddress))
-            {
-                if (hasName)
-                {
-                    keyToName.TryAdd(c.IpAddress, c.Name!);
-                    keyToIcon.TryAdd(c.Name!, c.Icon);
-                }
-                keyToIcon.TryAdd(c.IpAddress, c.Icon);
-            }
-            // Match by IPv6
-            if (c.Ipv6Address != null)
-                foreach (var ip6 in c.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                    if (candidateKeySet.Contains(ip6))
-                    {
-                        if (hasName)
-                        {
-                            keyToName.TryAdd(ip6, c.Name!);
-                            keyToIcon.TryAdd(c.Name!, c.Icon);
-                        }
-                        keyToIcon.TryAdd(ip6, c.Icon);
-                    }
+            if (clients.Resolve(key, null) is not { } c) continue;
+            keyToIcon.TryAdd(key, c.Icon);
+            if (!c.HasName) continue;
+            keyToName.TryAdd(key, c.Name);
+            keyToIcon.TryAdd(c.Name, c.Icon);
         }
 
         // Resolve display names: prefer client name, then most recent IP

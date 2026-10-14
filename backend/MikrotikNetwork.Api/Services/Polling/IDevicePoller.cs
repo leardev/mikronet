@@ -67,6 +67,9 @@ public class DevicePollResult
     // DHCP vendor class / option 60 (MAC → class-id, e.g. "android-dhcp-14", "MSFT 5.0")
     public IReadOnlyDictionary<string, string> DhcpVendorClasses { get; init; } = new Dictionary<string, string>();
 
+    // MACs holding a bound DHCP lease right now; a bound lease without a host-name clears the old one
+    public IReadOnlySet<string> DhcpBoundMacs { get; init; } = new HashSet<string>();
+
     // Detected LAN interfaces
     public IReadOnlySet<string> LanInterfaces { get; init; } = new HashSet<string>();
 

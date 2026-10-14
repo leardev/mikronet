@@ -5,7 +5,7 @@ import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Toolti
 import {
   mdiShieldAlertOutline, mdiShieldCheckOutline, mdiAlertOctagon, mdiAlert, mdiInformationOutline,
   mdiCheck, mdiCheckAll, mdiBellOffOutline, mdiDelete, mdiRefresh, mdiSwapHorizontal, mdiOpenInNew,
-  mdiChevronLeft, mdiChevronRight,
+  mdiChevronLeft, mdiChevronRight, mdiDownload,
 } from '@mdi/js';
 import {
   api,
@@ -29,7 +29,7 @@ import { useToast } from '../components/Toast';
 import { formatBytes } from '../utils';
 import styles from './SecurityPage.module.css';
 
-type Tab = 'incidents' | 'mutes' | 'feeds';
+type Tab = 'incidents' | 'mutes' | 'rules' | 'feeds';
 type StatusFilter = 'all' | 'open' | 'resolved';
 
 const PAGE_SIZE = 50;
@@ -107,7 +107,7 @@ export function SecurityPage() {
       </PageHeader>
 
       <div className={styles.tabs} role="tablist">
-        {([['incidents', 'Incidents'], ['mutes', 'Mutes'], ['feeds', 'Threat intel & sources']] as const).map(([id, label]) => (
+        {([['incidents', 'Incidents'], ['mutes', 'Mutes'], ['rules', 'Rules'], ['feeds', 'Threat intel & sources']] as const).map(([id, label]) => (
           <button
             key={id}
             role="tab"
@@ -122,6 +122,7 @@ export function SecurityPage() {
 
       {tab === 'incidents' && <IncidentsTab hours={hours} isAdmin={isAdmin} />}
       {tab === 'mutes' && <MutesTab isAdmin={isAdmin} />}
+      {tab === 'rules' && <RulesTab isAdmin={isAdmin} />}
       {tab === 'feeds' && <FeedsTab isAdmin={isAdmin} />}
     </div>
   );
@@ -695,6 +696,110 @@ function MutesTab({ isAdmin }: { isAdmin: boolean }) {
         </div>
       )}
     </Card>
+  );
+}
+
+// ── Rules ──
+
+function RulesTab({ isAdmin }: { isAdmin: boolean }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const { data: rules, isLoading } = useQuery({ queryKey: ['ids', 'rules'], queryFn: () => api.getIdsRules() });
+  const { data: status } = useQuery({ queryKey: ['ids', 'rules', 'status'], queryFn: () => api.getIdsRuleStatus(), refetchInterval: 30_000 });
+
+  const reload = useMutation({
+    mutationFn: () => api.reloadIdsRules(),
+    onSuccess: (next) => {
+      void queryClient.invalidateQueries({ queryKey: ['ids', 'rules'] });
+      if (next.error) toast.error('Rules file rejected — previous rules stay active');
+      else toast.success(next.exists ? 'Rules reloaded' : 'No override file — using the built-in rules');
+    },
+    onError: (e) => toast.error(String(e)),
+  });
+
+  const download = useMutation({
+    mutationFn: () => api.downloadEffectiveIdsRules(),
+    onError: (e) => toast.error(String(e)),
+  });
+
+  return (
+    <>
+      <Card
+        title="Rules file"
+        actions={
+          <>
+            <Button size="small" variant="secondary" disabled={download.isPending} onClick={() => download.mutate()}>
+              <MdiIcon path={mdiDownload} size={14} /> Effective rules
+            </Button>
+            {isAdmin && (
+              <Button size="small" variant="secondary" disabled={reload.isPending} onClick={() => reload.mutate()}>
+                <MdiIcon path={mdiRefresh} size={14} /> Reload
+              </Button>
+            )}
+          </>
+        }
+      >
+        <p className={styles.muted}>
+          Rules, thresholds and lists come from the built-in <span className="mono">ids-rules.json</span>.
+          {status?.path
+            ? <> Overrides in <span className="mono">{status.path}</span> are merged on top and picked up within seconds of saving.</>
+            : <> Set <span className="mono">Ids__RulesFile</span> to a file path to override them.</>}
+          {' '}An override patches a rule by id, e.g. <span className="mono">{'{"rules": [{"id": "dns-bypass", "exclude": [{"client": ["dc01"]}]}]}'}</span>.
+          Download the effective rules for the full format and every field.
+        </p>
+        {status && (
+          <p className={styles.muted}>
+            {status.path == null ? 'No override file configured.'
+              : !status.exists ? 'Override file not present — built-in rules active.'
+              : `Override loaded ${formatDateTime(status.loadedAt)}, customising ${status.customizedRules.length} rule${status.customizedRules.length === 1 ? '' : 's'}.`}
+          </p>
+        )}
+        {status?.error && (
+          <div className={styles.rulesError} role="alert">
+            <strong>Override file rejected, previous rules stay active.</strong>
+            <span className="mono">{status.error}</span>
+          </div>
+        )}
+      </Card>
+
+      <Card title="Rules">
+        {isLoading ? <SkeletonTable cols={4} rows={8} /> : (
+          <div className={styles.tableWrap}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Rule</th>
+                  <th>Source</th>
+                  <th>Severity</th>
+                  <th>State</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rules?.map(r => (
+                  <tr key={r.id} className={`${styles.staticRow} ${r.enabled ? '' : styles.ruleDisabled}`}>
+                    <td className={styles.titleCell}>
+                      <div className={styles.incTitle}>
+                        {r.title} <span className={`mono ${styles.ruleId}`}>{r.id}</span>
+                      </div>
+                      <div className={styles.incDetail}>{r.description}</div>
+                    </td>
+                    <td>{r.source}</td>
+                    <td><SeverityIcon severity={r.defaultSeverity} /></td>
+                    <td>
+                      <div className={styles.ruleTags}>
+                        <span className={styles.ruleTag}>{r.enabled ? 'Enabled' : 'Disabled'}</span>
+                        {r.customized && <span className={styles.ruleTag}>Customised</span>}
+                        {r.muted && <span className={styles.ruleTag}>Muted</span>}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </>
   );
 }
 

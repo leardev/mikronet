@@ -803,6 +803,8 @@ public record IdsSummaryDto(
 public record IdsLiveFindingDto(
     string Key,
     string RuleId,
+    string RuleTitle,
+    List<string> Why,
     string Severity,
     string Title,
     string Detail,
@@ -817,7 +819,9 @@ public record IdsLiveFindingDto(
     // False for hints that are shown live but never recorded
     bool Persisted);
 
-public record IdsRuleDto(string Id, string Title, string Source, string DefaultSeverity, string Description, bool Muted);
+public record IdsRuleDto(string Id, string Title, string Source, string DefaultSeverity, string Description, bool Muted, bool Enabled, bool Customized);
+
+public record IdsRuleFileStatusDto(string? Path, bool Exists, DateTime LoadedAt, DateTime? FileModifiedAt, string? Error, List<string> CustomizedRules);
 
 public record IdsSuppressionDto(
     Guid Id,

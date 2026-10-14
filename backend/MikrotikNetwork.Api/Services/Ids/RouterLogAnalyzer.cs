@@ -9,22 +9,17 @@ namespace MikrotikNetwork.Api.Services.Ids;
 /// <summary>
 /// Turns the router's /log/listen stream into findings: login failures (brute force), logins
 /// from the internet, configuration changes and hits on firewall rules with log=yes. These cover
-/// what conntrack cannot: packets the firewall drops never get a connection entry.
+/// what conntrack cannot: packets the firewall drops never get a connection entry. Windows and
+/// thresholds come from the router-log rules in the rules file.
 /// </summary>
-public sealed partial class RouterLogAnalyzer(Func<string, IdsClientRef> resolveClient, Func<string, bool> isServiceAccount)
+public sealed partial class RouterLogAnalyzer(
+    Func<string, IdsClientRef> resolveClient,
+    Func<string, bool> isServiceAccount,
+    Func<IdsRuleSet>? rules = null)
 {
-    public static readonly TimeSpan Window = TimeSpan.FromMinutes(10);
-    public const int BruteForceWarning = 5;
-    public const int BruteForceCritical = 20;
-    public const int FirewallScanPorts = 10;
     private const int MaxTrackedSources = 500;
 
-    // Areas where an unexpected change usually means persistence or a backdoor (cf. Meris/Glupteba)
-    private static readonly string[] SensitiveAreas =
-    [
-        "user", "script", "scheduler", "service", "firewall", "filter", "nat", "socks", "proxy",
-        "ppp secret", "certificate", "package", "netwatch", "dns", "route", "ssh", "fetch", "password",
-    ];
+    private readonly Func<IdsRuleSet> _rules = rules ?? (() => IdsRuleSet.Default);
 
     [GeneratedRegex(@"login failure for user (?<user>\S+) from (?<ip>[0-9a-fA-F.:]+) via (?<via>\S+)", RegexOptions.IgnoreCase)]
     private static partial Regex LoginFailureRegex();
@@ -71,7 +66,7 @@ public sealed partial class RouterLogAnalyzer(Func<string, IdsClientRef> resolve
 
         if (message.Contains(" by ", StringComparison.OrdinalIgnoreCase)
             && ConfigChangeRegex().Match(message) is { Success: true } change)
-            return [OnConfigChange(change, Evidence())];
+            return [OnConfigChange(change, Evidence(), _rules().Params(ConfigChange).Strings("sensitiveAreas"))];
 
         return [];
     }
@@ -81,6 +76,9 @@ public sealed partial class RouterLogAnalyzer(Func<string, IdsClientRef> resolve
         var ip = m.Groups["ip"].Value;
         var user = m.Groups["user"].Value;
         var via = m.Groups["via"].Value;
+        var p = _rules().Params(LoginFailure);
+        var window = p.Minutes("windowMinutes", 10);
+        var warningCount = p.Int("warningCount", 5);
         int count;
         lock (_lock)
         {
@@ -91,18 +89,18 @@ public sealed partial class RouterLogAnalyzer(Func<string, IdsClientRef> resolve
                 _failures[ip] = q;
             }
             q.Enqueue(now);
-            while (q.Count > 0 && now - q.Peek() > Window) q.Dequeue();
+            while (q.Count > 0 && now - q.Peek() > window) q.Dequeue();
             count = q.Count;
         }
 
         var isPublic = NetworkHelpers.IsPublicIp(ip);
-        var severity = count >= BruteForceCritical ? IdsSeverity.Critical
-            : isPublic || count >= BruteForceWarning ? IdsSeverity.Warning
+        var severity = count >= p.Int("criticalCount", 20) ? IdsSeverity.Critical
+            : isPublic || count >= warningCount ? IdsSeverity.Warning
             : IdsSeverity.Info;
         var source = isPublic ? ip : resolveClient(ip).Label;
         var finding = new IdsFinding($"login-fail|{ip}", LoginFailure, severity,
-            count >= BruteForceWarning ? "Router login brute force" : "Router login failure",
-            $"{Plural(count, "failed login")} from {source} via {via} in {Window.TotalMinutes:0} minutes (last user: {user})")
+            count >= warningCount ? "Router login brute force" : "Router login failure",
+            $"{Plural(count, "failed login")} from {source} via {via} in {window.TotalMinutes:0} minutes (last user: {user})")
         {
             Metric = count,
             Evidence = [evidence with { ClientIp = isPublic ? null : ip, PeerIp = isPublic ? ip : null }],
@@ -117,7 +115,7 @@ public sealed partial class RouterLogAnalyzer(Func<string, IdsClientRef> resolve
         var user = m.Groups["user"].Value;
         var via = m.Groups["via"].Value;
         // Our own polling logs in over the API all the time
-        if (isServiceAccount(user) && via.Equals("api", StringComparison.OrdinalIgnoreCase)) return null;
+        if (isServiceAccount(user) && _rules().Params(RouterLogin).Set("ignoreServiceAccountVia").Contains(via)) return null;
 
         var isPublic = NetworkHelpers.IsPublicIp(ip);
         var finding = new IdsFinding($"login|{user}|{ip}|{via}", RouterLogin,
@@ -131,7 +129,7 @@ public sealed partial class RouterLogAnalyzer(Func<string, IdsClientRef> resolve
         return isPublic ? finding with { PeerIp = ip } : WithClient(finding, ip);
     }
 
-    private static IdsFinding OnConfigChange(Match m, IdsEvidence evidence)
+    private static IdsFinding OnConfigChange(Match m, IdsEvidence evidence, IReadOnlyList<string> sensitiveAreas)
     {
         var what = m.Groups["what"].Value;
         var action = m.Groups["action"].Value;
@@ -145,7 +143,7 @@ public sealed partial class RouterLogAnalyzer(Func<string, IdsClientRef> resolve
         var ip = at >= 0 ? actor[(at + 1)..] : null;
 
         var haystack = $"{what} {cmd}";
-        var sensitive = SensitiveAreas.Any(a => haystack.Contains(a, StringComparison.OrdinalIgnoreCase));
+        var sensitive = sensitiveAreas.Any(a => haystack.Contains(a, StringComparison.OrdinalIgnoreCase));
         return new IdsFinding($"config|{user}", ConfigChange, sensitive ? IdsSeverity.Warning : IdsSeverity.Info,
             sensitive ? "Sensitive router configuration change" : "Router configuration change",
             $"{user} {action} {what}{(cmd != null ? $": {IdsText.Truncate(cmd, 200)}" : "")}")
@@ -167,10 +165,12 @@ public sealed partial class RouterLogAnalyzer(Func<string, IdsClientRef> resolve
 
         var ruleName = prefix ?? chain;
         var key = $"fwlog|{ruleName}|{src}";
+        var fw = _rules().Params(FirewallLog);
+        var window = fw.Minutes("windowMinutes", 10);
         int hits, ports;
         lock (_lock)
         {
-            if (!_firewall.TryGetValue(key, out var state) || now - state.Start > Window)
+            if (!_firewall.TryGetValue(key, out var state) || now - state.Start > window)
             {
                 // A logged drop rule on a busy WAN sees thousands of sources; fold the long tail together
                 if (state == null && _firewall.Count >= MaxTrackedSources)
@@ -178,7 +178,7 @@ public sealed partial class RouterLogAnalyzer(Func<string, IdsClientRef> resolve
                     PruneLocked(now);
                     if (_firewall.Count >= MaxTrackedSources) key = $"fwlog|{ruleName}|*";
                 }
-                if (!_firewall.TryGetValue(key, out state) || now - state.Start > Window)
+                if (!_firewall.TryGetValue(key, out state) || now - state.Start > window)
                 {
                     state = new FirewallState(now);
                     _firewall[key] = state;
@@ -192,7 +192,7 @@ public sealed partial class RouterLogAnalyzer(Func<string, IdsClientRef> resolve
 
         var srcPublic = NetworkHelpers.IsPublicIp(src);
         var aggregated = key.EndsWith("|*", StringComparison.Ordinal);
-        var scan = !aggregated && ports >= FirewallScanPorts;
+        var scan = !aggregated && ports >= fw.Int("scanPorts", 10);
 
         // A logged WAN drop rule sees background radiation from thousands of addresses a day; one
         // incident per address would bury everything else. Only scanners keep their own incident.
@@ -203,7 +203,7 @@ public sealed partial class RouterLogAnalyzer(Func<string, IdsClientRef> resolve
             int sources;
             lock (_lock)
             {
-                if (!_firewall.TryGetValue(key, out var total) || now - total.Start > Window)
+                if (!_firewall.TryGetValue(key, out var total) || now - total.Start > window)
                 {
                     total = new FirewallState(now);
                     _firewall[key] = total;
@@ -283,12 +283,15 @@ public sealed partial class RouterLogAnalyzer(Func<string, IdsClientRef> resolve
 
     private void PruneLocked(DateTime now)
     {
+        var set = _rules();
+        var loginWindow = set.Params(LoginFailure).Minutes("windowMinutes", 10);
+        var firewallWindow = set.Params(FirewallLog).Minutes("windowMinutes", 10);
         foreach (var (ip, q) in _failures.ToList())
         {
-            while (q.Count > 0 && now - q.Peek() > Window) q.Dequeue();
+            while (q.Count > 0 && now - q.Peek() > loginWindow) q.Dequeue();
             if (q.Count == 0) _failures.Remove(ip);
         }
-        foreach (var key in _firewall.Where(kv => now - kv.Value.Start > Window).Select(kv => kv.Key).ToList())
+        foreach (var key in _firewall.Where(kv => now - kv.Value.Start > firewallWindow).Select(kv => kv.Key).ToList())
             _firewall.Remove(key);
     }
 }

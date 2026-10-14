@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { Link } from 'react-router';
 import { api, type ActiveConnectionDto, type ClassificationExplainDto, type ClientDto } from '../api';
 import { Card, EmptyState, SkeletonTable, NumberStepper } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
@@ -133,7 +134,7 @@ function destinationLabel(c: ActiveConnectionDto): string {
   return c.domain ?? c.peerIp;
 }
 
-type RowFlag = { severity: DetectionSeverity; titles: string[] };
+type RowFlag = { severity: DetectionSeverity; detections: Detection[] };
 
 const SEVERITY_RANK: Record<DetectionSeverity, number> = { critical: 0, warning: 1, info: 2 };
 
@@ -250,10 +251,10 @@ export function ConnectionsPage() {
     for (const d of detections) {
       for (const id of d.flowIds) {
         const flag = map.get(id);
-        if (!flag) map.set(id, { severity: d.severity, titles: [d.title] });
+        if (!flag) map.set(id, { severity: d.severity, detections: [d] });
         else {
           if (SEVERITY_RANK[d.severity] < SEVERITY_RANK[flag.severity]) flag.severity = d.severity;
-          if (!flag.titles.includes(d.title)) flag.titles.push(d.title);
+          flag.detections.push(d);
         }
       }
     }
@@ -730,11 +731,7 @@ function ConnectionRow({ conn, columns, clientLookup, isClientFiltered, isNew, f
                 <span className={styles.cellText}>{conn.domain ?? conn.peerIp}</span>
                 {conn.domain && <span className={styles.subtle}>{conn.peerIp}</span>}
                 {isNew && <span className={styles.newBadge} title="Appeared in the last minute">New</span>}
-                {flag && (
-                  <span className={`${styles.rowFlag} ${FLAG_ICONS[flag.severity].className}`} title={flag.titles.join(' · ')}>
-                    <MdiIcon path={FLAG_ICONS[flag.severity].path} size={13} />
-                  </span>
-                )}
+                {flag && <FlagButton flag={flag} />}
               </div>
             </td>
           );
@@ -792,14 +789,19 @@ function ConnectionRow({ conn, columns, clientLookup, isClientFiltered, isNew, f
   );
 }
 
-const CLASSIFY_HOVER_DELAY_MS = 250;
+const HOVER_CLOSE_DELAY_MS = 250;
 
 /**
- * Bug icon next to the application label. Hovering it fetches GET /api/v1/traffic/classify
- * with this row's evidence and shows the winning rule plus every runner-up in a popover —
- * a quick way to see *why* a connection got its label without leaving the page.
+ * A small icon button that opens a popover on hover or focus. The popover stays open while the
+ * pointer moves onto it, so its links stay clickable.
  */
-function ClassifyDebugButton({ conn }: { conn: ActiveConnectionDto }) {
+function HoverPopover({ className, label, title, icon, children }: {
+  className: string;
+  label: string;
+  title?: string;
+  icon: ReactNode;
+  children: (open: boolean) => ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -811,7 +813,7 @@ function ClassifyDebugButton({ conn }: { conn: ActiveConnectionDto }) {
 
   const scheduleClose = useCallback(() => {
     cancelClose();
-    closeTimer.current = setTimeout(() => setOpen(false), CLASSIFY_HOVER_DELAY_MS);
+    closeTimer.current = setTimeout(() => setOpen(false), HOVER_CLOSE_DELAY_MS);
   }, [cancelClose]);
 
   const handleOpen = useCallback(() => {
@@ -820,6 +822,97 @@ function ClassifyDebugButton({ conn }: { conn: ActiveConnectionDto }) {
     setOpen(true);
   }, [cancelClose]);
 
+  useEffect(() => cancelClose, [cancelClose]);
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        className={className}
+        onMouseEnter={handleOpen}
+        onMouseLeave={scheduleClose}
+        onFocus={handleOpen}
+        onBlur={scheduleClose}
+        onClick={e => e.stopPropagation()}
+        aria-label={label}
+        title={title}
+      >
+        {icon}
+      </button>
+      {open && anchorRect && createPortal(
+        <div
+          className={styles.classifyPopover}
+          style={{ top: anchorRect.bottom + 6, left: Math.max(8, Math.min(anchorRect.left, window.innerWidth - 340)) }}
+          onMouseEnter={cancelClose}
+          onMouseLeave={scheduleClose}
+        >
+          {children(open)}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+/**
+ * Severity icon on a flagged row. Hovering it lists every IDS rule that flagged the flow and why,
+ * in the same shape as the classification popover: the rule, then the evidence that matched.
+ */
+function FlagButton({ flag }: { flag: RowFlag }) {
+  const icon = FLAG_ICONS[flag.severity];
+  return (
+    <HoverPopover
+      className={`${styles.rowFlag} ${icon.className}`}
+      label={`Why was this flagged? ${flag.detections.map(d => d.title).join(', ')}`}
+      icon={<MdiIcon path={icon.path} size={13} />}
+    >
+      {() => (
+        <div className={styles.classifyCandidates} style={{ marginTop: 0, paddingTop: 0, borderTop: 'none' }}>
+          {flag.detections.map(d => (
+            <div key={d.id} className={styles.classifyCandidate}>
+              <div className={styles.classifyHeader}>
+                <span className={FLAG_ICONS[d.severity].className}><MdiIcon path={FLAG_ICONS[d.severity].path} size={13} /></span>
+                <span className={styles.classifyWinner}>{d.title}</span>
+                <span className={styles.classifySource} title="Rule id in the IDS rules file">{d.ruleId}</span>
+              </div>
+              <div className={styles.classifyMeta}>{d.detail}</div>
+              {d.why.length > 0 && (
+                <ul className={styles.flagWhy}>
+                  {d.why.map((w, i) => <li key={i}>{w}</li>)}
+                </ul>
+              )}
+              <div className={styles.flagLinks}>
+                <span>{d.ruleTitle}</span>
+                {d.incidentId !== null && <Link to={`/security?incident=${d.incidentId}`}>Open incident</Link>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </HoverPopover>
+  );
+}
+
+/**
+ * Bug icon next to the application label. Hovering it fetches GET /api/v1/traffic/classify
+ * with this row's evidence and shows the winning rule plus every runner-up in a popover —
+ * a quick way to see *why* a connection got its label without leaving the page.
+ */
+function ClassifyDebugButton({ conn }: { conn: ActiveConnectionDto }) {
+  return (
+    <HoverPopover
+      className={styles.debugBtn}
+      label={`Why was this classified as ${conn.application}?`}
+      title="Debug classification"
+      icon={<MdiIcon path={mdiBug} size={12} />}
+    >
+      {open => <ClassifyPopoverBody conn={conn} open={open} />}
+    </HoverPopover>
+  );
+}
+
+function ClassifyPopoverBody({ conn, open }: { conn: ActiveConnectionDto; open: boolean }) {
   const classifyParams = useMemo(() => ({
     protocol: conn.protocol,
     port: conn.port,
@@ -837,41 +930,9 @@ function ClassifyDebugButton({ conn }: { conn: ActiveConnectionDto }) {
     staleTime: 5 * 60 * 1000,
   });
 
-  return (
-    <>
-      <button
-        ref={btnRef}
-        type="button"
-        className={styles.debugBtn}
-        onMouseEnter={handleOpen}
-        onMouseLeave={scheduleClose}
-        onFocus={handleOpen}
-        onBlur={scheduleClose}
-        onClick={e => e.stopPropagation()}
-        aria-label={`Why was this classified as ${conn.application}?`}
-        title="Debug classification"
-      >
-        <MdiIcon path={mdiBug} size={12} />
-      </button>
-      {open && anchorRect && createPortal(
-        <div
-          className={styles.classifyPopover}
-          style={{ top: anchorRect.bottom + 6, left: Math.min(anchorRect.left, window.innerWidth - 340) }}
-          onMouseEnter={cancelClose}
-          onMouseLeave={scheduleClose}
-        >
-          {isLoading ? (
-            <div className={styles.classifyLoading}>Classifying…</div>
-          ) : isError || !data ? (
-            <div className={styles.classifyLoading}>Failed to classify connection</div>
-          ) : (
-            <ClassifyPopoverContent result={data} />
-          )}
-        </div>,
-        document.body,
-      )}
-    </>
-  );
+  if (isLoading) return <div className={styles.classifyLoading}>Classifying…</div>;
+  if (isError || !data) return <div className={styles.classifyLoading}>Failed to classify connection</div>;
+  return <ClassifyPopoverContent result={data} />;
 }
 
 function ClassifyPopoverContent({ result }: { result: ClassificationExplainDto }) {

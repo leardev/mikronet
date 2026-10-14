@@ -149,7 +149,7 @@ public class IdsAnalyzerTests
     {
         var analyzer = new DnsAnalyzer(NoThreatIntel.Instance, Resolve);
         IReadOnlyList<IdsFinding> last = [];
-        for (var i = 0; i < DnsAnalyzer.TunnelUniqueNames; i++)
+        for (var i = 0; i < IdsRuleSet.Default.Params(IdsRuleCatalog.DnsTunnel).Int("uniqueNames", 0); i++)
             last = analyzer.Observe("192.168.1.10", $"{Guid.NewGuid():N}{i}.t.tunnel.example", "TXT", Now.AddSeconds(i));
 
         Assert.Contains(last, f => f.RuleId == IdsRuleCatalog.DnsTunnel);
@@ -208,7 +208,7 @@ public class IdsAnalyzerTests
     {
         var analyzer = LogAnalyzer();
         IReadOnlyList<IdsFinding> last = [];
-        for (var i = 0; i < RouterLogAnalyzer.BruteForceCritical; i++)
+        for (var i = 0; i < IdsRuleSet.Default.Params(IdsRuleCatalog.LoginFailure).Int("criticalCount", 0); i++)
             last = analyzer.Observe(Log("system,error,critical", "login failure for user admin from 185.220.101.5 via ssh", i));
 
         var finding = Assert.Single(last);
@@ -254,7 +254,7 @@ public class IdsAnalyzerTests
     {
         var analyzer = LogAnalyzer();
         IReadOnlyList<IdsFinding> last = [];
-        for (var port = 20; port < 20 + RouterLogAnalyzer.FirewallScanPorts; port++)
+        for (var port = 20; port < 20 + IdsRuleSet.Default.Params(IdsRuleCatalog.FirewallLog).Int("scanPorts", 0); port++)
             last = analyzer.Observe(Log("firewall,info",
                 $"WAN-DROP input: in:ether1 out:(unknown 0), connection-state:new src-mac 00:11:22:33:44:55, proto TCP (SYN), 45.9.148.50:51234->93.184.216.34:{port}, len 60"));
 

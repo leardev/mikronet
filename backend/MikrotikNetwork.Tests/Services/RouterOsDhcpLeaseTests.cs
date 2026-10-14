@@ -57,6 +57,19 @@ public class RouterOsDhcpLeaseTests
     }
 
     [Fact]
+    public void NamelessBoundLease_IsRecordedAsBound()
+    {
+        // Another laptop on a shared docking station that sends no host-name: the old name must not stick
+        var result = RouterOsPoller.ParseDhcpLeases(
+        [
+            Row(("mac-address", "dd:dd:dd:00:00:02"), ("status", "bound")),
+        ]);
+
+        Assert.Empty(result.Hostnames);
+        Assert.Contains("DD:DD:DD:00:00:02", result.BoundMacs);
+    }
+
+    [Fact]
     public void BlankValues_AreIgnored()
     {
         var result = RouterOsPoller.ParseDhcpLeases(
@@ -66,5 +79,6 @@ public class RouterOsDhcpLeaseTests
 
         Assert.Empty(result.Hostnames);
         Assert.Empty(result.VendorClasses);
+        Assert.Empty(result.BoundMacs);
     }
 }

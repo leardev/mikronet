@@ -22,30 +22,36 @@ public sealed class IdsService : BackgroundService
     private readonly IHubContext<NetworkHub> hub;
     private readonly IThreatIntelLookup intel;
     private readonly ILogger<IdsService> logger;
+    private readonly IdsRuleStore _rules;
+    private readonly ClientDirectory _clients;
     private readonly DnsAnalyzer _dns;
     private readonly RouterLogAnalyzer _log;
-    private readonly ArpAnalyzer _arp = new();
+    private readonly ArpAnalyzer _arp;
 
     public IdsService(
         IServiceScopeFactory scopeFactory,
         AlertService alertService,
         IHubContext<NetworkHub> hub,
         IThreatIntelLookup intel,
-        ILogger<IdsService> logger)
+        ILogger<IdsService> logger,
+        IdsRuleStore? rules = null,
+        ClientDirectory? clients = null)
     {
         this.scopeFactory = scopeFactory;
         this.alertService = alertService;
         this.hub = hub;
         this.intel = intel;
         this.logger = logger;
-        _dns = new DnsAnalyzer(intel, ResolveIp);
-        _log = new RouterLogAnalyzer(ResolveIp, user => _roster.ServiceAccounts.Contains(user));
+        _rules = rules ?? IdsRuleStore.Defaults();
+        _clients = clients ?? new ClientDirectory(scopeFactory, Microsoft.Extensions.Logging.Abstractions.NullLogger<ClientDirectory>.Instance);
+        _dns = new DnsAnalyzer(intel, ResolveIp, () => _rules.Current);
+        _log = new RouterLogAnalyzer(ResolveIp, user => _roster.ServiceAccounts.Contains(user), () => _rules.Current);
+        _arp = new ArpAnalyzer(() => _rules.Current);
     }
 
     public static readonly TimeSpan QuietPeriod = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan FlushInterval = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan RosterRefresh = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan CategoryScanInterval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan LiveMaxAge = TimeSpan.FromSeconds(30);
     // Only hit count / last-seen changed: no need to write more often than this
     private static readonly TimeSpan RefreshWriteInterval = TimeSpan.FromSeconds(60);
@@ -67,9 +73,9 @@ public sealed class IdsService : BackgroundService
     private DateTime _lastRosterRefresh = DateTime.MinValue;
     private DateTime _lastCategoryScan = DateTime.UtcNow;
 
-    public ConnectionThresholds Thresholds { get; init; } = new();
-
-    public IReadOnlyList<string> AddressListPatterns => _roster.AddressListPatterns;
+    /// <summary>Patterns saved in Settings, else the address-list rule's defaults from the rules file.</summary>
+    public IReadOnlyList<string> AddressListPatterns =>
+        _roster.AddressListPatterns ?? _rules.Current.Params(IdsRuleCatalog.AddressList).Strings("patterns");
 
     private sealed class OpenIncident
     {
@@ -91,50 +97,30 @@ public sealed class IdsService : BackgroundService
     }
 
     private sealed record Roster(
-        Dictionary<string, (string? Mac, string Name)> ByIp,
-        Dictionary<string, string> ByMac,
         HashSet<string> ServiceAccounts,
         HashSet<string> InfrastructureIps,
-        IReadOnlyList<string> AddressListPatterns)
+        IReadOnlyList<string>? AddressListPatterns)
     {
         public static readonly Roster Empty = new(
-            new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase),
-            new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase),
-            AddressListRules.DefaultPatterns);
+            new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), null);
     }
 
-    // ── Client resolution ──
+    // ── Client resolution (shared ClientDirectory, refreshed every loop tick) ──
 
-    public IdsClientRef ResolveIp(string ip)
-    {
-        var roster = _roster;
-        if (roster.ByIp.TryGetValue(ip, out var hit))
-            return new IdsClientRef(hit.Mac ?? ip, hit.Mac, hit.Name);
-        return new IdsClientRef(ip, null, ip);
-    }
+    public IdsClientRef ResolveIp(string ip) =>
+        _clients.Current.FindIp(ip) is { } c ? new IdsClientRef(c.Mac, c.Mac, c.Name) : new IdsClientRef(ip, null, ip);
 
     public IdsClientRef ResolveMac(string mac)
     {
         mac = mac.ToUpperInvariant();
-        return new IdsClientRef(mac, mac, _roster.ByMac.TryGetValue(mac, out var name) ? name : mac);
+        return new IdsClientRef(mac, mac, _clients.Current.FindMac(mac)?.Name ?? mac);
     }
 
-    /// <summary>Roster name for a MAC (or client key) and/or IP; null when the client is unknown.</summary>
-    public string? ClientName(string? macOrKey, string? ip)
-    {
-        var roster = _roster;
-        if (macOrKey != null && roster.ByMac.TryGetValue(macOrKey, out var byMac)) return byMac;
-        if (macOrKey != null && roster.ByIp.TryGetValue(macOrKey, out var byKey)) return byKey.Name;
-        return ip != null && roster.ByIp.TryGetValue(ip, out var byIp) ? byIp.Name : null;
-    }
+    /// <summary>Client name for a MAC (or client key) and/or IP; null when the client is unknown.</summary>
+    public string? ClientName(string? macOrKey, string? ip) => _clients.Current.Resolve(macOrKey, ip)?.Name;
 
-    private string LabelOf(ActiveConnectionDto c)
-    {
-        if (c.ClientName != null) return c.ClientName;
-        var roster = _roster;
-        if (c.ClientMac != null && roster.ByMac.TryGetValue(c.ClientMac.ToUpperInvariant(), out var byMac)) return byMac;
-        return roster.ByIp.TryGetValue(c.ClientIp, out var byIp) ? byIp.Name : c.ClientIp;
-    }
+    private string LabelOf(ActiveConnectionDto c) =>
+        c.ClientName ?? _clients.Current.Resolve(c.ClientMac, c.ClientIp)?.Name ?? c.ClientIp;
 
     // ── Sources ──
 
@@ -155,7 +141,7 @@ public sealed class IdsService : BackgroundService
         }
 
         var findings = ConnectionRules.Evaluate(rows, new ConnectionRuleContext(
-            now, LabelOf, intel, id => firstSeen.TryGetValue(id, out var t) ? t : null, Thresholds));
+            now, LabelOf, intel, id => firstSeen.TryGetValue(id, out var t) ? t : null, _rules.Current));
 
         lock (_lock) _live[deviceId] = (now, findings);
 
@@ -199,7 +185,7 @@ public sealed class IdsService : BackgroundService
         Report(_arp.Observe(deviceId, entries, _roster.InfrastructureIps, ResolveMac, now), now);
 
     public void ObserveAddressLists(Guid deviceId, IReadOnlyList<Dictionary<string, string>> rows, DateTime now) =>
-        Report(AddressListRules.Evaluate(deviceId, rows, _roster.AddressListPatterns, ResolveIp, now), now);
+        Report(AddressListRules.Evaluate(deviceId, rows, AddressListPatterns, ResolveIp, now), now);
 
     public void ForgetDevice(Guid deviceId)
     {
@@ -242,9 +228,10 @@ public sealed class IdsService : BackgroundService
 
     public void Report(IEnumerable<IdsFinding> findings, DateTime now)
     {
+        var rules = _rules.Current;
         foreach (var f in findings)
         {
-            if (!f.Persist || IsSuppressed(f, now)) continue;
+            if (!f.Persist || !rules.IsEnabled(f.RuleId) || IsSuppressed(f, now)) continue;
             lock (_lock) Fold(f, now);
         }
     }
@@ -367,11 +354,22 @@ public sealed class IdsService : BackgroundService
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var now = DateTime.UtcNow;
         _suppressions = await db.IdsSuppressions.AsNoTracking().Where(s => s.ExpiresAt == null || s.ExpiresAt > now).ToListAsync(ct);
+        var rules = _rules.Current;
         lock (_lock)
         {
             foreach (var inc in _open.Values)
-                inc.Suppressed = _suppressions.Any(s => Matches(s, inc.RuleId, inc.ClientKey, inc.ClientIp, inc.ClientMac, inc.PeerIp, inc.PeerDomain, inc.Port, now));
+                inc.Suppressed = !rules.IsEnabled(inc.RuleId)
+                    || _suppressions.Any(s => Matches(s, inc.RuleId, inc.ClientKey, inc.ClientIp, inc.ClientMac, inc.PeerIp, inc.PeerDomain, inc.Port, now));
         }
+    }
+
+    /// <summary>A rule switched off in the rules file stops its open incidents at the next flush, like a mute.</summary>
+    private void ResolveDisabledRules()
+    {
+        var rules = _rules.Current;
+        lock (_lock)
+            foreach (var inc in _open.Values)
+                if (!rules.IsEnabled(inc.RuleId)) inc.Suppressed = true;
     }
 
     // ── Background loop ──
@@ -384,6 +382,8 @@ public sealed class IdsService : BackgroundService
             try
             {
                 if (!_loaded) await LoadOpenIncidentsAsync(stoppingToken);
+                if (_rules.ReloadIfChanged()) ResolveDisabledRules();
+                await _clients.GetAsync(stoppingToken);
                 var now = DateTime.UtcNow;
                 if (now - _lastRosterRefresh > RosterRefresh)
                 {
@@ -393,7 +393,7 @@ public sealed class IdsService : BackgroundService
                     _dns.Prune(now);
                     _log.Prune(now);
                 }
-                if (now - _lastCategoryScan > CategoryScanInterval)
+                if (now - _lastCategoryScan > _rules.Current.Params(IdsRuleCatalog.DnsCategory).Minutes("scanIntervalMinutes", 5))
                 {
                     _lastCategoryScan = now;
                     await ScanDomainCategoriesAsync(stoppingToken);
@@ -462,32 +462,14 @@ public sealed class IdsService : BackgroundService
     {
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var clients = await db.Clients.AsNoTracking()
-            .Select(c => new { c.MacAddress, c.IpAddress, c.Ipv6Address, c.DisplayName, c.Hostname })
-            .ToListAsync(ct);
         var devices = await db.Devices.AsNoTracking().Select(d => new { d.Username, d.Host }).ToListAsync(ct);
         var patternsSetting = await db.AppSettings.AsNoTracking().Where(s => s.Key == "ids.addressLists").Select(s => s.Value).FirstOrDefaultAsync(ct);
 
-        var byIp = new Dictionary<string, (string? Mac, string Name)>(StringComparer.OrdinalIgnoreCase);
-        var byMac = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var c in clients)
-        {
-            var mac = c.MacAddress.ToUpperInvariant();
-            var name = c.DisplayName ?? c.Hostname ?? mac;
-            byMac.TryAdd(mac, name);
-            if (!string.IsNullOrEmpty(c.IpAddress)) byIp.TryAdd(c.IpAddress, (mac, name));
-            if (c.Ipv6Address != null)
-                foreach (var ip6 in c.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                    byIp.TryAdd(ip6, (mac, name));
-        }
-
-        var patterns = string.IsNullOrWhiteSpace(patternsSetting)
-            ? AddressListRules.DefaultPatterns
+        IReadOnlyList<string>? patterns = string.IsNullOrWhiteSpace(patternsSetting)
+            ? null
             : patternsSetting.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         _roster = new Roster(
-            byIp,
-            byMac,
             new HashSet<string>(devices.Select(d => d.Username).Where(u => !string.IsNullOrEmpty(u)), StringComparer.OrdinalIgnoreCase),
             new HashSet<string>(devices.Select(d => d.Host), StringComparer.OrdinalIgnoreCase),
             patterns);
@@ -505,6 +487,7 @@ public sealed class IdsService : BackgroundService
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var now = DateTime.UtcNow;
+        var categoryParams = _rules.Current.Params(IdsRuleCatalog.DnsCategory);
         foreach (var chunk in recent.Chunk(500))
         {
             var clientsByDomain = chunk.ToDictionary(r => r.Domain, r => r.Clients, StringComparer.OrdinalIgnoreCase);
@@ -515,7 +498,7 @@ public sealed class IdsService : BackgroundService
                 .ToListAsync(ct);
             foreach (var hit in cached)
             {
-                var (severity, category) = RiskOf(hit.CategoriesJson);
+                var (severity, category) = RiskOf(hit.CategoriesJson, categoryParams);
                 if (severity == null || !clientsByDomain.TryGetValue(hit.Domain, out var clients)) continue;
                 foreach (var clientIp in clients)
                 {
@@ -534,8 +517,12 @@ public sealed class IdsService : BackgroundService
         }
     }
 
-    public static (IdsSeverity? Severity, string Category) RiskOf(string categoriesJson)
+    /// <summary>Worst Cloudflare category by the dns-category rule's keyword lists.</summary>
+    public static (IdsSeverity? Severity, string Category) RiskOf(string categoriesJson, IdsRuleParams? p = null)
     {
+        p ??= IdsRuleSet.Default.Params(IdsRuleCatalog.DnsCategory);
+        var critical = p.Strings("critical");
+        var warning = p.Strings("warning");
         try
         {
             using var doc = JsonDocument.Parse(categoriesJson);
@@ -546,8 +533,8 @@ public sealed class IdsService : BackgroundService
                 if (!el.TryGetProperty("name", out var nameEl) || nameEl.GetString() is not { } name) continue;
                 IdsSeverity? sev = name switch
                 {
-                    _ when ContainsAny(name, "malware", "phishing", "command and control", "botnet", "spyware") => IdsSeverity.Critical,
-                    _ when ContainsAny(name, "cryptomining", "dga", "spam", "unwanted") => IdsSeverity.Warning,
+                    _ when ContainsAny(name, critical) => IdsSeverity.Critical,
+                    _ when ContainsAny(name, warning) => IdsSeverity.Warning,
                     _ => null,
                 };
                 if (sev != null && (worst == null || sev > worst))
@@ -564,7 +551,7 @@ public sealed class IdsService : BackgroundService
         }
     }
 
-    private static bool ContainsAny(string s, params string[] parts) =>
+    private static bool ContainsAny(string s, IReadOnlyList<string> parts) =>
         parts.Any(p => s.Contains(p, StringComparison.OrdinalIgnoreCase));
 
     // ── Persistence ──
@@ -737,7 +724,7 @@ public sealed class IdsService : BackgroundService
         var details = string.Join('\n', new[]
         {
             $"Severity: {incident.Severity}",
-            $"Rule: {IdsRuleCatalog.Find(incident.RuleId)?.Title ?? incident.RuleId}",
+            $"Rule: {_rules.Current.Find(incident.RuleId)?.Title ?? incident.RuleId}",
             client != null ? $"Client: {client}" : null,
             incident.PeerIp != null || incident.PeerDomain != null ? $"Peer: {incident.PeerDomain ?? incident.PeerIp}{(incident.Port != null ? $":{incident.Port}" : "")}" : null,
             $"First seen: {incident.FirstSeenAt:u}",

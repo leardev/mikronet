@@ -85,6 +85,8 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<AlertService>());
 builder.Services.AddSingleton<ThreatIntelService>();
 builder.Services.AddSingleton<IThreatIntelLookup>(sp => sp.GetRequiredService<ThreatIntelService>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ThreatIntelService>());
+builder.Services.AddSingleton<ClientDirectory>();
+builder.Services.AddSingleton<IdsRuleStore>();
 builder.Services.AddSingleton<IdsService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<IdsService>());
 builder.Services.AddSingleton<WatchdogDnsResolver>();

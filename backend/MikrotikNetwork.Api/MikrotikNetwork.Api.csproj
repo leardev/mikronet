@@ -27,6 +27,12 @@
     <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimitPercent" Value="60" />
   </ItemGroup>
 
+  <!-- The default IDS rules ship inside the assembly; an override file is merged on top at runtime (Ids:RulesFile) -->
+  <ItemGroup>
+    <Content Remove="Data/ids-rules.json" />
+    <EmbeddedResource Include="Data/ids-rules.json" LogicalName="ids-rules.json" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="DnsClient" Version="1.8.0" />
     <PackageReference Include="MaxMind.Db" Version="5.2.0" />

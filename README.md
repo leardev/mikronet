@@ -147,6 +147,43 @@ Node.js or Chromium libraries are needed — only Docker. Extra arguments go to 
 backend/run-e2e.sh --filter "FullyQualifiedName~MobileResponsiveTests"
 ```
 
+## Intrusion Detection Rules
+
+Every IDS rule — connection heuristics, DNS, router-log and ARP detectors — is defined in
+[`backend/MikrotikNetwork.Api/Data/ids-rules.json`](backend/MikrotikNetwork.Api/Data/ids-rules.json),
+which is built into the backend. To change them without rebuilding, write an **override file** at the path in
+`Ids__RulesFile` (Docker Compose: `/data/ids/rules.json` on the `ids_rules` volume). It is merged onto the
+built-in rules and picked up within ~10 seconds of saving; **Security → Rules** shows what is active and
+any validation error. A broken file never switches detection off: the previous rules stay active.
+
+```jsonc
+{
+  "rules": [
+    // Patch a rule by id: only the fields you give change (JSON merge patch, null removes a field)
+    { "id": "dns-bypass", "exclude": [{ "client": ["dc01.example.loc", "192.168.40.0/28"] }] },
+    { "id": "port-scan", "having": { "portCount": { "gte": 30 } } },
+    { "id": "dns-doh", "enabled": false },
+    { "id": "dns-tunnel", "params": { "uniqueNames": 200 } },
+
+    // Or add a rule of your own
+    {
+      "id": "telnet-lan",
+      "title": "Telnet on the LAN",
+      "severity": "warning",
+      "match": { "port": 23, "peer": "private" },
+      "groupBy": ["client"],
+      "detail": "{client} uses Telnet to {hosts|list}"
+    }
+  ],
+  // Replace a list, or append to it with "name+"
+  "lists": { "miningDomains+": ["pool.example.net"] }
+}
+```
+
+Download the effective rules (Security → Rules, or `GET /api/v1/ids/rules/effective`) for the full format:
+conditions, `groupBy` / `aggregate` / `having`, `cases`, severity escalation and the template placeholders are
+documented in its `_rules` comment.
+
 ## Data & Encryption
 
 ### Credential Encryption
@@ -162,6 +199,7 @@ The following named volumes are created by `docker-compose.yml` and **must be pr
 | `pgdata`     | `/var/lib/postgresql/data` | PostgreSQL database files                                |
 | `dpkeys`     | `/data/dpkeys`             | Data Protection encryption keys (AES-256 key ring)       |
 | `geoip_data` | `/data/geoip`              | IPInfo GeoIP MMDB database                               |
+| `ids_rules`  | `/data/ids`                | Optional IDS rule overrides (`rules.json`)               |
 
 > **Warning:** If the `dpkeys` volume is lost, all encrypted device passwords and API keys become permanently unrecoverable. You will need to re-enter credentials for every device and integration.
 

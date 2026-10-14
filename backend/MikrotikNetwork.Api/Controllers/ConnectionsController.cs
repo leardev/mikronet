@@ -10,7 +10,7 @@ namespace MikrotikNetwork.Api.Controllers;
 [ApiController]
 [Route("api/v1/[controller]")]
 [Authorize(Policy = AuthConstants.ViewerPolicy)]
-public class ConnectionsController(AppDbContext db, DevicePollingService pollingService, Services.Ids.IdsService ids) : ControllerBase
+public class ConnectionsController(DevicePollingService pollingService, ClientDirectory clientDirectory, Services.Ids.IdsService ids) : ControllerBase
 {
     /// <summary>
     /// Live snapshot of the router connection table, aggregated per client/peer/port/protocol
@@ -33,22 +33,7 @@ public class ConnectionsController(AppDbContext db, DevicePollingService polling
         var connections = pollingService.ActiveConnections;
         var clientTokens = client?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
 
-        var clients = await db.Clients
-            .Select(c => new { c.Id, c.MacAddress, c.IpAddress, c.Ipv6Address, c.Hostname, c.DisplayName, c.Icon })
-            .ToListAsync();
-
-        var byMac = new Dictionary<string, (long Id, string Name, string Icon)>(StringComparer.OrdinalIgnoreCase);
-        var byIp = new Dictionary<string, (long Id, string Name, string Icon)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var c in clients)
-        {
-            var name = c.DisplayName ?? c.Hostname ?? c.MacAddress;
-            var entry = (c.Id, name, c.Icon);
-            byMac.TryAdd(c.MacAddress, entry);
-            if (!string.IsNullOrEmpty(c.IpAddress)) byIp.TryAdd(c.IpAddress, entry);
-            if (c.Ipv6Address != null)
-                foreach (var ip6 in c.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                    byIp.TryAdd(ip6, entry);
-        }
+        var clients = await clientDirectory.GetAsync(HttpContext?.RequestAborted ?? CancellationToken.None);
 
         var result = new List<ActiveConnectionDto>(connections.Count);
         foreach (var conn in connections)
@@ -59,15 +44,13 @@ public class ConnectionsController(AppDbContext db, DevicePollingService polling
             if (port != null && conn.Port != port) continue;
             if (asn != null && (conn.AsName == null || !conn.AsName.Contains(asn, StringComparison.OrdinalIgnoreCase))) continue;
 
-            (long Id, string Name, string Icon)? match = null;
-            if (conn.ClientMac != null && byMac.TryGetValue(conn.ClientMac, out var m)) match = m;
-            else if (byIp.TryGetValue(conn.ClientIp, out var i)) match = i;
+            var match = clients.Resolve(conn.ClientMac, conn.ClientIp);
 
             if (clientTokens.Length > 0 && !MatchesAnyClient(conn, match?.Name, clientTokens)) continue;
 
             result.Add(match is null
                 ? conn
-                : conn with { ClientName = match.Value.Name, ClientIcon = match.Value.Icon, ClientId = match.Value.Id });
+                : conn with { ClientName = match.Name, ClientIcon = match.Icon, ClientId = match.Id });
         }
 
         // The cap must drop the least interesting flows rather than an arbitrary slice: an unsorted

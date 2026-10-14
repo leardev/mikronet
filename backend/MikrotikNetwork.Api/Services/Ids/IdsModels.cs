@@ -47,13 +47,17 @@ public sealed record IdsFinding(string Key, string RuleId, IdsSeverity Severity,
     /// <summary>Event sources (logs, DNS) accumulate evidence; snapshot sources replace it.</summary>
     public bool AppendEvidence { get; init; }
 
+    /// <summary>Why the rule fired: matched conditions with the flow's values, thresholds passed, severity changes.</summary>
+    public IReadOnlyList<string> Why { get; init; } = [];
+
     /// <summary>Hints shown live but never stored as an incident (e.g. "add a signature").</summary>
     public bool Persist { get; init; } = true;
 }
 
-public sealed record IdsRuleInfo(string Id, string Title, string Source, IdsSeverity DefaultSeverity, string Description);
-
-/// <summary>Every rule the IDS can raise, for the UI's filters and the mute dialog.</summary>
+/// <summary>
+/// Ids of the rules the code refers to. Titles, descriptions, severities and thresholds live in
+/// Data/ids-rules.json (see <see cref="IdsRuleSet"/>), which can also add rules of its own.
+/// </summary>
 public static class IdsRuleCatalog
 {
     public const string PortScan = "port-scan";
@@ -82,38 +86,6 @@ public static class IdsRuleCatalog
     public const string AddressList = "address-list";
     public const string ArpConflict = "arp-conflict";
     public const string ArpMultiIp = "arp-multi-ip";
-
-    public static readonly IReadOnlyList<IdsRuleInfo> All =
-    [
-        new(PortScan, "Port scan", "Connections", IdsSeverity.Critical, "A client touched many TCP ports on one host and most went unanswered."),
-        new(HostSweep, "Host sweep", "Connections", IdsSeverity.Critical, "A client tried the same port on many hosts without a reply."),
-        new(Unanswered, "Unanswered connection attempts", "Connections", IdsSeverity.Warning, "Many TCP handshakes from one client never got a reply."),
-        new(ConnectionFlood, "High connection count", "Connections", IdsSeverity.Warning, "One client holds a large share of the router's connection table."),
-        new(DnsBypass, "Bypasses router DNS", "Connections", IdsSeverity.Info, "Plain DNS or DNS-over-TLS to an external resolver, invisible to the DNS log."),
-        new(DnsOverHttps, "DNS-over-HTTPS", "Connections", IdsSeverity.Info, "HTTPS to a well-known DoH resolver, invisible to the DNS log."),
-        new(RiskyPort, "Risky service over the internet", "Connections", IdsSeverity.Warning, "SMB, RDP, Telnet, databases and similar services talking to a public host."),
-        new(LargeUpload, "Large upload to unnamed host", "Connections", IdsSeverity.Warning, "Upload far larger than the download, to an IP without a DNS name."),
-        new(Unclassified, "Busy unclassified flow", "Connections", IdsSeverity.Info, "A busy flow no signature recognises. Live only, never stored."),
-        new(ThreatIntel, "Threat-intel match", "Connections", IdsSeverity.Critical, "Traffic with an address or domain on a threat-intel blocklist."),
-        new(Tor, "Tor network", "Connections", IdsSeverity.Warning, "Connections to Tor relays, or inbound from Tor exit nodes."),
-        new(OutboundSmtp, "Direct outbound SMTP", "Connections", IdsSeverity.Warning, "A client talking SMTP (port 25) straight to the internet, typical for spam bots."),
-        new(Mining, "Crypto-mining pool", "Connections", IdsSeverity.Warning, "Connections to a known cryptocurrency mining pool."),
-        new(LateralMovement, "Lateral movement", "Connections", IdsSeverity.Warning, "A client reaching admin services (SSH, SMB, RDP…) on many local hosts."),
-        new(LongLived, "Long-lived connection to unnamed host", "Connections", IdsSeverity.Info, "A connection open for hours to an IP with no DNS name and no known application."),
-        new(DnsThreat, "Blocklisted domain lookup", "DNS", IdsSeverity.Critical, "A client resolved a domain on a threat-intel blocklist."),
-        new(DnsCategory, "High-risk domain category", "DNS", IdsSeverity.Warning, "Cloudflare categorises a looked-up domain as malware, phishing, C2 or similar."),
-        new(DnsTunnel, "Possible DNS tunnelling", "DNS", IdsSeverity.Warning, "Many long, unique subdomains of one domain in a short time."),
-        new(Dga, "Possible DGA lookups", "DNS", IdsSeverity.Warning, "Many random-looking domains resolved by one client in a short time."),
-        new(LoginFailure, "Router login failures", "Router log", IdsSeverity.Warning, "Failed logins on the router (SSH, Winbox, API, web)."),
-        new(RouterLogin, "Router login", "Router log", IdsSeverity.Info, "Successful router login; warning when it comes from the internet."),
-        new(ConfigChange, "Router configuration change", "Router log", IdsSeverity.Info, "Configuration changed on the router; sensitive areas raise a warning."),
-        new(FirewallLog, "Firewall log hits", "Router log", IdsSeverity.Info, "Packets matched a firewall rule with logging enabled."),
-        new(AddressList, "Router address-list entry", "Router", IdsSeverity.Info, "The router's own rules put an address on a watched address list."),
-        new(ArpConflict, "ARP conflict", "ARP", IdsSeverity.Warning, "An IP moved to another MAC while the old one is still present (spoofing or conflict)."),
-        new(ArpMultiIp, "One MAC, many IPs", "ARP", IdsSeverity.Warning, "One MAC answers for many IPv4 addresses (ARP spoofing or a repeater in MAC-NAT mode)."),
-    ];
-
-    public static IdsRuleInfo? Find(string id) => All.FirstOrDefault(r => r.Id == id);
 }
 
 public sealed record ThreatMatch(string FeedId, string FeedName, IdsSeverity Severity, string Category);

@@ -10,11 +10,9 @@ namespace MikrotikNetwork.Api.Services.Ids;
 /// MAC is still around (spoofing or an address conflict), and one MAC answering for many IPs.
 /// A plain DHCP reassignment — old MAC gone — is not reported.
 /// </summary>
-public sealed class ArpAnalyzer
+public sealed class ArpAnalyzer(Func<IdsRuleSet>? rules = null)
 {
-    public const int MultiIpThreshold = 5;
-    private static readonly TimeSpan Memory = TimeSpan.FromMinutes(30);
-
+    private readonly Func<IdsRuleSet> _rules = rules ?? (() => IdsRuleSet.Default);
     private readonly Lock _lock = new();
     private readonly Dictionary<Guid, Dictionary<string, (string Mac, DateTime Seen)>> _lastMac = [];
 
@@ -25,6 +23,9 @@ public sealed class ArpAnalyzer
         Func<string, IdsClientRef> resolveMac,
         DateTime now)
     {
+        var set = _rules();
+        var multiIpThreshold = set.Params(ArpMultiIp).Int("threshold", 5);
+        var memory = set.Params(ArpConflict).Minutes("memoryMinutes", 30);
         var findings = new List<IdsFinding>();
         var ipToMac = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var macToIps = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
@@ -44,9 +45,9 @@ public sealed class ArpAnalyzer
 
         foreach (var (mac, ips) in macToIps)
         {
-            if (ips.Count < MultiIpThreshold) continue;
+            if (ips.Count < multiIpThreshold) continue;
             var client = resolveMac(mac);
-            findings.Add(new IdsFinding($"arpmulti|{mac}", ArpMultiIp, IdsSeverity.Warning, "One MAC answers for many IPs",
+            findings.Add(new IdsFinding($"arpmulti|{mac}", ArpMultiIp, set.SeverityOf(ArpMultiIp, IdsSeverity.Warning), "One MAC answers for many IPs",
                 $"{client.Label} ({mac}) answers ARP for {Plural(ips.Count, "IPv4 address", "IPv4 addresses")} — ARP spoofing, or a range extender in MAC-NAT mode")
             {
                 DeviceId = deviceId,
@@ -63,7 +64,7 @@ public sealed class ArpAnalyzer
 
             foreach (var (ip, mac) in ipToMac)
             {
-                if (last.TryGetValue(ip, out var prev) && now - prev.Seen <= Memory
+                if (last.TryGetValue(ip, out var prev) && now - prev.Seen <= memory
                     && !string.Equals(prev.Mac, mac, StringComparison.OrdinalIgnoreCase)
                     && macToIps.ContainsKey(prev.Mac))
                 {
@@ -85,7 +86,7 @@ public sealed class ArpAnalyzer
                 last[ip] = (mac, now);
             }
 
-            foreach (var ip in last.Where(kv => now - kv.Value.Seen > Memory).Select(kv => kv.Key).ToList())
+            foreach (var ip in last.Where(kv => now - kv.Value.Seen > memory).Select(kv => kv.Key).ToList())
                 last.Remove(ip);
         }
 
@@ -105,8 +106,8 @@ public sealed class ArpAnalyzer
 /// </summary>
 public static class AddressListRules
 {
-    public static readonly string[] DefaultPatterns =
-        ["*scan*", "*black*", "*block*", "*brute*", "*attack*", "*ban*", "*abuse*", "*bad*", "*drop*", "*intrud*", "*stage*", "*suspect*"];
+    /// <summary>The address-list rule's patterns from the built-in rules file.</summary>
+    public static IReadOnlyList<string> DefaultPatterns => IdsRuleSet.Default.Params(AddressList).Strings("patterns");
 
     public static bool MatchesPattern(string name, string pattern)
     {

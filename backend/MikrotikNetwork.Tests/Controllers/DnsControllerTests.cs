@@ -277,6 +277,6 @@ public class DnsControllerTests
         var cache = new MemoryCache(new MemoryCacheOptions());
         var dataProtectionProvider = DataProtectionProvider.Create("DnsControllerTests");
         var credentials = new CredentialProtectionService(dataProtectionProvider);
-        return new DnsController(db, geoIp, cache, credentials, NullLogger<DnsController>.Instance);
+        return new DnsController(db, geoIp, cache, credentials, ClientDirectory.For(db), NullLogger<DnsController>.Instance);
     }
 }

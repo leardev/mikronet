@@ -11,7 +11,7 @@ namespace MikrotikNetwork.Api.Controllers;
 [ApiController]
 [Route("api/v1/[controller]")]
 [Authorize(Policy = AuthConstants.ViewerPolicy)]
-public class ClientsController(AppDbContext db) : ControllerBase
+public class ClientsController(AppDbContext db, ClientDirectory clientDirectory) : ControllerBase
 {
     /// <summary>Available device icon names for client assignment.</summary>
     private static readonly string[] AvailableIcons =
@@ -76,6 +76,8 @@ public class ClientsController(AppDbContext db) : ControllerBase
         }
 
         await db.SaveChangesAsync();
+        // A rename must show on every page now, not after the directory's next scheduled refresh
+        clientDirectory.Invalidate();
 
         return Ok(ToDto(c));
     }
@@ -93,9 +95,7 @@ public class ClientsController(AppDbContext db) : ControllerBase
     /// IP-only clients ("02:00:…") and routers without a MAC ("02:FF:…") are excluded.
     /// </summary>
     internal static bool IsRandomizedMac(string mac) =>
-        MacVendorService.IsLocallyAdministered(mac)
-        && !mac.StartsWith("02:00:", StringComparison.OrdinalIgnoreCase)
-        && !mac.StartsWith("02:FF:", StringComparison.OrdinalIgnoreCase);
+        MacVendorService.IsLocallyAdministered(mac) && !ClientDirectorySnapshot.IsPlaceholderMac(mac);
 
     [HttpGet("icons")]
     public ActionResult<string[]> GetIcons() => Ok(AvailableIcons);
@@ -125,6 +125,7 @@ public class ClientsController(AppDbContext db) : ControllerBase
     public async Task<ActionResult<object>> ResetAll()
     {
         var count = await db.Clients.ExecuteDeleteAsync();
+        clientDirectory.Invalidate();
         return Ok(new { deleted = count });
     }
 }

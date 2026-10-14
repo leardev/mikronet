@@ -21,6 +21,8 @@ namespace MikrotikNetwork.Api.Controllers;
 public class IdsController(
     AppDbContext db,
     IdsService ids,
+    IdsRuleStore ruleStore,
+    ClientDirectory clientDirectory,
     ThreatIntelService threatIntel,
     IHubContext<NetworkHub> hub) : ControllerBase
 {
@@ -58,7 +60,7 @@ public class IdsController(
             .Take(pageSize)
             .ToListAsync(ct);
 
-        var names = await LoadClientNamesAsync(ct);
+        var names = await clientDirectory.GetAsync(ct);
         return Ok(new IdsIncidentPageDto([.. rows.Select(r => ToDto(r, names))], total, page, pageSize));
     }
 
@@ -67,7 +69,7 @@ public class IdsController(
     {
         var row = await db.IdsIncidents.AsNoTracking().FirstOrDefaultAsync(i => i.Id == id, ct);
         if (row is null) return NotFound();
-        var names = await LoadClientNamesAsync(ct);
+        var names = await clientDirectory.GetAsync(ct);
         var evidence = IdsService.DeserializeEvidence(row.EvidenceJson)
             .Select(e => new IdsEvidenceDto(e.Time, e.ClientIp, e.PeerIp, e.Port, e.Protocol, e.Domain, e.Application,
                 e.TxBytes, e.RxBytes, e.Connections, e.State, e.Country, e.Note))
@@ -85,7 +87,7 @@ public class IdsController(
         row.AcknowledgedBy ??= CurrentUser();
         await AuditHelper.LogAsync(db, hub, HttpContext, "Acknowledge", "IdsIncident", id.ToString(), row.Title);
         await db.SaveChangesAsync();
-        return Ok(ToDto(row, await LoadClientNamesAsync()));
+        return Ok(ToDto(row, await clientDirectory.GetAsync()));
     }
 
     /// <summary>Acknowledges every unacknowledged incident matching the same filters as the list.</summary>
@@ -184,7 +186,7 @@ public class IdsController(
         }
 
         var byRule = ruleCounts
-            .Select(g => new IdsCountDto(g.Key, IdsRuleCatalog.Find(g.Key)?.Title ?? g.Key, g.Count))
+            .Select(g => new IdsCountDto(g.Key, ruleStore.Current.Find(g.Key)?.Title ?? g.Key, g.Count))
             .ToList();
         var byClient = clientCounts
             .Select(g => new IdsCountDto(g.Key, ids.ClientName(g.Key, g.Ip) ?? g.Ip ?? g.Key, g.Count))
@@ -211,7 +213,8 @@ public class IdsController(
             .Select(l =>
             {
                 var f = l.Finding;
-                return new IdsLiveFindingDto(f.Key, f.RuleId, SeverityName(f.Severity), f.Title, f.Detail,
+                return new IdsLiveFindingDto(f.Key, f.RuleId, ruleStore.Current.Find(f.RuleId)?.Title ?? f.RuleId, [.. f.Why],
+                    SeverityName(f.Severity), f.Title, f.Detail,
                     f.ClientKey, f.ClientIp, ids.ClientName(f.ClientMac, f.ClientIp),
                     f.PeerIp, f.PeerDomain, f.Port, [.. f.FlowIds], l.IncidentId, f.Persist);
             })
@@ -231,10 +234,28 @@ public class IdsController(
             .Where(s => s.RuleId != null && s.Client == null && s.Peer == null && s.Port == null && (s.ExpiresAt == null || s.ExpiresAt > now))
             .Select(s => s.RuleId!)
             .ToListAsync();
-        return Ok(IdsRuleCatalog.All
-            .Select(r => new IdsRuleDto(r.Id, r.Title, r.Source, SeverityName(r.DefaultSeverity), r.Description, mutedRules.Contains(r.Id)))
+        var customized = ruleStore.Status.CustomizedRules;
+        return Ok(ruleStore.Current.Rules
+            .Select(r => new IdsRuleDto(r.Id, r.Title, r.Source, SeverityName(r.Severity), r.Description, mutedRules.Contains(r.Id),
+                r.Enabled, customized.Contains(r.Id)))
             .ToList());
     }
+
+    /// <summary>Where the rules come from, and why the override file was rejected if it was.</summary>
+    [HttpGet("rules/status")]
+    public ActionResult<IdsRuleFileStatusDto> GetRuleStatus() => Ok(RuleStatusDto(ruleStore.Status));
+
+    /// <summary>The built-in rules with the override file applied — copy from here to start an override.</summary>
+    [HttpGet("rules/effective")]
+    public ContentResult GetEffectiveRules() => Content(ruleStore.EffectiveJson, "application/json");
+
+    /// <summary>Re-reads the override file now instead of waiting for the next change check.</summary>
+    [HttpPost("rules/reload")]
+    [Authorize(Policy = AuthConstants.AdminPolicy)]
+    public ActionResult<IdsRuleFileStatusDto> ReloadRules() => Ok(RuleStatusDto(ruleStore.Reload()));
+
+    private static IdsRuleFileStatusDto RuleStatusDto(IdsRuleFileStatus s) =>
+        new(s.Path, s.Exists, s.LoadedAt, s.FileModifiedAt, s.Error, [.. s.CustomizedRules]);
 
     [HttpGet("suppressions")]
     public async Task<ActionResult<List<IdsSuppressionDto>>> GetSuppressions()
@@ -252,7 +273,7 @@ public class IdsController(
         var peer = Blank(dto.Peer)?.ToLowerInvariant();
         if (ruleId == null && client == null && peer == null && dto.Port == null)
             return Problem(statusCode: 400, title: "A mute needs at least a rule, client, peer or port");
-        if (ruleId != null && IdsRuleCatalog.Find(ruleId) == null)
+        if (ruleId != null && ruleStore.Current.Find(ruleId) == null)
             return Problem(statusCode: 400, title: $"Unknown rule '{ruleId}'");
         if (client is { Length: > 45 } || peer is { Length: > 255 } || dto.Reason is { Length: > 500 })
             return Problem(statusCode: 400, title: "Value too long");
@@ -338,7 +359,7 @@ public class IdsController(
     {
         var value = await db.AppSettings.AsNoTracking().Where(s => s.Key == "ids.addressLists").Select(s => s.Value).FirstOrDefaultAsync();
         return Ok(new IdsSettingsDto(string.IsNullOrWhiteSpace(value)
-            ? [.. AddressListRules.DefaultPatterns]
+            ? [.. DefaultAddressListPatterns]
             : [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)]));
     }
 
@@ -354,8 +375,10 @@ public class IdsController(
         else setting.Value = value;
         await AuditHelper.LogAsync(db, hub, HttpContext, "Update", "IdsSettings", null, $"Address lists: {value}");
         await db.SaveChangesAsync();
-        return Ok(new IdsSettingsDto(patterns.Count > 0 ? patterns : [.. AddressListRules.DefaultPatterns]));
+        return Ok(new IdsSettingsDto(patterns.Count > 0 ? patterns : [.. DefaultAddressListPatterns]));
     }
+
+    private IReadOnlyList<string> DefaultAddressListPatterns => ruleStore.Current.Params(IdsRuleCatalog.AddressList).Strings("patterns");
 
     // ── Helpers ──
 
@@ -393,39 +416,9 @@ public class IdsController(
         return query;
     }
 
-    private sealed class ClientNames(Dictionary<string, (long Id, string Name)> byMac, Dictionary<string, (long Id, string Name)> byIp)
+    private IdsIncidentDto ToDto(IdsIncident i, ClientDirectorySnapshot names)
     {
-        public (long Id, string Name)? Resolve(string? macOrKey, string? ip)
-        {
-            if (macOrKey != null && byMac.TryGetValue(macOrKey, out var m)) return m;
-            if (macOrKey != null && byIp.TryGetValue(macOrKey, out var k)) return k;
-            if (ip != null && byIp.TryGetValue(ip, out var i)) return i;
-            return null;
-        }
-    }
-
-    private async Task<ClientNames> LoadClientNamesAsync(CancellationToken ct = default)
-    {
-        var clients = await db.Clients.AsNoTracking()
-            .Select(c => new { c.Id, c.MacAddress, c.IpAddress, c.Ipv6Address, c.DisplayName, c.Hostname })
-            .ToListAsync(ct);
-        var byMac = new Dictionary<string, (long, string)>(StringComparer.OrdinalIgnoreCase);
-        var byIp = new Dictionary<string, (long, string)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var c in clients)
-        {
-            var entry = (c.Id, c.DisplayName ?? c.Hostname ?? c.MacAddress);
-            byMac.TryAdd(c.MacAddress, entry);
-            if (!string.IsNullOrEmpty(c.IpAddress)) byIp.TryAdd(c.IpAddress, entry);
-            if (c.Ipv6Address != null)
-                foreach (var ip6 in c.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                    byIp.TryAdd(ip6, entry);
-        }
-        return new ClientNames(byMac, byIp);
-    }
-
-    private static IdsIncidentDto ToDto(IdsIncident i, ClientNames names)
-    {
-        var rule = IdsRuleCatalog.Find(i.RuleId);
+        var rule = ruleStore.Current.Find(i.RuleId);
         var client = names.Resolve(i.ClientMac ?? i.ClientKey, i.ClientIp);
         return new IdsIncidentDto(i.Id, i.RuleId, rule?.Title ?? i.RuleId, rule?.Source ?? "", SeverityName(i.Severity),
             i.Title, i.Detail, i.DeviceId, i.ClientKey, i.ClientIp, i.ClientMac, client?.Name, client?.Id,

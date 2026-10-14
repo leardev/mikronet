@@ -26,7 +26,7 @@ public class IdsConnectionRulesTests
     private static IReadOnlyList<IdsFinding> Evaluate(IEnumerable<ActiveConnectionDto> rows, IThreatIntelLookup? intel = null,
         Func<string, DateTime?>? firstSeen = null) =>
         ConnectionRules.Evaluate(rows.ToList(), new ConnectionRuleContext(
-            Now, c => c.ClientName ?? c.ClientIp, intel ?? NoThreatIntel.Instance, firstSeen ?? (_ => null), new ConnectionThresholds()));
+            Now, c => c.ClientName ?? c.ClientIp, intel ?? NoThreatIntel.Instance, firstSeen ?? (_ => null)));
 
     [Fact]
     public void PortScan_ManySilentPortsOnOnePeer_IsCritical()
@@ -140,6 +140,19 @@ public class IdsConnectionRulesTests
 
         Assert.Contains(findings, f => f.RuleId == IdsRuleCatalog.OutboundSmtp);
         Assert.Contains(findings, f => f.RuleId == IdsRuleCatalog.Mining);
+    }
+
+    [Fact]
+    public void Mining_NtpStratumHosts_AreNotMiningPools()
+    {
+        var findings = Evaluate([
+            Conn("129.70.132.34", 123, proto: "UDP", app: "NTP", domain: "stratum2-1.ntp.techfak.net"),
+            Conn("129.70.132.34", 4460, app: "NTS", domain: "stratum2-1.ntp.techfak.net"),
+            Conn("51.15.1.1", 3333, app: "TCP/3333", domain: "stratum.example-pool.com"),
+        ]);
+
+        var finding = Assert.Single(findings, f => f.RuleId == IdsRuleCatalog.Mining);
+        Assert.Equal("51.15.1.1", finding.PeerIp);
     }
 
     [Fact]

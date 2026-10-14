@@ -488,6 +488,10 @@ export interface IdsSummaryDto {
 export interface IdsLiveFindingDto {
   key: string;
   ruleId: string;
+  /** Catalog title of the rule, e.g. "Risky service over the internet". */
+  ruleTitle: string;
+  /** Why it fired: matched conditions with the flow's values, thresholds passed, severity changes. */
+  why: string[];
   severity: IdsSeverity;
   title: string;
   detail: string;
@@ -510,6 +514,21 @@ export interface IdsRuleDto {
   defaultSeverity: IdsSeverity;
   description: string;
   muted: boolean;
+  /** False when switched off in the rules file. */
+  enabled: boolean;
+  /** True when the override rules file changes this rule. */
+  customized: boolean;
+}
+
+export interface IdsRuleFileStatusDto {
+  /** Override file path (Ids:RulesFile); null when none is configured. */
+  path: string | null;
+  exists: boolean;
+  loadedAt: string;
+  fileModifiedAt: string | null;
+  /** Why the override file was rejected; the previous rules stay active. */
+  error: string | null;
+  customizedRules: string[];
 }
 
 export interface IdsSuppressionDto {
@@ -944,6 +963,9 @@ export const api = {
   getIdsSummary: (hours: number) => fetchJson<IdsSummaryDto>(`/ids/summary?hours=${hours}`),
   getIdsLive: () => fetchJson<IdsLiveFindingDto[]>('/ids/live'),
   getIdsRules: () => fetchJson<IdsRuleDto[]>('/ids/rules'),
+  getIdsRuleStatus: () => fetchJson<IdsRuleFileStatusDto>('/ids/rules/status'),
+  reloadIdsRules: () => postJson<IdsRuleFileStatusDto>('/ids/rules/reload', {}),
+  downloadEffectiveIdsRules: () => downloadFile(`${BASE}/ids/rules/effective`),
   getIdsSuppressions: () => fetchJson<IdsSuppressionDto[]>('/ids/suppressions'),
   createIdsSuppression: (dto: IdsSuppressionCreateDto) => postJson<IdsSuppressionDto>('/ids/suppressions', dto),
   deleteIdsSuppression: (id: string) => deleteReq(`/ids/suppressions/${id}`),

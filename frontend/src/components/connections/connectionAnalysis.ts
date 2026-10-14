@@ -155,6 +155,10 @@ export type DetectionSeverity = 'critical' | 'warning' | 'info';
 
 export interface Detection {
   id: string;
+  ruleId: string;
+  ruleTitle: string;
+  /** Why the rule fired, one reason per line. */
+  why: string[];
   severity: DetectionSeverity;
   title: string;
   detail: string;
@@ -179,6 +183,9 @@ export function fromLiveFindings(findings: readonly IdsLiveFindingDto[]): Detect
   return findings
     .map(f => ({
       id: f.key,
+      ruleId: f.ruleId,
+      ruleTitle: f.ruleTitle,
+      why: f.why,
       severity: f.severity,
       title: f.title,
       detail: f.detail,

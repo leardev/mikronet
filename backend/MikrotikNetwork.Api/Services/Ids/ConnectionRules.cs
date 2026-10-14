@@ -1,95 +1,24 @@
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using MikrotikNetwork.Api.Dtos;
 using MikrotikNetwork.Api.Models;
-using static MikrotikNetwork.Api.Services.Ids.IdsRuleCatalog;
-using static MikrotikNetwork.Api.Services.Ids.IdsText;
 
 namespace MikrotikNetwork.Api.Services.Ids;
-
-/// <summary>Thresholds are deliberately conservative: a detection that fires every day gets ignored.</summary>
-public sealed record ConnectionThresholds
-{
-    /// <summary>Distinct destination ports on one peer before it looks like a port scan.</summary>
-    public int PortScanPorts { get; init; } = 15;
-    /// <summary>Distinct peers on one port with no reply before it looks like a host sweep.</summary>
-    public int SweepPeers { get; init; } = 25;
-    /// <summary>Unanswered TCP handshakes per client before it is worth mentioning.</summary>
-    public int UnansweredAttempts { get; init; } = 10;
-    /// <summary>Conntrack entries held by a single client.</summary>
-    public int ConnectionFlood { get; init; } = 1500;
-    /// <summary>Upload that dwarfs the download to a host we could not name.</summary>
-    public long BulkUploadBytes { get; init; } = 100L * 1024 * 1024;
-    /// <summary>An unclassified flow this busy is worth a signature.</summary>
-    public long UnclassifiedRate { get; init; } = 125_000;
-    public long UnclassifiedBytes { get; init; } = 250L * 1024 * 1024;
-    /// <summary>Distinct local hosts reached on admin ports by one client.</summary>
-    public int LateralPeers { get; init; } = 10;
-    public TimeSpan LongLived { get; init; } = TimeSpan.FromHours(6);
-}
 
 public sealed record ConnectionRuleContext(
     DateTime Now,
     Func<ActiveConnectionDto, string> Label,
     IThreatIntelLookup Intel,
     Func<string, DateTime?> FlowFirstSeen,
-    ConnectionThresholds Thresholds);
+    IdsRuleSet? Rules = null);
 
 /// <summary>
-/// Heuristics over one router's live connection table. Pure: everything it needs arrives through
-/// the rows and the context, so it is cheap to test and safe to run on every poll.
+/// Runs the connection rules from the rules file over one router's live connection table. Pure:
+/// everything it needs arrives through the rows and the context, so it is cheap to test and safe
+/// to run on every poll.
 /// </summary>
 public static partial class ConnectionRules
 {
-    /// <summary>Services that should rarely leave the LAN; seeing them on a public peer deserves a look.</summary>
-    public static readonly IReadOnlyDictionary<int, string> RiskyPorts = new Dictionary<int, string>
-    {
-        [21] = "FTP",
-        [23] = "Telnet",
-        [135] = "MS-RPC",
-        [139] = "NetBIOS",
-        [445] = "SMB",
-        [1433] = "MS SQL",
-        [3306] = "MySQL",
-        [3389] = "RDP",
-        [4444] = "Port 4444 (common backdoor)",
-        [5432] = "PostgreSQL",
-        [5900] = "VNC",
-        [6379] = "Redis",
-        [6667] = "IRC",
-        [9200] = "Elasticsearch",
-        [27017] = "MongoDB",
-    };
-
-    /// <summary>Remote administration ports — reaching many LAN hosts on these is how intrusions spread.</summary>
-    private static readonly HashSet<int> AdminPorts = [22, 23, 135, 139, 445, 3389, 5900, 5985, 5986];
-
-    private static readonly HashSet<string> DohIps =
-    [
-        "1.1.1.1", "1.0.0.1", "1.1.1.2", "1.0.0.2", "1.1.1.3", "1.0.0.3",
-        "8.8.8.8", "8.8.4.4",
-        "9.9.9.9", "149.112.112.112", "9.9.9.11", "149.112.112.11",
-        "208.67.222.222", "208.67.220.220",
-        "94.140.14.14", "94.140.15.15",
-        "2606:4700:4700::1111", "2606:4700:4700::1001",
-        "2001:4860:4860::8888", "2001:4860:4860::8844",
-        "2620:fe::fe", "2620:fe::9",
-    ];
-
-    private static readonly string[] DohDomains =
-    [
-        "dns.google", "cloudflare-dns.com", "one.one.one.one", "dns.quad9.net",
-        "doh.opendns.com", "dns.nextdns.io", "dns.adguard-dns.com", "doh.mullvad.net",
-    ];
-
-    private static readonly string[] MiningDomains =
-    [
-        "nicehash.com", "minexmr.com", "supportxmr.com", "moneroocean.stream", "hashvault.pro",
-        "nanopool.org", "ethermine.org", "2miners.com", "f2pool.com", "viabtc.com", "antpool.com",
-        "slushpool.com", "braiins.com", "herominers.com", "unmineable.com", "c3pool.com",
-        "xmrpool.eu", "miningpoolhub.com", "prohashing.com", "emcd.io", "kryptex.network",
-        "woolypooly.com", "luckpool.net", "mining-dutch.nl", "zpool.ca", "p2pool.io",
-    ];
-
     [GeneratedRegex(@"^(TCP|UDP|ICMP|GRE|ESP)(/\d+)?$", RegexOptions.IgnoreCase)]
     private static partial Regex UnclassifiedRegex();
 
@@ -97,169 +26,14 @@ public static partial class ConnectionRules
 
     public static string ClientKeyOf(ActiveConnectionDto c) => c.ClientMac?.ToUpperInvariant() ?? c.ClientIp;
 
-    private static bool IsTcp(ActiveConnectionDto c) => string.Equals(c.Protocol, "TCP", StringComparison.OrdinalIgnoreCase);
-
-    private static bool MatchesDomain(string? domain, string suffix) =>
-        domain != null && (domain.Equals(suffix, StringComparison.OrdinalIgnoreCase)
-            || domain.EndsWith("." + suffix, StringComparison.OrdinalIgnoreCase));
-
     public static IdsEvidence Evidence(ActiveConnectionDto c, DateTime now) => new(
         now, c.ClientIp, c.PeerIp, c.Port, c.Protocol, c.Domain, c.Application,
         c.TxBytes, c.RxBytes, c.ConnectionCount, c.TcpState, c.CountryCode,
         c.IsInbound ? "inbound (port forward)" : null);
 
-    private static List<IdsEvidence> EvidenceOf(IEnumerable<ActiveConnectionDto> rows, DateTime now, int max = 25) =>
-        [.. rows.OrderByDescending(c => c.TotalBytes).ThenBy(c => c.Port).Take(max).Select(c => Evidence(c, now))];
-
     public static IReadOnlyList<IdsFinding> Evaluate(IReadOnlyList<ActiveConnectionDto> rows, ConnectionRuleContext ctx)
     {
-        var t = ctx.Thresholds;
-        var now = ctx.Now;
-        var output = new List<IdsFinding>();
-
-        // Router-originated flows are the router's own business (NTP, updates, tunnels) — not a client signal
-        var open = rows.Where(c => c.IsOpen && !c.IsRouterOriginated).ToList();
-        var clients = new List<(string Key, string Label, List<ActiveConnectionDto> Flows)>();
-
-        foreach (var group in open.GroupBy(ClientKeyOf))
-        {
-            var clientKey = group.Key;
-            var list = group.ToList();
-            var first = list[0];
-            var label = ctx.Label(first);
-            clients.Add((clientKey, label, list));
-            IdsFinding Base(string key, string rule, IdsSeverity sev, string title, string detail) =>
-                new(key, rule, sev, title, detail)
-                {
-                    DeviceId = first.DeviceId,
-                    ClientKey = clientKey,
-                    ClientIp = first.ClientIp,
-                    ClientMac = first.ClientMac?.ToUpperInvariant(),
-                };
-
-            var outbound = list.Where(c => !c.IsInbound).ToList();
-
-            // Vertical scan: many destination ports on a single peer, mostly unanswered. TCP only —
-            // WebRTC, TURN and game traffic legitimately spray UDP ports at one peer.
-            foreach (var peerGroup in outbound.Where(c => c.Port != null && IsTcp(c)).GroupBy(c => c.PeerIp))
-            {
-                var flows = peerGroup.ToList();
-                var ports = flows.Select(c => c.Port).Distinct().Count();
-                if (ports < t.PortScanPorts) continue;
-                var silent = flows.Count(c => c.RxBytes == 0 || c.TcpState == "syn-sent");
-                if (silent * 2 < flows.Count) continue;
-                var host = flows.FirstOrDefault(c => c.Domain != null)?.Domain ?? peerGroup.Key;
-                output.Add(Base($"scan|{clientKey}|{peerGroup.Key}", PortScan, IdsSeverity.Critical,
-                    "Possible port scan", $"{label} touched {Plural(ports, "port")} on {host}") with
-                {
-                    PeerIp = peerGroup.Key,
-                    PeerDomain = flows.FirstOrDefault(c => c.Domain != null)?.Domain,
-                    Protocol = "TCP",
-                    Metric = ports,
-                    FlowIds = [.. flows.Select(c => c.Id)],
-                    Evidence = EvidenceOf(flows, now),
-                });
-            }
-
-            // Unanswered handshakes: SYN went out, nothing ever came back
-            var unanswered = outbound.Where(c => IsTcp(c) && c.TcpState == "syn-sent" && c.RxBytes == 0).ToList();
-            if (unanswered.Count > 0)
-            {
-                var swept = false;
-                foreach (var portGroup in unanswered.Where(c => c.Port != null).GroupBy(c => c.Port!.Value))
-                {
-                    var flows = portGroup.ToList();
-                    var peers = flows.Select(c => c.PeerIp).Distinct().Count();
-                    if (peers < t.SweepPeers) continue;
-                    swept = true;
-                    output.Add(Base($"sweep|{clientKey}|{portGroup.Key}", HostSweep, IdsSeverity.Critical,
-                        "Possible host sweep", $"{label} tried port {portGroup.Key} on {Plural(peers, "host")} without a reply") with
-                    {
-                        Port = portGroup.Key,
-                        Protocol = "TCP",
-                        Metric = peers,
-                        FlowIds = [.. flows.Select(c => c.Id)],
-                        Evidence = EvidenceOf(flows, now),
-                    });
-                }
-                var attempts = unanswered.Sum(c => c.ConnectionCount);
-                if (!swept && attempts >= t.UnansweredAttempts)
-                {
-                    var ports = unanswered.Where(c => c.Port != null).Select(c => c.Port!.Value).Distinct().Order().ToList();
-                    var portText = ports.Count == 0 ? ""
-                        : $" (port{(ports.Count == 1 ? "" : "s")} {string.Join(", ", ports.Take(5))}{(ports.Count > 5 ? ", …" : "")})";
-                    output.Add(Base($"unanswered|{clientKey}", Unanswered, IdsSeverity.Warning,
-                        "Unanswered connection attempts",
-                        $"{label} has {Plural(attempts, "pending handshake")}{portText} — blocked service, dead host or misbehaving app") with
-                    {
-                        Port = ports.Count == 1 ? ports[0] : null,
-                        Protocol = "TCP",
-                        Metric = attempts,
-                        FlowIds = [.. unanswered.Select(c => c.Id)],
-                        Evidence = EvidenceOf(unanswered, now),
-                    });
-                }
-            }
-
-            // Connection flood: one host holding a large share of the router's conntrack table
-            var entries = list.Sum(c => c.ConnectionCount);
-            if (entries >= t.ConnectionFlood)
-            {
-                output.Add(Base($"flood|{clientKey}", ConnectionFlood, IdsSeverity.Warning, "High connection count",
-                    $"{label} holds {Plural(entries, "tracked connection")} across {Plural(list.Select(c => c.PeerIp).Distinct().Count(), "peer")}") with
-                {
-                    Metric = entries,
-                    Evidence = EvidenceOf(list.OrderByDescending(c => c.ConnectionCount), now),
-                });
-            }
-
-            // DNS that bypasses the router — the DNS log and any filtering on the router never see it
-            var externalDns = outbound.Where(c => (c.Port == 53 || c.Port == 853) && NetworkHelpers.IsPublicIp(c.PeerIp)).ToList();
-            if (externalDns.Count > 0)
-            {
-                var dot = externalDns.Any(c => c.Port == 853);
-                var resolvers = externalDns.Select(c => c.Domain ?? c.PeerIp).Distinct().ToList();
-                output.Add(Base($"dns|{clientKey}", DnsBypass, IdsSeverity.Info,
-                    dot ? "DNS-over-TLS to external resolver" : "Bypasses router DNS",
-                    $"{label} resolves via {string.Join(", ", resolvers.Take(3))}{(resolvers.Count > 3 ? $" +{resolvers.Count - 3}" : "")} — these lookups are missing from the DNS log") with
-                {
-                    Port = dot ? 853 : 53,
-                    Metric = externalDns.Sum(c => c.ConnectionCount),
-                    FlowIds = [.. externalDns.Select(c => c.Id)],
-                    Evidence = EvidenceOf(externalDns, now),
-                });
-            }
-
-            var doh = outbound.Where(c => c.Port == 443 && (DohIps.Contains(c.PeerIp) || DohDomains.Any(d => MatchesDomain(c.Domain, d)))).ToList();
-            if (doh.Count > 0)
-            {
-                var resolvers = doh.Select(c => c.Domain ?? c.PeerIp).Distinct().ToList();
-                output.Add(Base($"doh|{clientKey}", DnsOverHttps, IdsSeverity.Info, "DNS-over-HTTPS",
-                    $"{label} talks to DoH resolver {string.Join(", ", resolvers.Take(3))}{(resolvers.Count > 3 ? $" +{resolvers.Count - 3}" : "")} — these lookups are missing from the DNS log") with
-                {
-                    Port = 443,
-                    FlowIds = [.. doh.Select(c => c.Id)],
-                    Evidence = EvidenceOf(doh, now),
-                });
-            }
-
-            // Lateral movement: admin protocols to many LAN hosts. Unanswered sweeps are already
-            // covered above; this catches the ones that get answers.
-            var lateral = outbound.Where(c => c.Port is int p && AdminPorts.Contains(p) && !NetworkHelpers.IsPublicIp(c.PeerIp)).ToList();
-            var lateralPeers = lateral.Select(c => c.PeerIp).Distinct().Count();
-            if (lateralPeers >= t.LateralPeers)
-            {
-                var ports = lateral.Select(c => c.Port!.Value).Distinct().Order().ToList();
-                output.Add(Base($"lateral|{clientKey}", LateralMovement, IdsSeverity.Warning, "Possible lateral movement",
-                    $"{label} reached {Plural(lateralPeers, "local host")} on admin port{(ports.Count == 1 ? "" : "s")} {string.Join(", ", ports.Take(5))}") with
-                {
-                    Port = ports.Count == 1 ? ports[0] : null,
-                    Metric = lateralPeers,
-                    FlowIds = [.. lateral.Select(c => c.Id)],
-                    Evidence = EvidenceOf(lateral, now),
-                });
-            }
-        }
+        var rules = ctx.Rules ?? IdsRuleSet.Default;
 
         // Feeds are matched once per peer endpoint, not once per flow
         var intelCache = new Dictionary<(string Ip, int? Port, string? Domain), IReadOnlyList<ThreatMatch>>();
@@ -274,106 +48,400 @@ public static partial class ConnectionRules
             return matches;
         }
 
-        foreach (var (clientKey, label, flows) in clients)
-        foreach (var c in flows)
+        // Router-originated flows are the router's own business (NTP, updates, tunnels) — not a client signal
+        // One key and label per client, not per flow: a busy table has thousands of flows per client
+        var clients = new Dictionary<(string? Mac, string Ip), (string Key, string Label)>();
+        var flows = new List<FlowFacts>(rows.Count);
+        foreach (var c in rows)
         {
-            var host = c.Domain ?? c.PeerIp;
-            var publicPeer = NetworkHelpers.IsPublicIp(c.PeerIp);
-            IdsFinding Flow(string key, string rule, IdsSeverity sev, string title, string detail) =>
-                new(key, rule, sev, title, detail)
-                {
-                    DeviceId = c.DeviceId,
-                    ClientKey = clientKey,
-                    ClientIp = c.ClientIp,
-                    ClientMac = c.ClientMac?.ToUpperInvariant(),
-                    PeerIp = c.PeerIp,
-                    PeerDomain = c.Domain,
-                    Port = c.Port,
-                    Protocol = c.Protocol,
-                    FlowIds = [c.Id],
-                    Evidence = [Evidence(c, now)],
-                };
-
-            if (c.Port is int port && RiskyPorts.TryGetValue(port, out var risky) && publicPeer)
-            {
-                output.Add(c.IsInbound
-                    ? Flow($"risky|{clientKey}|{c.PeerIp}|{port}", RiskyPort, IdsSeverity.Warning, $"{risky} exposed to the internet",
-                        $"{host}{(c.CountryName != null ? $" ({c.CountryName})" : "")} → {label}:{port} through a port forward")
-                    : Flow($"risky|{clientKey}|{c.PeerIp}|{port}", RiskyPort, IdsSeverity.Warning, $"{risky} over the internet",
-                        $"{label} ↔ {host}:{port}{(c.CountryName != null ? $" ({c.CountryName})" : "")}"));
-            }
-
-            if (publicPeer && !c.IsInbound && c.Domain == null && c.TxBytes >= t.BulkUploadBytes && c.TxBytes > c.RxBytes * 4)
-            {
-                output.Add(Flow($"upload|{clientKey}|{c.PeerIp}", LargeUpload, IdsSeverity.Warning, "Large upload to unnamed host",
-                    $"{label} sent {FormatBytes(c.TxBytes)} to {c.PeerIp}{(c.AsName != null ? $" ({c.AsName})" : "")} — no DNS name was seen for it") with
-                { Metric = c.TxBytes });
-            }
-
-            var rate = c.RxRate + c.TxRate;
-            if (IsUnclassified(c.Application) && (rate >= t.UnclassifiedRate || c.TotalBytes >= t.UnclassifiedBytes))
-            {
-                output.Add(Flow($"unclassified|{c.Id}", Unclassified, IdsSeverity.Info, "Busy unclassified flow",
-                    $"{label} → {host} as {c.Application}: {(rate >= t.UnclassifiedRate ? $"{FormatBytes(rate)}/s" : FormatBytes(c.TotalBytes))} — add a signature to label it") with
-                { Persist = false });
-            }
-
-            if (publicPeer)
-            {
-                var matches = IntelFor(c);
-                var tor = matches.Where(m => m.Category.StartsWith("tor", StringComparison.Ordinal)).ToList();
-                var threats = matches.Where(m => !m.Category.StartsWith("tor", StringComparison.Ordinal)).ToList();
-                if (threats.Count > 0)
-                {
-                    var severity = threats.Max(m => m.Severity);
-                    var feeds = string.Join(", ", threats.Select(m => m.FeedName).Distinct());
-                    // Someone hitting a forwarded port is background noise compared to a LAN host calling out
-                    if (c.IsInbound && severity > IdsSeverity.Warning) severity = IdsSeverity.Warning;
-                    output.Add(Flow($"intel|{clientKey}|{c.PeerIp}", ThreatIntel, severity,
-                        c.IsInbound ? "Blocklisted host reached a port forward" : "Traffic to blocklisted host",
-                        c.IsInbound
-                            ? $"{host} → {label}:{c.Port} — listed by {feeds}"
-                            : $"{label} → {host}{(c.Port != null ? $":{c.Port}" : "")} — listed by {feeds}") with
-                    { Metric = c.TotalBytes });
-                }
-
-                // Tor only carries TCP; UDP to a Tor host (NTP, DNS) is that host's own service
-                if (!c.IsInbound && IsTcp(c) && tor.Any(m => m.Category == "tor-relay"))
-                {
-                    output.Add(Flow($"tor|{clientKey}", Tor, IdsSeverity.Warning, "Tor network",
-                        $"{label} connects to Tor relay {c.PeerIp}:{c.Port}") with { Metric = c.TotalBytes });
-                }
-                else if (c.IsInbound && IsTcp(c) && tor.Any(m => m.Category == "tor-exit"))
-                {
-                    output.Add(Flow($"tor-in|{clientKey}|{c.Port}", Tor, IdsSeverity.Info, "Inbound from Tor",
-                        $"Tor exit {c.PeerIp} → {label}:{c.Port} through a port forward"));
-                }
-
-                if (!c.IsInbound && c.Port == 25 && IsTcp(c))
-                {
-                    output.Add(Flow($"smtp|{clientKey}", OutboundSmtp, IdsSeverity.Warning, "Direct outbound SMTP",
-                        $"{label} talks SMTP to {host} — mail clients use 465/587; port 25 from a workstation is typical for spam bots"));
-                }
-
-                if (!c.IsInbound && (c.Domain?.Contains("stratum", StringComparison.OrdinalIgnoreCase) == true
-                    || MiningDomains.Any(d => MatchesDomain(c.Domain, d))))
-                {
-                    output.Add(Flow($"mining|{clientKey}", Mining, IdsSeverity.Warning, "Crypto-mining pool",
-                        $"{label} connects to mining pool {host}:{c.Port}"));
-                }
-
-                if (!c.IsInbound && IsTcp(c) && c.Domain == null && IsUnclassified(c.Application)
-                    && ctx.FlowFirstSeen(c.Id) is DateTime firstSeen && now - firstSeen >= t.LongLived)
-                {
-                    var age = now - firstSeen;
-                    output.Add(Flow($"longlived|{clientKey}|{c.PeerIp}|{c.Port}", LongLived, IdsSeverity.Info,
-                        "Long-lived connection to unnamed host",
-                        $"{label} has kept {c.PeerIp}:{c.Port}{(c.AsName != null ? $" ({c.AsName})" : "")} open for {(int)age.TotalHours}h with no DNS name or known application") with
-                    { Metric = age.TotalHours });
-                }
-            }
+            if (!c.IsOpen || c.IsRouterOriginated) continue;
+            if (!clients.TryGetValue((c.ClientMac, c.ClientIp), out var client))
+                clients[(c.ClientMac, c.ClientIp)] = client = (ClientKeyOf(c), ctx.Label(c));
+            var (clientKey, label) = client;
+            double? age = ctx.FlowFirstSeen(c.Id) is DateTime first ? (ctx.Now - first).TotalSeconds : null;
+            flows.Add(new FlowFacts(c, clientKey, label, age, IntelFor));
         }
 
-        return output;
+        var output = new List<(ConnectionRule Rule, IdsFinding Finding)>();
+        foreach (var rule in rules.ConnectionRules)
+            foreach (var finding in rule.Evaluate(flows, ctx.Now))
+                output.Add((rule, finding));
+
+        // A rule can step aside for a more specific one on the same client (a sweep explains its unanswered handshakes)
+        var fired = output.Select(o => (o.Rule.Id, o.Finding.ClientKey)).ToHashSet();
+        return [.. output
+            .Where(o => !o.Rule.SuppressedBy.Any(other => fired.Contains((other, o.Finding.ClientKey))))
+            .Select(o => o.Finding)];
+    }
+}
+
+/// <summary>A compiled connection rule from the rules file.</summary>
+internal sealed class ConnectionRule
+{
+    private const int MaxEvidence = 25;
+
+    /// <param name="AtMostCount">count and countDistinct never exceed the group's flow count, which lets a group too small to pass skip the work.</param>
+    private sealed record Aggregate(string Name, Func<List<FlowFacts>, double> Compute, bool AtMostCount);
+
+    private sealed record Case(FlowCondition When, RuleTemplate? Title, RuleTemplate? Detail, RuleSeverity? Severity, IdsSeverity? MaxSeverity);
+
+    public required string Id { get; init; }
+    public IReadOnlyList<string> SuppressedBy { get; private init; } = [];
+
+    private FlowCondition _match = FlowCondition.True;
+    private FlowCondition[] _exclude = [];
+    private Func<FlowFacts, string?>[] _groupBy = [FlowFacts.TextFields["client"]];
+    private string _groupByNames = "client";
+    private Aggregate[] _aggregates = [];
+    private (Aggregate Aggregate, NumberTest Test)[] _having = [];
+    private string? _metric;
+    private Func<FlowFacts, double?>? _metricField;
+    private RuleSeverity _severity;
+    private IdsSeverity? _maxSeverity;
+    private (double AtLeast, IdsSeverity Severity)[] _escalate = [];
+    private Case[] _cases = [];
+    private RuleTemplate _title = null!;
+    private RuleTemplate _detail = null!;
+    private bool _persist = true;
+    private bool _flagFlows = true;
+    private IntelFilter? _intel;
+
+    private static readonly string[] BuiltInNames =
+    [
+        "client", "host", "peer", "domain", "port", "protocol", "country", "asName", "application",
+        "hosts", "ports", "peers", "feeds", "metric", "count",
+        "txBytes", "rxBytes", "totalBytes", "rate", "connections", "age", "ageHours",
+    ];
+
+    private static readonly HashSet<string> RuleKeys =
+    [
+        "match", "exclude", "groupBy", "aggregate", "having", "metric", "maxSeverity", "escalate", "cases",
+        "alertTitle", "detail", "suppressedBy", "persist", "flagFlows",
+    ];
+
+    public static ConnectionRule Compile(string id, RuleSeverity severity, JsonObject obj, string path, IdsRuleLists lists, IReadOnlySet<string> commonKeys)
+    {
+        foreach (var (key, _) in obj)
+            if (!key.StartsWith('_') && !RuleKeys.Contains(key) && !commonKeys.Contains(key))
+                throw new IdsRuleException($"{path}.{key}: unknown rule field (known: {string.Join(", ", commonKeys.Concat(RuleKeys))})");
+
+        var rule = new ConnectionRule
+        {
+            Id = id,
+            SuppressedBy = obj["suppressedBy"] != null ? lists.Resolve(obj["suppressedBy"], $"{path}.suppressedBy") : [],
+        };
+        rule._severity = severity;
+        rule._match = obj["match"] != null ? FlowCondition.Compile(obj["match"], $"{path}.match", lists) : FlowCondition.True;
+        rule._intel = rule._match.Intel;
+
+        if (obj["exclude"] is JsonArray exclude)
+            rule._exclude = [.. exclude.Select((n, i) => FlowCondition.Compile(n, $"{path}.exclude[{i}]", lists))];
+        else if (obj["exclude"] is JsonObject single)
+            rule._exclude = [FlowCondition.Compile(single, $"{path}.exclude", lists)];
+        else if (obj["exclude"] != null)
+            throw new IdsRuleException($"{path}.exclude: expected a condition or an array of conditions");
+
+        if (obj["groupBy"] != null)
+        {
+            rule._groupByNames = string.Join(", ", lists.Resolve(obj["groupBy"], $"{path}.groupBy"));
+            rule._groupBy = [.. lists.Resolve(obj["groupBy"], $"{path}.groupBy").Select(g =>
+                FlowFacts.TextFields.TryGetValue(g, out var field) ? field
+                    : throw new IdsRuleException($"{path}.groupBy: unknown field '{g}' (known: {string.Join(", ", FlowFacts.TextFields.Keys)})"))];
+            if (rule._groupBy.Length is 0 or > MaxGroupBy) throw new IdsRuleException($"{path}.groupBy: name one to {MaxGroupBy} fields");
+        }
+
+        var names = new HashSet<string>(BuiltInNames, StringComparer.Ordinal);
+        if (obj["aggregate"] is JsonObject aggregates)
+        {
+            var list = new List<Aggregate>();
+            foreach (var (name, spec) in aggregates)
+            {
+                if (name.StartsWith('_')) continue;
+                if (!names.Add(name)) throw new IdsRuleException($"{path}.aggregate.{name}: clashes with a built-in or earlier name");
+                list.Add(new Aggregate(name, CompileAggregate(spec, $"{path}.aggregate.{name}", lists),
+                    spec is JsonObject o && (o.ContainsKey("count") || o.ContainsKey("countDistinct"))));
+            }
+            rule._aggregates = [.. list];
+        }
+        else if (obj["aggregate"] != null)
+        {
+            throw new IdsRuleException($"{path}.aggregate: must be an object of named aggregations");
+        }
+
+        if (obj["having"] is JsonObject having)
+        {
+            rule._having = [.. having.Where(kv => !kv.Key.StartsWith('_')).Select(kv =>
+                rule._aggregates.FirstOrDefault(a => a.Name == kv.Key) is { } aggregate
+                    ? (aggregate, NumberTest.Parse(kv.Value, $"{path}.having.{kv.Key}"))
+                    : throw new IdsRuleException($"{path}.having.{kv.Key}: not an aggregate of this rule"))];
+        }
+        else if (obj["having"] != null)
+        {
+            throw new IdsRuleException($"{path}.having: must be an object");
+        }
+
+        if (IdsRuleSet.String(obj["metric"], $"{path}.metric") is { } metric)
+        {
+            if (!rule._aggregates.Any(a => a.Name == metric) && !FlowFacts.NumberFields.ContainsKey(metric))
+                throw new IdsRuleException($"{path}.metric: '{metric}' is neither an aggregate of this rule nor a numeric field ({string.Join(", ", FlowFacts.NumberFields.Keys)})");
+            rule._metric = metric;
+            rule._metricField = FlowFacts.NumberFields.GetValueOrDefault(metric);
+        }
+
+        if (obj["maxSeverity"] != null) rule._maxSeverity = RuleSeverity.ParseFixed(obj["maxSeverity"], $"{path}.maxSeverity");
+
+        if (obj["escalate"] is JsonArray escalate)
+        {
+            if (rule._metric == null) throw new IdsRuleException($"{path}.escalate: needs a metric to compare");
+            rule._escalate = [.. escalate.Select((n, i) => n is JsonObject e
+                ? (RuleQuantity.Parse(e["gte"], $"{path}.escalate[{i}].gte"), RuleSeverity.ParseFixed(e["severity"], $"{path}.escalate[{i}].severity"))
+                : throw new IdsRuleException($"{path}.escalate[{i}]: expected {{\"gte\": n, \"severity\": \"critical\"}}"))];
+        }
+
+        rule._title = RuleTemplate.Parse(IdsRuleSet.String(obj["alertTitle"], $"{path}.alertTitle")
+            ?? IdsRuleSet.String(obj["title"], $"{path}.title")!, $"{path}.alertTitle", names, lists);
+        rule._detail = RuleTemplate.Parse(IdsRuleSet.String(obj["detail"], $"{path}.detail")
+            ?? throw new IdsRuleException($"{path}.detail: required"), $"{path}.detail", names, lists);
+
+        if (obj["cases"] is JsonArray cases)
+        {
+            rule._cases = [.. cases.Select((n, i) =>
+            {
+                var p = $"{path}.cases[{i}]";
+                if (n is not JsonObject c) throw new IdsRuleException($"{p}: must be an object");
+                foreach (var (key, _) in c)
+                    if (!key.StartsWith('_') && key is not ("when" or "alertTitle" or "detail" or "severity" or "maxSeverity"))
+                        throw new IdsRuleException($"{p}.{key}: unknown (expected when, alertTitle, detail, severity, maxSeverity)");
+                return new Case(
+                    FlowCondition.Compile(c["when"], $"{p}.when", lists),
+                    IdsRuleSet.String(c["alertTitle"], $"{p}.alertTitle") is { } t ? RuleTemplate.Parse(t, $"{p}.alertTitle", names, lists) : null,
+                    IdsRuleSet.String(c["detail"], $"{p}.detail") is { } d ? RuleTemplate.Parse(d, $"{p}.detail", names, lists) : null,
+                    IdsRuleSet.String(c["severity"], $"{p}.severity") is { } s ? RuleSeverity.Parse(s, $"{p}.severity", allowIntel: true) : null,
+                    c["maxSeverity"] != null ? RuleSeverity.ParseFixed(c["maxSeverity"], $"{p}.maxSeverity") : null);
+            })];
+        }
+        else if (obj["cases"] != null)
+        {
+            throw new IdsRuleException($"{path}.cases: must be an array");
+        }
+
+        rule._persist = IdsRuleSet.Bool(obj["persist"], $"{path}.persist") ?? true;
+        rule._flagFlows = IdsRuleSet.Bool(obj["flagFlows"], $"{path}.flagFlows") ?? true;
+        return rule;
+    }
+
+    private static Func<List<FlowFacts>, double> CompileAggregate(JsonNode? spec, string path, IdsRuleLists lists)
+    {
+        if (spec is not JsonObject obj || obj.Count(kv => !kv.Key.StartsWith('_')) != 1)
+            throw new IdsRuleException($"{path}: expected one of {{\"count\": true}}, {{\"countDistinct\": field}}, {{\"sum\": field}}, {{\"max\": field}}, {{\"fraction\": condition}}, {{\"any\": condition}}");
+        var (kind, arg) = obj.First(kv => !kv.Key.StartsWith('_'));
+        var p = $"{path}.{kind}";
+
+        Func<FlowFacts, string?> TextField() => IdsRuleSet.String(arg, p) is { } f && FlowFacts.TextFields.TryGetValue(f, out var get)
+            ? get : throw new IdsRuleException($"{p}: expected one of {string.Join(", ", FlowFacts.TextFields.Keys)}");
+        Func<FlowFacts, double?> NumberField() => IdsRuleSet.String(arg, p) is { } f && FlowFacts.NumberFields.TryGetValue(f, out var get)
+            ? get : throw new IdsRuleException($"{p}: expected one of {string.Join(", ", FlowFacts.NumberFields.Keys)}");
+
+        switch (kind)
+        {
+            case "count":
+                return flows => flows.Count;
+            case "countDistinct":
+                var distinctField = TextField();
+                return flows =>
+                {
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var f in flows)
+                        if (distinctField(f) is { } v) seen.Add(v);
+                    return seen.Count;
+                };
+            case "sum":
+                var sumField = NumberField();
+                return flows => flows.Sum(f => sumField(f) ?? 0);
+            case "max":
+                var maxField = NumberField();
+                return flows => flows.Max(f => maxField(f) ?? 0);
+            case "fraction":
+                var fractionCond = FlowCondition.Compile(arg, p, lists);
+                return flows => flows.Count == 0 ? 0 : (double)flows.Count(fractionCond.Test) / flows.Count;
+            case "any":
+                var anyCond = FlowCondition.Compile(arg, p, lists);
+                return flows => flows.Any(anyCond.Test) ? 1 : 0;
+            default:
+                throw new IdsRuleException($"{p}: unknown aggregation (expected count, countDistinct, sum, max, fraction, any)");
+        }
+    }
+
+    /// <summary>Up to four groupBy values; a struct so grouping a big table allocates no key strings.</summary>
+    private readonly record struct GroupKey(string? A, string? B, string? C, string? D)
+    {
+        public override string ToString() => Count switch
+        {
+            1 => A ?? "-",
+            2 => $"{A ?? "-"}|{B ?? "-"}",
+            3 => $"{A ?? "-"}|{B ?? "-"}|{C ?? "-"}",
+            _ => $"{A ?? "-"}|{B ?? "-"}|{C ?? "-"}|{D ?? "-"}",
+        };
+        public int Count { get; init; }
+    }
+
+    private const int MaxGroupBy = 4;
+
+    private static readonly Dictionary<string, double> NoValues = [];
+
+    private GroupKey KeyOf(FlowFacts f) => new(
+        _groupBy[0](f),
+        _groupBy.Length > 1 ? _groupBy[1](f) : null,
+        _groupBy.Length > 2 ? _groupBy[2](f) : null,
+        _groupBy.Length > 3 ? _groupBy[3](f) : null) { Count = _groupBy.Length };
+
+    public List<IdsFinding> Evaluate(List<FlowFacts> flows, DateTime now)
+    {
+        var groups = new Dictionary<GroupKey, List<FlowFacts>>();
+        foreach (var f in flows)
+        {
+            if (!_match.Test(f)) continue;
+            if (IsExcluded(f)) continue;
+            var key = KeyOf(f);
+            if (!groups.TryGetValue(key, out var group)) groups[key] = group = [];
+            group.Add(f);
+        }
+
+        var findings = new List<IdsFinding>();
+        foreach (var (key, group) in groups)
+            if (Build(key, group, now) is { } finding)
+                findings.Add(finding);
+        return findings;
+    }
+
+    private bool IsExcluded(FlowFacts f)
+    {
+        foreach (var x in _exclude)
+            if (x.Test(f)) return true;
+        return false;
+    }
+
+    private IdsFinding? Build(GroupKey groupKey, List<FlowFacts> group, DateTime now)
+    {
+        // Most groups fail "having" (one flow to one peer is no port scan): reject them before
+        // computing anything, and compute the rest only for groups that pass
+        foreach (var (aggregate, test) in _having)
+            if (aggregate.AtMostCount && test.MinimumRequired > group.Count) return null;
+        var values = _aggregates.Length == 0 ? NoValues : new Dictionary<string, double>(_aggregates.Length, StringComparer.Ordinal);
+        foreach (var (aggregate, test) in _having)
+        {
+            var value = aggregate.Compute(group);
+            if (!test.Matches(value)) return null;
+            values[aggregate.Name] = value;
+        }
+        foreach (var a in _aggregates)
+            if (!values.ContainsKey(a.Name)) values[a.Name] = a.Compute(group);
+
+        double? metric = _metric == null ? null
+            : values.TryGetValue(_metric, out var m) ? m
+            : group.Max(f => _metricField!(f) ?? 0);
+
+        var ordered = group.Count == 1 ? group : group
+            .OrderByDescending(f => f.Conn.ConnectionCount)
+            .ThenByDescending(f => f.Conn.TotalBytes)
+            .ThenBy(f => f.Conn.Port)
+            .ToList();
+
+        Case? matched = null;
+        var rep = ordered[0];
+        foreach (var c in _cases)
+        {
+            if (ordered.FirstOrDefault(c.When.Test) is not { } hit) continue;
+            matched = c;
+            rep = hit;
+            break;
+        }
+
+        // The reason, in the style of the classifier's explanation: matched conditions with the
+        // representative flow's values, then the group thresholds and any severity adjustment
+        var why = new List<string>(_match.Explain(rep));
+        if (group.Count > 1) why.Add($"{group.Count} flows grouped by {_groupByNames}");
+        foreach (var (aggregate, test) in _having)
+            why.Add($"{aggregate.Name} {values[aggregate.Name]:0.##} {test}");
+        if (matched != null) why.Add($"case {matched.When.Describe}");
+
+        var fromIntel = (matched?.Severity ?? _severity).FromIntel;
+        var severity = (matched?.Severity ?? _severity) is { FromIntel: false, Fixed: var fixedSeverity }
+            ? fixedSeverity!.Value
+            : group.SelectMany(IntelMatches).Select(x => x.Severity).DefaultIfEmpty(IdsSeverity.Warning).Max();
+        if (fromIntel) why.Add($"severity {severity.ToString().ToLowerInvariant()} from the worst matching feed");
+        foreach (var (atLeast, raised) in _escalate)
+        {
+            if (metric < atLeast || raised <= severity) continue;
+            severity = raised;
+            why.Add($"escalated to {raised.ToString().ToLowerInvariant()}: {_metric} {metric:0.##} ≥ {atLeast:0.##}");
+        }
+        if ((matched?.MaxSeverity ?? _maxSeverity) is IdsSeverity cap && severity > cap)
+        {
+            severity = cap;
+            why.Add($"capped at {cap.ToString().ToLowerInvariant()}");
+        }
+
+        object? Resolve(string name)
+        {
+            if (values.TryGetValue(name, out var v)) return v;
+            return name switch
+            {
+                "client" => rep.Label,
+                "host" => group.FirstOrDefault(f => f.Conn.PeerIp == rep.Conn.PeerIp && f.Conn.Domain != null)?.Conn.Domain ?? rep.Conn.PeerIp,
+                "peer" => rep.Conn.PeerIp,
+                "domain" => rep.Conn.Domain,
+                "port" => rep.Conn.Port is int p ? (long)p : null,
+                "protocol" => rep.Conn.Protocol,
+                "country" => rep.Conn.CountryName,
+                "asName" => rep.Conn.AsName,
+                "application" => rep.Conn.Application,
+                "hosts" => Distinct(ordered.Select(f => f.Conn.Domain ?? f.Conn.PeerIp)),
+                "ports" => (IReadOnlyList<string>)[.. group.Where(f => f.Conn.Port != null).Select(f => f.Conn.Port!.Value).Distinct().Order().Select(p => p.ToString())],
+                "peers" => Distinct(ordered.Select(f => f.Conn.PeerIp)),
+                "feeds" => Distinct(group.SelectMany(IntelMatches).Select(x => x.FeedName)),
+                "metric" => metric,
+                "count" => (long)group.Count,
+                "age" => group.Max(f => f.AgeSeconds),
+                "ageHours" => group.Max(f => f.AgeSeconds) / 3600,
+                "txBytes" or "rxBytes" or "totalBytes" or "rate" or "connections" => group.Sum(f => FlowFacts.NumberFields[name](f) ?? 0),
+                _ => null,
+            };
+        }
+
+        var first = group[0];
+        // Identity fields are filled when the whole group agrees on them, so a mute on the incident is as narrow as the evidence
+        var clientKey = Uniform(group, f => f.ClientKey);
+        return new IdsFinding($"{Id}|{groupKey}", Id, severity,
+            (matched?.Title ?? _title).Render(Resolve),
+            (matched?.Detail ?? _detail).Render(Resolve))
+        {
+            DeviceId = first.Conn.DeviceId,
+            ClientKey = clientKey,
+            ClientIp = clientKey != null ? first.Conn.ClientIp : null,
+            ClientMac = clientKey != null ? first.Conn.ClientMac?.ToUpperInvariant() : null,
+            PeerIp = Uniform(group, f => f.Conn.PeerIp),
+            PeerDomain = Uniform(group, f => f.Conn.Domain),
+            Port = group.All(f => f.Conn.Port == first.Conn.Port) ? first.Conn.Port : null,
+            Protocol = Uniform(group, f => f.Conn.Protocol)?.ToUpperInvariant(),
+            Metric = metric,
+            Why = why,
+            Persist = _persist,
+            FlowIds = !_flagFlows ? [] : group.Count == 1 ? [first.Conn.Id] : [.. group.Select(f => f.Conn.Id)],
+            Evidence = [.. ordered.Take(MaxEvidence).Select(f => ConnectionRules.Evidence(f.Conn, now))],
+        };
+    }
+
+    private IEnumerable<ThreatMatch> IntelMatches(FlowFacts f) => _intel?.Apply(f.Intel) ?? f.Intel;
+
+    private static IReadOnlyList<string> Distinct(IEnumerable<string> items) => [.. items.Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    private static string? Uniform(List<FlowFacts> group, Func<FlowFacts, string?> field)
+    {
+        var value = field(group[0]);
+        if (value == null) return null;
+        for (var i = 1; i < group.Count; i++)
+            if (!string.Equals(field(group[i]), value, StringComparison.OrdinalIgnoreCase)) return null;
+        return value;
     }
 }

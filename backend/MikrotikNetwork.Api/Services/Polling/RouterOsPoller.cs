@@ -85,6 +85,7 @@ public sealed class RouterOsPoller : IDevicePoller
             Vlans = vlans,
             DhcpHostnames = dhcpLeases.Hostnames,
             DhcpVendorClasses = dhcpLeases.VendorClasses,
+            DhcpBoundMacs = dhcpLeases.BoundMacs,
             LanInterfaces = lanInterfaces,
             OwnIpAddresses = ownIps,
             WanInfo = wanInfo,
@@ -586,10 +587,12 @@ public sealed class RouterOsPoller : IDevicePoller
         catch { /* Device may not have DHCP server configured */ }
         return new DhcpLeaseIdentities(
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase));
     }
 
-    public record DhcpLeaseIdentities(Dictionary<string, string> Hostnames, Dictionary<string, string> VendorClasses);
+    /// <param name="BoundMacs">MACs with a bound lease, named or not: the lease describes whoever holds the MAC right now.</param>
+    public record DhcpLeaseIdentities(Dictionary<string, string> Hostnames, Dictionary<string, string> VendorClasses, HashSet<string> BoundMacs);
 
     /// <summary>
     /// Extracts per-MAC identity hints from DHCP leases: the client-sent host-name (falling back to
@@ -610,7 +613,6 @@ public sealed class RouterOsPoller : IDevicePoller
             // the comment an admin put on the lease is the next best name.
             var hostname = NonBlank(lease, "host-name") ?? NonBlank(lease, "comment");
             var vendorClass = NonBlank(lease, "class-id");
-            if (hostname == null && vendorClass == null) continue;
 
             var macUpper = mac.ToUpperInvariant();
             var isBound = lease.TryGetValue("status", out var leaseStatus) &&
@@ -618,12 +620,14 @@ public sealed class RouterOsPoller : IDevicePoller
 
             if (boundMacs.Contains(macUpper) && !isBound) continue;
             if (isBound) boundMacs.Add(macUpper);
+            // A nameless bound lease still matters: it says the previous name no longer applies
+            if (hostname == null && vendorClass == null && !isBound) continue;
             if (hostname != null) hostnames[macUpper] = hostname;
             else if (isBound) hostnames.Remove(macUpper);
             if (vendorClass != null) vendorClasses[macUpper] = vendorClass;
             else if (isBound) vendorClasses.Remove(macUpper);
         }
-        return new DhcpLeaseIdentities(hostnames, vendorClasses);
+        return new DhcpLeaseIdentities(hostnames, vendorClasses, boundMacs);
 
         static string? NonBlank(Dictionary<string, string> row, string key) =>
             row.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v.Trim() : null;

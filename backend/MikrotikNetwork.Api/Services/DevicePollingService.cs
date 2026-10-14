@@ -372,17 +372,24 @@ public partial class DevicePollingService(
             var arpForMapping = await db.ArpEntries.Where(a => a.DeviceId == device.Id).ToListAsync(ct);
             foreach (var arp in arpForMapping)
             {
-                if (result.DhcpHostnames.TryGetValue(arp.MacAddress.ToUpperInvariant(), out var hostname) &&
-                    !string.Equals(arp.Hostname, hostname, StringComparison.Ordinal))
+                var macKey = arp.MacAddress.ToUpperInvariant();
+                // A bound lease without a host-name means a different, nameless machine now holds the MAC
+                var hostname = result.DhcpHostnames.TryGetValue(macKey, out var leaseName) ? leaseName
+                    : result.DhcpBoundMacs.Contains(macKey) ? null
+                    : arp.Hostname;
+                if (!string.Equals(arp.Hostname, hostname, StringComparison.Ordinal))
                 {
                     logger.LogDebug("Device {Name}: hostname for {Mac} changed {Old} → {New}",
-                        device.Name, arp.MacAddress, arp.Hostname ?? "(none)", hostname);
+                        device.Name, arp.MacAddress, arp.Hostname ?? "(none)", hostname ?? "(none)");
                     arp.Hostname = hostname;
                 }
             }
 
+            // Offline rows keep their last addresses for days, so after DHCP hands an address to
+            // another MAC (a laptop moving onto a docking station) two rows claim it. The live
+            // owner must win: complete entries first, then the most recently seen.
             var ipToMac = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var arp in arpForMapping)
+            foreach (var arp in arpForMapping.OrderByDescending(a => a.IsComplete).ThenByDescending(a => a.LastSeenAt))
             {
                 if (!string.IsNullOrEmpty(arp.IpAddress))
                     ipToMac.TryAdd(arp.IpAddress, arp.MacAddress.ToUpperInvariant());
@@ -433,6 +440,7 @@ public partial class DevicePollingService(
             // --- Sync unified Client records ---
             await SyncMikrotikClientsAsync(db, device, result.DhcpHostnames.ToDictionary(StringComparer.OrdinalIgnoreCase),
                 result.DhcpVendorClasses.ToDictionary(StringComparer.OrdinalIgnoreCase),
+                result.DhcpBoundMacs,
                 perClientBytes, localSubnets, routerOwnBytes,
                 result.OwnIpAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase),
                 result.UnresolvedArpIps.ToHashSet(StringComparer.OrdinalIgnoreCase),
@@ -1461,6 +1469,7 @@ public partial class DevicePollingService(
         AppDbContext db, Device device,
         Dictionary<string, string> dhcpHostnames,
         Dictionary<string, string> dhcpVendorClasses,
+        IReadOnlySet<string> dhcpBoundMacs,
         Dictionary<string, (long TxBytes, long RxBytes)> perClientBytes,
         List<(byte[] Network, int Prefix)> localSubnets,
         (long TxBytes, long RxBytes) routerOwnBytes,
@@ -1513,6 +1522,19 @@ public partial class DevicePollingService(
                 logger.LogDebug("Removed expired synthetic client {Mac} ({Ip})", mac, candidate.IpAddress);
             }
 
+            // Earlier versions also invented clients for IPv6 addresses, from the first five bytes
+            // of the address — the network prefix — so every unmatched IPv6 address of every host
+            // collapsed into one record whose name and address flipped each poll. Drop those.
+            foreach (var mac in existingClients.Keys.ToList())
+            {
+                var candidate = existingClients[mac];
+                if (candidate.IpAddress == null || !candidate.IpAddress.Contains(':')) continue;
+                if (!string.Equals(SyntheticMacFromIp(candidate.IpAddress), mac, StringComparison.OrdinalIgnoreCase)) continue;
+                db.Clients.Remove(candidate);
+                existingClients.Remove(mac);
+                logger.LogInformation("Removed legacy IPv6 placeholder client {Mac} ({Ip})", mac, candidate.IpAddress);
+            }
+
             // Track which IPs were serviced via ARP so we can handle the rest from connection data.
             // Pre-register IPs from ALL ARP entries (including incomplete/stale ones) to prevent
             // connection-tracking from creating synthetic duplicates for IPs that already have
@@ -1541,8 +1563,14 @@ public partial class DevicePollingService(
                 var macUpper = arp.MacAddress.ToUpperInvariant();
                 // The active DHCP lease outranks the stored ARP hostname: it is the only source that
                 // follows a MAC to whichever machine currently owns it (e.g. a shared docking station).
-                var hostname = dhcpHostnames.TryGetValue(macUpper, out var dhcpName) ? dhcpName : arp.Hostname;
-                // Fall back to router DNS cache / static entries (covers static-IP hosts like PVE)
+                // A bound lease without a host-name is a nameless machine on this MAC: the stored name
+                // belongs to whoever held it before and must not be reused.
+                var leaseOwnsMac = dhcpBoundMacs.Contains(macUpper);
+                var hostname = dhcpHostnames.TryGetValue(macUpper, out var dhcpName) ? dhcpName
+                    : leaseOwnsMac ? null
+                    : arp.Hostname;
+                // Fall back to router DNS cache / static entries (covers static-IP hosts like PVE).
+                // IPv4 names win: the IPv6 addresses are only asked when the IPv4 side has none.
                 if (hostname == null && arp.IpAddress != null && _dnsReverseMap.TryGetValue(arp.IpAddress, out var dnsName))
                     hostname = dnsName.Name;
                 // Check all IPv6 addresses for DNS reverse entries
@@ -1609,6 +1637,8 @@ public partial class DevicePollingService(
                     client.Ipv6Address = arp.Ipv6Address;
                     if (arp.LinkLocalIpv6 != null) client.LinkLocalIpv6 = arp.LinkLocalIpv6;
                     if (hostname != null) client.Hostname = hostname;
+                    // Only clear a name this poller owns; UniFi-sourced names follow the MAC on their own
+                    else if (leaseOwnsMac && client.Source == "Mikrotik") client.Hostname = null;
                     if (vendorClass != null) client.DhcpVendorClass = vendorClass;
                     // Prefer interface info from routers over switches
                     if (device.DeviceType == DeviceType.RouterOsRouter || client.Interface == null)
@@ -1676,6 +1706,7 @@ public partial class DevicePollingService(
             // Only include IPs that fall within the router's actual interface subnets.
             foreach (var (ip, (txBytes, rxBytes)) in perClientBytes)
             {
+                if (!IsSyntheticClientIp(ip)) continue;
                 if (arpKnownIps.Contains(ip)) continue; // already handled above
                 if (!IsInLocalSubnet(ip, localSubnets)) continue; // skip IPs outside router's interface subnets
                 if (NetworkHelpers.IsLinkLocalIp(ip)) continue; // skip link-local addresses (fe80::, 169.254.x.x)
@@ -1810,7 +1841,7 @@ public partial class DevicePollingService(
             var handledMacs = new HashSet<string>(arpMacs, StringComparer.OrdinalIgnoreCase);
             // Add synthetic MACs from connection-tracking fallback
             foreach (var (ip, _) in perClientBytes)
-                if (!arpKnownIps.Contains(ip) && IsInLocalSubnet(ip, localSubnets))
+                if (IsSyntheticClientIp(ip) && !arpKnownIps.Contains(ip) && IsInLocalSubnet(ip, localSubnets))
                     handledMacs.Add(SyntheticMacFromIp(ip).ToUpperInvariant());
             // Add the router's own MAC
             var routerMacForDisconnect = (device.MacAddress ?? $"02:FF:{device.Id.ToString()[..2]}:{device.Id.ToString()[2..4]}:{device.Id.ToString()[4..6]}:{device.Id.ToString()[6..8]}").ToUpperInvariant();
@@ -1828,7 +1859,7 @@ public partial class DevicePollingService(
             // polls must stay eligible too, otherwise a client whose flows expired never goes offline.
             deviceKnownMacs.Add(routerMacForDisconnect);
             foreach (var (ip, _) in perClientBytes)
-                if (!arpKnownIps.Contains(ip) && IsInLocalSubnet(ip, localSubnets))
+                if (IsSyntheticClientIp(ip) && !arpKnownIps.Contains(ip) && IsInLocalSubnet(ip, localSubnets))
                     deviceKnownMacs.Add(SyntheticMacFromIp(ip).ToUpperInvariant());
             foreach (var (mac, existingClient) in existingClients)
                 if (mac.StartsWith(SyntheticMacPrefix, StringComparison.OrdinalIgnoreCase)
@@ -2153,6 +2184,14 @@ public partial class DevicePollingService(
     /// <summary>How long a synthetic client survives without being seen in connection tracking.</summary>
     private static readonly TimeSpan SyntheticClientLifetime = TimeSpan.FromHours(24);
 
+    /// <summary>
+    /// Only IPv4 addresses get a placeholder client. An IPv6 address the neighbour table has not
+    /// tied to a MAC yet (a fresh privacy address) belongs to a device that already has a record
+    /// under its MAC; inventing a second one per rotating address would split one device in many.
+    /// </summary>
+    private static bool IsSyntheticClientIp(string ip) => !ip.Contains(':');
+
+    /// <summary>IPv4 → "02:00:a:b:c:d". For IPv6 this yields the legacy placeholder format, only used to find and remove those.</summary>
     private static string SyntheticMacFromIp(string ip)
     {
         if (!System.Net.IPAddress.TryParse(ip, out var addr)) return "02:00:00:00:00:00";

@@ -20,6 +20,7 @@ public class DnsController(
     GeoIpService geoIp,
     IMemoryCache cache,
     CredentialProtectionService credentials,
+    ClientDirectory clientDirectory,
     ILogger<DnsController> logger) : ControllerBase
 {
     private const string LiveNeighborNameCacheKey = "dns:client-names:live-neighbors";
@@ -327,21 +328,11 @@ public class DnsController(
     [HttpGet("client-names")]
     public async Task<ActionResult<Dictionary<string, string>>> ClientNames()
     {
-        var clients = await db.Clients
-            .Where(c => (c.DisplayName != null || c.Hostname != null))
-            .Select(c => new { c.IpAddress, c.Ipv6Address, c.LinkLocalIpv6, Name = c.DisplayName ?? c.Hostname })
-            .ToListAsync();
-
+        // Every address of a MAC (IPv4, IPv6, link-local) carries that client's one name
+        var clients = await clientDirectory.GetAsync(HttpContext?.RequestAborted ?? CancellationToken.None);
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var c in clients)
-        {
-            if (c.Name == null) continue;
-            if (TryNormalizeIpKey(c.IpAddress, out var ip4)) map.TryAdd(ip4, c.Name);
-            if (TryNormalizeIpKey(c.LinkLocalIpv6, out var ll6)) map.TryAdd(ll6, c.Name);
-            if (c.Ipv6Address != null)
-                foreach (var addr in c.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries))
-                    if (TryNormalizeIpKey(addr, out var ip6)) map.TryAdd(ip6, c.Name);
-        }
+        foreach (var (address, client) in clients.Addresses)
+            if (client.HasName && TryNormalizeIpKey(address, out var ip)) map.TryAdd(ip, client.Name);
 
         // Fallback for link-local or static endpoints that only appear in /ip/neighbor.
         // Keep Clients-table entries authoritative via TryAdd (no overwrite).
