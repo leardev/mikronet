@@ -337,12 +337,13 @@ public static partial class ConnectionRules
                     { Metric = c.TotalBytes });
                 }
 
-                if (!c.IsInbound && tor.Any(m => m.Category == "tor-relay"))
+                // Tor only carries TCP; UDP to a Tor host (NTP, DNS) is that host's own service
+                if (!c.IsInbound && IsTcp(c) && tor.Any(m => m.Category == "tor-relay"))
                 {
                     output.Add(Flow($"tor|{clientKey}", Tor, IdsSeverity.Warning, "Tor network",
                         $"{label} connects to Tor relay {c.PeerIp}:{c.Port}") with { Metric = c.TotalBytes });
                 }
-                else if (c.IsInbound && tor.Any(m => m.Category == "tor-exit"))
+                else if (c.IsInbound && IsTcp(c) && tor.Any(m => m.Category == "tor-exit"))
                 {
                     output.Add(Flow($"tor-in|{clientKey}|{c.Port}", Tor, IdsSeverity.Info, "Inbound from Tor",
                         $"Tor exit {c.PeerIp} → {label}:{c.Port} through a port forward"));

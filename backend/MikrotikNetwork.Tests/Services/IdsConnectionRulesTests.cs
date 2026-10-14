@@ -113,6 +113,24 @@ public class IdsConnectionRulesTests
     }
 
     [Fact]
+    public void Tor_UdpFlows_AreNeverTor()
+    {
+        var intel = new FakeIntel(new()
+        {
+            ["185.220.101.5"] = [
+                new ThreatMatch("tor-relay", "Tor relays", IdsSeverity.Warning, "tor-relay"),
+                new ThreatMatch("tor-exit", "Tor exit nodes", IdsSeverity.Info, "tor-exit")],
+        });
+
+        var findings = Evaluate([
+            Conn("185.220.101.5", 123, proto: "UDP", app: "NTP"),
+            Conn("185.220.101.5", 123, proto: "UDP", app: "NTP", inbound: true),
+        ], intel);
+
+        Assert.DoesNotContain(findings, f => f.RuleId == IdsRuleCatalog.Tor);
+    }
+
+    [Fact]
     public void Smtp_And_Mining_AreDetected()
     {
         var findings = Evaluate([
