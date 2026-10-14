@@ -43,7 +43,15 @@
   background: var(--color-info);
 }
 
-.svgWrap {
+.clientDot {
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-default);
+}
+
+/* ── Canvas ── */
+
+.flowWrap {
+  position: relative;
   width: 100%;
   height: calc(100vh - 200px);
   min-height: 400px;
@@ -51,22 +59,42 @@
   border: 1px solid var(--border-default);
   border-radius: 8px;
   overflow: hidden;
-  cursor: grab;
-  touch-action: none;
 }
 
-.svgWrap:active {
-  cursor: grabbing;
+.flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke: var(--border-default);
+  --xy-controls-button-background-color: var(--bg-surface);
+  --xy-controls-button-background-color-hover: var(--bg-hover);
+  --xy-controls-button-color: var(--text-secondary);
+  --xy-controls-button-color-hover: var(--text-primary);
+  --xy-controls-button-border-color: var(--border-default);
+  --xy-controls-box-shadow: none;
+  --xy-attribution-background-color: transparent;
 }
 
-.svgWrap svg {
-  display: block;
+.flow .handle {
+  opacity: 0;
+  pointer-events: none;
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+  border: none;
 }
 
-.link {
+/* ── Edges ── */
+
+.flow .link {
   stroke: var(--border-default);
   stroke-width: 2;
-  stroke-dasharray: none;
+}
+
+.flow .clientLink {
+  stroke: var(--border-default);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  opacity: 0.6;
 }
 
 .linkLabel {
@@ -77,42 +105,69 @@
   user-select: none;
 }
 
-.nodeGroup {
+/* Wide invisible stroke so the VLAN hover text is easy to hit */
+.linkHover {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+}
+
+/* ── Nodes ── */
+
+.node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  height: 100%;
   cursor: grab;
 }
 
-.nodeGroup:active {
-  cursor: grabbing;
-}
-
-.nodeGroup:hover .nodeCircle {
-  filter: brightness(1.2);
-}
-
-.nodeGroup:hover .clientNode {
-  filter: brightness(0.9);
-}
-
 .nodeCircle {
-  stroke-width: 2;
-  stroke: var(--bg-base);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--bg-base);
   transition: filter 0.15s;
 }
 
+.node:hover .nodeCircle {
+  filter: brightness(1.2);
+}
+
+.node:hover .clientNode {
+  filter: brightness(0.9);
+}
+
 .nodeLabel {
+  margin-top: 4px;
   font-size: 11px;
   font-weight: 500;
-  fill: var(--text-primary);
-  text-anchor: middle;
-  pointer-events: none;
+  line-height: 14px;
+  color: var(--text-primary);
+  white-space: nowrap;
   user-select: none;
 }
 
 .nodeHost {
   font-size: 9px;
-  fill: var(--text-tertiary);
-  text-anchor: middle;
-  pointer-events: none;
+  line-height: 12px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.clientLabel {
+  margin-top: 3px;
+  font-size: 9px;
+  line-height: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
   user-select: none;
 }
 
@@ -124,12 +179,83 @@
   color: var(--text-secondary);
 }
 
-.internetIcon {
-  color: var(--text-inverse);
+.statusOnline {
+  background: var(--color-success);
 }
 
+.statusOffline {
+  background: var(--color-error);
+}
+
+.statusUnknown {
+  background: var(--text-tertiary);
+}
+
+.internetNode {
+  background: var(--color-primary);
+}
+
+.discoveredNode {
+  background: var(--color-info);
+  background-clip: padding-box;
+  border: 2px dashed var(--color-info);
+  opacity: 0.85;
+}
+
+.clientNode {
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-default);
+}
+
+/* ── Client cluster ── */
+
+.cluster {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border: 1px dashed var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-base);
+  cursor: grab;
+}
+
+.clusterHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px 0;
+  font-size: 11px;
+  user-select: none;
+}
+
+.clusterPort {
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.clusterCount {
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.clusterVlans {
+  padding: 1px 10px 0;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+/* ── Tooltip ── */
+
 .tooltip {
-  position: absolute;
+  position: fixed;
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
   border-radius: 6px;
@@ -159,57 +285,4 @@
   font-size: 11px;
   color: var(--color-info);
   font-style: italic;
-}
-
-.statusOnline {
-  fill: var(--color-success);
-  background: var(--color-success);
-}
-
-.statusOffline {
-  fill: var(--color-error);
-  background: var(--color-error);
-}
-
-.statusUnknown {
-  fill: var(--text-tertiary);
-  background: var(--text-tertiary);
-}
-
-.internetNode {
-  fill: var(--color-primary);
-}
-
-.discoveredNode {
-  fill: var(--color-info);
-  stroke: var(--color-info);
-  stroke-dasharray: 4 2;
-  opacity: 0.85;
-}
-
-.clientNode {
-  fill: var(--bg-surface);
-  stroke: var(--border-default);
-  stroke-width: 1.5;
-}
-
-.clientLabel {
-  font-size: 9px;
-  font-weight: 400;
-  fill: var(--text-secondary);
-  text-anchor: middle;
-  pointer-events: none;
-  user-select: none;
-}
-
-.clientLink {
-  stroke: var(--border-default);
-  stroke-width: 1;
-  stroke-dasharray: 4 3;
-  opacity: 0.6;
-}
-
-.clientDot {
-  background: var(--bg-surface);
-  border: 1.5px solid var(--border-default);
 }

@@ -252,6 +252,42 @@ namespace MikrotikNetwork.Api.Migrations
                     b.ToTable("AuditLogEntries");
                 });
 
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.BridgeHostEntry", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Interface")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTime>("LastSeenAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("MacAddress")
+                        .IsRequired()
+                        .HasMaxLength(17)
+                        .HasColumnType("character varying(17)");
+
+                    b.Property<int?>("VlanId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeviceId");
+
+                    b.HasIndex("MacAddress");
+
+                    b.ToTable("BridgeHostEntries");
+                });
+
             modelBuilder.Entity("MikrotikNetwork.Api.Models.Client", b =>
                 {
                     b.Property<long>("Id")
@@ -597,6 +633,41 @@ namespace MikrotikNetwork.Api.Migrations
                     b.HasIndex("DeviceId", "Timestamp");
 
                     b.ToTable("DeviceMetrics");
+                });
+
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.DeviceVlan", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("TaggedPorts")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("UntaggedPorts")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int>("VlanId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeviceId");
+
+                    b.ToTable("DeviceVlans");
                 });
 
             modelBuilder.Entity("MikrotikNetwork.Api.Models.DnsQuery", b =>
@@ -1678,6 +1749,17 @@ namespace MikrotikNetwork.Api.Migrations
                     b.Navigation("Device");
                 });
 
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.BridgeHostEntry", b =>
+                {
+                    b.HasOne("MikrotikNetwork.Api.Models.Device", "Device")
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Device");
+                });
+
             modelBuilder.Entity("MikrotikNetwork.Api.Models.ClientSession", b =>
                 {
                     b.HasOne("MikrotikNetwork.Api.Models.Client", "Client")
@@ -1693,6 +1775,17 @@ namespace MikrotikNetwork.Api.Migrations
                 {
                     b.HasOne("MikrotikNetwork.Api.Models.Device", "Device")
                         .WithMany("Metrics")
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Device");
+                });
+
+            modelBuilder.Entity("MikrotikNetwork.Api.Models.DeviceVlan", b =>
+                {
+                    b.HasOne("MikrotikNetwork.Api.Models.Device", "Device")
+                        .WithMany()
                         .HasForeignKey("DeviceId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();

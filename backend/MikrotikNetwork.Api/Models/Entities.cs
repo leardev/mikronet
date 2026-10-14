@@ -864,6 +864,49 @@ public class TopologyLink
     public DateTime LastSeenAt { get; set; } = DateTime.UtcNow;
 }
 
+/// <summary>A MAC learned on a bridge port (RouterOS /interface/bridge/host); replaced on every poll.</summary>
+public class BridgeHostEntry
+{
+    public long Id { get; set; }
+
+    public Guid DeviceId { get; set; }
+    public Device Device { get; set; } = null!;
+
+    [Required, MaxLength(17)]
+    public string MacAddress { get; set; } = string.Empty;
+
+    /// <summary>Bridge port the MAC was learned on (a bond, not its member, for LACP links).</summary>
+    [Required, MaxLength(50)]
+    public string Interface { get; set; } = string.Empty;
+
+    public int? VlanId { get; set; }
+
+    public DateTime LastSeenAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>A VLAN configured on a device and the ports carrying it; replaced on every poll.</summary>
+public class DeviceVlan
+{
+    public long Id { get; set; }
+
+    public Guid DeviceId { get; set; }
+    public Device Device { get; set; } = null!;
+
+    public int VlanId { get; set; }
+
+    /// <summary>Name of the VLAN interface for this ID, e.g. "vlan150-iot".</summary>
+    [MaxLength(50)]
+    public string? Name { get; set; }
+
+    /// <summary>Comma-separated ports carrying the VLAN tagged.</summary>
+    [MaxLength(1000)]
+    public string TaggedPorts { get; set; } = string.Empty;
+
+    /// <summary>Comma-separated ports carrying the VLAN untagged.</summary>
+    [MaxLength(1000)]
+    public string UntaggedPorts { get; set; } = string.Empty;
+}
+
 // === Dashboard Widget Layout ===
 
 public class DashboardLayout

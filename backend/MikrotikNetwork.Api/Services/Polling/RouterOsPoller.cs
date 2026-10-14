@@ -56,7 +56,12 @@ public sealed class RouterOsPoller : IDevicePoller
         var dhcpLeases = await FetchDhcpHostnamesAsync(client, ct);
 
         // LLDP/CDP neighbors
-        var neighbors = await PollNeighborsAsync(client, ct);
+        var interfaceTypes = await FetchInterfaceTypesAsync(client, ct);
+        var neighbors = await PollNeighborsAsync(client, interfaceTypes, ct);
+
+        // Layer 2: forwarding table and VLAN layout
+        var bridgeHosts = await PollBridgeHostsAsync(client, ct);
+        var vlans = await PollVlansAsync(client, interfaceTypes, ct);
 
         // WAN info (routers only)
         PolledWanInfo? wanInfo = null;
@@ -76,6 +81,8 @@ public sealed class RouterOsPoller : IDevicePoller
             ArpEntries = arpEntries,
             UnresolvedArpIps = unresolvedArpIps,
             Neighbors = neighbors,
+            BridgeHosts = bridgeHosts,
+            Vlans = vlans,
             DhcpHostnames = dhcpLeases.Hostnames,
             DhcpVendorClasses = dhcpLeases.VendorClasses,
             LanInterfaces = lanInterfaces,
@@ -489,7 +496,7 @@ public sealed class RouterOsPoller : IDevicePoller
             {
                 try
                 {
-                    var bridgeHosts = await client.ExecuteAsync("/interface/bridge/host/print", ct);
+                    var bridgeHosts = await client.ExecuteCachedAsync("/interface/bridge/host/print", ct);
                     foreach (var host in bridgeHosts)
                     {
                         if (!host.TryGetValue("mac-address", out var mac)) continue;
@@ -624,53 +631,26 @@ public sealed class RouterOsPoller : IDevicePoller
 
     // ========== LLDP/CDP Neighbors ==========
 
-    private async Task<List<PolledNeighbor>> PollNeighborsAsync(RouterOsClient client, CancellationToken ct)
+    private static readonly HashSet<string> PhysicalInterfaceTypes = new(StringComparer.OrdinalIgnoreCase) { "ether", "wlan", "wifi" };
+
+    private static async Task<Dictionary<string, string>> FetchInterfaceTypesAsync(RouterOsClient client, CancellationToken ct)
+    {
+        var types = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var row in await client.ExecuteCachedAsync("/interface/print", ct))
+                if (row.TryGetValue("name", out var name) && row.TryGetValue("type", out var type))
+                    types[name] = type;
+        }
+        catch { /* Fall back to name heuristics */ }
+        return types;
+    }
+
+    private async Task<List<PolledNeighbor>> PollNeighborsAsync(RouterOsClient client, IReadOnlyDictionary<string, string> interfaceTypes, CancellationToken ct)
     {
         try
         {
-            var neighbors = await client.ExecuteAsync("/ip/neighbor/print", ct);
-            if (neighbors.Count == 0) return [];
-
-            // Deduplicate: RouterOS reports separate entries for IPv4 and IPv6.
-            // Group by (local interface, MAC) to merge them into a single entry.
-            var deduped = new Dictionary<string, Dictionary<string, string>>();
-            foreach (var neighbor in neighbors)
-            {
-                neighbor.TryGetValue("interface", out var localIface);
-                neighbor.TryGetValue("mac-address", out var remoteMac);
-                neighbor.TryGetValue("address", out var remoteIp);
-
-                var dedupKey = $"{localIface ?? "?"}|{remoteMac?.ToUpperInvariant() ?? "?"}";
-                if (!deduped.ContainsKey(dedupKey))
-                {
-                    deduped[dedupKey] = neighbor;
-                }
-                else if (remoteIp != null && remoteIp.Contains('.') && !remoteIp.Contains(':'))
-                {
-                    deduped[dedupKey]["address"] = remoteIp;
-                }
-            }
-
-            var result = new List<PolledNeighbor>();
-            foreach (var neighbor in deduped.Values)
-            {
-                neighbor.TryGetValue("interface", out var localIface);
-                neighbor.TryGetValue("identity", out var remoteIdentity);
-                neighbor.TryGetValue("address", out var remoteIp);
-                neighbor.TryGetValue("interface-name", out var remoteIface);
-                neighbor.TryGetValue("platform", out var platform);
-                neighbor.TryGetValue("mac-address", out var remoteMac);
-
-                result.Add(new PolledNeighbor(
-                    LocalInterface: localIface ?? "unknown",
-                    RemoteIdentity: remoteIdentity,
-                    RemoteIp: remoteIp,
-                    RemoteInterface: remoteIface,
-                    RemotePlatform: platform,
-                    RemoteMac: remoteMac
-                ));
-            }
-            return result;
+            return ParseNeighbors(await client.ExecuteAsync("/ip/neighbor/print", ct), interfaceTypes);
         }
         catch (Exception ex)
         {
@@ -678,6 +658,172 @@ public sealed class RouterOsPoller : IDevicePoller
             return [];
         }
     }
+
+    /// <summary>
+    /// Turns /ip/neighbor rows into one entry per physical link. RouterOS reports the local side as a
+    /// chain "port,bond,bridge" (remote: "bridge/bond/port"), lists a neighbor once per LACP member, and
+    /// again via MNDP/CDP on every VLAN interface it is reachable on. Those VLAN rows carry the IPv4
+    /// address but say nothing about wiring, so they only contribute the address.
+    /// </summary>
+    public static List<PolledNeighbor> ParseNeighbors(IEnumerable<Dictionary<string, string>> rows, IReadOnlyDictionary<string, string> interfaceTypes)
+    {
+        var parsed = rows.Select(row =>
+        {
+            var chain = Get(row, "interface")?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+            var bond = chain.FirstOrDefault(c => IsType(c, "bond"));
+            var physical = chain.FirstOrDefault(c => interfaceTypes.Count > 0
+                ? PhysicalInterfaceTypes.Contains(interfaceTypes.GetValueOrDefault(c, ""))
+                : chain.Length > 1 && c == chain[0]);
+            var mac = Get(row, "mac-address")?.ToUpperInvariant();
+            return new
+            {
+                Row = row,
+                Key = Get(row, "identity") ?? mac ?? Get(row, "address") ?? "",
+                Local = bond ?? physical ?? chain.FirstOrDefault() ?? "unknown",
+                IsLink = bond != null || physical != null,
+                Ipv4 = Get(row, "address4") ?? (Get(row, "address") is { } a && !a.Contains(':') ? a : null),
+                Mac = mac,
+            };
+        }).ToList();
+
+        var result = new List<PolledNeighbor>();
+        foreach (var group in parsed.GroupBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            var ipv4 = group.Select(p => p.Ipv4).FirstOrDefault(ip => ip != null);
+            var links = group.Where(p => p.IsLink).ToList();
+            var chosen = links.Count > 0
+                ? links.GroupBy(p => p.Local, StringComparer.OrdinalIgnoreCase).Select(g => g.First())
+                : [group.OrderBy(p => p.Ipv4 == null).First()];
+
+            foreach (var p in chosen)
+            {
+                result.Add(new PolledNeighbor(
+                    LocalInterface: p.Local,
+                    RemoteIdentity: Get(p.Row, "identity"),
+                    RemoteIp: ipv4 ?? Get(p.Row, "address6") ?? Get(p.Row, "address"),
+                    RemoteInterface: RemotePort(Get(p.Row, "interface-name")),
+                    RemotePlatform: Get(p.Row, "platform")?.TrimEnd(',', ' '),
+                    RemoteMac: p.Mac));
+            }
+        }
+        return result;
+
+        bool IsType(string name, string type) => interfaceTypes.Count > 0
+            ? string.Equals(interfaceTypes.GetValueOrDefault(name), type, StringComparison.OrdinalIgnoreCase)
+            : name.StartsWith(type, StringComparison.OrdinalIgnoreCase);
+
+        static string? RemotePort(string? chain)
+        {
+            if (string.IsNullOrWhiteSpace(chain)) return null;
+            var parts = chain.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return parts.FirstOrDefault(p => p.StartsWith("bond", StringComparison.OrdinalIgnoreCase)) ?? parts.LastOrDefault();
+        }
+    }
+
+    // ========== Bridge forwarding table / VLANs ==========
+
+    private async Task<List<PolledBridgeHost>> PollBridgeHostsAsync(RouterOsClient client, CancellationToken ct)
+    {
+        try
+        {
+            return ParseBridgeHosts(await client.ExecuteCachedAsync("/interface/bridge/host/print", ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Bridge host table not available");
+            return [];
+        }
+    }
+
+    /// <summary>Learned unicast MACs per bridge port and VLAN; the device's own (local) entries are dropped.</summary>
+    public static List<PolledBridgeHost> ParseBridgeHosts(IEnumerable<Dictionary<string, string>> rows)
+    {
+        var seen = new HashSet<(string, string, int?)>();
+        var result = new List<PolledBridgeHost>();
+        foreach (var row in rows)
+        {
+            if (Get(row, "mac-address") is not { Length: 17 } mac) continue;
+            if (Get(row, "local") == "true") continue;
+            if ((Convert.ToByte(mac[..2], 16) & 1) != 0) continue;
+            if ((Get(row, "on-interface") ?? Get(row, "interface")) is not { } port) continue;
+            int? vid = int.TryParse(Get(row, "vid"), out var v) ? v : null;
+            mac = mac.ToUpperInvariant();
+            if (seen.Add((mac, port, vid))) result.Add(new PolledBridgeHost(mac, port, vid));
+        }
+        return result;
+    }
+
+    private async Task<List<PolledVlan>> PollVlansAsync(RouterOsClient client, IReadOnlyDictionary<string, string> interfaceTypes, CancellationToken ct)
+    {
+        List<Dictionary<string, string>> bridgeVlans = [], vlanInterfaces = [];
+        try { bridgeVlans = await client.ExecuteCachedAsync("/interface/bridge/vlan/print", ct); }
+        catch (Exception ex) { _logger.LogDebug(ex, "Bridge VLAN table not available"); }
+        try { vlanInterfaces = await client.ExecuteCachedAsync("/interface/vlan/print", ct); }
+        catch (Exception ex) { _logger.LogDebug(ex, "VLAN interfaces not available"); }
+        return ParseVlans(bridgeVlans, vlanInterfaces, interfaceTypes);
+    }
+
+    /// <summary>
+    /// Merges the bridge VLAN table (which ports carry which VLAN) with the VLAN interfaces (names, and
+    /// VLANs tagged directly on a port outside any bridge, such as an ISP uplink).
+    /// </summary>
+    public static List<PolledVlan> ParseVlans(
+        IEnumerable<Dictionary<string, string>> bridgeVlanRows,
+        IEnumerable<Dictionary<string, string>> vlanInterfaceRows,
+        IReadOnlyDictionary<string, string> interfaceTypes)
+    {
+        var ports = new SortedDictionary<int, (SortedSet<string> Tagged, SortedSet<string> Untagged)>();
+        (SortedSet<string> Tagged, SortedSet<string> Untagged) For(int id) =>
+            ports.TryGetValue(id, out var p) ? p : ports[id] = (new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase));
+
+        // Dynamic rows are RouterOS bookkeeping (PVID 1, the bridge's own membership)
+        foreach (var row in bridgeVlanRows.Where(r => Get(r, "dynamic") != "true"))
+        {
+            var bridge = Get(row, "bridge");
+            var tagged = Split(Get(row, "current-tagged") ?? Get(row, "tagged")).Where(p => p != bridge).ToList();
+            var untagged = Split(Get(row, "current-untagged") ?? Get(row, "untagged")).Where(p => p != bridge).ToList();
+            foreach (var id in ExpandVlanIds(Get(row, "vlan-ids")))
+            {
+                var entry = For(id);
+                entry.Tagged.UnionWith(tagged);
+                entry.Untagged.UnionWith(untagged);
+            }
+        }
+
+        var names = new Dictionary<int, string>();
+        foreach (var row in vlanInterfaceRows)
+        {
+            if (!int.TryParse(Get(row, "vlan-id"), out var id) || Get(row, "name") is not { } name) continue;
+            names.TryAdd(id, name);
+            var parent = Get(row, "interface");
+            var parentIsBridge = parent != null && (interfaceTypes.Count > 0
+                ? string.Equals(interfaceTypes.GetValueOrDefault(parent), "bridge", StringComparison.OrdinalIgnoreCase)
+                : parent.StartsWith("bridge", StringComparison.OrdinalIgnoreCase));
+            if (parent != null && !parentIsBridge) For(id).Tagged.Add(parent);
+            else if (!ports.ContainsKey(id)) For(id);
+        }
+
+        return ports.Select(kv => new PolledVlan(kv.Key, names.GetValueOrDefault(kv.Key), [.. kv.Value.Tagged], [.. kv.Value.Untagged])).ToList();
+
+        static IEnumerable<string> Split(string? csv) =>
+            csv?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+    }
+
+    /// <summary>Expands "10,100,110-111" into individual VLAN IDs.</summary>
+    public static IEnumerable<int> ExpandVlanIds(string? spec)
+    {
+        if (string.IsNullOrWhiteSpace(spec)) yield break;
+        foreach (var part in spec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var range = part.Split('-', 2);
+            if (!int.TryParse(range[0], out var start)) continue;
+            var end = range.Length == 2 && int.TryParse(range[1], out var e) ? e : start;
+            for (var id = start; id <= Math.Min(end, 4094); id++) yield return id;
+        }
+    }
+
+    private static string? Get(Dictionary<string, string> row, string key) =>
+        row.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v.Trim() : null;
 
     // ========== WAN Info ==========
 

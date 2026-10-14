@@ -1416,6 +1416,7 @@ export interface TopologyNodeDto {
   isDiscovered: boolean;
   icon: string | null;
   macVendor: string | null;
+  vlanId: number | null;
 }
 
 export interface TopologyLinkDto {
@@ -1428,11 +1429,19 @@ export interface TopologyLinkDto {
   remoteInterface: string | null;
   remotePlatform: string | null;
   lastSeenAt: string;
+  taggedVlans: number[] | null;
+  untaggedVlans: number[] | null;
+}
+
+export interface TopologyVlanDto {
+  id: number;
+  name: string;
 }
 
 export interface TopologyDto {
   nodes: TopologyNodeDto[];
   links: TopologyLinkDto[];
+  vlans: TopologyVlanDto[];
 }
 
 export interface DashboardLayoutDto {

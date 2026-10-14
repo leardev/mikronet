@@ -440,6 +440,7 @@ public partial class DevicePollingService(
 
             // --- Persist topology from neighbors ---
             await PersistTopologyAsync(db, device, result.Neighbors, ct);
+            await PersistLayer2Async(db, device, result.BridgeHosts, result.Vlans, ct);
 
             device.Status = DeviceStatus.Online;
             device.LastSeenAt = DateTime.UtcNow;
@@ -732,6 +733,31 @@ public partial class DevicePollingService(
                 LastSeenAt = DateTime.UtcNow
             });
         }
+    }
+
+    private static async Task PersistLayer2Async(AppDbContext db, Device device,
+        IReadOnlyList<PolledBridgeHost> bridgeHosts, IReadOnlyList<PolledVlan> vlans, CancellationToken ct)
+    {
+        await db.BridgeHostEntries.Where(b => b.DeviceId == device.Id).ExecuteDeleteAsync(ct);
+        await db.DeviceVlans.Where(v => v.DeviceId == device.Id).ExecuteDeleteAsync(ct);
+
+        var now = DateTime.UtcNow;
+        db.BridgeHostEntries.AddRange(bridgeHosts.Select(h => new BridgeHostEntry
+        {
+            DeviceId = device.Id,
+            MacAddress = h.MacAddress,
+            Interface = h.Interface,
+            VlanId = h.VlanId,
+            LastSeenAt = now,
+        }));
+        db.DeviceVlans.AddRange(vlans.Select(v => new DeviceVlan
+        {
+            DeviceId = device.Id,
+            VlanId = v.VlanId,
+            Name = v.Name,
+            TaggedPorts = string.Join(',', v.TaggedPorts),
+            UntaggedPorts = string.Join(',', v.UntaggedPorts),
+        }));
     }
 
     // ========== DNS Cache → IP→Domain Reverse Map ==========

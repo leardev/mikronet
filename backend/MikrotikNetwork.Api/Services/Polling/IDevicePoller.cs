@@ -55,6 +55,12 @@ public class DevicePollResult
     // LLDP/CDP neighbors (raw, before device-ID matching)
     public IReadOnlyList<PolledNeighbor> Neighbors { get; init; } = [];
 
+    // Bridge forwarding table: which port each MAC was learned on, per VLAN
+    public IReadOnlyList<PolledBridgeHost> BridgeHosts { get; init; } = [];
+
+    // VLANs configured on the device and the ports carrying them
+    public IReadOnlyList<PolledVlan> Vlans { get; init; } = [];
+
     // DHCP hostname enrichment (MAC → hostname)
     public IReadOnlyDictionary<string, string> DhcpHostnames { get; init; } = new Dictionary<string, string>();
 
@@ -111,3 +117,9 @@ public record PolledNeighbor(
     string? RemotePlatform,
     string? RemoteMac
 );
+
+/// <summary>A MAC learned on a bridge port.</summary>
+public record PolledBridgeHost(string MacAddress, string Interface, int? VlanId);
+
+/// <summary>A VLAN and the ports carrying it tagged/untagged.</summary>
+public record PolledVlan(int VlanId, string? Name, IReadOnlyList<string> TaggedPorts, IReadOnlyList<string> UntaggedPorts);

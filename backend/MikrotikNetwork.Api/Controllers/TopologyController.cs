@@ -93,7 +93,7 @@ public class TopologyController(AppDbContext db) : ControllerBase
         // physical interfaces (ether/sfp) over VLAN interfaces.
         var deviceTypeByIdPre = allNodes.ToDictionary(n => n.Id, n => n.DeviceType);
         var bestLinkPerTarget = new Dictionary<Guid, TopologyLinkDto>(); // effectiveTargetId → best link
-        var physicalPrefixes = new[] { "ether", "sfp", "qsfp", "combo" };
+        var physicalPrefixes = new[] { "ether", "sfp", "qsfp", "combo", "bond" };
 
         foreach (var link in links)
         {
@@ -316,6 +316,42 @@ public class TopologyController(AppDbContext db) : ControllerBase
             devicesWithLinks.Add(nodeId);
         }
 
+        // ── Layer-2 placement from bridge forwarding tables ──
+        // Every bridge on the path learns a client's MAC, but only one learns it on a port that doesn't
+        // lead to another known node: that is the port the client is plugged into.
+        var bridgeHosts = (await db.BridgeHostEntries.AsNoTracking().ToListAsync())
+            .Where(b => knownIds.Contains(b.DeviceId))
+            .ToList();
+        var fdbByMac = bridgeHosts.ToLookup(b => b.MacAddress, StringComparer.OrdinalIgnoreCase);
+        var managedIds = devices.Select(d => d.Id).ToHashSet();
+        var portPeer = new Dictionary<(Guid DeviceId, string Port), Guid>();
+        foreach (var link in links)
+        {
+            if (link.EffectiveTargetId is { } target && link.LocalInterface != "")
+                portPeer.TryAdd((link.SourceDeviceId, link.LocalInterface), target);
+        }
+        foreach (var host in bridgeHosts)
+        {
+            if (unifiMacToNodeId.TryGetValue(host.MacAddress, out var infraId) && infraId != host.DeviceId)
+                portPeer.TryAdd((host.DeviceId, host.Interface), infraId);
+        }
+
+        (Guid Parent, string Port, int? VlanId)? LocateByBridgeTable(string mac)
+        {
+            var entries = fdbByMac[mac].ToList();
+            if (entries.Count == 0) return null;
+            var vlanId = entries.Select(e => e.VlanId).FirstOrDefault(v => v != null);
+
+            var edge = entries.FirstOrDefault(e => !portPeer.ContainsKey((e.DeviceId, e.Interface)));
+            if (edge != null) return (edge.DeviceId, edge.Interface, edge.VlanId ?? vlanId);
+
+            // Only seen towards other nodes: it sits behind an unmanaged one (e.g. an AP), or a
+            // managed one that has already aged it out of its own table.
+            var peers = entries.Select(e => portPeer[(e.DeviceId, e.Interface)]).ToList();
+            var unmanagedPeer = peers.FirstOrDefault(p => !managedIds.Contains(p));
+            return (unmanagedPeer != Guid.Empty ? unmanagedPeer : peers[0], "", vlanId);
+        }
+
         foreach (var client in connectedClients)
         {
             // Skip clients whose MAC matches a known managed device (already a node)
@@ -325,6 +361,7 @@ public class TopologyController(AppDbContext db) : ControllerBase
             var clientNodeId = DeterministicGuid($"client:{client.MacAddress}");
             if (!knownIds.Add(clientNodeId)) continue;
 
+            var location = LocateByBridgeTable(clientMacUpper);
             allNodes.Add(new TopologyNodeDto(
                 clientNodeId,
                 client.DisplayName ?? client.Hostname ?? client.MacAddress,
@@ -334,7 +371,8 @@ public class TopologyController(AppDbContext db) : ControllerBase
                 null,
                 false,
                 client.Icon,
-                client.MacVendor));
+                client.MacVendor,
+                location?.VlanId));
 
             // Priority 1: UniFi UplinkDeviceMac — client is connected to a specific AP/switch
             if (!string.IsNullOrEmpty(client.UplinkDeviceMac)
@@ -343,6 +381,16 @@ public class TopologyController(AppDbContext db) : ControllerBase
                 links.Add(new TopologyLinkDto(
                     uplinkNodeId,
                     "",
+                    clientNodeId,
+                    null, null, null, null,
+                    client.LastSeenAt));
+            }
+            // Priority 2: the bridge port the MAC was learned on
+            else if (location is { } loc)
+            {
+                links.Add(new TopologyLinkDto(
+                    loc.Parent,
+                    loc.Port,
                     clientNodeId,
                     null, null, null, null,
                     client.LastSeenAt));
@@ -371,13 +419,41 @@ public class TopologyController(AppDbContext db) : ControllerBase
             }
         }
 
-        return Ok(new TopologyDto(allNodes, links));
+        // ── VLANs carried by each port ──
+        var vlanRows = await db.DeviceVlans.AsNoTracking().OrderBy(v => v.VlanId).ToListAsync();
+        var portVlans = new Dictionary<(Guid DeviceId, string Port), (List<int> Tagged, List<int> Untagged)>();
+        foreach (var vlan in vlanRows)
+        {
+            foreach (var port in vlan.TaggedPorts.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                PortVlans(vlan.DeviceId, port).Tagged.Add(vlan.VlanId);
+            foreach (var port in vlan.UntaggedPorts.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                PortVlans(vlan.DeviceId, port).Untagged.Add(vlan.VlanId);
+        }
+        foreach (var link in links)
+        {
+            if (!portVlans.TryGetValue((link.SourceDeviceId, link.LocalInterface), out var pv)) continue;
+            link.TaggedVlans = pv.Tagged;
+            link.UntaggedVlans = pv.Untagged;
+        }
+        var vlanNames = vlanRows
+            .Where(v => v.Name != null)
+            .GroupBy(v => v.VlanId)
+            .Select(g => new TopologyVlanDto(g.Key, g.First().Name!))
+            .ToList();
+
+        return Ok(new TopologyDto(allNodes, links, vlanNames));
+
+        (List<int> Tagged, List<int> Untagged) PortVlans(Guid deviceId, string port) =>
+            portVlans.TryGetValue((deviceId, port), out var existing)
+                ? existing
+                : portVlans[(deviceId, port)] = ([], []);
     }
 
     /// <summary>
     /// Matches an LLDP/CDP neighbor to a known node by IP, then by identity vs. node name/host.
-    /// Names are compared ignoring case and punctuation ("FirstFloor" == "First Floor"), and
-    /// by first DNS label ("sw01.example.com" == "sw01"). Ambiguous names never match.
+    /// Names are compared ignoring case and punctuation ("FirstFloor" == "First Floor"), and a bare
+    /// name matches the first label of an FQDN ("sw01" == "sw01.example.com", but not
+    /// "sw01.other.example"). Ambiguous names never match.
     /// </summary>
     private static Func<string?, string?, Guid?> BuildNeighborResolver(IEnumerable<TopologyNodeDto> nodes)
     {
@@ -408,7 +484,7 @@ public class TopologyController(AppDbContext db) : ControllerBase
         {
             if (!string.IsNullOrEmpty(ip) && byIp.TryGetValue(ip, out var ipMatch))
                 return ipMatch;
-            foreach (var key in NameKeys(identity))
+            foreach (var key in LookupKeys(identity))
             {
                 if (byName.TryGetValue(key, out var nameMatch))
                     return nameMatch;
@@ -417,17 +493,29 @@ public class TopologyController(AppDbContext db) : ControllerBase
         };
     }
 
+    // "full:" keys hold whole names; "label:" keys hold the first label of FQDNs
     private static IEnumerable<string> NameKeys(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) yield break;
-        var full = NormalizeName(name);
-        if (full.Length > 0) yield return full;
+        yield return $"full:{NormalizeName(name)}";
+        if (FirstLabel(name) is { } label) yield return $"label:{label}";
+    }
+
+    private static IEnumerable<string> LookupKeys(string? identity)
+    {
+        if (string.IsNullOrWhiteSpace(identity)) yield break;
+        var full = NormalizeName(identity);
+        yield return $"full:{full}";
+        if (FirstLabel(identity) is { } label)
+            yield return $"full:{label}";
+        else
+            yield return $"label:{full}";
+    }
+
+    private static string? FirstLabel(string name)
+    {
         var dot = name.IndexOf('.');
-        if (dot > 0)
-        {
-            var label = NormalizeName(name[..dot]);
-            if (label.Length > 0 && label != full) yield return label;
-        }
+        return dot > 0 && !IPAddress.TryParse(name, out _) ? NormalizeName(name[..dot]) : null;
     }
 
     private static string NormalizeName(string name) =>
@@ -444,18 +532,22 @@ public class TopologyController(AppDbContext db) : ControllerBase
 
     private static string GuessDeviceType(string? platform, string? identity)
     {
-        var combined = $"{platform} {identity}".ToLowerInvariant();
-        if (combined.Contains("switch") || combined.Contains("css") || combined.Contains("crs"))
+        // Whole tokens only: substrings misfire on names like "appeldorn" ("ap") or "herb" ("rb")
+        var tokens = $"{platform} {identity}".ToLowerInvariant()
+            .Split((char[])[' ', '.', ',', '-', '_', '/'], StringSplitOptions.RemoveEmptyEntries);
+        bool Any(params string[] prefixes) => tokens.Any(t => prefixes.Any(p => t == p || (p.EndsWith('*') && t.StartsWith(p[..^1]))));
+
+        if (Any("switch", "css*", "crs*", "usw*"))
             return "Switch";
-        if (combined.Contains("ap") || combined.Contains("cap") || combined.Contains("wap") || combined.Contains("wifi"))
+        if (Any("ap", "cap", "wap", "wifi", "uap*", "u6*", "u7*"))
             return "AccessPoint";
-        if (combined.Contains("router") || combined.Contains("ccr") || combined.Contains("rb"))
+        if (Any("router", "ccr*", "rb*", "hex", "gw*"))
             return "Router";
         return "Unknown";
     }
 }
 
-public record TopologyNodeDto(Guid Id, string Name, string Host, string DeviceType, string Status, string? Model, bool IsDiscovered, string? Icon = null, string? MacVendor = null);
+public record TopologyNodeDto(Guid Id, string Name, string Host, string DeviceType, string Status, string? Model, bool IsDiscovered, string? Icon = null, string? MacVendor = null, int? VlanId = null);
 
 public class TopologyLinkDto
 {
@@ -480,6 +572,10 @@ public class TopologyLinkDto
     public string? RemotePlatform { get; set; }
     public DateTime LastSeenAt { get; set; }
 
+    /// <summary>VLANs the local port carries tagged / untagged.</summary>
+    public List<int>? TaggedVlans { get; set; }
+    public List<int>? UntaggedVlans { get; set; }
+
     /// <summary>Set when a discovered node is synthesized for an unmatched neighbor.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public Guid? ResolvedTargetId { get; set; }
@@ -487,4 +583,6 @@ public class TopologyLinkDto
     public Guid? EffectiveTargetId => ResolvedTargetId ?? TargetDeviceId;
 }
 
-public record TopologyDto(List<TopologyNodeDto> Nodes, List<TopologyLinkDto> Links);
+public record TopologyVlanDto(int Id, string Name);
+
+public record TopologyDto(List<TopologyNodeDto> Nodes, List<TopologyLinkDto> Links, List<TopologyVlanDto> Vlans);

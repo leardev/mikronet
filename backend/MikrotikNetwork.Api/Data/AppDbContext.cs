@@ -45,6 +45,8 @@ public class AppDbContext : DbContext
     public DbSet<AuditLogEntry> AuditLogEntries => Set<AuditLogEntry>();
     public DbSet<FirmwareRelease> FirmwareReleases => Set<FirmwareRelease>();
     public DbSet<TopologyLink> TopologyLinks => Set<TopologyLink>();
+    public DbSet<BridgeHostEntry> BridgeHostEntries => Set<BridgeHostEntry>();
+    public DbSet<DeviceVlan> DeviceVlans => Set<DeviceVlan>();
     public DbSet<DashboardLayout> DashboardLayouts => Set<DashboardLayout>();
     public DbSet<DnsQuery> DnsQueries => Set<DnsQuery>();
     public DbSet<CloudflareConfig> CloudflareConfigs => Set<CloudflareConfig>();
@@ -294,6 +296,21 @@ public class AppDbContext : DbContext
             e.HasKey(t => t.Id);
             e.HasIndex(t => t.DeviceId);
             e.HasOne(t => t.Device).WithMany().HasForeignKey(t => t.DeviceId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<BridgeHostEntry>(e =>
+        {
+            e.HasKey(b => b.Id);
+            e.HasIndex(b => b.DeviceId);
+            e.HasIndex(b => b.MacAddress);
+            e.HasOne(b => b.Device).WithMany().HasForeignKey(b => b.DeviceId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<DeviceVlan>(e =>
+        {
+            e.HasKey(v => v.Id);
+            e.HasIndex(v => v.DeviceId);
+            e.HasOne(v => v.Device).WithMany().HasForeignKey(v => v.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });
 
         // DashboardLayout

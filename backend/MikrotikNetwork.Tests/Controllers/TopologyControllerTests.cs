@@ -296,4 +296,87 @@ public class TopologyControllerTests
         Assert.Contains(topo.Links, l => l.SourceDeviceId == swId && l.EffectiveTargetId == apNodeId);
         Assert.Contains(topo.Links, l => l.EffectiveTargetId == swId || l.EffectiveTargetId == gwId);
     }
+
+    [Fact]
+    public async Task GetTopology_NeighborInOtherDomain_DoesNotMatchSameHostLabel()
+    {
+        var db = TestDbContextFactory.Create();
+        var gwId = Guid.NewGuid();
+        db.Devices.Add(new Device { Id = gwId, Name = "gw01.example.com", Host = "10.8.100.1", Port = 8728, Username = "admin", EncryptedPassword = "x", DeviceType = DeviceType.RouterOsRouter, Status = DeviceStatus.Online });
+        db.TopologyLinks.Add(new TopologyLink { DeviceId = gwId, LocalInterface = "wg-aap", RemoteIdentity = "gw01.appeldorn.example", RemoteIp = "10.5.250.25", RemotePlatform = "MikroTik", LastSeenAt = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+
+        var topo = Assert.IsType<TopologyDto>(Assert.IsType<OkObjectResult>((await new TopologyController(db).GetTopology()).Result).Value);
+
+        var peer = Assert.Single(topo.Nodes, n => n.IsDiscovered);
+        Assert.Equal("gw01.appeldorn.example", peer.Name);
+        Assert.Equal("Router", peer.DeviceType);
+    }
+
+    /// <summary>
+    /// gw01 ⇄(bond)⇄ sw01 → AP; a hypervisor on a gateway port; a PC on a switch port; a wireless client
+    /// behind the AP. Every bridge on the path learns each MAC, so only the edge port may win.
+    /// </summary>
+    [Fact]
+    public async Task GetTopology_PlacesClientsOnTheirBridgeEdgePortWithVlan()
+    {
+        var db = TestDbContextFactory.Create();
+        var gwId = Guid.NewGuid();
+        var swId = Guid.NewGuid();
+        var configId = Guid.NewGuid();
+        db.Devices.AddRange(
+            new Device { Id = gwId, Name = "gw01", Host = "10.8.100.1", Port = 8728, Username = "admin", EncryptedPassword = "x", DeviceType = DeviceType.RouterOsRouter, Status = DeviceStatus.Online, MacAddress = "D0:EA:11:C5:BD:7B" },
+            new Device { Id = swId, Name = "sw01", Host = "10.8.100.10", Port = 8728, Username = "admin", EncryptedPassword = "x", DeviceType = DeviceType.RouterOsSwitch, Status = DeviceStatus.Online, MacAddress = "78:9A:18:D5:71:9E" });
+        db.UnifiConfigs.Add(new UnifiConfig { Id = configId, ApiHost = "https://10.0.1.1", EncryptedApiKey = "x", SiteName = "default", ConnectionStatus = "Connected" });
+        db.UnifiDevices.Add(new UnifiDevice { Id = 7, UnifiConfigId = configId, Mac = "A8:9C:6C:D0:57:3C", Name = "First Floor", Ip = "10.8.100.11", DeviceType = "uap", Status = "Online" });
+        db.TopologyLinks.AddRange(
+            new TopologyLink { DeviceId = gwId, LocalInterface = "bonding-sw01", RemoteDeviceId = swId, RemoteIdentity = "sw01", RemoteInterface = "bonding-gw01", LastSeenAt = DateTime.UtcNow },
+            new TopologyLink { DeviceId = swId, LocalInterface = "bonding-gw01", RemoteDeviceId = gwId, RemoteIdentity = "gw01", RemoteInterface = "bonding-sw01", LastSeenAt = DateTime.UtcNow },
+            new TopologyLink { DeviceId = swId, LocalInterface = "ether3-ap01", RemoteIdentity = "FirstFloor", RemoteIp = "10.8.100.11", RemoteInterface = "eth0", LastSeenAt = DateTime.UtcNow });
+
+        const string vm = "BC:24:11:11:ED:F8", pc = "C8:4B:D6:CF:D1:49", phone = "1E:C1:0C:33:2A:37";
+        db.BridgeHostEntries.AddRange(
+            new BridgeHostEntry { DeviceId = gwId, MacAddress = vm, Interface = "sfp-sfpplus10-pve01", VlanId = 10 },
+            new BridgeHostEntry { DeviceId = swId, MacAddress = vm, Interface = "bonding-gw01", VlanId = 10 },
+            new BridgeHostEntry { DeviceId = swId, MacAddress = pc, Interface = "ether1-dock", VlanId = 100 },
+            new BridgeHostEntry { DeviceId = gwId, MacAddress = pc, Interface = "bonding-sw01", VlanId = 100 },
+            new BridgeHostEntry { DeviceId = swId, MacAddress = phone, Interface = "ether3-ap01", VlanId = 110 },
+            new BridgeHostEntry { DeviceId = gwId, MacAddress = phone, Interface = "bonding-sw01", VlanId = 110 });
+        // Switch ARP rows borrowed from the router used to pull hypervisor VMs under the switch
+        db.ArpEntries.Add(new ArpEntry { DeviceId = swId, IpAddress = "10.8.10.46", MacAddress = vm, Interface = "bonding-gw01", IsComplete = true, LastSeenAt = DateTime.UtcNow });
+        db.DeviceVlans.AddRange(
+            new DeviceVlan { DeviceId = gwId, VlanId = 10, Name = "vlan10-kubernetes", TaggedPorts = "bonding-sw01,sfp-sfpplus10-pve01" },
+            new DeviceVlan { DeviceId = gwId, VlanId = 100, Name = "vlan100-management", TaggedPorts = "bonding-sw01" },
+            new DeviceVlan { DeviceId = swId, VlanId = 100, TaggedPorts = "bonding-gw01", UntaggedPorts = "ether1-dock" });
+        foreach (var (mac, ip) in new[] { (vm, "10.8.10.46"), (pc, "10.8.100.42"), (phone, "10.8.110.243") })
+            db.Clients.Add(new Client { MacAddress = mac, IpAddress = ip, Icon = "desktop", IsConnected = true, LastSeenAt = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+
+        var topo = Assert.IsType<TopologyDto>(Assert.IsType<OkObjectResult>((await new TopologyController(db).GetTopology()).Result).Value);
+
+        TopologyLinkDto ClientLink(string mac)
+        {
+            var node = Assert.Single(topo.Nodes, n => n.Name == mac);
+            return Assert.Single(topo.Links, l => l.EffectiveTargetId == node.Id);
+        }
+
+        var vmLink = ClientLink(vm);
+        Assert.Equal(gwId, vmLink.SourceDeviceId);
+        Assert.Equal("sfp-sfpplus10-pve01", vmLink.LocalInterface);
+        Assert.Equal([10], vmLink.TaggedVlans!);
+        Assert.Equal(10, topo.Nodes.Single(n => n.Name == vm).VlanId);
+
+        var pcLink = ClientLink(pc);
+        Assert.Equal(swId, pcLink.SourceDeviceId);
+        Assert.Equal("ether1-dock", pcLink.LocalInterface);
+        Assert.Equal([100], pcLink.UntaggedVlans!);
+
+        var apNodeId = Guid.Parse("00000000-0000-0000-0000-000000000007");
+        Assert.Equal(apNodeId, ClientLink(phone).SourceDeviceId);
+        Assert.Equal(110, topo.Nodes.Single(n => n.Name == phone).VlanId);
+
+        var trunk = Assert.Single(topo.Links, l => l.SourceDeviceId == gwId && l.EffectiveTargetId == swId);
+        Assert.Equal([10, 100], trunk.TaggedVlans!);
+        Assert.Contains(topo.Vlans, v => v is { Id: 10, Name: "vlan10-kubernetes" });
+    }
 }
