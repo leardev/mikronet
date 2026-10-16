@@ -4,24 +4,6 @@
   gap: 24px;
 }
 
-.pageHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.title {
-  font-size: 20px;
-  font-weight: 600;
-}
-
-.loading {
-  color: var(--text-secondary);
-  padding: 48px;
-  text-align: center;
-}
-
 .statsRow {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -205,14 +187,14 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  color: #4da6ff;
+  color: var(--color-download);
 }
 
 .upload {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  color: #a78bfa;
+  color: var(--color-upload);
 }
 
 /* Clickable rows */
@@ -305,7 +287,7 @@
   font-size: 12px;
   font-weight: 500;
   color: var(--text-primary);
-  font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', Consolas, monospace);
+  font-family: var(--font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -357,7 +339,7 @@
 .destIp {
   font-size: 11px;
   color: var(--text-tertiary);
-  font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', Consolas, monospace);
+  font-family: var(--font-mono);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -424,7 +406,7 @@
 }
 
 .portChip .portNum {
-  font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', Consolas, monospace);
+  font-family: var(--font-mono);
   color: var(--text-primary);
   font-weight: 500;
 }
@@ -439,62 +421,14 @@
 }
 
 /* Search filter */
-.searchWrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-  margin-bottom: 12px;
-}
-
-.searchIcon {
-  position: absolute;
-  left: 10px;
-  color: var(--text-tertiary);
-  pointer-events: none;
-}
-
 .searchInput {
-  width: 100%;
-  padding: 7px 32px 7px 32px;
-  background: var(--bg-base);
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  color: var(--text-primary);
-  font-size: 13px;
-  outline: none;
-  transition: border-color 0.15s;
-}
-
-.searchInput::placeholder {
-  color: var(--text-tertiary);
-}
-
-.searchInput:focus {
-  border-color: var(--color-primary);
-}
-
-.searchClear {
-  position: absolute;
-  right: 6px;
-  background: none;
-  border: none;
-  color: var(--text-tertiary);
-  cursor: pointer;
-  font-size: 13px;
-  padding: 2px 6px;
-  border-radius: 4px;
+  margin-bottom: 12px;
 }
 
 /* ── Mobile ── */
 @media (max-width: 767px) {
   .page {
     gap: 16px;
-  }
-
-  .pageHeader {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
   }
 
   .statsRow {
@@ -598,30 +532,6 @@
   }
 }
 
-.searchClear:hover {
-  color: var(--text-primary);
-  background: var(--bg-hover);
-}
-
-.searchSpinner {
-  position: absolute;
-  right: 30px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 14px;
-  height: 14px;
-  border: 2px solid var(--border-default);
-  border-top-color: var(--text-secondary);
-  border-radius: 50%;
-  animation: spin 0.6s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: translateY(-50%) rotate(360deg);
-  }
-}
-
 /* ── Application detail panel ── */
 .detailTitle {
   display: flex;
@@ -702,51 +612,15 @@
 }
 
 .ratioRx {
-  background: var(--accent-blue, #2b8cff);
+  background: var(--color-download);
 }
 
 .ratioTx {
-  background: var(--accent-green, #3ecf8e);
+  background: var(--color-upload);
 }
 
 .detailTabs {
-  display: flex;
-  gap: 2px;
   margin-top: 14px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.detailTab {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  padding: 8px 12px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-tertiary);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.detailTab:hover {
-  color: var(--text-primary);
-}
-
-.detailTabActive {
-  color: var(--text-primary);
-  border-bottom-color: var(--accent-blue, #2b8cff);
-}
-
-.tabCount {
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  padding: 1px 5px;
-  border-radius: 8px;
-  background: var(--bg-hover);
-  color: var(--text-secondary);
 }
 
 .overviewCols {
@@ -778,7 +652,7 @@
 }
 
 .emptyHint code {
-  font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', Consolas, monospace);
+  font-family: var(--font-mono);
   font-size: 10px;
   padding: 1px 4px;
   border-radius: 3px;
@@ -804,7 +678,7 @@
   padding: 0;
   font-size: 11px;
   font-weight: 500;
-  color: var(--accent-blue, #2b8cff);
+  color: var(--color-primary);
   cursor: pointer;
 }
 
@@ -886,7 +760,7 @@
 .destCardIp {
   font-size: 10px;
   color: var(--text-tertiary);
-  font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', Consolas, monospace);
+  font-family: var(--font-mono);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -909,11 +783,11 @@
 }
 
 .destCardBarRx {
-  background: var(--accent-blue, #2b8cff);
+  background: var(--color-download);
 }
 
 .destCardBarTx {
-  background: var(--accent-green, #3ecf8e);
+  background: var(--color-upload);
 }
 
 .destCardMetaRow {
@@ -954,23 +828,23 @@
   padding: 2px 6px;
   border-radius: 4px;
   border: 1px solid var(--border-default);
-  font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', Consolas, monospace);
+  font-family: var(--font-mono);
   white-space: nowrap;
 }
 
 .portBadgeTcp {
   border-color: rgba(43, 140, 255, 0.35);
-  color: var(--accent-blue, #2b8cff);
+  color: var(--color-primary);
 }
 
 .portBadgeUdp {
   border-color: rgba(155, 110, 255, 0.35);
-  color: var(--accent-purple, #9b6eff);
+  color: #a78bfa;
 }
 
 .portBadgeMixed {
   border-color: rgba(245, 166, 35, 0.35);
-  color: var(--accent-orange, #f5a623);
+  color: var(--color-warning);
 }
 
 .portBadgeNeutral {
@@ -1022,16 +896,6 @@
 
   .summaryStrip {
     grid-template-columns: repeat(2, 1fr);
-  }
-
-  .detailTabs {
-    overflow-x: auto;
-  }
-
-  .pageHeader {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
   }
 
   .statsRow {

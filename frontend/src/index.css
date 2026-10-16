@@ -14,6 +14,11 @@
   --color-primary-hover: #1a7fff;
   --color-primary-active: #0055cc;
   --color-primary-subtle: rgba(0, 111, 255, 0.12);
+  --color-blue-light: #4da6ff;
+
+  /* Traffic direction (charts, rates, ratio bars) */
+  --color-download: #4da6ff;
+  --color-upload: #a78bfa;
 
   /* Status */
   --color-success: #00b373;
@@ -72,6 +77,7 @@
   --color-primary-hover: #0060e0;
   --color-primary-active: #0050c0;
   --color-primary-subtle: rgba(0, 111, 255, 0.08);
+  --color-blue-light: #0060e0;
 
   --color-success: #00895a;
   --color-success-subtle: rgba(0, 137, 90, 0.08);

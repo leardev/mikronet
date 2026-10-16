@@ -149,7 +149,7 @@ button.navItem {
 .version {
   padding: 4px 12px;
   font-size: 11px;
-  color: var(--text-tertiary, #666);
+  color: var(--text-tertiary);
   opacity: 0.6;
   white-space: nowrap;
   overflow: hidden;

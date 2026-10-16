@@ -49,7 +49,7 @@ export function Layout() {
   const location = useLocation();
   const isMobile = useIsMobile();
   const queryClient = useQueryClient();
-  const { role, authEnabled, authenticated, username, fullName, email, signIn, signOut } = useAuth();
+  const { role, authEnabled, authenticated, loading: authLoading, username, fullName, email, signIn, signOut } = useAuth();
   const { theme, toggle: toggleTheme } = useTheme();
 
   // Real-time updates via SignalR
@@ -244,7 +244,7 @@ export function Layout() {
               <MdiIcon path={mdiRefresh} size={20} className={refreshing ? styles.pullSpin : ''} />
             </div>
           )}
-          {authEnabled && !authenticated ? (
+          {authLoading ? null : authEnabled && !authenticated ? (
             <div className={styles.loginPrompt}>
               <MdiIcon path={mdiServer} size={48} />
               <h2>MikroNet</h2>

@@ -1,12 +1,10 @@
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
-import { formatBitsPerSec } from '../utils';
+import { formatBitsPerSec, DOWNLOAD_COLOR, UPLOAD_COLOR } from '../utils';
 import { ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid, Area, AreaChart } from 'recharts';
 import styles from './ClientTrafficGraph.module.css';
 
-const DOWNLOAD_COLOR = '#4da6ff';
-const UPLOAD_COLOR = '#a78bfa';
 
 const RANGES = [
     { label: '5m', hours: 5 / 60 },

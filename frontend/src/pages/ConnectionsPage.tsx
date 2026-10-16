@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { api, type ActiveConnectionDto, type ClassificationExplainDto, type ClientDto } from '../api';
-import { Card, EmptyState, SkeletonTable, NumberStepper } from '../components/ui';
+import { Card, EmptyState, SkeletonTable, NumberStepper, SearchInput, Button, Select } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiRouter, mdiEarth, mdiFlagOffOutline, mdiBug, mdiAlert, mdiAlertOctagon, mdiInformationOutline } from '@mdi/js';
 import { AppIcon, FaviconImg, AsnIcon, isProtocolIcon } from '../components/AppIcons';
@@ -457,8 +457,9 @@ export function ConnectionsPage() {
   return (
     <div className={styles.page}>
       <PageHeader
-        title="Live Connections"
-        subtitle={`Updated every ${REFRESH_SECONDS}s`}
+        title="Connections"
+        icon={mdiSwapHorizontal}
+        subtitle={`Live connection tracking · updated every ${REFRESH_SECONDS}s`}
       >
         <RefreshButton queryKeys={['connections-active']} />
       </PageHeader>
@@ -467,15 +468,15 @@ export function ConnectionsPage() {
         <FilterCombobox label="Clients" options={clients} selected={clientFilter} onChange={setClientFilter} />
         <FilterCombobox label="Protocols" options={protocols} selected={protocolFilter} onChange={setProtocolFilter} />
         <FilterCombobox label="Applications" options={applications} selected={applicationFilter} onChange={setApplicationFilter} />
-        <input
+        <SearchInput
           className={styles.destinationInput}
-          type="search"
           placeholder="Destination IP or host"
           value={destinationFilter ?? ''}
-          onChange={e => setDestinationFilter(e.target.value || null)}
+          onChange={v => setDestinationFilter(v || null)}
         />
         <NumberStepper
           className={styles.portStepper}
+          size="small"
           min={0}
           max={65535}
           placeholder="Src port"
@@ -485,6 +486,7 @@ export function ConnectionsPage() {
         />
         <NumberStepper
           className={styles.portStepper}
+          size="small"
           min={0}
           max={65535}
           placeholder="Dst port"
@@ -496,9 +498,9 @@ export function ConnectionsPage() {
         <FilterCombobox label="Countries" options={countries} selected={countryFilter} onChange={setCountryFilter} />
         <label className={styles.idleLabel}>
           Keep closed
-          <select className={styles.filterSelect} value={closedLimit ?? DEFAULT_CLOSED_LIMIT} onChange={e => setClosedLimit(e.target.value)}>
+          <Select size="small" className={styles.filterSelect} value={closedLimit ?? DEFAULT_CLOSED_LIMIT} onChange={e => setClosedLimit(e.target.value)}>
             {CLOSED_LIMITS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
+          </Select>
         </label>
         <label className={styles.idleLabel}>
           <input type="checkbox" checked={!!hideIdle} onChange={e => setHideIdle(e.target.checked ? '1' : null)} />
@@ -513,7 +515,7 @@ export function ConnectionsPage() {
           Only flagged
         </label>
         {hasFilters && (
-          <button className={styles.clearBtn} onClick={clearFilters}>Clear filters</button>
+          <Button variant="secondary" size="small" onClick={clearFilters}>Clear filters</Button>
         )}
         <ColumnPicker
           columns={COLUMNS}

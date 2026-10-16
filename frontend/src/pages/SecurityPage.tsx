@@ -5,7 +5,7 @@ import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Toolti
 import {
   mdiShieldAlertOutline, mdiShieldCheckOutline, mdiAlertOctagon, mdiAlert, mdiInformationOutline,
   mdiCheck, mdiCheckAll, mdiBellOffOutline, mdiDelete, mdiRefresh, mdiSwapHorizontal, mdiOpenInNew,
-  mdiChevronLeft, mdiChevronRight, mdiDownload,
+  mdiDownload,
 } from '@mdi/js';
 import {
   api,
@@ -16,7 +16,7 @@ import {
   type IdsSeverity,
   type IdsSuppressionCreateDto,
 } from '../api';
-import { Card, StatCard, Button, Modal, EmptyState, SkeletonTable, SkeletonStatRow } from '../components/ui';
+import { Card, StatCard, Button, Modal, EmptyState, SkeletonTable, SkeletonStatRow, Tabs, SegmentedControl, SearchInput, IconButton, Input, Pagination, Toggle } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector';
@@ -106,19 +106,16 @@ export function SecurityPage() {
         <RefreshButton queryKeys={['ids']} />
       </PageHeader>
 
-      <div className={styles.tabs} role="tablist">
-        {([['incidents', 'Incidents'], ['mutes', 'Mutes'], ['rules', 'Rules'], ['feeds', 'Threat intel & sources']] as const).map(([id, label]) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={tab === id}
-            className={`${styles.tab} ${tab === id ? styles.tabActive : ''}`}
-            onClick={() => setTab(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        items={[
+          { id: 'incidents', label: 'Incidents' },
+          { id: 'mutes', label: 'Mutes' },
+          { id: 'rules', label: 'Rules' },
+          { id: 'feeds', label: 'Threat intel & sources' },
+        ]}
+      />
 
       {tab === 'incidents' && <IncidentsTab hours={hours} isAdmin={isAdmin} />}
       {tab === 'mutes' && <MutesTab isAdmin={isAdmin} />}
@@ -222,7 +219,7 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
       </div>
 
       <div className={styles.overview}>
-        <Card title="Incidents over time">
+        <Card title="Incidents Over Time">
           {timeline.length === 0 ? <div className={styles.chartEmpty} /> : (
             <ResponsiveContainer width="100%" height={180}>
               <BarChart data={timeline} margin={{ top: 4, right: 8, bottom: 0, left: -20 }}>
@@ -240,14 +237,14 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
             </ResponsiveContainer>
           )}
         </Card>
-        <Card title="Top rules">
+        <Card title="Top Rules">
           <TopList
             items={summary?.byRule ?? []}
             active={key => ruleFilter.has(key)}
             onSelect={key => setRuleFilter(ruleFilter.has(key) && ruleFilter.size === 1 ? new Set() : new Set([key]))}
           />
         </Card>
-        <Card title="Top clients">
+        <Card title="Top Clients">
           <TopList
             items={summary?.byClient ?? []}
             active={key => client === key}
@@ -257,26 +254,28 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
       </div>
 
       <div className={styles.filterBar}>
-        <div className={styles.segmented} role="group" aria-label="Severity">
-          {([[null, 'All'], ['warning', 'Warning+'], ['critical', 'Critical']] as const).map(([value, label]) => (
-            <button key={label} className={severity === value ? styles.segActive : ''} onClick={() => setSeverity(value)}>{label}</button>
-          ))}
-        </div>
-        <div className={styles.segmented} role="group" aria-label="Status">
-          {([['all', 'All'], ['open', 'Open'], ['resolved', 'Resolved']] as const).map(([value, label]) => (
-            <button key={value} className={(status ?? 'all') === value ? styles.segActive : ''} onClick={() => setStatus(value)}>{label}</button>
-          ))}
-        </div>
+        <SegmentedControl
+          aria-label="Severity"
+          value={severity}
+          onChange={setSeverity}
+          options={[{ value: null, label: 'All' }, { value: 'warning', label: 'Warning+' }, { value: 'critical', label: 'Critical' }]}
+        />
+        <SegmentedControl
+          aria-label="Status"
+          value={status ?? 'all'}
+          onChange={setStatus}
+          options={[{ value: 'all', label: 'All' }, { value: 'open', label: 'Open' }, { value: 'resolved', label: 'Resolved' }]}
+        />
         <FilterCombobox label="Rules" options={ruleOptions} selected={ruleFilter} onChange={setRuleFilter} />
         <form
           className={styles.searchForm}
           onSubmit={e => { e.preventDefault(); setSearch(searchDraft.trim() || null); }}
         >
-          <input
+          <SearchInput
             className={styles.searchInput}
             placeholder="Search title, IP, domain…"
             value={searchDraft}
-            onChange={e => setSearchDraft(e.target.value)}
+            onChange={v => { setSearchDraft(v); if (!v) setSearch(null); }}
             onBlur={() => setSearch(searchDraft.trim() || null)}
           />
         </form>
@@ -347,15 +346,7 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
                 </table>
               </div>
               {totalPages > 1 && (
-                <div className={styles.pager}>
-                  <button className={styles.iconBtn} disabled={page <= 1} onClick={() => setPage(p => p - 1)} aria-label="Previous page">
-                    <MdiIcon path={mdiChevronLeft} size={16} />
-                  </button>
-                  <span>Page {page} of {totalPages} · {incidents!.total.toLocaleString()} incidents</span>
-                  <button className={styles.iconBtn} disabled={page >= totalPages} onClick={() => setPage(p => p + 1)} aria-label="Next page">
-                    <MdiIcon path={mdiChevronRight} size={16} />
-                  </button>
-                </div>
+                <Pagination page={page} totalPages={totalPages} onChange={setPage} summary={`${incidents!.total.toLocaleString()} incidents`} />
               )}
             </>
           )}
@@ -614,16 +605,14 @@ function MuteDialog({ incident, onClose }: { incident: IdsIncidentDto; onClose: 
         </fieldset>
         <fieldset className={styles.fieldset}>
           <legend>For how long</legend>
-          <div className={styles.segmented}>
-            {MUTE_DURATIONS.map(d => (
-              <button type="button" key={d.label} className={duration === d.hours ? styles.segActive : ''} onClick={() => setDuration(d.hours)}>{d.label}</button>
-            ))}
-          </div>
+          <SegmentedControl
+            aria-label="Mute duration"
+            value={duration}
+            onChange={setDuration}
+            options={MUTE_DURATIONS.map(d => ({ value: d.hours, label: d.label }))}
+          />
         </fieldset>
-        <label className={styles.fieldLabel}>
-          Reason (optional)
-          <input className={styles.textInput} value={reason} maxLength={500} onChange={e => setReason(e.target.value)} placeholder="e.g. Backup server SSHes into every host" />
-        </label>
+        <Input label="Reason (optional)" value={reason} maxLength={500} onChange={e => setReason(e.target.value)} placeholder="e.g. Backup server SSHes into every host" />
         <p className={styles.muted}>Matching open incidents are acknowledged and closed; nothing matching is recorded while the mute lasts.</p>
       </div>
     </Modal>
@@ -683,9 +672,7 @@ function MutesTab({ isAdmin }: { isAdmin: boolean }) {
                     <td>{s.expiresAt ? (expired ? 'Expired' : formatDateTime(s.expiresAt)) : 'Never'}</td>
                     {isAdmin && (
                       <td>
-                        <button className={styles.iconBtn} title="Remove mute" disabled={remove.isPending} onClick={() => remove.mutate(s.id)}>
-                          <MdiIcon path={mdiDelete} size={16} />
-                        </button>
+                        <IconButton icon={mdiDelete} label="Remove mute" danger disabled={remove.isPending} onClick={() => remove.mutate(s.id)} />
                       </td>
                     )}
                   </tr>
@@ -877,10 +864,10 @@ function FeedsTab({ isAdmin }: { isAdmin: boolean }) {
                     <td className={styles.right}>{f.enabled ? f.entries.toLocaleString() : '—'}</td>
                     <td>{f.updatedAt ? formatDateTime(f.updatedAt) : f.enabled ? 'Pending' : '—'}</td>
                     <td>
-                      <button
-                        className={`${styles.toggle} ${f.enabled ? styles.toggleOn : ''}`}
+                      <Toggle
+                        checked={f.enabled}
                         disabled={!isAdmin || toggle.isPending}
-                        onClick={() => toggle.mutate({ id: f.id, enabled: !f.enabled })}
+                        onChange={(enabled) => toggle.mutate({ id: f.id, enabled })}
                         aria-label={f.enabled ? `Disable ${f.name}` : `Enable ${f.name}`}
                       />
                     </td>
@@ -892,7 +879,7 @@ function FeedsTab({ isAdmin }: { isAdmin: boolean }) {
         )}
       </Card>
 
-      <Card title="Router address lists">
+      <Card title="Router Address Lists">
         <p className={styles.muted}>
           Dynamic address-list entries added by your own firewall rules (port-scan detection, brute-force stages) are read every minute.
           A LAN host on a watched list becomes a warning; internet hosts are rolled up per list. Wildcards: <span className="mono">*</span>.
@@ -917,7 +904,7 @@ function FeedsTab({ isAdmin }: { isAdmin: boolean }) {
         </div>
       </Card>
 
-      <Card title="What feeds the IDS">
+      <Card title="What Feeds the IDS">
         <ul className={styles.sourceList}>
           <li><strong>Connection table</strong> — every poll, the router's full conntrack table: scans, sweeps, threat-intel and Tor peers, risky services, DNS bypass, lateral movement, mining pools, SMTP, bulk uploads.</li>
           <li><strong>DNS log</strong> — blocklisted domains, tunnelling, DGA-style lookups and Cloudflare high-risk categories. Needs <span className="mono">/system logging add topics=dns action=remote</span> pointed at MikroNet.</li>

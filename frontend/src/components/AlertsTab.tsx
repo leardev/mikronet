@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type AlertRuleCreateDto, type AlertRuleDto } from '../api';
-import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart } from './ui';
+import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, Toggle, IconButton } from './ui';
 import { MdiIcon } from './MdiIcon';
 import { mdiPlus, mdiDelete, mdiPencil, mdiChevronDown, mdiChevronRight, mdiEmail, mdiWebhook, mdiSend, mdiBellOutline } from '@mdi/js';
 import { useToast } from './Toast';
@@ -85,20 +85,16 @@ function AlertRulesSection() {
                   <td>{formatThreshold(r.eventType, r.threshold)}</td>
                   <td>{r.cooldownMinutes}m</td>
                   <td>
-                    <button
-                      className={`${styles.toggle} ${r.enabled ? styles.toggleOn : ''}`}
-                      onClick={() => toggleMut.mutate({ id: r.id, enabled: !r.enabled })}
+                    <Toggle
+                      checked={r.enabled}
+                      onChange={(enabled) => toggleMut.mutate({ id: r.id, enabled })}
                       aria-label={r.enabled ? 'Disable' : 'Enable'}
                     />
                   </td>
                   <td>
                     <div className={styles.rowActions}>
-                      <button className={styles.editBtn} onClick={() => setEditing(r)} title="Edit">
-                        <MdiIcon path={mdiPencil} size={16} />
-                      </button>
-                      <button className={styles.deleteBtn} onClick={() => deleteMut.mutate(r.id)} title="Delete">
-                        <MdiIcon path={mdiDelete} size={16} />
-                      </button>
+                      <IconButton icon={mdiPencil} label="Edit" onClick={() => setEditing(r)} />
+                      <IconButton icon={mdiDelete} label="Delete" danger onClick={() => deleteMut.mutate(r.id)} />
                     </div>
                   </td>
                 </tr>

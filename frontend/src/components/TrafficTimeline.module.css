@@ -4,48 +4,9 @@
     gap: 0;
 }
 
-/* ── Header: UniFi-style tabs + peak stat ── */
+/* ── Header: tabs + peak stat ── */
 .header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding-bottom: 12px;
-    border-bottom: 1px solid var(--border-default);
     margin-bottom: 16px;
-}
-
-/* UniFi tab bar: bottom-border style */
-.tabBar {
-    display: flex;
-    gap: 0;
-    margin-bottom: -1px;
-    /* overlap parent border */
-}
-
-.tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 6px 12px;
-    font-size: 14px;
-    font-weight: 500;
-    color: var(--text-secondary);
-    background: transparent;
-    border: none;
-    border-bottom: 2px solid transparent;
-    cursor: pointer;
-    transition: color 0.12s, border-color 0.12s;
-    white-space: nowrap;
-}
-
-.tab:hover {
-    color: var(--text-primary);
-}
-
-.tabActive {
-    color: var(--text-primary);
-    border-bottom-color: var(--color-primary);
 }
 
 /* Peak stat — compact inline widget */
@@ -156,7 +117,7 @@
 
 /* Talker legend — monospace IPs */
 .legendIp {
-    font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', Consolas, monospace);
+    font-family: var(--font-mono);
     font-size: 10px;
     color: var(--text-tertiary);
     flex-shrink: 0;
@@ -245,12 +206,6 @@
 
 /* ── Mobile ── */
 @media (max-width: 767px) {
-    .header {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 8px;
-    }
-
     .chartLayout {
         flex-direction: column;
     }

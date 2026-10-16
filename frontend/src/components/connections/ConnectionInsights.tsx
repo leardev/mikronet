@@ -25,8 +25,9 @@ import {
 import { Link } from 'react-router';
 import type { ActiveConnectionDto } from '../../api';
 import { MdiIcon } from '../MdiIcon';
+import { SegmentedControl } from '../ui';
 import { AppIcon, AsnIcon } from '../AppIcons';
-import { formatBytes, formatBitsPerSec } from '../../utils';
+import { formatBytes, formatBitsPerSec, DOWNLOAD_COLOR, UPLOAD_COLOR } from '../../utils';
 import {
   clientKey,
   clientLabel,
@@ -48,8 +49,8 @@ import styles from './ConnectionInsights.module.css';
  * both themes. The table's purple upload text is not reused here because blue/purple collapse
  * under deuteranopia once they are the only thing telling two lines apart.
  */
-const SERIES_DOWNLOAD = '#3b82f6';
-const SERIES_UPLOAD = '#dd6b20';
+const SERIES_DOWNLOAD = DOWNLOAD_COLOR;
+const SERIES_UPLOAD = UPLOAD_COLOR;
 
 const COLLAPSE_STORAGE_KEY = 'connections-insights-collapsed-v1';
 const METRIC_STORAGE_KEY = 'connections-insights-metric-v1';
@@ -155,20 +156,12 @@ export function ConnectionInsights(props: ConnectionInsightsProps) {
           </span>
         </div>
         {!collapsed && (
-          <div className={styles.segmented} role="radiogroup" aria-label="Rank breakdowns by">
-            {METRICS.map(m => (
-              <button
-                key={m.id}
-                type="button"
-                role="radio"
-                aria-checked={metric === m.id}
-                className={`${styles.segment} ${metric === m.id ? styles.segmentActive : ''}`}
-                onClick={() => setMetric(m.id)}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            aria-label="Rank breakdowns by"
+            value={metric}
+            onChange={setMetric}
+            options={METRICS.map(m => ({ value: m.id, label: m.label }))}
+          />
         )}
       </div>
 

@@ -282,11 +282,11 @@
 
 /* Color-coded download / upload values */
 .dlValue {
-  color: #a78bfa;
+  color: var(--color-download);
 }
 
 .ulValue {
-  color: #4da6ff;
+  color: var(--color-upload);
 }
 
 /* Ratio bar (download vs upload) */
@@ -301,14 +301,14 @@
 
 .ratioRx {
   height: 100%;
-  background: #a78bfa;
+  background: var(--color-download);
   border-radius: 2px 0 0 2px;
   transition: width 200ms;
 }
 
 .ratioTx {
   height: 100%;
-  background: #4da6ff;
+  background: var(--color-upload);
   border-radius: 0 2px 2px 0;
   transition: width 200ms;
 }
@@ -452,14 +452,14 @@
 .detailBarTrack {
   height: 8px;
   border-radius: 4px;
-  background: #4da6ff;
+  background: var(--color-upload);
   overflow: hidden;
   position: relative;
 }
 
 .detailBarRx {
   height: 100%;
-  background: #a78bfa;
+  background: var(--color-download);
   border-radius: 4px 0 0 4px;
   transition: width 300ms;
 }

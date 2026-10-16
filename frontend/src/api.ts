@@ -30,6 +30,30 @@ async function extractErrorMessage(res: Response): Promise<string> {
   return `API error: ${res.status}`;
 }
 
+/** Non-2xx API response; `status` lets callers tell client errors (no point retrying) from outages. */
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+const unauthorizedListeners = new Set<() => void>();
+
+/** Subscribe to 401 responses from any API call (expired/invalid session). */
+export function onUnauthorized(listener: () => void): () => void {
+  unauthorizedListeners.add(listener);
+  return () => { unauthorizedListeners.delete(listener); };
+}
+
+async function ensureOk(res: Response): Promise<void> {
+  if (res.ok) return;
+  if (res.status === 401) unauthorizedListeners.forEach(l => l());
+  throw new ApiError(await extractErrorMessage(res), res.status);
+}
+
 /** Parses a JSON body, tolerating empty responses (e.g. 204 No Content). */
 async function parseJsonBody<T>(res: Response): Promise<T> {
   const text = await res.text();
@@ -38,7 +62,7 @@ async function parseJsonBody<T>(res: Response): Promise<T> {
 
 async function fetchJson<T>(url: string): Promise<T> {
   const res = await fetch(`${BASE}${url}`, { headers: authHeaders() });
-  if (!res.ok) throw new Error(await extractErrorMessage(res));
+  await ensureOk(res);
   return parseJsonBody<T>(res);
 }
 
@@ -48,7 +72,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(await extractErrorMessage(res));
+  await ensureOk(res);
   return parseJsonBody<T>(res);
 }
 
@@ -58,13 +82,13 @@ async function putJson<T>(url: string, body: unknown): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(await extractErrorMessage(res));
+  await ensureOk(res);
   return parseJsonBody<T>(res);
 }
 
 async function deleteReq(url: string): Promise<void> {
   const res = await fetch(`${BASE}${url}`, { method: 'DELETE', headers: authHeaders() });
-  if (!res.ok) throw new Error(`API error: ${res.status}`);
+  await ensureOk(res);
 }
 
 /** Strips any directory component so a server-supplied name can't escape the download folder. */
@@ -93,7 +117,7 @@ function filenameFor(res: Response, url: string): string {
  */
 export async function downloadFile(url: string): Promise<void> {
   const res = await fetch(url, { headers: authHeaders() });
-  if (!res.ok) throw new Error(await extractErrorMessage(res));
+  await ensureOk(res);
 
   const blob = await res.blob();
   const objectUrl = URL.createObjectURL(blob);
@@ -926,7 +950,7 @@ export const api = {
   getDeviceInterfaceLists: (id: string) => fetchJson<string[]>(`/devices/${id}/interface-lists`),
   probeInterfaceLists: (dto: { host: string; port: number; username: string; password: string }) =>
     postJson<string[]>('/devices/probe-interface-lists', dto),
-  resetDeviceClients: (id: string) => fetch(`${BASE}/devices/${id}/reset-clients`, { method: 'POST', headers: authHeaders() }).then(r => { if (!r.ok) throw new Error(`API error: ${r.status}`); }),
+  resetDeviceClients: (id: string) => fetch(`${BASE}/devices/${id}/reset-clients`, { method: 'POST', headers: authHeaders() }).then(ensureOk),
 
   getLatencyHosts: () => fetchJson<MonitoredHostDto[]>('/latency/hosts'),
   getLatencyDetail: (id: string, hours?: number) =>
@@ -966,7 +990,7 @@ export const api = {
   acknowledgeIdsIncidents: (filter: IdsIncidentFilter) => postJson<number>(`/ids/incidents/acknowledge${idsQuery(filter)}`, {}),
   purgeIdsIncidents: async (resolvedOnly: boolean) => {
     const res = await fetch(`${BASE}/ids/incidents?resolvedOnly=${resolvedOnly}`, { method: 'DELETE', headers: authHeaders() });
-    if (!res.ok) throw new Error(await extractErrorMessage(res));
+    await ensureOk(res);
     return parseJsonBody<number>(res);
   },
   getIdsSummary: (hours: number) => fetchJson<IdsSummaryDto>(`/ids/summary?hours=${hours}`),
@@ -1109,7 +1133,7 @@ export const api = {
   getUnifiConfig: async (): Promise<UnifiConfigDto | null> => {
     const res = await fetch(`${BASE}/unifi/config`, { headers: authHeaders() });
     if (res.status === 204) return null;
-    if (!res.ok) throw new Error(`API error: ${res.status}`);
+    await ensureOk(res);
     return res.json();
   },
   createUnifiConfig: (dto: UnifiConfigCreateDto) => postJson<UnifiConfigDto>('/unifi/config', dto),

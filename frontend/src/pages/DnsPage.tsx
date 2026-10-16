@@ -6,7 +6,7 @@ import {
   type DnsClientDomainDto,
   type DomainIntelResultDto,
 } from '../api';
-import { Card, StatCard, SkeletonStatRow } from '../components/ui';
+import { Card, StatCard, SkeletonStatRow, SkeletonTable, SearchInput, Pagination, Button, FilterChip } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { useUrlState, useSetUrlState } from '../hooks/useUrlState';
@@ -16,7 +16,7 @@ import { FaviconImg, AsnIcon } from '../components/AppIcons';
 import { DeviceIcon, effectiveIcon } from '../components/DeviceIcon';
 import { buildFaviconDomains } from '../utils';
 import { getDomainCategory, getActiveCategories, CATEGORIES } from '../domainCategories';
-import { mdiMagnify, mdiAccount, mdiEarth, mdiChevronRight, mdiChevronLeft, mdiTag } from '@mdi/js';
+import { mdiAccount, mdiEarth, mdiTag, mdiDns } from '@mdi/js';
 import styles from './DnsPage.module.css';
 
 const PAGE_SIZE = 50;
@@ -242,9 +242,9 @@ export function DnsPage() {
 
   return (
     <div className={styles.page}>
-      <PageHeader title="DNS Analytics">
-        <RefreshButton queryKeys={['dns-stats', 'dns-top-domains', 'dns-top-clients', 'dns-queries', 'dns-domain-clients', 'dns-client-domains']} />
+      <PageHeader title="DNS" icon={mdiDns} subtitle="Queries resolved by the router">
         <TimeRangeSelector value={hours} onChange={setHours} />
+        <RefreshButton queryKeys={['dns-stats', 'dns-top-domains', 'dns-top-clients', 'dns-queries', 'dns-domain-clients', 'dns-client-domains']} />
       </PageHeader>
 
       {/* ── Stats ── */}
@@ -277,25 +277,22 @@ export function DnsPage() {
           {activeCategories.length > 0 && (
             <div className={styles.categoryFilters}>
               <MdiIcon path={mdiTag} size={13} className={styles.categoryIcon} />
-              <button
-                className={`${styles.categoryPill} ${!categoryFilter ? styles.categoryPillActive : ''}`}
-                onClick={() => setCategoryFilter(null)}
-              >
+              <FilterChip active={!categoryFilter} onClick={() => setCategoryFilter(null)}>
                 All
-              </button>
+              </FilterChip>
               {activeCategories.map(key => {
                 const cat = CATEGORIES[key];
                 if (!cat) return null;
                 return (
-                  <button
+                  <FilterChip
                     key={key}
-                    className={`${styles.categoryPill} ${categoryFilter === key ? styles.categoryPillActive : ''}`}
+                    active={categoryFilter === key}
+                    color={cat.color}
                     onClick={() => setCategoryFilter(categoryFilter === key ? null : key)}
-                    style={categoryFilter === key ? { borderColor: cat.color, color: cat.color } : undefined}
                   >
                     <span className={styles.categoryDot} style={{ background: cat.color }} />
                     {cat.name}
-                  </button>
+                  </FilterChip>
                 );
               })}
             </div>
@@ -307,15 +304,11 @@ export function DnsPage() {
             <Card
               title="Top Domains"
               actions={
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <button className={styles.pageBtn} disabled={domainPage <= 1} onClick={() => setDomainPage(p => p - 1)}>‹</button>
-                  <span className={styles.pageInfo}>{domainPage}/{totalDomainPages}</span>
-                  <button className={styles.pageBtn} disabled={domainPage >= totalDomainPages} onClick={() => setDomainPage(p => p + 1)}>›</button>
-                </div>
+                <Pagination compact page={domainPage} totalPages={totalDomainPages} onChange={setDomainPage} />
               }
             >
               {domainsLoading ? (
-                <div className={styles.loading}>Loading…</div>
+                <SkeletonTable cols={2} rows={8} />
               ) : !filteredDomains.length ? (
                 <div className={styles.noData}>{categoryFilter ? 'No domains in this category' : 'No domains'}</div>
               ) : (
@@ -473,26 +466,23 @@ export function DnsPage() {
           {/* ── Query Log ── */}
           <div ref={queryLogRef}><Card title={selectedClient ? `Query log — ${selectedClientLabel}` : 'Query Log'}>
             <div className={styles.toolbar}>
-              <div className={styles.searchWrap}>
-                <MdiIcon path={mdiMagnify} size={14} className={styles.searchIcon} />
-                <input
-                  className={styles.searchInput}
-                  placeholder="Filter by domain…"
-                  value={queryFilter}
-                  onChange={e => setQueryFilter(e.target.value)}
-                />
-              </div>
+              <SearchInput
+                className={styles.searchInput}
+                placeholder="Filter by domain…"
+                value={queryFilter}
+                onChange={setQueryFilter}
+              />
               {selectedClient && (
-                <button className={styles.pageBtn} onClick={() => selectClient(null)}>
+                <Button variant="secondary" size="small" onClick={() => selectClient(null)}>
                   {selectedClientIp && clientNames[selectedClientIp]
                     ? <>× {clientNames[selectedClientIp]} <span className={styles.filterIp}>({selectedClientIp}{selectedAddressCount > 1 ? ` +${selectedAddressCount - 1}` : ''})</span></>
                     : <>× {selectedClientIp}{selectedAddressCount > 1 ? ` +${selectedAddressCount - 1}` : ''}</>}
-                </button>
+                </Button>
               )}
             </div>
 
             {queriesLoading ? (
-              <div className={styles.loading}>Loading…</div>
+              <SkeletonTable cols={5} rows={8} />
             ) : (
               <>
                 <table className={styles.table}>
@@ -557,15 +547,7 @@ export function DnsPage() {
 
                 {/* Pagination */}
                 {queries && queries.totalCount > PAGE_SIZE && (
-                  <div className={styles.pagination}>
-                    <button className={styles.pageBtn} disabled={queryPage <= 1} onClick={() => setQueryPage(p => p - 1)}>
-                      <MdiIcon path={mdiChevronLeft} size={14} /> Prev
-                    </button>
-                    <span className={styles.pageInfo}>Page {queryPage} of {totalQueryPages} ({queries.totalCount.toLocaleString()} total)</span>
-                    <button className={styles.pageBtn} disabled={queryPage >= totalQueryPages} onClick={() => setQueryPage(p => p + 1)}>
-                      Next <MdiIcon path={mdiChevronRight} size={14} />
-                    </button>
-                  </div>
+                  <Pagination page={queryPage} totalPages={totalQueryPages} onChange={setQueryPage} summary={`${queries.totalCount.toLocaleString()} total`} />
                 )}
               </>
             )}

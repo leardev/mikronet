@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
 import { api, type NetworkReportSummaryDto, type NetworkReportDetailDto, type ReportSettingsDto, type ClientDto } from '../api';
-import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, StatCard } from '../components/ui';
+import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, StatCard, IconButton } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { MdiIcon } from '../components/MdiIcon';
 import { DeviceIcon, effectiveIcon } from '../components/DeviceIcon';
@@ -10,7 +10,7 @@ import { AppIcon } from '../components/AppIcons';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../components/Toast';
 import { useUrlState, useSetUrlState } from '../hooks/useUrlState';
-import { formatBytes } from '../utils';
+import { formatBytes, DOWNLOAD_COLOR, UPLOAD_COLOR } from '../utils';
 import { mdiChartBoxOutline, mdiPlus, mdiEmailCheckOutline, mdiAlertCircleOutline, mdiCheckCircleOutline, mdiDelete } from '@mdi/js';
 import styles from './ReportsPage.module.css';
 
@@ -70,6 +70,7 @@ export function ReportsPage() {
     <div className={styles.page}>
       <PageHeader title="Reports" icon={mdiChartBoxOutline} subtitle="Weekly network summary">
         <Select
+          size="small"
           value={deviceId ?? ''}
           onChange={(e) => setUrlState({ device: e.target.value || null, report: null })}
         >
@@ -88,7 +89,7 @@ export function ReportsPage() {
       {isAdmin && <ReportSettingsCard />}
 
       <div className={styles.columns}>
-        <Card title="Past reports">
+        <Card title="Past Reports">
           {reportsLoading ? (
             <SkeletonTable cols={4} rows={5} />
           ) : !reports?.length ? (
@@ -177,15 +178,13 @@ function ReportsTable({ reports, selectedId, onSelect, onDelete }: {
               </td>
               {onDelete && (
                 <td className={styles.actionCell}>
-                  <button
-                    type="button"
-                    className={styles.iconBtn}
+                  <IconButton
+                    icon={mdiDelete}
+                    label="Delete report"
+                    danger
                     onClick={(e) => { e.stopPropagation(); onDelete(r); }}
                     aria-label={`Delete report ${formatPeriod(r.periodStart, r.periodEnd)}`}
-                    title="Delete report"
-                  >
-                    <MdiIcon path={mdiDelete} size={15} />
-                  </button>
+                  />
                 </td>
               )}
             </tr>
@@ -218,7 +217,7 @@ function ReportSettingsCard() {
   if (isLoading) return <SkeletonChart height={80} />;
 
   return (
-    <Card title="Email delivery">
+    <Card title="Email Delivery">
       <div className={styles.settingsRow}>
         <label className={styles.checkboxLabel}>
           <input type="checkbox" checked={enabled} onChange={(e) => setLocal((prev) => ({ ...prev, enabled: e.target.checked }))} />
@@ -275,7 +274,7 @@ function ReportDetail({ detail }: { detail: NetworkReportDetailDto }) {
         {data.avgCpuUsage != null && <StatCard label="Avg CPU" value={`${data.avgCpuUsage.toFixed(0)}%`} />}
       </div>
 
-      <Card title="Daily data volume">
+      <Card title="Daily Data Volume">
         <ResponsiveContainer width="100%" height={220}>
           <BarChart data={chartData} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
             <CartesianGrid horizontal vertical={false} stroke="var(--chart-grid)" strokeDasharray="3 3" />
@@ -291,15 +290,15 @@ function ReportDetail({ detail }: { detail: NetworkReportDetailDto }) {
             />
             <Tooltip formatter={(v) => formatBytes(Number(v))} contentStyle={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-default)', borderRadius: 8 }} />
             <Legend wrapperStyle={{ fontSize: 12 }} />
-            <Bar dataKey="Up" fill="#a78bfa" radius={[3, 3, 0, 0]} />
-            <Bar dataKey="Down" fill="#4da6ff" radius={[3, 3, 0, 0]} />
+            <Bar dataKey="Up" fill={UPLOAD_COLOR} radius={[3, 3, 0, 0]} />
+            <Bar dataKey="Down" fill={DOWNLOAD_COLOR} radius={[3, 3, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
       </Card>
 
       <div className={styles.columns}>
         {data.topApplications.length > 0 && (
-          <Card title="Top applications">
+          <Card title="Top Applications">
             <div className={styles.tableWrap}>
               <table className={styles.table}>
                 <thead><tr><th>Application</th><th>Data</th></tr></thead>
@@ -317,7 +316,7 @@ function ReportDetail({ detail }: { detail: NetworkReportDetailDto }) {
         )}
 
         {data.topClients.length > 0 && (
-          <Card title="Top clients">
+          <Card title="Top Clients">
             <div className={styles.tableWrap}>
               <table className={styles.table}>
                 <thead><tr><th>Client</th><th>Data</th></tr></thead>
@@ -344,7 +343,7 @@ function ReportDetail({ detail }: { detail: NetworkReportDetailDto }) {
       </div>
 
       {data.newDevices.length > 0 && (
-        <Card title="New devices seen this period">
+        <Card title="New Devices Seen This Period">
           <div className={styles.tableWrap}>
             <table className={styles.table}>
               <thead><tr><th>Device</th><th>IP address</th><th>First seen</th></tr></thead>
@@ -371,7 +370,7 @@ function ReportDetail({ detail }: { detail: NetworkReportDetailDto }) {
       )}
 
       {data.outages.length > 0 && (
-        <Card title="Outage events">
+        <Card title="Outage Events">
           <div className={styles.tableWrap}>
             <table className={styles.table}>
               <thead><tr><th>Started</th><th>Ended</th><th>Duration</th></tr></thead>

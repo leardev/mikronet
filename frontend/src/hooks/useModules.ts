@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { api, type ModuleId } from '../api';
+import { useAuth } from './useAuth';
 
 export interface ModuleDefinition {
   id: ModuleId;
@@ -26,17 +27,19 @@ export const MODULES: ModuleDefinition[] = [
  * entries don't flash in and out); if the request fails, everything counts as enabled.
  */
 export function useModules() {
-  const { data, isLoading, isError } = useQuery({
+  const { loading: authLoading, authenticated } = useAuth();
+  const { data, isPending, isError } = useQuery({
     queryKey: ['modules'],
     queryFn: api.getModules,
     staleTime: 60_000,
+    enabled: !authLoading && authenticated,
   });
 
   const isEnabled = (id: ModuleId): boolean | undefined => {
-    if (isLoading) return undefined;
+    if (isPending) return undefined;
     if (isError || !data) return true;
     return data.find((m) => m.id === id)?.enabled ?? true;
   };
 
-  return { modules: data, isLoading, isEnabled };
+  return { modules: data, isLoading: isPending, isEnabled };
 }

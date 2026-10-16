@@ -87,41 +87,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.segmented {
-  display: inline-flex;
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  overflow: hidden;
-}
-
-.segment {
-  background: transparent;
-  border: none;
-  height: 26px;
-  padding: 0 10px;
-  font-size: 12px;
-  font-weight: 500;
-  font-family: inherit;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: background 120ms, color 120ms;
-}
-
-.segment + .segment {
-  border-left: 1px solid var(--border-default);
-}
-
-.segment:hover {
-  color: var(--text-primary);
-  background: var(--bg-hover);
-}
-
-.segmentActive,
-.segmentActive:hover {
-  background: var(--bg-active);
-  color: var(--text-primary);
-}
-
 /* ── Layout ── */
 .body {
   display: flex;

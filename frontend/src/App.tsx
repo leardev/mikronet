@@ -10,7 +10,7 @@ import { SkeletonChart, EmptyState } from './components/ui';
 import { MdiIcon } from './components/MdiIcon';
 import { mdiPuzzleRemoveOutline } from '@mdi/js';
 import { useModules } from './hooks/useModules';
-import type { ModuleId } from './api';
+import { ApiError, type ModuleId } from './api';
 
 /*
  * Each page is its own chunk: the first load no longer downloads every page (the Map page's 3D
@@ -84,7 +84,16 @@ function usePrefetchPages() {
 }
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 3_000 } },
+  defaultOptions: {
+    queries: {
+      staleTime: 3_000,
+      // React Query's default (3 retries, 1s/2s/4s backoff) kept skeletons up ~7s before showing an
+      // error. A 4xx won't change on retry; a network/5xx blip gets one quick second chance.
+      retry: (failureCount, error) =>
+        !(error instanceof ApiError && error.status < 500) && failureCount < 1,
+      retryDelay: 500,
+    },
+  },
 });
 
 export default function App() {

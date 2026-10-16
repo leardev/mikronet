@@ -4,20 +4,6 @@
   gap: 24px;
 }
 
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.title {
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
 .legend {
   display: flex;
   gap: 16px;
@@ -189,7 +175,7 @@
 }
 
 .nodeIcon {
-  color: var(--text-inverse);
+  color: #fff;
 }
 
 .clientIcon {
@@ -317,4 +303,10 @@
   font-size: 11px;
   color: var(--color-info);
   font-style: italic;
+}
+
+@media (max-width: 767px) {
+  .page {
+    gap: 16px;
+  }
 }

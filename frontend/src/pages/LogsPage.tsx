@@ -1,11 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Card } from '../components/ui';
+import { Card, SearchInput, FilterChip, Button } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { useUrlState } from '../hooks/useUrlState';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiTextBoxMultiple, mdiMagnify, mdiConnection, mdiLanDisconnect } from '@mdi/js';
+import { mdiTextBoxMultiple, mdiConnection, mdiLanDisconnect, mdiArrowDown } from '@mdi/js';
 import { api } from '../api';
 import styles from './LogsPage.module.css';
 
@@ -141,9 +141,9 @@ export function LogsPage() {
 
   return (
     <div className={styles.page}>
-      <PageHeader title="Router Logs" icon={mdiTextBoxMultiple} subtitle={
+      <PageHeader title="Logs" icon={mdiTextBoxMultiple} subtitle={
         connected
-          ? `Live stream · ${entries.length} entries`
+          ? `Live router log stream · ${entries.length} entries`
           : 'Disconnected — waiting for router'
       }>
         <RefreshButton queryKeys={['router-logs']} />
@@ -151,32 +151,25 @@ export function LogsPage() {
 
       <Card title="Log Stream">
         <div className={styles.toolbar}>
-          <div className={styles.searchWrap}>
-            <MdiIcon path={mdiMagnify} size={14} className={styles.searchIcon} />
-            <input
-              className={styles.searchInput}
-              placeholder="Filter messages…"
-              value={filter}
-              onChange={e => setFilter(e.target.value)}
-            />
-          </div>
+          <SearchInput
+            placeholder="Filter messages…"
+            value={filter}
+            onChange={setFilter}
+          />
 
           <div className={styles.topicFilters}>
-            <button
-              className={`${styles.topicBtn} ${!topicFilter ? styles.topicBtnActive : ''}`}
-              onClick={() => setTopicFilter(null)}
-            >
+            <FilterChip active={!topicFilter} onClick={() => setTopicFilter(null)}>
               All
-            </button>
+            </FilterChip>
             {allTopics.slice(0, 12).map(t => (
-              <button
+              <FilterChip
                 key={t}
-                className={`${styles.topicBtn} ${topicFilter === t ? styles.topicBtnActive : ''}`}
+                active={topicFilter === t}
+                color={getTopicColor(t)}
                 onClick={() => setTopicFilter(topicFilter === t ? null : t)}
-                style={topicFilter === t ? { borderColor: getTopicColor(t) } : undefined}
               >
                 {t}
-              </button>
+              </FilterChip>
             ))}
           </div>
 
@@ -185,9 +178,9 @@ export function LogsPage() {
               className={connected ? styles.statusConnected : styles.statusDisconnected} />
             <span className={styles.statusText}>{connected ? 'Connected' : 'Disconnected'}</span>
             {!autoScroll && (
-              <button className={styles.scrollBtn} onClick={() => { setAutoScroll(true); logEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }}>
-                ↓ Scroll to bottom
-              </button>
+              <Button variant="secondary" size="small" className={styles.scrollBtn} onClick={() => { setAutoScroll(true); logEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }}>
+                <MdiIcon path={mdiArrowDown} size={14} /> Scroll to bottom
+              </Button>
             )}
           </div>
         </div>

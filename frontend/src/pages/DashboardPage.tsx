@@ -3,8 +3,10 @@ import { useQuery } from '@tanstack/react-query';
 import { api, type DashboardLatencyDto, type DeviceDto } from '../api';
 import { StatCard, Card, StatusBadge, EmptyState, SourceBadge, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonTable, SkeletonChart } from '../components/ui';
 import { formatBitsPerSec, formatUptime, formatLatency } from '../utils';
-import { mdiServer, mdiArrowDown, mdiArrowUp } from '@mdi/js';
+import { mdiServer, mdiArrowDown, mdiArrowUp, mdiViewDashboard } from '@mdi/js';
 import { MdiIcon } from '../components/MdiIcon';
+import { PageHeader } from '../components/PageHeader';
+import { RefreshButton } from '../components/RefreshButton';
 import { TargetIcon } from '../components/TargetIcons';
 import { FirmwareCard } from '../components/FirmwareCard';
 import { LineChart, Line, ResponsiveContainer, YAxis, Tooltip, CartesianGrid } from 'recharts';
@@ -32,18 +34,31 @@ export function DashboardPage() {
   const [hours, setHours] = useTimeRange();
   const { data, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: api.getDashboard, refetchInterval: 5_000 });
 
+  const header = (
+    <PageHeader title="Dashboard" icon={mdiViewDashboard} subtitle="Network overview">
+      <RefreshButton />
+    </PageHeader>
+  );
+
   if (isLoading) return (
     <div className={styles.page}>
+      {header}
       <SkeletonStatRow count={6} />
-      <Card title="WAN Information"><SkeletonChart height={80} /></Card>
+      <Card title="ISP Information"><SkeletonChart height={80} /></Card>
       <Card title="Latency"><SkeletonChart height={160} /></Card>
       <Card title="Devices"><SkeletonTable cols={7} rows={4} /></Card>
     </div>
   );
-  if (!data) return <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No data" description="Connect a device to get started." />;
+  if (!data) return (
+    <div className={styles.page}>
+      {header}
+      <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No data" description="Connect a device to get started." />
+    </div>
+  );
 
   return (
     <div className={styles.page}>
+      {header}
       <div className={styles.stats}>
         <StatCard label="Devices" value={data.totalDevices} />
         <StatCard label="Online" value={data.onlineDevices} />

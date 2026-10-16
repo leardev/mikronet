@@ -1,7 +1,7 @@
 .page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 24px;
 }
 
 .toolbar {
@@ -13,58 +13,10 @@
   margin-bottom: 0;
 }
 
-.searchWrap {
-  position: relative;
-  flex: 1;
-}
-
-.searchIcon {
-  position: absolute;
-  left: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--text-tertiary);
-}
-
-.searchInput {
-  width: 100%;
-  background: var(--bg-base);
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  padding: 7px 10px 7px 30px;
-  color: var(--text-primary);
-  font-size: 13px;
-  outline: none;
-  transition: border-color 0.15s;
-}
-.searchInput:focus {
-  border-color: var(--color-primary);
-}
-
 .topicFilters {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-}
-
-.topicBtn {
-  background: var(--bg-base);
-  border: 1px solid var(--border-default);
-  border-radius: 4px;
-  padding: 3px 8px;
-  color: var(--text-secondary);
-  font-size: 11px;
-  cursor: pointer;
-  transition: all 0.1s;
-}
-.topicBtn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-.topicBtnActive {
-  background: var(--color-primary-subtle);
-  border-color: var(--color-primary);
-  color: var(--text-primary);
 }
 
 .statusRow {
@@ -88,23 +40,13 @@
 
 .scrollBtn {
   margin-left: auto;
-  background: var(--bg-hover);
-  border: 1px solid var(--border-default);
-  border-radius: 4px;
-  padding: 3px 10px;
-  color: var(--text-secondary);
-  font-size: 11px;
-  cursor: pointer;
-}
-.scrollBtn:hover {
-  color: var(--text-primary);
 }
 
 .logContainer {
   max-height: calc(100vh - 320px);
   min-height: 400px;
   overflow-y: auto;
-  font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.6;
 }
@@ -179,5 +121,11 @@
   .topicFilters {
     overflow-x: auto;
     flex-wrap: nowrap;
+  }
+}
+
+@media (max-width: 767px) {
+  .page {
+    gap: 16px;
   }
 }

@@ -2,9 +2,10 @@ import { useState, useMemo, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPurgeResultDto, type DeviceCreateDto, type DeviceDto, type OidcConfigUpdateDto, type CloudflareConfigUpsertDto } from '../api';
 
-import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, SkeletonChart, Modal, SourceBadge, formatDeviceType, DeviceTypeIcon, NumberStepper } from '../components/ui';
+import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, SkeletonChart, Modal, SourceBadge, formatDeviceType, DeviceTypeIcon, NumberStepper, Tabs, IconButton, Toggle, type TabItem } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork, mdiLanConnect, mdiCloudSearch, mdiChevronUp, mdiChevronDown, mdiPuzzleOutline } from '@mdi/js';
+import { PageHeader } from '../components/PageHeader';
+import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork, mdiLanConnect, mdiCloudSearch, mdiChevronUp, mdiChevronDown, mdiPuzzleOutline, mdiCog } from '@mdi/js';
 import { formatUptime, formatPercent } from '../utils';
 import { DeviceTypes, type DeviceType, defaultPortForType } from '../deviceTypes';
 import { useResizableColumns } from '../hooks/useResizableColumns';
@@ -18,24 +19,24 @@ import styles from './SettingsPage.module.css';
 
 type SettingsTab = 'devices' | 'modules' | 'traffic' | 'retention' | 'auth' | 'alerts' | 'audit';
 
+const SETTINGS_TABS: TabItem<SettingsTab>[] = [
+  { id: 'devices', label: 'Devices' },
+  { id: 'modules', label: 'Modules' },
+  { id: 'traffic', label: 'Traffic' },
+  { id: 'retention', label: 'Data Retention' },
+  { id: 'auth', label: 'Authentication' },
+  { id: 'alerts', label: 'Alerts' },
+  { id: 'audit', label: 'Audit Log' },
+];
+
 export function SettingsPage() {
   const [tab, setTab] = useUrlState<SettingsTab>('tab', 'devices');
 
   return (
     <div className={styles.page}>
-      <div className={styles.header}>
-        <h1 className={styles.title}>Settings</h1>
-      </div>
+      <PageHeader title="Settings" icon={mdiCog} subtitle="Devices, integrations and system configuration" />
 
-      <div className={styles.tabs}>
-        <button className={`${styles.tab} ${tab === 'devices' ? styles.tabActive : ''}`} onClick={() => setTab('devices')}>Devices</button>
-        <button className={`${styles.tab} ${tab === 'modules' ? styles.tabActive : ''}`} onClick={() => setTab('modules')}>Modules</button>
-        <button className={`${styles.tab} ${tab === 'traffic' ? styles.tabActive : ''}`} onClick={() => setTab('traffic')}>Traffic</button>
-        <button className={`${styles.tab} ${tab === 'retention' ? styles.tabActive : ''}`} onClick={() => setTab('retention')}>Data Retention</button>
-        <button className={`${styles.tab} ${tab === 'auth' ? styles.tabActive : ''}`} onClick={() => setTab('auth')}>Authentication</button>
-        <button className={`${styles.tab} ${tab === 'alerts' ? styles.tabActive : ''}`} onClick={() => setTab('alerts')}>Alerts</button>
-        <button className={`${styles.tab} ${tab === 'audit' ? styles.tabActive : ''}`} onClick={() => setTab('audit')}>Audit Log</button>
-      </div>
+      <Tabs items={SETTINGS_TABS} value={tab} onChange={setTab} />
 
       {tab === 'devices' && <DevicesTab />}
       {tab === 'modules' && <ModulesTab />}
@@ -314,12 +315,8 @@ function DevicesTab() {
                         <td>—</td>
                         <td>
                           <div className={styles.rowActions}>
-                            <button className={styles.iconBtn} onClick={() => setEditUnifi(true)} title="Edit">
-                              <MdiIcon path={mdiPencil} size={14} />
-                            </button>
-                            <button className={styles.iconBtn} onClick={() => deleteUnifiMut.mutate()} title="Delete">
-                              <MdiIcon path={mdiDelete} size={14} />
-                            </button>
+                            <IconButton icon={mdiPencil} label="Edit" onClick={() => setEditUnifi(true)} />
+                            <IconButton icon={mdiDelete} label="Delete" danger onClick={() => deleteUnifiMut.mutate()} />
                           </div>
                         </td>
                       </tr>
@@ -343,12 +340,8 @@ function DevicesTab() {
                       <td>
                         {d.source !== 'UniFi' && (
                           <div className={styles.rowActions}>
-                            <button className={styles.iconBtn} onClick={() => openEdit(d)} title="Edit">
-                              <MdiIcon path={mdiPencil} size={14} />
-                            </button>
-                            <button className={styles.iconBtn} onClick={() => deleteMut.mutate(d.id)} title="Delete">
-                              <MdiIcon path={mdiDelete} size={14} />
-                            </button>
+                            <IconButton icon={mdiPencil} label="Edit" onClick={() => openEdit(d)} />
+                            <IconButton icon={mdiDelete} label="Delete" danger onClick={() => deleteMut.mutate(d.id)} />
                           </div>
                         )}
                       </td>
@@ -370,18 +363,17 @@ function DevicesTab() {
               <span className={styles.unifiCardHost}>{unifiConfig.apiHost}</span>
             </div>
             <div className={styles.unifiSiteHeader}>
-              <div className={styles.unifiSubTabs}>
-                <button className={`${styles.unifiSubTab} ${unifiSubTab === 'clients' ? styles.unifiSubTabActive : ''}`} onClick={() => setUnifiSubTab('clients')}>
-                  Clients{unifiClients ? ` (${unifiClients.length})` : ''}
-                </button>
-                <button className={`${styles.unifiSubTab} ${unifiSubTab === 'networks' ? styles.unifiSubTabActive : ''}`} onClick={() => setUnifiSubTab('networks')}>
-                  Networks{unifiNetworks ? ` (${unifiNetworks.length})` : ''}
-                </button>
-                <button className={`${styles.unifiSubTab} ${unifiSubTab === 'wifi' ? styles.unifiSubTabActive : ''}`} onClick={() => setUnifiSubTab('wifi')}>
-                  WiFi{unifiWifiBroadcasts ? ` (${unifiWifiBroadcasts.length})` : ''}
-                </button>
-              </div>
-              <SyncButton />
+              <Tabs
+                size="small"
+                value={unifiSubTab}
+                onChange={setUnifiSubTab}
+                items={[
+                  { id: 'clients', label: 'Clients', count: unifiClients?.length },
+                  { id: 'networks', label: 'Networks', count: unifiNetworks?.length },
+                  { id: 'wifi', label: 'WiFi', count: unifiWifiBroadcasts?.length },
+                ]}
+                trailing={<SyncButton />}
+              />
             </div>
             {unifiSubTab === 'clients' && <UnifiClientsSubTable />}
             {unifiSubTab === 'networks' && <UnifiNetworksSubTable />}
@@ -798,16 +790,12 @@ function ModulesTab() {
                 </div>
                 <p className={styles.settingDesc}>When off, stops: {saves}</p>
               </div>
-              <label className={styles.switch}>
-                <input
-                  type="checkbox"
-                  aria-label={`${label} module`}
-                  checked={enabled}
-                  disabled={isLoading || updateMut.isPending}
-                  onChange={(e) => updateMut.mutate({ [id]: e.target.checked })}
-                />
-                <span className={styles.slider} />
-              </label>
+              <Toggle
+                aria-label={`${label} module`}
+                checked={enabled}
+                disabled={isLoading || updateMut.isPending}
+                onChange={(checked) => updateMut.mutate({ [id]: checked })}
+              />
             </div>
           );
         })}
@@ -843,14 +831,11 @@ function TrafficSettingsTab() {
                 Requires that clients use the router as their DNS server.
               </p>
             </div>
-            <label className={styles.switch}>
-              <input
-                type="checkbox"
-                checked={settings?.dnsEnrichment ?? true}
-                onChange={(e) => updateMut.mutate({ dnsEnrichment: e.target.checked })}
-              />
-              <span className={styles.slider} />
-            </label>
+            <Toggle
+              aria-label="DNS enrichment"
+              checked={settings?.dnsEnrichment ?? true}
+              onChange={(checked) => updateMut.mutate({ dnsEnrichment: checked })}
+            />
           </div>
         </div>
       </Card>

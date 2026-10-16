@@ -21,6 +21,8 @@ import ELK, { type ElkNode, type ElkExtendedEdge } from 'elkjs/lib/elk.bundled.j
 import { api, type TopologyDto, type TopologyNodeDto, type TopologyLinkDto } from '../api';
 import { SkeletonChart, EmptyState } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
+import { PageHeader } from '../components/PageHeader';
+import { RefreshButton } from '../components/RefreshButton';
 import { getIconPath, guessIcon } from '../components/DeviceIcon';
 import { mdiLan } from '@mdi/js';
 import { deviceTypeIconPath, tierForType, formatDeviceType } from '../deviceTypes';
@@ -99,8 +101,7 @@ export function TopologyPage() {
 
   return (
     <div className={styles.page}>
-      <div className={styles.header}>
-        <h1 className={styles.title}>Network Topology</h1>
+      <PageHeader title="Topology" icon={mdiLan} subtitle="Physical links, VLANs and attached clients">
         {data && data.nodeCount > 0 && (
           <div className={styles.legend}>
             <span className={styles.legendItem}><span className={`${styles.legendDot} ${styles.statusOnline}`} /> Online</span>
@@ -109,7 +110,8 @@ export function TopologyPage() {
             <span className={styles.legendItem}><span className={`${styles.legendDot} ${styles.clientDot}`} /> Client</span>
           </div>
         )}
-      </div>
+        <RefreshButton queryKeys={['topology']} />
+      </PageHeader>
       {isLoading ? (
         <SkeletonChart height={500} />
       ) : !data || data.nodeCount === 0 ? (

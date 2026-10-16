@@ -100,82 +100,10 @@
     gap: 2px;
 }
 
-.iconBtn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border: none;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--text-secondary);
-    cursor: pointer;
-    transition: background 120ms, color 120ms;
-}
-
-.iconBtn:hover:not(:disabled) {
-    background: var(--bg-active);
-    color: var(--text-primary);
-}
-
-.iconBtn:disabled {
-    opacity: 0.4;
-    cursor: default;
-}
-
-.iconBtn.danger:hover:not(:disabled) {
-    color: var(--color-error);
-}
-
-/* ── Toggle switch ── */
-.toggle {
-    position: relative;
-    width: 36px;
-    height: 20px;
-    background: var(--bg-surface);
-    border: 1px solid var(--border-default);
-    border-radius: 10px;
-    cursor: pointer;
-    transition: background 0.15s;
-}
-
-.toggle::after {
-    content: '';
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: var(--text-secondary);
-    transition: transform 0.15s, background 0.15s;
-}
-
-.toggleOn {
-    background: var(--color-primary);
-    border-color: var(--color-primary);
-}
-
-.toggleOn::after {
-    transform: translateX(16px);
-    background: #fff;
-}
-
 /* ── Timeline ── */
 .timelineFilter {
     display: flex;
     gap: 8px;
-}
-
-.filterSelect {
-    height: 28px;
-    padding: 0 8px;
-    font-size: 12px;
-    color: var(--text-primary);
-    background: var(--bg-surface);
-    border: 1px solid var(--border-default);
-    border-radius: 6px;
 }
 
 .timeline {
@@ -379,4 +307,9 @@
     margin: 0;
     font-size: 11px;
     color: var(--text-tertiary);
+}
+@media (max-width: 767px) {
+  .page {
+    gap: 16px;
+  }
 }

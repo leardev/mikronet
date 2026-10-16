@@ -1,11 +1,11 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type ClientDto, type ClientUpdateDto } from '../api';
-import { Card, EmptyState, Button, SourceBadge, SkeletonTable, Skeleton } from '../components/ui';
+import { Card, EmptyState, Button, SourceBadge, SkeletonTable, Skeleton, SearchInput, Tabs, Select } from '../components/ui';
 import { DeviceIcon, ALL_ICONS, effectiveIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec, formatUptime, buildFaviconDomains } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiAccountMultiple, mdiMagnify, mdiArrowDown, mdiArrowUp, mdiEthernet, mdiWifi, mdiClock, mdiPulse, mdiEarth, mdiHistory } from '@mdi/js';
+import { mdiAccountMultiple, mdiArrowDown, mdiArrowUp, mdiEthernet, mdiWifi, mdiClock, mdiPulse, mdiEarth, mdiHistory } from '@mdi/js';
 import { AppIcon, FaviconImg, VendorIcon, AsnIcon } from '../components/AppIcons';
 import { TimeRangeSelector, formatTimeRange, ExternalTrafficToggle, useExternalOnly, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { DetailPanel } from '../components/DetailPanel';
@@ -243,21 +243,15 @@ export function ClientsPage() {
 
   return (
     <div className={styles.page}>
-      <PageHeader title="Clients">
-        <RefreshButton queryKeys={['clients', 'client-traffic', 'client-sessions']} />
-        <ExportButton csvUrl={api.exportClientsCsv()} jsonUrl={api.exportClientsJson()} />
-        <TimeRangeSelector value={hours} onChange={setHours} />
-        <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
-        <div className={styles.searchWrap}>
-          <MdiIcon path={mdiMagnify} size={14} className={styles.searchIcon} />
-          <input
-            className={styles.searchInput}
-            placeholder="Search by IP, MAC, name, or vendor..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        <select
+      <PageHeader title="Clients" icon={mdiAccountMultiple} subtitle="Devices seen on the network">
+        <SearchInput
+          className={styles.searchInput}
+          placeholder="Search by IP, MAC, name, or vendor..."
+          value={search}
+          onChange={setSearch}
+        />
+        <Select
+          size="small"
           className={styles.filterSelect}
           value={sourceFilter}
           onChange={(e) => setSourceFilter(e.target.value)}
@@ -266,7 +260,11 @@ export function ClientsPage() {
           <option value="Mikrotik">Mikrotik</option>
           <option value="UniFi">UniFi</option>
           <option value="Multiple">Multiple</option>
-        </select>
+        </Select>
+        <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
+        <TimeRangeSelector value={hours} onChange={setHours} />
+        <ExportButton csvUrl={api.exportClientsCsv()} jsonUrl={api.exportClientsJson()} />
+        <RefreshButton queryKeys={['clients', 'client-traffic', 'client-sessions']} />
       </PageHeader>
 
       {sorted.length > 0 && (
@@ -486,34 +484,17 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
 
       {/* Tabs */}
       <div className={styles.detailTabs}>
-        <button
-          className={`${styles.detailTab} ${activeTab === 'overview' ? styles.detailTabActive : ''}`}
-          onClick={() => setActiveTab('overview')}
-        >
-          <MdiIcon path={mdiPulse} size={13} />
-          Overview
-        </button>
-        <button
-          className={`${styles.detailTab} ${activeTab === 'traffic' ? styles.detailTabActive : ''}`}
-          onClick={() => setActiveTab('traffic')}
-        >
-          <MdiIcon path={mdiEarth} size={13} />
-          Traffic
-        </button>
-        <button
-          className={`${styles.detailTab} ${activeTab === 'destinations' ? styles.detailTabActive : ''}`}
-          onClick={() => setActiveTab('destinations')}
-        >
-          <MdiIcon path={mdiClock} size={13} />
-          Details
-        </button>
-        <button
-          className={`${styles.detailTab} ${activeTab === 'sessions' ? styles.detailTabActive : ''}`}
-          onClick={() => setActiveTab('sessions')}
-        >
-          <MdiIcon path={mdiHistory} size={13} />
-          Sessions
-        </button>
+        <Tabs
+          size="small"
+          value={activeTab}
+          onChange={setActiveTab}
+          items={[
+            { id: 'overview', label: 'Overview', icon: mdiPulse },
+            { id: 'traffic', label: 'Traffic', icon: mdiEarth },
+            { id: 'destinations', label: 'Details', icon: mdiClock },
+            { id: 'sessions', label: 'Sessions', icon: mdiHistory },
+          ]}
+        />
       </div>
 
       {/* Overview Tab */}

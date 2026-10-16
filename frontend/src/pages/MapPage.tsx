@@ -351,19 +351,19 @@ export function MapPage() {
     const a2 = feat.properties?.alpha2 as string | undefined;
     const name = feat.properties?.name || a2 || 'Unknown';
     const d = a2 ? dataMap.get(a2) : null;
-    const wrap = 'padding:8px 12px;background:#1c1e21;border:1px solid #2e3035;border-radius:6px;font-family:Inter,sans-serif;font-size:12px;color:#f0f1f2;line-height:1.7;min-width:160px';
+    const wrap = 'padding:8px 12px;background:var(--bg-elevated);border:1px solid var(--border-default);border-radius:6px;font-family:var(--font-primary);font-size:12px;color:var(--text-primary);line-height:1.7;min-width:160px;box-shadow:0 8px 24px rgba(0,0,0,0.4)';
     if (!d) return `<div style="${wrap}">${name}</div>`;
     const total = d.txBytes + d.rxBytes;
     const rxPct = total > 0 ? ((d.rxBytes / total) * 100).toFixed(1) : '0';
     const txPct = total > 0 ? ((d.txBytes / total) * 100).toFixed(1) : '0';
     return `<div style="${wrap}">` +
       `<div style="font-weight:600;font-size:13px;margin-bottom:4px">${d.countryName ?? name}</div>` +
-      `<div style="color:#9ea3ad">Connections: <span style="color:#f0f1f2">${d.connectionCount.toLocaleString()}</span></div>` +
-      `<div style="color:#9ea3ad">Total: <span style="color:#f0f1f2">${formatBytes(total)}</span></div>` +
+      `<div style="color:var(--text-secondary)">Connections: <span style="color:var(--text-primary)">${d.connectionCount.toLocaleString()}</span></div>` +
+      `<div style="color:var(--text-secondary)">Total: <span style="color:var(--text-primary)">${formatBytes(total)}</span></div>` +
       `<div style="display:flex;gap:4px;margin:4px 0 2px;height:4px;border-radius:2px;overflow:hidden">` +
-      `<div style="width:${rxPct}%;background:#a78bfa;border-radius:2px"></div>` +
-      `<div style="width:${txPct}%;background:#4da6ff;border-radius:2px"></div></div>` +
-      `<div style="color:#9ea3ad">↓ <span style="color:#a78bfa">${formatBytes(d.rxBytes)}</span> &nbsp; ↑ <span style="color:#4da6ff">${formatBytes(d.txBytes)}</span></div>` +
+      `<div style="width:${rxPct}%;background:var(--color-download);border-radius:2px"></div>` +
+      `<div style="width:${txPct}%;background:var(--color-upload);border-radius:2px"></div></div>` +
+      `<div style="color:var(--text-secondary)">↓ <span style="color:var(--color-download)">${formatBytes(d.rxBytes)}</span> &nbsp; ↑ <span style="color:var(--color-upload)">${formatBytes(d.txBytes)}</span></div>` +
       `</div>`;
   }, [dataMap]);
 
@@ -393,10 +393,10 @@ export function MapPage() {
 
   return (
     <div className={styles.page}>
-      <PageHeader title="Traffic Map">
-        <RefreshButton queryKeys={['geo-traffic', 'geo-traffic-active', 'geo-country-detail']} />
-        <TimeRangeSelector value={hours} onChange={setHours} />
+      <PageHeader title="Map" icon={mdiEarth} subtitle="Traffic by country">
         <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
+        <TimeRangeSelector value={hours} onChange={setHours} />
+        <RefreshButton queryKeys={['geo-traffic', 'geo-traffic-active', 'geo-country-detail']} />
       </PageHeader>
 
       {isLoading ? (

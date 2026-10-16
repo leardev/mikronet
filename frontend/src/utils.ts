@@ -1,3 +1,7 @@
+// Keep in sync with --color-download / --color-upload in index.css (SVG charts need literal colors)
+export const DOWNLOAD_COLOR = '#4da6ff';
+export const UPLOAD_COLOR = '#a78bfa';
+
 export function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
   const k = 1024;

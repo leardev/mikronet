@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import type { ReactNode } from 'react';
-import { mdiChevronUp, mdiChevronDown } from '@mdi/js';
+import { mdiChevronUp, mdiChevronDown, mdiChevronLeft, mdiChevronRight, mdiMagnify, mdiClose } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import styles from './ui.module.css';
 import { formatDeviceType as _formatDeviceType, deviceTypeIconPath } from '../deviceTypes';
@@ -73,6 +73,7 @@ export function Card({ title, actions, children }: { title?: ReactNode; actions?
 export function Button({
   variant = 'primary',
   size = 'default',
+  className,
   children,
   ...props
 }: {
@@ -81,9 +82,221 @@ export function Button({
   children: ReactNode;
 } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button className={`${styles.btn} ${styles[`btn-${variant}`]} ${styles[`btn-${size}`]}`} {...props}>
+    <button className={`${styles.btn} ${styles[`btn-${variant}`]} ${styles[`btn-${size}`]} ${className ?? ''}`} {...props}>
       {children}
     </button>
+  );
+}
+
+/* ---- Icon Button ---- */
+export function IconButton({
+  icon,
+  label,
+  danger,
+  iconSize = 16,
+  className,
+  ...props
+}: {
+  icon: string;
+  label: string;
+  danger?: boolean;
+  iconSize?: number;
+} & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'children'>) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      className={`${styles.iconBtn} ${danger ? styles.iconBtnDanger : ''} ${className ?? ''}`}
+      {...props}
+    >
+      <MdiIcon path={icon} size={iconSize} />
+    </button>
+  );
+}
+
+/* ---- Pagination ---- */
+export function Pagination({
+  page,
+  totalPages,
+  onChange,
+  summary,
+  compact,
+}: {
+  page: number;
+  totalPages: number;
+  onChange: (page: number) => void;
+  summary?: ReactNode;
+  /** Small variant for card headers: no top spacing, "2/5" label */
+  compact?: boolean;
+}) {
+  const pages = Math.max(1, totalPages);
+  return (
+    <div className={`${styles.pager} ${compact ? '' : styles.pagerFooter}`}>
+      <IconButton icon={mdiChevronLeft} label="Previous page" disabled={page <= 1} onClick={() => onChange(page - 1)} />
+      <span>
+        {compact ? `${page}/${pages}` : `Page ${page} of ${pages}`}
+        {summary != null && <> · {summary}</>}
+      </span>
+      <IconButton icon={mdiChevronRight} label="Next page" disabled={page >= pages} onClick={() => onChange(page + 1)} />
+    </div>
+  );
+}
+
+/* ---- Toggle Switch ---- */
+export function Toggle({
+  checked,
+  onChange,
+  onClick,
+  className,
+  ...props
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+} & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onChange' | 'children' | 'role'>) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      className={`${styles.toggle} ${checked ? styles.toggleOn : ''} ${className ?? ''}`}
+      onClick={e => { onClick?.(e); onChange(!checked); }}
+      {...props}
+    />
+  );
+}
+
+/* ---- Filter Chip ---- */
+export function FilterChip({
+  active,
+  color,
+  className,
+  children,
+  ...props
+}: {
+  active?: boolean;
+  /** Accent used for the active border/text (e.g. a category colour) */
+  color?: string;
+  children: ReactNode;
+} & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      className={`${styles.filterChip} ${active ? styles.filterChipActive : ''} ${className ?? ''}`}
+      style={active && color ? { borderColor: color, color } : undefined}
+      {...props}
+    >
+      {children}
+    </button>
+  );
+}
+
+/* ---- Tabs ---- */
+export interface TabItem<T extends string> {
+  id: T;
+  label: ReactNode;
+  icon?: string;
+  count?: number;
+}
+
+export function Tabs<T extends string>({
+  items,
+  value,
+  onChange,
+  size = 'default',
+  trailing,
+}: {
+  items: readonly TabItem<T>[];
+  value: T | null;
+  onChange: (id: T) => void;
+  size?: 'small' | 'default';
+  /** Content aligned to the right end of the tab bar */
+  trailing?: ReactNode;
+}) {
+  return (
+    <div className={`${styles.tabs} ${size === 'small' ? styles.tabsSmall : ''}`}>
+      <div className={styles.tabList} role="tablist">
+        {items.map(item => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={value === item.id}
+            className={`${styles.tab} ${value === item.id ? styles.tabActive : ''}`}
+            onClick={() => onChange(item.id)}
+          >
+            {item.icon && <MdiIcon path={item.icon} size={size === 'small' ? 13 : 14} />}
+            {item.label}
+            {item.count != null && <span className={styles.tabCount}>{item.count}</span>}
+          </button>
+        ))}
+      </div>
+      {trailing && <div className={styles.tabsTrailing}>{trailing}</div>}
+    </div>
+  );
+}
+
+/* ---- Segmented Control ---- */
+export function SegmentedControl<T extends string | number | null>({
+  options,
+  value,
+  onChange,
+  'aria-label': ariaLabel,
+}: {
+  options: readonly { value: T; label: ReactNode }[];
+  value: T;
+  onChange: (value: T) => void;
+  'aria-label'?: string;
+}) {
+  return (
+    <div className={styles.segmented} role="radiogroup" aria-label={ariaLabel}>
+      {options.map(o => (
+        <button
+          key={String(o.value)}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          className={`${styles.segment} ${value === o.value ? styles.segmentActive : ''}`}
+          onClick={() => onChange(o.value)}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* ---- Search Input ---- */
+export function SearchInput({
+  value,
+  onChange,
+  loading,
+  className,
+  ...props
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  loading?: boolean;
+  className?: string;
+} & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'className' | 'type'>) {
+  return (
+    <div className={`${styles.searchWrap} ${className ?? ''}`}>
+      <MdiIcon path={mdiMagnify} size={14} className={styles.searchIcon} />
+      <input
+        type="search"
+        className={styles.searchInput}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        {...props}
+      />
+      {loading && <span className={styles.searchSpinner} />}
+      {value && !loading && (
+        <button type="button" className={styles.searchClear} onClick={() => onChange('')} aria-label="Clear search">
+          <MdiIcon path={mdiClose} size={12} />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -99,11 +312,15 @@ export function Input({ label, error, ...props }: { label?: string; error?: stri
 }
 
 /* ---- Select ---- */
-export function Select({ label, children, ...props }: { label?: string } & React.SelectHTMLAttributes<HTMLSelectElement>) {
+export function Select({ label, size = 'default', className, children, ...props }: { label?: string; size?: 'small' | 'default' } & Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'size'>) {
+  const select = (
+    <select className={`${styles.input} ${size === 'small' ? styles.inputSmall : ''} ${className ?? ''}`} {...props}>{children}</select>
+  );
+  if (!label) return select;
   return (
     <div className={styles.formGroup}>
-      {label && <label className={styles.formLabel}>{label}</label>}
-      <select className={styles.input} {...props}>{children}</select>
+      <label className={styles.formLabel}>{label}</label>
+      {select}
     </div>
   );
 }
@@ -116,6 +333,7 @@ export function NumberStepper({
   max,
   placeholder,
   className,
+  size = 'default',
   'aria-label': ariaLabel,
 }: {
   value: number | '';
@@ -124,6 +342,8 @@ export function NumberStepper({
   max?: number;
   placeholder?: string;
   className?: string;
+  /** `small` matches the 28px toolbar controls */
+  size?: 'small' | 'default';
   'aria-label'?: string;
 }) {
   function step(delta: number) {
@@ -140,7 +360,7 @@ export function NumberStepper({
   }
 
   return (
-    <div className={`${styles.stepperWrap} ${className ?? ''}`}>
+    <div className={`${styles.stepperWrap} ${size === 'small' ? styles.stepperSmall : ''} ${className ?? ''}`}>
       <input
         type="number"
         className={styles.stepperInput}

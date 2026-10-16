@@ -1,11 +1,11 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type TrafficByClientDto, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
-import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
+import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable, SearchInput, Tabs } from '../components/ui';
 import { formatBytes, buildFaviconDomains } from '../utils';
 import { getDomainCategory } from '../domainCategories';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiPulse, mdiArrowDown, mdiArrowUp, mdiChevronRight, mdiEarth, mdiAccountMultiple, mdiMagnify, mdiLan, mdiServerNetwork, mdiMapMarker } from '@mdi/js';
+import { mdiPulse, mdiArrowDown, mdiArrowUp, mdiChevronRight, mdiEarth, mdiAccountMultiple, mdiLan, mdiServerNetwork, mdiMapMarker, mdiSwapVertical } from '@mdi/js';
 import { AppIcon, getAppColor, FaviconImg, useFaviconColors, AsnIcon } from '../components/AppIcons';
 import { TimeRangeSelector, formatTimeRange, ExternalTrafficToggle, useExternalOnly, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { TrafficTimeline } from '../components/TrafficTimeline';
@@ -289,11 +289,11 @@ export function TrafficPage() {
 
   return (
     <div className={styles.page}>
-      <PageHeader title="Traffic by Application">
-        <RefreshButton queryKeys={['traffic', 'traffic-search', 'traffic-app-clients', 'traffic-app-destinations', 'traffic-timeline', 'traffic-timeline-talkers']} />
-        <ExportButton csvUrl={api.exportTrafficCsv(hours)} jsonUrl={api.exportTrafficJson(hours)} />
-        <TimeRangeSelector value={hours} onChange={setHours} />
+      <PageHeader title="Traffic" icon={mdiSwapVertical} subtitle="Usage by application">
         <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
+        <TimeRangeSelector value={hours} onChange={setHours} />
+        <ExportButton csvUrl={api.exportTrafficCsv(hours)} jsonUrl={api.exportTrafficJson(hours)} />
+        <RefreshButton queryKeys={['traffic', 'traffic-search', 'traffic-app-clients', 'traffic-app-destinations', 'traffic-timeline', 'traffic-timeline-talkers']} />
       </PageHeader>
 
       {isLoading ? (
@@ -376,20 +376,13 @@ export function TrafficPage() {
           <div className={`${styles.splitLayout} ${detailExpanded ? styles.splitExpanded : ''}`}>
             <div className={styles.splitMain}>
               <Card title="Application Breakdown">
-                <div className={styles.searchWrap}>
-                  <MdiIcon path={mdiMagnify} size={14} className={styles.searchIcon} />
-                  <input
-                    type="text"
-                    className={styles.searchInput}
-                    placeholder="Search by app, domain, IP, ASN, or client…"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                  {search && (
-                    <button className={styles.searchClear} onClick={() => setSearch('')}>✕</button>
-                  )}
-                  {isSearching && <span className={styles.searchSpinner} />}
-                </div>
+                <SearchInput
+                  className={styles.searchInput}
+                  placeholder="Search by app, domain, IP, ASN, or client…"
+                  value={search}
+                  onChange={setSearch}
+                  loading={isSearching}
+                />
                 <div className={styles.tableWrap}>
                   <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
                     <colgroup>
@@ -635,17 +628,16 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
       </div>
 
       <div className={styles.detailTabs}>
-        <button className={`${styles.detailTab} ${tab === 'overview' ? styles.detailTabActive : ''}`} onClick={() => setTab('overview')}>
-          <MdiIcon path={mdiPulse} size={13} />Overview
-        </button>
-        <button className={`${styles.detailTab} ${tab === 'destinations' ? styles.detailTabActive : ''}`} onClick={() => setTab('destinations')}>
-          <MdiIcon path={mdiEarth} size={13} />Destinations
-          <span className={styles.tabCount}>{destinations.length}</span>
-        </button>
-        <button className={`${styles.detailTab} ${tab === 'clients' ? styles.detailTabActive : ''}`} onClick={() => setTab('clients')}>
-          <MdiIcon path={mdiAccountMultiple} size={13} />Clients
-          <span className={styles.tabCount}>{clients.length}</span>
-        </button>
+        <Tabs
+          size="small"
+          value={tab}
+          onChange={setTab}
+          items={[
+            { id: 'overview', label: 'Overview', icon: mdiPulse },
+            { id: 'destinations', label: 'Destinations', icon: mdiEarth, count: destinations.length },
+            { id: 'clients', label: 'Clients', icon: mdiAccountMultiple, count: clients.length },
+          ]}
+        />
       </div>
 
       {tab === 'overview' && (

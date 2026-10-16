@@ -12,54 +12,13 @@
   flex-wrap: wrap;
 }
 
-.filterSelect,
-.destinationInput {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  padding: 0 10px;
-  height: 28px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  font-family: inherit;
-  outline: none;
-  flex-shrink: 0;
-}
-
-.filterSelect {
-  cursor: pointer;
-  max-width: 220px;
-}
-
 .portStepper {
   width: 90px;
 }
 
 .destinationInput {
   width: 200px;
-}
-
-.filterSelect:focus,
-.destinationInput:focus {
-  border-color: var(--color-primary);
-}
-
-.clearBtn {
-  background: transparent;
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  height: 28px;
-  padding: 0 10px;
-  font-size: 12px;
-  font-family: inherit;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.clearBtn:hover {
-  color: var(--text-primary);
-  border-color: var(--color-primary);
+  min-width: 0;
 }
 
 .idleLabel {
@@ -268,7 +227,7 @@
 }
 
 .download {
-  color: var(--color-download, #3b82f6);
+  color: var(--color-download);
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -276,7 +235,7 @@
 }
 
 .upload {
-  color: var(--color-upload, #a855f7);
+  color: var(--color-upload);
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -284,7 +243,7 @@
 }
 
 .activeRate {
-  color: var(--color-success, #00b373);
+  color: var(--color-success);
   font-weight: 500;
 }
 
@@ -489,4 +448,10 @@ tr:hover .debugBtn,
 
 .flagInfo {
   color: var(--color-info);
+}
+
+@media (max-width: 767px) {
+  .page {
+    gap: 16px;
+  }
 }

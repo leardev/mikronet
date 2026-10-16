@@ -51,38 +51,3 @@
   color: var(--text-secondary);
 }
 
-.pagination {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.pageBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 5px;
-  padding: 4px 10px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: background 120ms;
-}
-
-.pageBtn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.pageBtn:not(:disabled):hover {
-  background: var(--bg-elevated);
-}
-
-.pageInfo {
-  font-size: 13px;
-  color: var(--text-secondary);
-}

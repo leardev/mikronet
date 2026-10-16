@@ -4,12 +4,6 @@
   gap: 24px;
 }
 
-.loading {
-  color: var(--text-secondary);
-  padding: 48px;
-  text-align: center;
-}
-
 /* ── Stats row ── */
 .stats {
   display: grid;
@@ -131,93 +125,48 @@
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-}
-
-.searchWrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 160px;
-}
-
-.searchIcon {
-  position: absolute;
-  left: 10px;
-  color: var(--text-tertiary);
-  pointer-events: none;
+  margin-bottom: 12px;
 }
 
 .searchInput {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  padding: 0 10px 0 32px;
-  height: 28px;
-  font-size: 12px;
-  color: var(--text-primary);
-  font-family: inherit;
-  outline: none;
-  width: 100%;
-  transition: border-color 120ms;
-}
-
-.searchInput:focus {
-  border-color: var(--color-primary);
-}
-
-.searchInput::placeholder {
-  color: var(--text-tertiary);
-}
-
-.filterSelect {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  padding: 0 10px;
-  height: 28px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  font-family: inherit;
-  outline: none;
-  cursor: pointer;
-}
-
-.filterSelect:focus {
-  border-color: var(--color-primary);
+  flex: 1;
+  min-width: 160px;
 }
 
 .table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
 }
 
-.table th {
+.table thead th {
+  height: 30px;
   text-align: left;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   color: var(--text-tertiary);
-  padding: 8px 12px;
+  padding: 0 10px;
   border-bottom: 1px solid var(--border-default);
   white-space: nowrap;
 }
 
-.table td {
-  padding: 7px 12px;
+.table tbody td {
+  height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-primary);
   vertical-align: middle;
 }
 
-.table tr:last-child td {
+.table tbody tr:last-child td {
   border-bottom: none;
 }
 
-.table tr:hover td {
-  background: var(--bg-elevated);
+.table tbody tr:hover {
+  background: var(--bg-hover);
 }
 
 .clickable {
@@ -231,7 +180,7 @@
 }
 
 .mono {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 11px;
 }
 
@@ -251,40 +200,6 @@
 .badgeAAAA { color: #a78bfa; border-color: color-mix(in srgb, #a78bfa 40%, transparent); }
 .badgeMX   { color: #f59e0b; border-color: color-mix(in srgb, #f59e0b 40%, transparent); }
 .badgeTXT  { color: #34d399; border-color: color-mix(in srgb, #34d399 40%, transparent); }
-
-.pagination {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.pageBtn {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 5px;
-  padding: 4px 10px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-family: inherit;
-  transition: background 100ms;
-}
-
-.pageBtn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.pageBtn:not(:disabled):hover {
-  background: var(--bg-elevated);
-}
-
-.pageInfo {
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
 
 .emptyRow td {
   text-align: center;
@@ -314,7 +229,7 @@
   border: 1px solid var(--border-default);
   border-radius: 4px;
   padding: 2px 6px;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-primary);
 }
@@ -375,7 +290,7 @@
 .filterIp {
   font-size: 10px;
   opacity: 0.65;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
 }
 
 /* Client name shown next to IP address */
@@ -387,7 +302,7 @@
 }
 
 .clientName {
-  font-family: var(--font-sans, sans-serif);
+  font-family: var(--font-primary);
   font-weight: 500;
   color: var(--text-secondary);
   font-size: 12px;
@@ -405,33 +320,6 @@
 .categoryIcon {
   color: var(--text-tertiary);
   margin-right: 4px;
-}
-
-.categoryPill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 14px;
-  border: 1px solid var(--border-default);
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: border-color 0.15s, color 0.15s, background 0.15s;
-  white-space: nowrap;
-}
-
-.categoryPill:hover {
-  border-color: var(--text-tertiary);
-  color: var(--text-primary);
-}
-
-.categoryPillActive {
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  border-color: var(--accent-blue);
 }
 
 .categoryDot {
@@ -469,4 +357,10 @@
 .uncategorized {
   color: var(--text-tertiary);
   font-size: 12px;
+}
+
+@media (max-width: 767px) {
+  .page {
+    gap: 16px;
+  }
 }

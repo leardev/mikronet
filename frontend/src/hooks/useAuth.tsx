@@ -1,5 +1,6 @@
-import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { UserManager, WebStorageStateStore, User } from 'oidc-client-ts';
+import { onUnauthorized } from '../api';
 
 export interface AuthState {
   /** Whether the app requires authentication */
@@ -284,6 +285,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState(s => ({ ...s, loading: true }));
     setInitVersion(v => v + 1);
   }, []);
+
+  // A 401 from any API call means the session is gone: show the login screen right away
+  // instead of letting every query fail on its own.
+  const latest = useRef({ state, userManager, reinitialize });
+  useEffect(() => { latest.current = { state, userManager, reinitialize }; });
+  useEffect(() => onUnauthorized(() => {
+    const { state: s, userManager: mgr, reinitialize: reinit } = latest.current;
+    if (s.loading || !s.authenticated) return;
+    if (mgr) {
+      setState(prev => ({ ...prev, authEnabled: true, authenticated: false, role: 'none' }));
+    } else {
+      // Bootstrap/test-token mode: drop the rejected token and ask the server again
+      localStorage.removeItem('test_jwt_token');
+      latest.current.state = { ...s, loading: true };
+      reinit();
+    }
+  }), []);
 
   return (
     <AuthContext.Provider value={{ ...state, signIn, signOut, getAccessToken, reinitialize }}>

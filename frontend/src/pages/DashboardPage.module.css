@@ -41,7 +41,7 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: #4da6ff;
+  color: var(--color-download);
   font-size: inherit;
   font-weight: inherit;
 }
@@ -50,7 +50,7 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: #a78bfa;
+  color: var(--color-upload);
   font-size: inherit;
   font-weight: inherit;
 }
@@ -106,7 +106,7 @@
 .latencyHost {
   font-size: 11px;
   color: var(--text-tertiary);
-  font-family: var(--font-mono, 'JetBrains Mono', 'SF Mono', Consolas, monospace);
+  font-family: var(--font-mono);
 }
 
 .latencyValue {

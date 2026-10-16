@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type AuditPageDto } from '../api';
-import { Card, EmptyState, SkeletonTable } from './ui';
+import { Card, EmptyState, SkeletonTable, Pagination } from './ui';
 import { MdiIcon } from './MdiIcon';
-import { mdiHistory, mdiChevronLeft, mdiChevronRight } from '@mdi/js';
+import { mdiHistory } from '@mdi/js';
 import styles from './AuditLogTab.module.css';
 
 const PAGE_SIZE = 25;
@@ -55,15 +55,7 @@ export function AuditLogTab() {
         )}
 
         {data && data.total > PAGE_SIZE && (
-          <div className={styles.pagination}>
-            <button className={styles.pageBtn} disabled={page <= 1} onClick={() => setPage(p => p - 1)}>
-              <MdiIcon path={mdiChevronLeft} size={14} /> Prev
-            </button>
-            <span className={styles.pageInfo}>Page {page} of {totalPages}</span>
-            <button className={styles.pageBtn} disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}>
-              Next <MdiIcon path={mdiChevronRight} size={14} />
-            </button>
-          </div>
+          <Pagination page={page} totalPages={totalPages} onChange={setPage} />
         )}
       </div>
     </Card>

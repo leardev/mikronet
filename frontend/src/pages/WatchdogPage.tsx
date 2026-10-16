@@ -8,7 +8,7 @@ import {
     type WatchdogCheckType,
     type WatchdogEventKind,
 } from '../api';
-import { Card, StatCard, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonStatRow } from '../components/ui';
+import { Card, StatCard, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonStatRow, Toggle, IconButton } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector';
@@ -105,10 +105,10 @@ export function WatchdogPage() {
         <div className={styles.page}>
             <PageHeader title="Watchdog" icon={mdiRadar} subtitle="DNS and latency change tracking">
                 <TimeRangeSelector value={hours} onChange={setHours} />
-                <RefreshButton queryKeys={['watchdog']} />
                 <Button size="small" onClick={() => setShowAdd(true)}>
                     <MdiIcon path={mdiPlus} size={14} /> Add Target
                 </Button>
+                <RefreshButton queryKeys={['watchdog']} />
             </PageHeader>
 
             <div className={styles.stats}>
@@ -176,36 +176,32 @@ export function WatchdogPage() {
                                             {t.lastCheckedAt ? formatRelative(t.lastCheckedAt) : '—'}
                                         </td>
                                         <td>
-                                            <button
-                                                className={`${styles.toggle} ${t.enabled ? styles.toggleOn : ''}`}
-                                                onClick={(e) => { e.stopPropagation(); toggleMut.mutate({ id: t.id, enabled: !t.enabled }); }}
+                                            <Toggle
+                                                checked={t.enabled}
+                                                onClick={(e) => e.stopPropagation()}
+                                                onChange={(enabled) => toggleMut.mutate({ id: t.id, enabled })}
                                                 aria-label={t.enabled ? 'Disable' : 'Enable'}
                                             />
                                         </td>
                                         <td>
                                             <div className={styles.rowActions}>
-                                                <button
-                                                    className={styles.iconBtn}
-                                                    title="Check now"
+                                                <IconButton
+                                                    icon={mdiPlay}
+                                                    label="Check now"
                                                     disabled={checkNowMut.isPending}
                                                     onClick={(e) => { e.stopPropagation(); checkNowMut.mutate(t.id); }}
-                                                >
-                                                    <MdiIcon path={mdiPlay} size={16} />
-                                                </button>
-                                                <button
-                                                    className={styles.iconBtn}
-                                                    title="Edit"
+                                                />
+                                                <IconButton
+                                                    icon={mdiPencil}
+                                                    label="Edit"
                                                     onClick={(e) => { e.stopPropagation(); setEditing(t); }}
-                                                >
-                                                    <MdiIcon path={mdiPencil} size={16} />
-                                                </button>
-                                                <button
-                                                    className={`${styles.iconBtn} ${styles.danger}`}
-                                                    title="Delete"
+                                                />
+                                                <IconButton
+                                                    icon={mdiDelete}
+                                                    label="Delete"
+                                                    danger
                                                     onClick={(e) => { e.stopPropagation(); deleteMut.mutate(t.id); }}
-                                                >
-                                                    <MdiIcon path={mdiDelete} size={16} />
-                                                </button>
+                                                />
                                             </div>
                                         </td>
                                     </tr>
@@ -220,14 +216,14 @@ export function WatchdogPage() {
                 title="Change History"
                 actions={
                     <div className={styles.timelineFilter}>
-                        <select
-                            className={styles.filterSelect}
+                        <Select
+                            size="small"
                             value={targetFilter ?? ''}
                             onChange={(e) => setTargetFilter(e.target.value || null)}
                         >
                             <option value="">All targets</option>
                             {targets.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
-                        </select>
+                        </Select>
                     </div>
                 }
             >

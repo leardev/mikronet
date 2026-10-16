@@ -16,6 +16,7 @@ import {
 } from 'recharts';
 import { mdiTrendingUp, mdiAccountMultiple, mdiFlash } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
+import { Tabs } from './ui';
 import styles from './TrafficTimeline.module.css';
 
 // Distinct palette for talkers (clients by IP)
@@ -126,30 +127,22 @@ export function TrafficTimeline({ hours, deviceId, externalOnly }: Props) {
         <div className={styles.wrapper}>
             {/* ── Header: tabs + peak stat ── */}
             <div className={styles.header}>
-                <div className={styles.tabBar}>
-                    <button
-                        className={`${styles.tab} ${mode === 'applications' ? styles.tabActive : ''}`}
-                        onClick={() => handleModeChange('applications')}
-                    >
-                        <MdiIcon path={mdiTrendingUp} size={13} />
-                        By Application
-                    </button>
-                    <button
-                        className={`${styles.tab} ${mode === 'talkers' ? styles.tabActive : ''}`}
-                        onClick={() => handleModeChange('talkers')}
-                    >
-                        <MdiIcon path={mdiAccountMultiple} size={13} />
-                        By Client
-                    </button>
-                </div>
-
-                {peakData && peakData.peakTime && (
-                    <div className={styles.peakStat}>
-                        <MdiIcon path={mdiFlash} size={12} className={styles.peakIcon} />
-                        <span className={styles.peakValue}>{formatBitsPerSec(peakData.peakBytesPerSec)}</span>
-                        <span className={styles.peakTime}>peak at {formatPeakTime(peakData.peakTime)}</span>
-                    </div>
-                )}
+                <Tabs
+                    size="small"
+                    value={mode}
+                    onChange={handleModeChange}
+                    items={[
+                        { id: 'applications', label: 'By Application', icon: mdiTrendingUp },
+                        { id: 'talkers', label: 'By Client', icon: mdiAccountMultiple },
+                    ]}
+                    trailing={peakData && peakData.peakTime && (
+                        <div className={styles.peakStat}>
+                            <MdiIcon path={mdiFlash} size={12} className={styles.peakIcon} />
+                            <span className={styles.peakValue}>{formatBitsPerSec(peakData.peakBytesPerSec)}</span>
+                            <span className={styles.peakTime}>peak at {formatPeakTime(peakData.peakTime)}</span>
+                        </div>
+                    )}
+                />
             </div>
 
             {/* ── Chart + legend ── */}
