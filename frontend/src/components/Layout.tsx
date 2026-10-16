@@ -16,6 +16,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
 import { useSignalR } from '../hooks/useSignalR';
 import { useModules } from '../hooks/useModules';
+import { useNewVersionAvailable } from '../hooks/useNewVersionAvailable';
 import type { ModuleId } from '../api';
 import styles from './Layout.module.css';
 
@@ -52,6 +53,7 @@ export function Layout() {
   const queryClient = useQueryClient();
   const { role, authEnabled, authenticated, loading: authLoading, username, fullName, email, signIn, signOut } = useAuth();
   const { theme, toggle: toggleTheme } = useTheme();
+  const newVersionAvailable = useNewVersionAvailable();
 
   // Real-time updates via SignalR
   useSignalR();
@@ -229,6 +231,16 @@ export function Layout() {
             </button>
           )}
           <span className={styles.breadcrumb}>{pageTitle}</span>
+          {newVersionAvailable && (
+            <button
+              className={styles.updateBtn}
+              onClick={() => window.location.reload()}
+              title="A new version has been deployed — reload to update"
+            >
+              <MdiIcon path={mdiRefresh} size={16} />
+              <span>{isMobile ? 'Update' : 'New version available — Reload'}</span>
+            </button>
+          )}
         </header>
         <main
           ref={contentRef}

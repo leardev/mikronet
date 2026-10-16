@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { execSync } from 'child_process'
 import { resolve } from 'path'
@@ -6,11 +6,25 @@ import { resolve } from 'path'
 const gitHash = process.env.GIT_HASH
   || (() => { try { return execSync('git rev-parse --short HEAD').toString().trim(); } catch { return 'dev'; } })();
 
+// Unique per build so redeploys of the same commit (or GIT_HASH=dev) are still detected
+const buildId = `${gitHash}-${Date.now().toString(36)}`;
+
+function versionFile(): Plugin {
+  return {
+    name: 'version-file',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ buildId }) });
+    },
+  };
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), versionFile()],
   define: {
     __GIT_HASH__: JSON.stringify(gitHash),
+    __BUILD_ID__: JSON.stringify(buildId),
   },
   build: {
     chunkSizeWarningLimit: 3000,

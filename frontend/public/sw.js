@@ -54,6 +54,9 @@ self.addEventListener('fetch', (event) => {
     // Skip cross-origin requests
     if (url.origin !== self.location.origin) return;
 
+    // Always hit the network so new deployments are detected
+    if (url.pathname === '/version.json') return;
+
     // API calls: network-first with offline fallback for cacheable endpoints
     if (url.pathname.startsWith('/api/')) {
         const isCacheable = CACHEABLE_API.some((p) => url.pathname.startsWith(p));

@@ -291,6 +291,28 @@ button.navItem {
   color: var(--text-primary);
 }
 
+.updateBtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin-left: auto;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: #fff;
+  background: var(--color-primary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease-out;
+}
+
+.updateBtn:hover {
+  background: var(--color-primary-hover);
+}
+
 .content {
   flex: 1;
   overflow-y: auto;
