@@ -1063,8 +1063,13 @@ public class IdsIncident
 
     public int? Port { get; set; }
 
+    public int? SourcePort { get; set; }
+
     [MaxLength(10)]
     public string? Protocol { get; set; }
+
+    /// <summary>True for port-forwarded flows from the internet; null when the source has no direction.</summary>
+    public bool? Inbound { get; set; }
 
     public DateTime FirstSeenAt { get; set; }
 
@@ -1088,24 +1093,44 @@ public class IdsIncident
 }
 
 /// <summary>
-/// Mutes findings that match every non-null field. A rule-only suppression disables that rule.
+/// Mutes findings that match every set field; an empty list or null means any. A rule-only
+/// suppression disables that rule.
 /// </summary>
 public class IdsSuppression
 {
     public Guid Id { get; set; }
 
-    [MaxLength(50)]
-    public string? RuleId { get; set; }
+    [MaxLength(100)]
+    public string? Name { get; set; }
 
-    /// <summary>Matches the incident's client MAC or IP.</summary>
-    [MaxLength(45)]
-    public string? Client { get; set; }
+    public bool Enabled { get; set; } = true;
+
+    public List<string> RuleIds { get; set; } = [];
+
+    /// <summary>Each matches the incident's client MAC or IP.</summary>
+    public List<string> Clients { get; set; } = [];
 
     /// <summary>Matches the peer IP exactly or the peer domain and its subdomains.</summary>
     [MaxLength(255)]
     public string? Peer { get; set; }
 
-    public int? Port { get; set; }
+    /// <summary>Destination ports, e.g. "22,80,6000-6100".</summary>
+    [MaxLength(200)]
+    public string? Ports { get; set; }
+
+    /// <summary>Source ports in the same format; findings without a single source port still match.</summary>
+    [MaxLength(200)]
+    public string? SourcePorts { get; set; }
+
+    [MaxLength(10)]
+    public string? Protocol { get; set; }
+
+    /// <summary>"inbound" or "outbound"; null for both.</summary>
+    [MaxLength(10)]
+    public string? Direction { get; set; }
+
+    /// <summary>Findings above this severity still get through; null mutes every severity.</summary>
+    public IdsSeverity? MaxSeverity { get; set; }
 
     [MaxLength(500)]
     public string? Reason { get; set; }

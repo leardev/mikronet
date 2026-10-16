@@ -69,7 +69,7 @@ public sealed class IdsService : BackgroundService
     private readonly Dictionary<string, OpenIncident> _open = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, (DateTime At, IReadOnlyList<IdsFinding> Findings)> _live = [];
     private readonly Dictionary<Guid, Dictionary<string, DateTime>> _flowFirstSeen = [];
-    private volatile IReadOnlyList<IdsSuppression> _suppressions = [];
+    private volatile IReadOnlyList<IdsMute> _suppressions = [];
     private volatile Roster _roster = Roster.Empty;
     private volatile bool _loaded;
     private bool _capWarned;
@@ -91,7 +91,8 @@ public sealed class IdsService : BackgroundService
         public string Detail = "";
         public Guid? DeviceId;
         public string? ClientKey, ClientIp, ClientMac, PeerIp, PeerDomain, Protocol;
-        public int? Port;
+        public int? Port, SourcePort;
+        public bool? Inbound;
         public DateTime FirstSeen, LastSeen, LastWritten;
         public int Hits;
         public double? Peak;
@@ -266,7 +267,9 @@ public sealed class IdsService : BackgroundService
                 PeerIp = f.PeerIp,
                 PeerDomain = f.PeerDomain,
                 Port = f.Port,
+                SourcePort = f.SourcePort,
                 Protocol = f.Protocol,
+                Inbound = f.Inbound,
                 FirstSeen = now,
                 LastSeen = now,
                 Hits = 1,
@@ -299,6 +302,8 @@ public sealed class IdsService : BackgroundService
         inc.PeerIp ??= f.PeerIp;
         inc.PeerDomain ??= f.PeerDomain;
         inc.Port ??= f.Port;
+        inc.SourcePort ??= f.SourcePort;
+        inc.Inbound ??= f.Inbound;
         inc.DeviceId ??= f.DeviceId;
 
         var isPeak = f.Metric is double m && (inc.Peak is null || m > inc.Peak);
@@ -322,31 +327,19 @@ public sealed class IdsService : BackgroundService
     // ── Suppressions ──
 
     public static bool Matches(IdsSuppression s, IdsFinding f, DateTime now) =>
-        Matches(s, f.RuleId, f.ClientKey, f.ClientIp, f.ClientMac, f.PeerIp, f.PeerDomain, f.Port, now);
+        IdsMute.Compile(s).Matches(IdsMuteTarget.Of(f), now);
 
-    public static bool Matches(IdsSuppression s, string ruleId, string? clientKey, string? clientIp, string? clientMac,
-        string? peerIp, string? peerDomain, int? port, DateTime now)
-    {
-        if (s.ExpiresAt is DateTime exp && exp <= now) return false;
-        if (s.RuleId != null && s.RuleId != ruleId) return false;
-        if (s.Client != null && !(SameText(s.Client, clientKey) || SameText(s.Client, clientIp) || SameText(s.Client, clientMac))) return false;
-        if (s.Port != null && s.Port != port) return false;
-        if (s.Peer != null && !(SameText(s.Peer, peerIp) || IsSameOrSubdomain(peerDomain, s.Peer))) return false;
-        return s.RuleId != null || s.Client != null || s.Peer != null || s.Port != null;
-    }
-
-    private static bool SameText(string value, string? candidate) =>
-        candidate != null && string.Equals(value, candidate, StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsSameOrSubdomain(string? domain, string parent) =>
-        domain != null && domain.EndsWith(parent, StringComparison.OrdinalIgnoreCase)
-        && (domain.Length == parent.Length || domain[^(parent.Length + 1)] == '.');
+    private static IdsMuteTarget TargetOf(OpenIncident inc) =>
+        new(inc.RuleId, inc.Severity, inc.ClientKey, inc.ClientIp, inc.ClientMac, inc.PeerIp, inc.PeerDomain,
+            inc.Port, inc.SourcePort, inc.Protocol, inc.Inbound);
 
     private bool IsSuppressed(IdsFinding f, DateTime now)
     {
         var list = _suppressions;
+        if (list.Count == 0) return false;
+        var target = IdsMuteTarget.Of(f);
         for (var i = 0; i < list.Count; i++)
-            if (Matches(list[i], f, now)) return true;
+            if (list[i].Matches(target, now)) return true;
         return false;
     }
 
@@ -356,13 +349,16 @@ public sealed class IdsService : BackgroundService
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var now = DateTime.UtcNow;
-        _suppressions = await db.IdsSuppressions.AsNoTracking().Where(s => s.ExpiresAt == null || s.ExpiresAt > now).ToListAsync(ct);
+        var rows = await db.IdsSuppressions.AsNoTracking().Where(s => s.Enabled && (s.ExpiresAt == null || s.ExpiresAt > now)).ToListAsync(ct);
+        _suppressions = [.. rows.Select(IdsMute.Compile)];
         var rules = _rules.Current;
         lock (_lock)
         {
             foreach (var inc in _open.Values)
-                inc.Suppressed = !rules.IsEnabled(inc.RuleId)
-                    || _suppressions.Any(s => Matches(s, inc.RuleId, inc.ClientKey, inc.ClientIp, inc.ClientMac, inc.PeerIp, inc.PeerDomain, inc.Port, now));
+            {
+                var target = TargetOf(inc);
+                inc.Suppressed = !rules.IsEnabled(inc.RuleId) || _suppressions.Any(s => s.Matches(target, now));
+            }
         }
     }
 
@@ -452,7 +448,9 @@ public sealed class IdsService : BackgroundService
                     PeerIp = i.PeerIp,
                     PeerDomain = i.PeerDomain,
                     Port = i.Port,
+                    SourcePort = i.SourcePort,
                     Protocol = i.Protocol,
+                    Inbound = i.Inbound,
                     FirstSeen = i.FirstSeenAt,
                     LastSeen = i.LastSeenAt,
                     LastWritten = i.LastSeenAt,
@@ -573,6 +571,7 @@ public sealed class IdsService : BackgroundService
         nameof(IdsIncident.Severity), nameof(IdsIncident.Title), nameof(IdsIncident.Detail),
         nameof(IdsIncident.ClientKey), nameof(IdsIncident.ClientIp), nameof(IdsIncident.ClientMac),
         nameof(IdsIncident.PeerIp), nameof(IdsIncident.PeerDomain), nameof(IdsIncident.Port),
+        nameof(IdsIncident.SourcePort), nameof(IdsIncident.Inbound),
         nameof(IdsIncident.LastSeenAt), nameof(IdsIncident.HitCount), nameof(IdsIncident.PeakMetric),
         nameof(IdsIncident.EvidenceJson), nameof(IdsIncident.ResolvedAt),
     ];
@@ -710,7 +709,9 @@ public sealed class IdsService : BackgroundService
         PeerIp = Clip(inc.PeerIp, 45),
         PeerDomain = Clip(inc.PeerDomain, 255),
         Port = inc.Port,
+        SourcePort = inc.SourcePort,
         Protocol = Clip(inc.Protocol, 10),
+        Inbound = inc.Inbound,
         FirstSeenAt = inc.FirstSeen,
         LastSeenAt = inc.LastSeen,
         ResolvedAt = resolve ? inc.LastSeen : null,

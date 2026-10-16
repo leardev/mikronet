@@ -104,7 +104,7 @@ public sealed class IdsServiceTests : IDisposable
     {
         using (var db = Db())
         {
-            db.IdsSuppressions.Add(new IdsSuppression { Id = Guid.NewGuid(), RuleId = IdsRuleCatalog.PortScan, Client = "AA:BB:CC:00:00:01" });
+            db.IdsSuppressions.Add(new IdsSuppression { Id = Guid.NewGuid(), RuleIds = [IdsRuleCatalog.PortScan], Clients = ["AA:BB:CC:00:00:01"] });
             await db.SaveChangesAsync();
         }
         await _service.ReloadSuppressionsAsync(CancellationToken.None);
@@ -192,16 +192,108 @@ public sealed class IdsServiceTests : IDisposable
     [InlineData(null, "192.168.1.10", null, 80, false)]
     public void Suppression_Matching(string? rule, string? client, string? peer, int? port, bool expected)
     {
-        var s = new IdsSuppression { RuleId = rule, Client = client, Peer = peer, Port = port };
+        var s = new IdsSuppression { RuleIds = rule != null ? [rule] : [], Clients = client != null ? [client] : [], Peer = peer, Ports = port?.ToString() };
         var f = Finding() with { PeerDomain = "cdn.example.com", Port = 443 };
 
         Assert.Equal(expected, IdsService.Matches(s, f, DateTime.UtcNow));
     }
 
+    [Theory]
+    [InlineData("22,443", true)]
+    [InlineData("400-500", true)]
+    [InlineData("80, 8000-9000", false)]
+    public void Suppression_PortListsAndRanges(string ports, bool expected)
+    {
+        var s = new IdsSuppression { Ports = ports };
+
+        Assert.Equal(expected, IdsService.Matches(s, Finding() with { Port = 443 }, DateTime.UtcNow));
+    }
+
+    [Theory]
+    [InlineData(50000, true)]
+    [InlineData(1234, false)]
+    [InlineData(null, true)]
+    public void Suppression_SourcePort_MatchesFindingsWithoutASingleSourcePort(int? sourcePort, bool expected)
+    {
+        var s = new IdsSuppression { SourcePorts = "49152-65535" };
+
+        Assert.Equal(expected, IdsService.Matches(s, Finding() with { SourcePort = sourcePort }, DateTime.UtcNow));
+    }
+
+    [Theory]
+    [InlineData("TCP", null, "TCP", false, true)]
+    [InlineData("UDP", null, "TCP", false, false)]
+    [InlineData(null, "outbound", "TCP", false, true)]
+    [InlineData(null, "inbound", "TCP", false, false)]
+    [InlineData(null, "inbound", "TCP", true, true)]
+    [InlineData(null, "outbound", "TCP", null, false)]
+    public void Suppression_ProtocolAndDirection(string? protocol, string? direction, string findingProtocol, bool? inbound, bool expected)
+    {
+        var s = new IdsSuppression { Protocol = protocol, Direction = direction };
+
+        Assert.Equal(expected, IdsService.Matches(s, Finding() with { Protocol = findingProtocol, Inbound = inbound }, DateTime.UtcNow));
+    }
+
+    [Theory]
+    [InlineData(IdsSeverity.Info, true)]
+    [InlineData(IdsSeverity.Warning, true)]
+    [InlineData(IdsSeverity.Critical, false)]
+    public void Suppression_MaxSeverity_LetsWorseFindingsThrough(IdsSeverity severity, bool expected)
+    {
+        var s = new IdsSuppression { RuleIds = [IdsRuleCatalog.PortScan], MaxSeverity = IdsSeverity.Warning };
+
+        Assert.Equal(expected, IdsService.Matches(s, Finding() with { Severity = severity }, DateTime.UtcNow));
+    }
+
+    [Fact]
+    public void Suppression_MultipleClientsAndRules_MatchAny()
+    {
+        var s = new IdsSuppression
+        {
+            RuleIds = [IdsRuleCatalog.HostSweep, IdsRuleCatalog.PortScan],
+            Clients = ["192.168.1.99", "aa:bb:cc:00:00:01"],
+        };
+
+        Assert.True(IdsService.Matches(s, Finding(), DateTime.UtcNow));
+    }
+
+    [Fact]
+    public void Suppression_Disabled_DoesNotMatch()
+    {
+        var s = new IdsSuppression { RuleIds = [IdsRuleCatalog.PortScan], Enabled = false };
+
+        Assert.False(IdsService.Matches(s, Finding(), DateTime.UtcNow));
+    }
+
+    [Fact]
+    public void Suppression_WithoutCriteria_NeverMatches()
+    {
+        Assert.False(IdsService.Matches(new IdsSuppression(), Finding(), DateTime.UtcNow));
+    }
+
+    [Theory]
+    [InlineData(" 443, 22,6000 - 6100,22", "22,443,6000-6100")]
+    [InlineData("", null)]
+    public void PortSpec_IsNormalized(string spec, string? expected)
+    {
+        Assert.Equal(expected, IdsMute.NormalizePorts(spec, out var error));
+        Assert.Null(error);
+    }
+
+    [Theory]
+    [InlineData("70000")]
+    [InlineData("100-50")]
+    [InlineData("ssh")]
+    public void PortSpec_RejectsInvalid(string spec)
+    {
+        Assert.Null(IdsMute.NormalizePorts(spec, out var error));
+        Assert.NotNull(error);
+    }
+
     [Fact]
     public void Suppression_Expired_DoesNotMatch()
     {
-        var s = new IdsSuppression { RuleId = IdsRuleCatalog.PortScan, ExpiresAt = DateTime.UtcNow.AddMinutes(-1) };
+        var s = new IdsSuppression { RuleIds = [IdsRuleCatalog.PortScan], ExpiresAt = DateTime.UtcNow.AddMinutes(-1) };
 
         Assert.False(IdsService.Matches(s, Finding(), DateTime.UtcNow));
     }

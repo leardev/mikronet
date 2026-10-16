@@ -217,6 +217,7 @@ public sealed partial class RouterLogAnalyzer(
                 $"{Plural(hits, "packet")} from {Plural(sources, "internet address", "internet addresses")} logged ({chain}), latest {src} → {dst}{(dport != null ? $":{dport}" : "")} {proto}")
             {
                 Protocol = proto.Length <= 10 ? proto : null,
+                Inbound = true,
                 Metric = hits,
                 Evidence = [evidence with { ClientIp = dst, PeerIp = src, Port = dport, Protocol = proto }],
                 AppendEvidence = true,
@@ -231,6 +232,7 @@ public sealed partial class RouterLogAnalyzer(
                 : $"{source} → {dst}{(dport != null ? $":{dport}" : "")} {proto} ({chain}, {Plural(hits, "packet")} logged)")
         {
             Protocol = proto.Length <= 10 ? proto : null,
+            Inbound = srcPublic,
             Port = ports == 1 ? dport : null,
             Metric = scan ? ports : hits,
             Evidence = [evidence with { ClientIp = srcPublic ? dst : src, PeerIp = srcPublic ? src : dst, Port = dport, Protocol = proto }],

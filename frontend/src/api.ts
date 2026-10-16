@@ -564,25 +564,48 @@ export interface IdsRuleFileStatusDto {
   customizedRules: string[];
 }
 
+export type IdsMuteDirection = 'inbound' | 'outbound';
+
 export interface IdsSuppressionDto {
   id: string;
-  ruleId: string | null;
-  client: string | null;
+  name: string | null;
+  enabled: boolean;
+  /** Empty means any rule. */
+  ruleIds: string[];
+  /** Client MACs or IPs; empty means any client. */
+  clients: string[];
+  /** IP, or hostname including its subdomains. */
   peer: string | null;
-  port: number | null;
+  /** Destination ports, e.g. "22,80,6000-6100". */
+  ports: string | null;
+  sourcePorts: string | null;
+  protocol: string | null;
+  /** Null for both directions. */
+  direction: IdsMuteDirection | null;
+  /** Findings above this severity are not muted; null mutes every severity. */
+  maxSeverity: IdsSeverity | null;
   reason: string | null;
   createdBy: string | null;
   createdAt: string;
   expiresAt: string | null;
 }
 
-export interface IdsSuppressionCreateDto {
-  ruleId?: string | null;
-  client?: string | null;
+export interface IdsSuppressionSaveDto {
+  name?: string | null;
+  enabled?: boolean;
+  ruleIds?: string[];
+  clients?: string[];
   peer?: string | null;
-  port?: number | null;
+  ports?: string | null;
+  sourcePorts?: string | null;
+  protocol?: string | null;
+  direction?: IdsMuteDirection | null;
+  maxSeverity?: IdsSeverity | null;
   reason?: string | null;
+  /** Null mutes until removed. */
   durationHours?: number | null;
+  /** On update: leave the expiry unchanged. */
+  keepExpiry?: boolean;
   acknowledgeOpen?: boolean;
 }
 
@@ -1000,7 +1023,8 @@ export const api = {
   reloadIdsRules: () => postJson<IdsRuleFileStatusDto>('/ids/rules/reload', {}),
   downloadEffectiveIdsRules: () => downloadFile(`${BASE}/ids/rules/effective`),
   getIdsSuppressions: () => fetchJson<IdsSuppressionDto[]>('/ids/suppressions'),
-  createIdsSuppression: (dto: IdsSuppressionCreateDto) => postJson<IdsSuppressionDto>('/ids/suppressions', dto),
+  createIdsSuppression: (dto: IdsSuppressionSaveDto) => postJson<IdsSuppressionDto>('/ids/suppressions', dto),
+  updateIdsSuppression: (id: string, dto: IdsSuppressionSaveDto) => putJson<IdsSuppressionDto>(`/ids/suppressions/${id}`, dto),
   deleteIdsSuppression: (id: string) => deleteReq(`/ids/suppressions/${id}`),
   getIdsFeeds: () => fetchJson<IdsFeedDto[]>('/ids/feeds'),
   setIdsFeedEnabled: (id: string, enabled: boolean) => putJson<IdsFeedDto[]>(`/ids/feeds/${id}?enabled=${enabled}`, {}),

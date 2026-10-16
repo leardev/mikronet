@@ -34,7 +34,11 @@ public sealed record IdsFinding(string Key, string RuleId, IdsSeverity Severity,
     public string? PeerIp { get; init; }
     public string? PeerDomain { get; init; }
     public int? Port { get; init; }
+    /// <summary>Client-side port when the whole finding shares one.</summary>
+    public int? SourcePort { get; init; }
     public string? Protocol { get; init; }
+    /// <summary>True for port-forwarded flows, false for outbound ones; null when mixed or not a flow.</summary>
+    public bool? Inbound { get; init; }
 
     /// <summary>Rule-specific magnitude; the evidence captured at the highest value is kept.</summary>
     public double? Metric { get; init; }

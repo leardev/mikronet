@@ -424,6 +424,66 @@
   color: var(--text-primary);
 }
 
+/* ── Mute editor ── */
+.muteEditor {
+  max-width: 680px;
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+}
+
+/* Modal body: scrolls on short screens, header and footer stay put */
+.muteEditor > :nth-child(2) {
+  overflow-y: auto;
+}
+
+.editorGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 16px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fieldWide {
+  grid-column: 1 / -1;
+}
+
+.fieldLabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.pickerRow {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.chipList {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+}
+
+.rowActions {
+  white-space: nowrap;
+}
+
+.table tbody td.wrapCell {
+  white-space: normal;
+  min-width: 140px;
+}
+
 /* ── Rules ── */
 .rulesError {
   display: flex;

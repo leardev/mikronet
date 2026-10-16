@@ -230,10 +230,10 @@ public class IdsController(
     public async Task<ActionResult<List<IdsRuleDto>>> GetRules()
     {
         var now = DateTime.UtcNow;
-        var mutedRules = await db.IdsSuppressions.AsNoTracking()
-            .Where(s => s.RuleId != null && s.Client == null && s.Peer == null && s.Port == null && (s.ExpiresAt == null || s.ExpiresAt > now))
-            .Select(s => s.RuleId!)
+        var active = await db.IdsSuppressions.AsNoTracking()
+            .Where(s => s.Enabled && (s.ExpiresAt == null || s.ExpiresAt > now))
             .ToListAsync();
+        var mutedRules = active.Where(IdsMute.IsRuleOnly).SelectMany(s => s.RuleIds).ToHashSet();
         var customized = ruleStore.Status.CustomizedRules;
         return Ok(ruleStore.Current.Rules
             .Select(r => new IdsRuleDto(r.Id, r.Title, r.Source, SeverityName(r.Severity), r.Description, mutedRules.Contains(r.Id),
@@ -266,50 +266,101 @@ public class IdsController(
 
     [HttpPost("suppressions")]
     [Authorize(Policy = AuthConstants.AdminPolicy)]
-    public async Task<ActionResult<IdsSuppressionDto>> CreateSuppression([FromBody] IdsSuppressionCreateDto dto)
+    public async Task<ActionResult<IdsSuppressionDto>> CreateSuppression([FromBody] IdsSuppressionSaveDto dto)
     {
-        var ruleId = Blank(dto.RuleId);
-        var client = Blank(dto.Client);
-        var peer = Blank(dto.Peer)?.ToLowerInvariant();
-        if (ruleId == null && client == null && peer == null && dto.Port == null)
-            return Problem(statusCode: 400, title: "A mute needs at least a rule, client, peer or port");
-        if (ruleId != null && ruleStore.Current.Find(ruleId) == null)
-            return Problem(statusCode: 400, title: $"Unknown rule '{ruleId}'");
-        if (client is { Length: > 45 } || peer is { Length: > 255 } || dto.Reason is { Length: > 500 })
-            return Problem(statusCode: 400, title: "Value too long");
-        if (dto.Port is < 0 or > 65535 || dto.DurationHours is <= 0 or > 24 * 3650)
-            return Problem(statusCode: 400, title: "Port or duration out of range");
-
         var now = DateTime.UtcNow;
-        var suppression = new IdsSuppression
-        {
-            Id = Guid.NewGuid(),
-            RuleId = ruleId,
-            Client = client?.Contains(':') == true && client.Length == 17 ? client.ToUpperInvariant() : client,
-            Peer = peer,
-            Port = dto.Port,
-            Reason = Blank(dto.Reason),
-            CreatedBy = CurrentUser(),
-            CreatedAt = now,
-            ExpiresAt = dto.DurationHours is int h ? now.AddHours(h) : null,
-        };
+        var suppression = new IdsSuppression { Id = Guid.NewGuid(), CreatedBy = CurrentUser(), CreatedAt = now };
+        if (Apply(suppression, dto, now) is { } error) return Problem(statusCode: 400, title: error);
         db.IdsSuppressions.Add(suppression);
 
-        if (dto.AcknowledgeOpen)
-        {
-            var user = CurrentUser();
-            var open = await db.IdsIncidents.Where(i => i.ResolvedAt == null && i.AcknowledgedAt == null).ToListAsync();
-            foreach (var i in open.Where(i => IdsService.Matches(suppression, i.RuleId, i.ClientKey, i.ClientIp, i.ClientMac, i.PeerIp, i.PeerDomain, i.Port, now)))
-            {
-                i.AcknowledgedAt = now;
-                i.AcknowledgedBy = user;
-            }
-        }
-
+        if (dto.AcknowledgeOpen) await AcknowledgeMatchingAsync(suppression, now);
         await AuditHelper.LogAsync(db, hub, HttpContext, "Create", "IdsSuppression", suppression.Id.ToString(), Describe(suppression));
         await db.SaveChangesAsync();
         await ids.ReloadSuppressionsAsync(HttpContext.RequestAborted);
         return CreatedAtAction(nameof(GetSuppressions), ToDto(suppression));
+    }
+
+    [HttpPut("suppressions/{id:guid}")]
+    [Authorize(Policy = AuthConstants.AdminPolicy)]
+    public async Task<ActionResult<IdsSuppressionDto>> UpdateSuppression(Guid id, [FromBody] IdsSuppressionSaveDto dto)
+    {
+        var suppression = await db.IdsSuppressions.FindAsync(id);
+        if (suppression is null) return NotFound();
+        var now = DateTime.UtcNow;
+        if (Apply(suppression, dto, now) is { } error) return Problem(statusCode: 400, title: error);
+
+        if (dto.AcknowledgeOpen) await AcknowledgeMatchingAsync(suppression, now);
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Update", "IdsSuppression", id.ToString(), Describe(suppression));
+        await db.SaveChangesAsync();
+        await ids.ReloadSuppressionsAsync(HttpContext.RequestAborted);
+        return Ok(ToDto(suppression));
+    }
+
+    /// <summary>Validates <paramref name="dto"/> and copies it onto the row; returns the problem, if any.</summary>
+    private string? Apply(IdsSuppression s, IdsSuppressionSaveDto dto, DateTime now)
+    {
+        var ruleIds = (dto.RuleIds ?? []).Select(Blank).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+        var clients = (dto.Clients ?? []).Select(Blank).OfType<string>()
+            .Select(c => c.Contains(':') && c.Length == 17 ? c.ToUpperInvariant() : c)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var peer = Blank(dto.Peer)?.ToLowerInvariant();
+        var name = Blank(dto.Name);
+        var reason = Blank(dto.Reason);
+
+        if (ruleIds.Count > 100 || clients.Count > 100) return "At most 100 rules and 100 clients";
+        if (ruleIds.FirstOrDefault(r => ruleStore.Current.Find(r) == null) is { } unknown) return $"Unknown rule '{unknown}'";
+        if (clients.Any(c => c.Length > 45) || peer is { Length: > 255 } || name is { Length: > 100 } || reason is { Length: > 500 })
+            return "Value too long";
+
+        var ports = IdsMute.NormalizePorts(dto.Ports, out var portError);
+        if (portError != null) return $"Destination port: {portError}";
+        var sourcePorts = IdsMute.NormalizePorts(dto.SourcePorts, out var sourcePortError);
+        if (sourcePortError != null) return $"Source port: {sourcePortError}";
+        if (ports is { Length: > 200 } || sourcePorts is { Length: > 200 }) return "Port list too long";
+
+        var protocol = Blank(dto.Protocol)?.ToUpperInvariant();
+        if (protocol is "ANY") protocol = null;
+        if (protocol != null && !IdsMute.Protocols.Contains(protocol)) return $"Protocol must be one of {string.Join(", ", IdsMute.Protocols)}";
+
+        var direction = Blank(dto.Direction)?.ToLowerInvariant();
+        if (direction is "any" or "both") direction = null;
+        if (direction is not (null or IdsMute.Inbound or IdsMute.Outbound)) return "Direction must be inbound or outbound";
+
+        IdsSeverity? maxSeverity = null;
+        if (Blank(dto.MaxSeverity) is { } severityText && !severityText.Equals("any", StringComparison.OrdinalIgnoreCase))
+        {
+            if (ParseSeverity(severityText) is not IdsSeverity parsed) return "Severity must be info, warning or critical";
+            maxSeverity = parsed;
+        }
+
+        if (!dto.KeepExpiry && dto.DurationHours is <= 0 or > 24 * 3650) return "Duration out of range";
+
+        s.Name = name;
+        s.Enabled = dto.Enabled;
+        s.RuleIds = ruleIds;
+        s.Clients = clients;
+        s.Peer = peer;
+        s.Ports = ports;
+        s.SourcePorts = sourcePorts;
+        s.Protocol = protocol;
+        s.Direction = direction;
+        s.MaxSeverity = maxSeverity;
+        s.Reason = reason;
+        if (!dto.KeepExpiry) s.ExpiresAt = dto.DurationHours is int h ? now.AddHours(h) : null;
+
+        return IdsMute.HasCriteria(s) ? null : "A mute needs at least a rule, client, peer, port, protocol, direction or severity";
+    }
+
+    private async Task AcknowledgeMatchingAsync(IdsSuppression suppression, DateTime now)
+    {
+        var mute = IdsMute.Compile(suppression);
+        var user = CurrentUser();
+        var open = await db.IdsIncidents.Where(i => i.ResolvedAt == null && i.AcknowledgedAt == null).ToListAsync();
+        foreach (var i in open.Where(i => mute.Matches(IdsMuteTarget.Of(i), now)))
+        {
+            i.AcknowledgedAt = now;
+            i.AcknowledgedBy = user;
+        }
     }
 
     [HttpDelete("suppressions/{id:guid}")]
@@ -427,7 +478,8 @@ public class IdsController(
     }
 
     private static IdsSuppressionDto ToDto(IdsSuppression s) =>
-        new(s.Id, s.RuleId, s.Client, s.Peer, s.Port, s.Reason, s.CreatedBy, s.CreatedAt, s.ExpiresAt);
+        new(s.Id, s.Name, s.Enabled, [.. s.RuleIds], [.. s.Clients], s.Peer, s.Ports, s.SourcePorts, s.Protocol, s.Direction,
+            s.MaxSeverity is IdsSeverity max ? SeverityName(max) : null, s.Reason, s.CreatedBy, s.CreatedAt, s.ExpiresAt);
 
     private List<IdsFeedDto> FeedDtos() => [.. threatIntel.GetStatus().Select(s => new IdsFeedDto(
         s.Feed.Id, s.Feed.Name, s.Feed.Description, s.Feed.Kind.ToString(), SeverityName(s.Feed.Severity), s.Feed.InfoUrl,
@@ -436,10 +488,16 @@ public class IdsController(
     private static string Describe(IdsSuppression s) =>
         string.Join(", ", new[]
         {
-            s.RuleId != null ? $"rule {s.RuleId}" : null,
-            s.Client != null ? $"client {s.Client}" : null,
+            s.Name != null ? $"\"{s.Name}\"" : null,
+            s.Enabled ? null : "disabled",
+            s.RuleIds.Count > 0 ? $"rules {string.Join("/", s.RuleIds)}" : null,
+            s.Clients.Count > 0 ? $"clients {string.Join("/", s.Clients)}" : null,
             s.Peer != null ? $"peer {s.Peer}" : null,
-            s.Port != null ? $"port {s.Port}" : null,
+            s.Ports != null ? $"port {s.Ports}" : null,
+            s.SourcePorts != null ? $"source port {s.SourcePorts}" : null,
+            s.Protocol != null ? $"protocol {s.Protocol}" : null,
+            s.Direction,
+            s.MaxSeverity is IdsSeverity max ? $"up to {SeverityName(max)}" : null,
         }.Where(p => p != null));
 
     public static string SeverityName(IdsSeverity s) => s.ToString().ToLowerInvariant();

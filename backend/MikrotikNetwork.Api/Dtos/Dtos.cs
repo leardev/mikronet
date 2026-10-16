@@ -832,23 +832,41 @@ public record IdsRuleFileStatusDto(string? Path, bool Exists, DateTime LoadedAt,
 
 public record IdsSuppressionDto(
     Guid Id,
-    string? RuleId,
-    string? Client,
+    string? Name,
+    bool Enabled,
+    // Empty means any rule / any client
+    List<string> RuleIds,
+    List<string> Clients,
     string? Peer,
-    int? Port,
+    // e.g. "22,80,6000-6100"
+    string? Ports,
+    string? SourcePorts,
+    string? Protocol,
+    // "inbound", "outbound" or null for both
+    string? Direction,
+    // Findings above this severity are not muted; null mutes every severity
+    string? MaxSeverity,
     string? Reason,
     string? CreatedBy,
     DateTime CreatedAt,
     DateTime? ExpiresAt);
 
-public record IdsSuppressionCreateDto(
-    string? RuleId,
-    string? Client,
-    string? Peer,
-    int? Port,
-    string? Reason,
+public record IdsSuppressionSaveDto(
+    string? Name = null,
+    bool Enabled = true,
+    List<string>? RuleIds = null,
+    List<string>? Clients = null,
+    string? Peer = null,
+    string? Ports = null,
+    string? SourcePorts = null,
+    string? Protocol = null,
+    string? Direction = null,
+    string? MaxSeverity = null,
+    string? Reason = null,
     // Mute for this many hours; null mutes until removed
-    int? DurationHours,
+    int? DurationHours = null,
+    // On update: leave the expiry as it is and ignore DurationHours
+    bool KeepExpiry = false,
     // Also acknowledge matching incidents that are still open
     bool AcknowledgeOpen = true);
 
