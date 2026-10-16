@@ -16,7 +16,8 @@ namespace MikrotikNetwork.Api.Services;
 /// </summary>
 public class NetworkReportService(
     IServiceScopeFactory scopeFactory,
-    ILogger<NetworkReportService> logger) : BackgroundService
+    ILogger<NetworkReportService> logger,
+    ModuleSettings? modules = null) : BackgroundService
 {
     private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(1);
     private static readonly TimeSpan ReportPeriod = TimeSpan.FromDays(7);
@@ -29,7 +30,8 @@ public class NetworkReportService(
         {
             try
             {
-                await GenerateDueReportsAsync(DateTime.UtcNow, stoppingToken);
+                if (modules == null || (await modules.GetAsync(stoppingToken)).Reports)
+                    await GenerateDueReportsAsync(DateTime.UtcNow, stoppingToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

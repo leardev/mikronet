@@ -55,13 +55,17 @@ public sealed class RouterOsPoller : IDevicePoller
         // DHCP hostnames
         var dhcpLeases = await FetchDhcpHostnamesAsync(client, ct);
 
-        // LLDP/CDP neighbors
-        var interfaceTypes = await FetchInterfaceTypesAsync(client, ct);
-        var neighbors = await PollNeighborsAsync(client, interfaceTypes, ct);
-
-        // Layer 2: forwarding table and VLAN layout
-        var bridgeHosts = await PollBridgeHostsAsync(client, ct);
-        var vlans = await PollVlansAsync(client, interfaceTypes, ct);
+        // LLDP/CDP neighbors, forwarding table and VLAN layout (topology only)
+        List<PolledNeighbor> neighbors = [];
+        List<PolledBridgeHost> bridgeHosts = [];
+        List<PolledVlan> vlans = [];
+        if (context.CollectTopology)
+        {
+            var interfaceTypes = await FetchInterfaceTypesAsync(client, ct);
+            neighbors = await PollNeighborsAsync(client, interfaceTypes, ct);
+            bridgeHosts = await PollBridgeHostsAsync(client, ct);
+            vlans = await PollVlansAsync(client, interfaceTypes, ct);
+        }
 
         // WAN info (routers only)
         PolledWanInfo? wanInfo = null;

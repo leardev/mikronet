@@ -20,6 +20,7 @@ public partial class DevicePollingService(
     CredentialProtectionService credentials,
     AlertService alertService,
     IdsService ids,
+    ModuleSettings moduleSettings,
     IHttpClientFactory httpClientFactory,
     IHubContext<NetworkHub> hub,
     ILogger<DevicePollingService> logger) : BackgroundService
@@ -155,6 +156,7 @@ public partial class DevicePollingService(
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var devices = await db.Devices.ToListAsync(ct);
+        await moduleSettings.GetAsync(ct);
 
         PruneRemovedDeviceState(devices.Select(d => d.Id).ToHashSet());
 
@@ -324,6 +326,7 @@ public partial class DevicePollingService(
             _deviceLastPollTime[device.Id] = now;
 
             var password = credentials.Unprotect(device.EncryptedPassword);
+            var modules = moduleSettings.Current;
 
             // Prepare cross-device data for switch ARP enrichment
             IReadOnlyDictionary<string, KnownMacInfo>? knownMacIps = null;
@@ -342,7 +345,7 @@ public partial class DevicePollingService(
             }
 
             // --- Poll device via the interface ---
-            var result = await poller.PollAsync(new DevicePollContext(device, password, knownMacIps), ct);
+            var result = await poller.PollAsync(new DevicePollContext(device, password, knownMacIps, CollectTopology: modules.Topology), ct);
 
             // --- Apply system info to Device entity ---
             if (result.CpuUsage.HasValue) device.CpuUsage = result.CpuUsage.Value;
@@ -362,7 +365,7 @@ public partial class DevicePollingService(
             var secondaryIpsByMac = await PersistArpEntriesAsync(db, device, result.ArpEntries, ct);
 
             // Switches' ARP rows are partly borrowed from other devices, so only a router's own table is evidence
-            if (device.DeviceType == DeviceType.RouterOsRouter)
+            if (device.DeviceType == DeviceType.RouterOsRouter && modules.Security)
                 ids.ObserveArp(device.Id, result.ArpEntries, now);
 
             // --- Apply DHCP hostnames to ARP entries, and build IP → MAC lookup ---
@@ -423,17 +426,17 @@ public partial class DevicePollingService(
             {
                 rosClient = await ros.GetConnectionAsync(device, password, ct);
 
-                // DNS cache enrichment (if enabled)
+                // DNS cache enrichment (if enabled) — names flows and, as a fallback, static-IP clients
                 var dnsEnrichment = await db.AppSettings.FindAsync(["traffic.dnsEnrichment"], ct);
-                if (dnsEnrichment == null || dnsEnrichment.Value == "true")
+                if ((dnsEnrichment == null || dnsEnrichment.Value == "true") && (modules.NeedsFlowDetails || modules.Clients))
                     await PollDnsCacheAsync(rosClient, ct);
 
                 // Connection tracking → Traffic + Geo + per-client bandwidth
                 (perClientBytes, localSubnets, routerOwnBytes) = await PollConnectionsWithClientBytesAsync(
                     rosClient, db, device, result.LanInterfaces.ToHashSet(StringComparer.OrdinalIgnoreCase),
-                    result.OwnIpAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase), ipToMac, elapsedSeconds, ct);
+                    result.OwnIpAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase), ipToMac, elapsedSeconds, modules, ct);
 
-                if (device.DeviceType == DeviceType.RouterOsRouter)
+                if (device.DeviceType == DeviceType.RouterOsRouter && modules.Security)
                     await PollAddressListsAsync(rosClient, device, ct);
             }
 
@@ -444,11 +447,14 @@ public partial class DevicePollingService(
                 perClientBytes, localSubnets, routerOwnBytes,
                 result.OwnIpAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase),
                 result.UnresolvedArpIps.ToHashSet(StringComparer.OrdinalIgnoreCase),
-                secondaryIpsByMac, elapsedSeconds, rosClient, ct);
+                secondaryIpsByMac, elapsedSeconds, rosClient, modules.Clients, ct);
 
             // --- Persist topology from neighbors ---
-            await PersistTopologyAsync(db, device, result.Neighbors, ct);
-            await PersistLayer2Async(db, device, result.BridgeHosts, result.Vlans, ct);
+            if (modules.Topology)
+            {
+                await PersistTopologyAsync(db, device, result.Neighbors, ct);
+                await PersistLayer2Async(db, device, result.BridgeHosts, result.Vlans, ct);
+            }
 
             device.Status = DeviceStatus.Online;
             device.LastSeenAt = DateTime.UtcNow;
@@ -916,23 +922,37 @@ public partial class DevicePollingService(
     // ========== Connection Tracking → Traffic + Geo + Per-Client Bytes ==========
 
     private async Task<(Dictionary<string, (long TxBytes, long RxBytes)>, List<(byte[] Network, int Prefix)>, (long TxBytes, long RxBytes))> PollConnectionsWithClientBytesAsync(
-        RouterOsClient client, AppDbContext db, Device device, HashSet<string> lanInterfaces, HashSet<string> routerOwnIps, Dictionary<string, string> ipToMac, double elapsedSeconds, CancellationToken ct)
+        RouterOsClient client, AppDbContext db, Device device, HashSet<string> lanInterfaces, HashSet<string> routerOwnIps, Dictionary<string, string> ipToMac, double elapsedSeconds, ModuleState modules, CancellationToken ct)
     {
         var perClientBytes = new Dictionary<string, (long TxBytes, long RxBytes)>(StringComparer.OrdinalIgnoreCase);
         List<(byte[] Network, int Prefix)> localSubnets = [];
         long routerTxBytes = 0, routerRxBytes = 0;
 
-        // Switches don't perform IP routing — their firewall connection table is empty or
-        // reflects only management traffic. Skip connection tracking entirely for switches
-        // so they don't pollute geo/app traffic data or the live map view.
-        if (device.DeviceType == DeviceType.RouterOsSwitch)
+        if (!modules.Connections)
         {
             _activeConnections.TryRemove(device.Id, out _);
             _closedConnections.TryRemove(device.Id, out _);
             _connLastActive.TryRemove(device.Id, out _);
+        }
+        if (!modules.Map) _activeGeoCountries = [];
+
+        // Switches don't perform IP routing — their firewall connection table is empty or
+        // reflects only management traffic. Skip connection tracking entirely for switches
+        // so they don't pollute geo/app traffic data or the live map view.
+        // Likewise when no enabled module uses the table: it is the largest thing we read from the router.
+        if (device.DeviceType == DeviceType.RouterOsSwitch || !modules.NeedsConnectionTable)
+        {
+            _activeConnections.TryRemove(device.Id, out _);
+            _closedConnections.TryRemove(device.Id, out _);
+            _connLastActive.TryRemove(device.Id, out _);
+            // Stale byte baselines would turn into one huge delta once the table is read again
+            _prevConnectionBytes.TryRemove(device.Id, out _);
             localSubnets = await FetchLocalSubnetsAsync(client, lanInterfaces, ct);
             return (perClientBytes, localSubnets, (routerTxBytes, routerRxBytes));
         }
+
+        var flowDetails = modules.NeedsFlowDetails;
+        var writeTraffic = modules.WritesTrafficEntries;
 
         try
         {
@@ -1084,45 +1104,54 @@ public partial class DevicePollingService(
                 var clientIp = isDstNat ? dstNatLocalIp! : srcIp;
                 var peerIp = isDstNat ? srcIp : dstIp;
                 var isRouterOwn = routerOwnIps.Contains(clientIp);
-                var geo = geoIp.Lookup(peerIp);
 
-                // Resolve peer domain from DNS cache (PTR lookups are batched after the loop)
-                _dnsReverseMap.TryGetValue(peerIp, out var dns);
-                var dstDomain = dns.Name;
+                GeoIpResult? geo = null;
+                string? dstDomain = null;
+                string app = "";
+                int? srcPort = null;
+                if (flowDetails)
+                {
+                    geo = geoIp.Lookup(peerIp);
 
-                // Client's local (ephemeral) port. Most services are identified by destination
-                // port, but a few pin a fixed source port instead (e.g. some UDP game protocols).
-                int? srcPort = int.TryParse(srcPortStr, out var spNum) ? spNum : null;
+                    // Resolve peer domain from DNS cache (PTR lookups are batched after the loop)
+                    _dnsReverseMap.TryGetValue(peerIp, out var dns);
+                    dstDomain = dns.Name;
 
-                // Classify application — done for every active connection (not just those with
-                // new bytes) so the live connection view can label idle connections too.
-                // Entries whose PTR lookup only completes later are re-classified in the second pass below.
-                var app = ApplicationClassifier.Classify(proto, dstPort, geo?.AsName, geo?.AsDomain, dstDomain, dns.FromPtr, srcPort);
+                    // Client's local (ephemeral) port. Most services are identified by destination
+                    // port, but a few pin a fixed source port instead (e.g. some UDP game protocols).
+                    srcPort = int.TryParse(srcPortStr, out var spNum) ? spNum : null;
 
+                    // Classify application — done for every active connection (not just those with
+                    // new bytes) so the live connection view can label idle connections too.
+                    // Entries whose PTR lookup only completes later are re-classified in the second pass below.
+                    app = ApplicationClassifier.Classify(proto, dstPort, geo?.AsName, geo?.AsDomain, dstDomain, dns.FromPtr, srcPort);
+
+                    var asName = geo?.AsName;
+
+                    // Live connection snapshot — includes idle connections so the view mirrors
+                    // the router's actual connection table.
+                    var connAggKey = (clientIp, peerIp, dstPort ?? 0, proto.ToUpperInvariant());
+                    ipToMac.TryGetValue(clientIp, out var clientMac);
+                    var timeout = ParseRouterOsDuration(timeoutRaw);
+                    if (liveConns.TryGetValue(connAggKey, out var lc))
+                    {
+                        liveConns[connAggKey] = (lc.Mac ?? clientMac, lc.Domain ?? dstDomain, lc.App, lc.AsName ?? asName,
+                            lc.AsDomain ?? geo?.AsDomain, lc.CountryCode, lc.CountryName,
+                            lc.Tx + totalTx, lc.Rx + totalRx, lc.DeltaTx + deltaForTx, lc.DeltaRx + deltaForRx,
+                            lc.Count + 1, lc.TcpState ?? tcpState, lc.IsRouterOwn,
+                            // Ephemeral source ports differ per connection — only keep a shared one
+                            lc.SrcPort == srcPort ? lc.SrcPort : null, lc.HasNewConn || isNewConn,
+                            // Freshest member wins: the aggregate lives as long as its longest-lived connection
+                            lc.Timeout is null || timeout > lc.Timeout ? timeout : lc.Timeout, lc.IsInbound);
+                    }
+                    else
+                    {
+                        liveConns[connAggKey] = (clientMac, dstDomain, app, asName, geo?.AsDomain,
+                            geo?.CountryCode == "??" ? null : geo?.CountryCode, geo?.CountryName,
+                            totalTx, totalRx, deltaForTx, deltaForRx, 1, tcpState, isRouterOwn, srcPort, isNewConn, timeout, isDstNat);
+                    }
+                }
                 var dstAsn = geo?.AsName;
-
-                // Live connection snapshot — includes idle connections so the view mirrors
-                // the router's actual connection table.
-                var connAggKey = (clientIp, peerIp, dstPort ?? 0, proto.ToUpperInvariant());
-                ipToMac.TryGetValue(clientIp, out var clientMac);
-                var timeout = ParseRouterOsDuration(timeoutRaw);
-                if (liveConns.TryGetValue(connAggKey, out var lc))
-                {
-                    liveConns[connAggKey] = (lc.Mac ?? clientMac, lc.Domain ?? dstDomain, lc.App, lc.AsName ?? dstAsn,
-                        lc.AsDomain ?? geo?.AsDomain, lc.CountryCode, lc.CountryName,
-                        lc.Tx + totalTx, lc.Rx + totalRx, lc.DeltaTx + deltaForTx, lc.DeltaRx + deltaForRx,
-                        lc.Count + 1, lc.TcpState ?? tcpState, lc.IsRouterOwn,
-                        // Ephemeral source ports differ per connection — only keep a shared one
-                        lc.SrcPort == srcPort ? lc.SrcPort : null, lc.HasNewConn || isNewConn,
-                        // Freshest member wins: the aggregate lives as long as its longest-lived connection
-                        lc.Timeout is null || timeout > lc.Timeout ? timeout : lc.Timeout, lc.IsInbound);
-                }
-                else
-                {
-                    liveConns[connAggKey] = (clientMac, dstDomain, app, dstAsn, geo?.AsDomain,
-                        geo?.CountryCode == "??" ? null : geo?.CountryCode, geo?.CountryName,
-                        totalTx, totalRx, deltaForTx, deltaForRx, 1, tcpState, isRouterOwn, srcPort, isNewConn, timeout, isDstNat);
-                }
 
                 // Skip if no new bytes (connection was already tracked)
                 if (deltaForTx == 0 && deltaForRx == 0) continue;
@@ -1150,21 +1179,24 @@ public partial class DevicePollingService(
                 }
 
                 // Aggregate DELTA traffic by app + client IP + destination domain
-                var aggKey = (app, clientIp, dstDomain);
-                if (!trafficAgg.TryGetValue(aggKey, out var existingTraffic))
+                if (writeTraffic)
                 {
-                    trafficAgg[aggKey] = (proto.ToUpperInvariant(), dstPort ?? 0, srcPort ?? 0, peerIp, dstDomain, dstAsn, deltaForTx, deltaForRx, isRouterOwn);
-                }
-                else
-                {
-                    trafficAgg[aggKey] = (existingTraffic.Protocol, existingTraffic.Port, existingTraffic.SrcPort, existingTraffic.DstIp,
-                        existingTraffic.DstDomain, existingTraffic.DstAsn ?? dstAsn,
-                        existingTraffic.TxBytes + deltaForTx, existingTraffic.RxBytes + deltaForRx, existingTraffic.IsRouterOwn || isRouterOwn);
+                    var aggKey = (app, clientIp, dstDomain);
+                    if (!trafficAgg.TryGetValue(aggKey, out var existingTraffic))
+                    {
+                        trafficAgg[aggKey] = (proto.ToUpperInvariant(), dstPort ?? 0, srcPort ?? 0, peerIp, dstDomain, dstAsn, deltaForTx, deltaForRx, isRouterOwn);
+                    }
+                    else
+                    {
+                        trafficAgg[aggKey] = (existingTraffic.Protocol, existingTraffic.Port, existingTraffic.SrcPort, existingTraffic.DstIp,
+                            existingTraffic.DstDomain, existingTraffic.DstAsn ?? dstAsn,
+                            existingTraffic.TxBytes + deltaForTx, existingTraffic.RxBytes + deltaForRx, existingTraffic.IsRouterOwn || isRouterOwn);
+                    }
                 }
 
                 // Aggregate DELTA geo traffic — skip router-originated to avoid
                 // double-counting VPN tunnels (client traffic already counted under the client)
-                if (!isRouterOwn && geo != null && geo.CountryCode != "??")
+                if (modules.Map && !isRouterOwn && geo != null && geo.CountryCode != "??")
                 {
                     if (!geoAgg.TryGetValue(geo.CountryCode, out var geoEntry))
                     {
@@ -1257,7 +1289,8 @@ public partial class DevicePollingService(
             // Publish live geo snapshot — rolled up from the same connection snapshot the live
             // connections view uses. Router-originated traffic is excluded to avoid
             // double-counting VPN/NAT tunnels.
-            _activeGeoCountries = liveConns.Values
+            if (modules.Map)
+                _activeGeoCountries = liveConns.Values
                 .Where(c => !c.IsRouterOwn && c.CountryCode != null)
                 .GroupBy(c => c.CountryCode!)
                 .Select(g => new ActiveGeoCountryDto(
@@ -1270,75 +1303,84 @@ public partial class DevicePollingService(
                 .ToList();
 
             // Publish live connection snapshot — capped so busy routers can't blow up the payload.
-            var snapshotTime = DateTime.UtcNow;
-            var lastActive = _connLastActive.GetOrAdd(device.Id, _ => new ConcurrentDictionary<string, DateTime>());
-            var allOpenConnections = liveConns
-                .Select(kv =>
+            if (modules.Connections || modules.Security)
+            {
+                var snapshotTime = DateTime.UtcNow;
+                var lastActive = _connLastActive.GetOrAdd(device.Id, _ => new ConcurrentDictionary<string, DateTime>());
+                var allOpenConnections = liveConns
+                    .Select(kv =>
+                    {
+                        var key = $"{kv.Key.ClientIp}|{kv.Key.PeerIp}|{kv.Key.Port}|{kv.Key.Proto}";
+                        // Byte deltas are only available from a connection's second poll onwards, so a
+                        // freshly established connection counts as active even though its delta is 0.
+                        var isActive = kv.Value.DeltaTx + kv.Value.DeltaRx > 0 || kv.Value.HasNewConn;
+                        if (isActive || !lastActive.ContainsKey(key)) lastActive[key] = snapshotTime;
+                        double? idleSeconds = lastActive.TryGetValue(key, out var seen)
+                            ? (snapshotTime - seen).TotalSeconds
+                            : null;
+
+                        return new ActiveConnectionDto(
+                            Id: $"{device.Id}|{key}",
+                            DeviceId: device.Id,
+                            DeviceName: device.Name,
+                            Protocol: kv.Key.Proto,
+                            ClientIp: kv.Key.ClientIp,
+                            ClientMac: kv.Value.Mac,
+                            ClientName: null,
+                            ClientIcon: null,
+                            ClientId: null,
+                            PeerIp: kv.Key.PeerIp,
+                            Port: kv.Key.Port == 0 ? null : kv.Key.Port,
+                            SourcePort: kv.Value.SrcPort,
+                            Domain: kv.Value.Domain,
+                            Application: kv.Value.App,
+                            AsName: kv.Value.AsName,
+                            AsDomain: kv.Value.AsDomain,
+                            CountryCode: kv.Value.CountryCode,
+                            CountryName: kv.Value.CountryName,
+                            TxBytes: kv.Value.Tx,
+                            RxBytes: kv.Value.Rx,
+                            TotalBytes: kv.Value.Tx + kv.Value.Rx,
+                            TxRate: (long)(kv.Value.DeltaTx / elapsedSeconds),
+                            RxRate: (long)(kv.Value.DeltaRx / elapsedSeconds),
+                            ConnectionCount: kv.Value.Count,
+                            TcpState: kv.Value.TcpState,
+                            IsRouterOriginated: kv.Value.IsRouterOwn,
+                            IsActive: isActive,
+                            IdleSeconds: idleSeconds,
+                            IsOpen: true,
+                            ClosedSeconds: null,
+                            TimeoutSeconds: kv.Value.Timeout,
+                            IsInbound: kv.Value.IsInbound);
+                    })
+                    .OrderByDescending(c => c.TotalBytes)
+                    .ToList();
+
+                // IDS rules see the whole table; only the published snapshot is capped
+                IReadOnlySet<string> flagged = modules.Security
+                    ? ids.EvaluateConnections(device.Id, allOpenConnections, snapshotTime)
+                    : new HashSet<string>();
+
+                if (modules.Connections)
                 {
-                    var key = $"{kv.Key.ClientIp}|{kv.Key.PeerIp}|{kv.Key.Port}|{kv.Key.Proto}";
-                    // Byte deltas are only available from a connection's second poll onwards, so a
-                    // freshly established connection counts as active even though its delta is 0.
-                    var isActive = kv.Value.DeltaTx + kv.Value.DeltaRx > 0 || kv.Value.HasNewConn;
-                    if (isActive || !lastActive.ContainsKey(key)) lastActive[key] = snapshotTime;
-                    double? idleSeconds = lastActive.TryGetValue(key, out var seen)
-                        ? (snapshotTime - seen).TotalSeconds
-                        : null;
+                    var openConnections = allOpenConnections.Count <= MaxLiveConnections
+                        ? allOpenConnections
+                        : [.. allOpenConnections.Take(MaxLiveConnections),
+                           .. allOpenConnections.Skip(MaxLiveConnections).Where(c => flagged.Contains(c.Id)).Take(MaxFlaggedBeyondCap)];
 
-                    return new ActiveConnectionDto(
-                        Id: $"{device.Id}|{key}",
-                        DeviceId: device.Id,
-                        DeviceName: device.Name,
-                        Protocol: kv.Key.Proto,
-                        ClientIp: kv.Key.ClientIp,
-                        ClientMac: kv.Value.Mac,
-                        ClientName: null,
-                        ClientIcon: null,
-                        ClientId: null,
-                        PeerIp: kv.Key.PeerIp,
-                        Port: kv.Key.Port == 0 ? null : kv.Key.Port,
-                        SourcePort: kv.Value.SrcPort,
-                        Domain: kv.Value.Domain,
-                        Application: kv.Value.App,
-                        AsName: kv.Value.AsName,
-                        AsDomain: kv.Value.AsDomain,
-                        CountryCode: kv.Value.CountryCode,
-                        CountryName: kv.Value.CountryName,
-                        TxBytes: kv.Value.Tx,
-                        RxBytes: kv.Value.Rx,
-                        TotalBytes: kv.Value.Tx + kv.Value.Rx,
-                        TxRate: (long)(kv.Value.DeltaTx / elapsedSeconds),
-                        RxRate: (long)(kv.Value.DeltaRx / elapsedSeconds),
-                        ConnectionCount: kv.Value.Count,
-                        TcpState: kv.Value.TcpState,
-                        IsRouterOriginated: kv.Value.IsRouterOwn,
-                        IsActive: isActive,
-                        IdleSeconds: idleSeconds,
-                        IsOpen: true,
-                        ClosedSeconds: null,
-                        TimeoutSeconds: kv.Value.Timeout,
-                        IsInbound: kv.Value.IsInbound);
-                })
-                .OrderByDescending(c => c.TotalBytes)
-                .ToList();
+                    // Must run before the snapshot is replaced — it diffs against the previous one.
+                    var closedConnections = TrackClosedConnections(device.Id, openConnections, snapshotTime);
+                    _activeConnections[device.Id] = (snapshotTime, [.. openConnections, .. closedConnections]);
+                }
 
-            // IDS rules see the whole table; only the published snapshot is capped
-            var flagged = ids.EvaluateConnections(device.Id, allOpenConnections, snapshotTime);
-            var openConnections = allOpenConnections.Count <= MaxLiveConnections
-                ? allOpenConnections
-                : [.. allOpenConnections.Take(MaxLiveConnections),
-                   .. allOpenConnections.Skip(MaxLiveConnections).Where(c => flagged.Contains(c.Id)).Take(MaxFlaggedBeyondCap)];
-
-            // Must run before the snapshot is replaced — it diffs against the previous one.
-            var closedConnections = TrackClosedConnections(device.Id, openConnections, snapshotTime);
-            _activeConnections[device.Id] = (snapshotTime, [.. openConnections, .. closedConnections]);
-
-            // Forget activity timestamps for connections the router no longer reports
-            var liveKeys = liveConns.Keys
-                .Select(k => $"{k.ClientIp}|{k.PeerIp}|{k.Port}|{k.Proto}")
-                .ToHashSet();
-            foreach (var key in lastActive.Keys)
-                if (!liveKeys.Contains(key))
-                    lastActive.TryRemove(key, out _);
+                // Forget activity timestamps for connections the router no longer reports
+                var liveKeys = liveConns.Keys
+                    .Select(k => $"{k.ClientIp}|{k.PeerIp}|{k.Port}|{k.Proto}")
+                    .ToHashSet();
+                foreach (var key in lastActive.Keys)
+                    if (!liveKeys.Contains(key))
+                        lastActive.TryRemove(key, out _);
+            }
 
             // --- Second-pass reclassification ---
             // _dnsReverseMap is more complete than when the connection loop ran (PTR lookups from
@@ -1424,7 +1466,7 @@ public partial class DevicePollingService(
             // Upsert DELTA geo traffic summaries (hourly buckets) — pre-load all existing
             // buckets for this hour in one query instead of N individual lookups.
             var geoCountryCodes = geoAgg.Keys.ToList();
-            var existingGeoBuckets = await db.GeoTrafficSummaries
+            var existingGeoBuckets = geoCountryCodes.Count == 0 ? new Dictionary<string, GeoTrafficSummary>() : await db.GeoTrafficSummaries
                 .Where(g => g.BucketTime == bucketTime && geoCountryCodes.Contains(g.CountryCode))
                 .ToDictionaryAsync(g => g.CountryCode, ct);
 
@@ -1478,6 +1520,7 @@ public partial class DevicePollingService(
         Dictionary<string, HashSet<string>> secondaryIpsByMac,
         double elapsedSeconds,
         RouterOsClient? rosClient,
+        bool clientsModule,
         CancellationToken ct)
     {
         try
@@ -1897,7 +1940,8 @@ public partial class DevicePollingService(
             // to function on the network, so it cannot be firewalled (unlike ICMP).
             // ARP entries store the physical bridge port (e.g. sfp-sw01), but ARP-ping requires
             // the bridge interface itself. We fetch bridge port memberships to resolve this.
-            if (rosClient != null && device.DeviceType == DeviceType.RouterOsRouter)
+            // Only the Clients module shows this precision, and it costs the router ~1s per idle client.
+            if (rosClient != null && device.DeviceType == DeviceType.RouterOsRouter && clientsModule)
             {
                 // Build set of IPs that appeared in connection tracking this cycle — these clients
                 // are actively communicating even if their computed rate is 0 (first cycle, timing).
@@ -2036,6 +2080,8 @@ public partial class DevicePollingService(
             }
 
             // --- Track connect/disconnect sessions ---
+            if (!clientsModule) return;
+
             // Load open sessions (DisconnectedAt == null) for all clients in one query.
             // A client may have multiple open sessions (e.g. from a crash), so group by ClientId
             // and keep the most recently connected session.

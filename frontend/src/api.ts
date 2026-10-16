@@ -311,6 +311,15 @@ export interface AppSettingsDto {
   retentionIdsDays: number;
 }
 
+export type ModuleId =
+  | 'clients' | 'traffic' | 'connections' | 'security' | 'map'
+  | 'topology' | 'dns' | 'watchdog' | 'logs' | 'reports';
+
+export interface ModuleStateDto {
+  id: ModuleId;
+  enabled: boolean;
+}
+
 export interface AppSettingsUpdateDto {
   dnsEnrichment?: boolean;
   retentionDeviceMetricsDays?: number;
@@ -1091,6 +1100,10 @@ export const api = {
   purgeExpiredData: () => postJson<DataPurgeResultDto>('/settings/purge', {}),
   purgeAllData: () => postJson<DataPurgeResultDto>('/settings/purge/all', {}),
   clearIconCache: () => fetch(`${BASE}/icons/cache`, { method: 'DELETE', headers: authHeaders() }),
+
+  // === Modules ===
+  getModules: () => fetchJson<ModuleStateDto[]>('/modules'),
+  updateModules: (modules: Partial<Record<ModuleId, boolean>>) => putJson<ModuleStateDto[]>('/modules', { modules }),
 
   // === UniFi Integration ===
   getUnifiConfig: async (): Promise<UnifiConfigDto | null> => {

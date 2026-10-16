@@ -14,6 +14,7 @@ public class WatchdogService(
     IServiceScopeFactory scopeFactory,
     AlertService alertService,
     WatchdogDnsResolver resolver,
+    ModuleSettings modules,
     ILogger<WatchdogService> logger) : BackgroundService
 {
     private const int PingSamples = 3;
@@ -31,7 +32,8 @@ public class WatchdogService(
         {
             try
             {
-                await RunDueChecksAsync(stoppingToken);
+                if ((await modules.GetAsync(stoppingToken)).Watchdog)
+                    await RunDueChecksAsync(stoppingToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

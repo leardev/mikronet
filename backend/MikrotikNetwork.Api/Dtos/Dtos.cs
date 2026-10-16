@@ -30,6 +30,13 @@ public record AppSettingsUpdateDto(
     int? RetentionIdsDays = null
 );
 
+// === Modules ===
+
+public record ModuleStateDto(string Id, bool Enabled);
+
+/// <summary>Module id → enabled; modules left out keep their current state.</summary>
+public record ModulesUpdateDto(Dictionary<string, bool> Modules);
+
 public record DataPurgeResultDto(
     int DeviceMetricsDeleted,
     int LatencyDeleted,

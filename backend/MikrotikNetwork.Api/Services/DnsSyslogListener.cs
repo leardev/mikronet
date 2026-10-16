@@ -24,6 +24,7 @@ public partial class DnsSyslogListener(
     IServiceScopeFactory scopeFactory,
     IConfiguration configuration,
     Ids.IdsService ids,
+    ModuleSettings modules,
     ILogger<DnsSyslogListener> logger) : BackgroundService
 {
     private const int DefaultPort = 5353;
@@ -76,6 +77,9 @@ public partial class DnsSyslogListener(
 
     private void ProcessMessage(string message, IPAddress remoteIp)
     {
+        var state = modules.Current;
+        if (!state.Dns && !state.Security) return;
+
         var match = DnsQueryRegex().Match(message);
         if (!match.Success) return;
 
@@ -94,14 +98,16 @@ public partial class DnsSyslogListener(
             domain.EndsWith(".ip6.arpa", StringComparison.OrdinalIgnoreCase))
             return;
 
-        _batch.Add(new DnsQuery
-        {
-            Timestamp = DateTime.UtcNow,
-            ClientIp = clientIp,
-            Domain = domain,
-            QueryType = queryType,
-        });
-        ids.ObserveDnsQuery(clientIp, domain, queryType);
+        if (state.Dns)
+            _batch.Add(new DnsQuery
+            {
+                Timestamp = DateTime.UtcNow,
+                ClientIp = clientIp,
+                Domain = domain,
+                QueryType = queryType,
+            });
+        if (state.Security)
+            ids.ObserveDnsQuery(clientIp, domain, queryType);
 
         logger.LogDebug("DNS: {Client} → {Domain} ({Type})", clientIp, domain, queryType);
     }

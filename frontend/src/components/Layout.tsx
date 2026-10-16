@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useMemo, type TouchEvent } from 'react';
+import { useState, useRef, useEffect, useCallback, type TouchEvent } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router';
 import {
   mdiViewDashboard, mdiAccountMultiple, mdiSwapVertical, mdiEarth,
@@ -14,20 +14,30 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
 import { useSignalR } from '../hooks/useSignalR';
+import { useModules } from '../hooks/useModules';
+import type { ModuleId } from '../api';
 import styles from './Layout.module.css';
 
-const ALL_NAV_ITEMS = [
+interface NavItem {
+  to: string;
+  icon: string;
+  label: string;
+  adminOnly: boolean;
+  module?: ModuleId;
+}
+
+const ALL_NAV_ITEMS: NavItem[] = [
   { to: '/', icon: mdiViewDashboard, label: 'Dashboard', adminOnly: false },
-  { to: '/clients', icon: mdiAccountMultiple, label: 'Clients', adminOnly: false },
-  { to: '/traffic', icon: mdiSwapVertical, label: 'Traffic', adminOnly: false },
-  { to: '/connections', icon: mdiSwapHorizontal, label: 'Connections', adminOnly: false },
-  { to: '/security', icon: mdiShieldAlertOutline, label: 'Security', adminOnly: false },
-  { to: '/map', icon: mdiEarth, label: 'Map', adminOnly: false },
-  { to: '/topology', icon: mdiLan, label: 'Topology', adminOnly: false },
-  { to: '/dns', icon: mdiDns, label: 'DNS', adminOnly: false },
-  { to: '/watchdog', icon: mdiRadar, label: 'Watchdog', adminOnly: false },
-  { to: '/logs', icon: mdiTextBoxMultiple, label: 'Logs', adminOnly: false },
-  { to: '/reports', icon: mdiChartBoxOutline, label: 'Reports', adminOnly: false },
+  { to: '/clients', icon: mdiAccountMultiple, label: 'Clients', adminOnly: false, module: 'clients' },
+  { to: '/traffic', icon: mdiSwapVertical, label: 'Traffic', adminOnly: false, module: 'traffic' },
+  { to: '/connections', icon: mdiSwapHorizontal, label: 'Connections', adminOnly: false, module: 'connections' },
+  { to: '/security', icon: mdiShieldAlertOutline, label: 'Security', adminOnly: false, module: 'security' },
+  { to: '/map', icon: mdiEarth, label: 'Map', adminOnly: false, module: 'map' },
+  { to: '/topology', icon: mdiLan, label: 'Topology', adminOnly: false, module: 'topology' },
+  { to: '/dns', icon: mdiDns, label: 'DNS', adminOnly: false, module: 'dns' },
+  { to: '/watchdog', icon: mdiRadar, label: 'Watchdog', adminOnly: false, module: 'watchdog' },
+  { to: '/logs', icon: mdiTextBoxMultiple, label: 'Logs', adminOnly: false, module: 'logs' },
+  { to: '/reports', icon: mdiChartBoxOutline, label: 'Reports', adminOnly: false, module: 'reports' },
   { to: '/settings', icon: mdiCog, label: 'Settings', adminOnly: true },
 ];
 
@@ -58,10 +68,9 @@ export function Layout() {
   }, [email]);
 
   const isAdmin = role === 'admin';
-  const NAV_ITEMS = useMemo(
-    () => ALL_NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin),
-    [isAdmin],
-  );
+  const { isEnabled } = useModules();
+  const NAV_ITEMS = ALL_NAV_ITEMS.filter((item) =>
+    (!item.adminOnly || isAdmin) && (!item.module || isEnabled(item.module) === true));
 
   const contentRef = useRef<HTMLElement>(null);
   const [pullDistance, setPullDistance] = useState(0);
@@ -70,7 +79,7 @@ export function Layout() {
   const pulling = useRef(false);
 
   const pageTitle =
-    NAV_ITEMS.find((n) => n.to === location.pathname)?.label ?? 'Dashboard';
+    ALL_NAV_ITEMS.find((n) => n.to === location.pathname)?.label ?? 'Dashboard';
 
   // Close mobile menu on navigation (state-during-render pattern)
   const [prevPath, setPrevPath] = useState(location.pathname);

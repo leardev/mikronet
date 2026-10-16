@@ -53,6 +53,7 @@ builder.Services.AddHttpClient("ThreatIntel", client =>
     client.DefaultRequestHeaders.UserAgent.ParseAdd("MikroNet-IDS/1.0");
 });
 builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<ModuleSettings>();
 builder.Services.AddSingleton<UnifiApiService>();
 builder.Services.AddSingleton<GeoIpService>();
 builder.Services.AddSingleton<MacVendorService>();
@@ -187,6 +188,9 @@ using (var scope = app.Services.CreateScope())
     {
         DemoSeedService.Seed(db);
     }
+
+    // Background services must not run a first cycle with every module on before the switches are read
+    app.Services.GetRequiredService<ModuleSettings>().Set(await ModuleSettings.LoadAsync(db));
 }
 
 // Reclassify traffic entries that still have raw protocol/port labels (e.g. "TCP/3260").
@@ -198,6 +202,7 @@ _ = Task.Run(async () =>
 {
     try
     {
+        if (!app.Services.GetRequiredService<ModuleSettings>().Current.WritesTrafficEntries) return;
         using var scope = app.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 

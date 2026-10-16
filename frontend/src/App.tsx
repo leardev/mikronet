@@ -6,7 +6,11 @@ import { AuthProvider } from './hooks/useAuth';
 import { ThemeProvider } from './hooks/useTheme';
 import { ToastProvider } from './components/Toast';
 import { Layout } from './components/Layout';
-import { SkeletonChart } from './components/ui';
+import { SkeletonChart, EmptyState } from './components/ui';
+import { MdiIcon } from './components/MdiIcon';
+import { mdiPuzzleRemoveOutline } from '@mdi/js';
+import { useModules } from './hooks/useModules';
+import type { ModuleId } from './api';
 
 /*
  * Each page is its own chunk: the first load no longer downloads every page (the Map page's 3D
@@ -51,6 +55,22 @@ function Page({ children }: { children: ReactNode }) {
   return <Suspense fallback={<SkeletonChart height={320} />}>{children}</Suspense>;
 }
 
+/** A page belonging to a switchable module; bookmarked links to a disabled one explain why it is gone. */
+function ModulePage({ module, children }: { module: ModuleId; children: ReactNode }) {
+  const enabled = useModules().isEnabled(module);
+  if (enabled === undefined) return <SkeletonChart height={320} />;
+  if (!enabled) {
+    return (
+      <EmptyState
+        icon={<MdiIcon path={mdiPuzzleRemoveOutline} size={24} />}
+        title="Module disabled"
+        description="This section is turned off. An administrator can enable it under Settings → Modules."
+      />
+    );
+  }
+  return <Page>{children}</Page>;
+}
+
 function usePrefetchPages() {
   useEffect(() => {
     const prefetch = () => { for (const load of Object.values(pageLoaders)) void load(); };
@@ -78,16 +98,16 @@ export default function App() {
               <Routes>
                 <Route element={<Layout />}>
                   <Route index element={<Page><DashboardPage /></Page>} />
-                  <Route path="clients" element={<Page><ClientsPage /></Page>} />
-                  <Route path="traffic" element={<Page><TrafficPage /></Page>} />
-                  <Route path="connections" element={<Page><ConnectionsPage /></Page>} />
-                  <Route path="security" element={<Page><SecurityPage /></Page>} />
-                  <Route path="map" element={<Page><MapPage /></Page>} />
-                  <Route path="topology" element={<Page><TopologyPage /></Page>} />
-                  <Route path="dns" element={<Page><DnsPage /></Page>} />
-                  <Route path="watchdog" element={<Page><WatchdogPage /></Page>} />
-                  <Route path="logs" element={<Page><LogsPage /></Page>} />
-                  <Route path="reports" element={<Page><ReportsPage /></Page>} />
+                  <Route path="clients" element={<ModulePage module="clients"><ClientsPage /></ModulePage>} />
+                  <Route path="traffic" element={<ModulePage module="traffic"><TrafficPage /></ModulePage>} />
+                  <Route path="connections" element={<ModulePage module="connections"><ConnectionsPage /></ModulePage>} />
+                  <Route path="security" element={<ModulePage module="security"><SecurityPage /></ModulePage>} />
+                  <Route path="map" element={<ModulePage module="map"><MapPage /></ModulePage>} />
+                  <Route path="topology" element={<ModulePage module="topology"><TopologyPage /></ModulePage>} />
+                  <Route path="dns" element={<ModulePage module="dns"><DnsPage /></ModulePage>} />
+                  <Route path="watchdog" element={<ModulePage module="watchdog"><WatchdogPage /></ModulePage>} />
+                  <Route path="logs" element={<ModulePage module="logs"><LogsPage /></ModulePage>} />
+                  <Route path="reports" element={<ModulePage module="reports"><ReportsPage /></ModulePage>} />
                   <Route path="settings" element={<Page><SettingsPage /></Page>} />
                 </Route>
               </Routes>

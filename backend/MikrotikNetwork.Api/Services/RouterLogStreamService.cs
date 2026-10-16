@@ -16,6 +16,7 @@ public sealed class RouterLogStreamService(
     CredentialProtectionService credentials,
     IHubContext<NetworkHub> hub,
     Ids.IdsService ids,
+    ModuleSettings modules,
     ILogger<RouterLogStreamService> logger) : BackgroundService
 {
     private const int BufferSize = 5000;
@@ -41,6 +42,12 @@ public sealed class RouterLogStreamService(
         {
             try
             {
+                if (!(await modules.GetAsync(stoppingToken)).NeedsRouterLogStream)
+                {
+                    _buffer.Clear();
+                    await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
+                    continue;
+                }
                 await StreamLogsAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -89,6 +96,9 @@ public sealed class RouterLogStreamService(
 
         await foreach (var entry in client.SubscribeAsync("/log/listen", ct))
         {
+            var state = modules.Current;
+            if (!state.NeedsRouterLogStream) break;
+
             var logEntry = new RouterLogEntry
             {
                 Timestamp = DateTime.UtcNow,
@@ -97,12 +107,19 @@ public sealed class RouterLogStreamService(
                 Message = entry.GetValueOrDefault("message", ""),
             };
 
+            if (state.Security)
+                ids.ObserveRouterLog(logEntry);
+
+            if (!state.Logs)
+            {
+                _buffer.Clear();
+                continue;
+            }
+
             // Buffer with ring-buffer eviction
             _buffer.Enqueue(logEntry);
             while (_buffer.Count > BufferSize)
                 _buffer.TryDequeue(out _);
-
-            ids.ObserveRouterLog(logEntry);
 
             // Broadcast via SignalR
             await hub.Clients.Group("network").SendAsync("RouterLog", logEntry, ct);

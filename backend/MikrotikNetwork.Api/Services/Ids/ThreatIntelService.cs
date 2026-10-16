@@ -17,7 +17,8 @@ public sealed partial class ThreatIntelService(
     IServiceScopeFactory scopeFactory,
     IHttpClientFactory httpClientFactory,
     IConfiguration config,
-    ILogger<ThreatIntelService> logger) : BackgroundService, IThreatIntelLookup
+    ILogger<ThreatIntelService> logger,
+    ModuleSettings? modules = null) : BackgroundService, IThreatIntelLookup
 {
     public enum FeedKind { Ip, Domain }
     public enum FeedFormat { Plain, SpamhausJson, Hosts, Onionoo }
@@ -103,15 +104,20 @@ public sealed partial class ThreatIntelService(
         await Task.Delay(TimeSpan.FromSeconds(20), stoppingToken);
         while (!stoppingToken.IsCancellationRequested)
         {
+            var wait = TimeSpan.FromMinutes(30);
             try
             {
-                await RefreshAsync(force: Interlocked.Exchange(ref _forcePending, 0) == 1, stoppingToken);
+                // Feeds only serve the IDS; re-check soon so enabling Security doesn't wait half an hour
+                if (modules != null && !(await modules.GetAsync(stoppingToken)).Security)
+                    wait = TimeSpan.FromMinutes(1);
+                else
+                    await RefreshAsync(force: Interlocked.Exchange(ref _forcePending, 0) == 1, stoppingToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 logger.LogWarning(ex, "Threat-intel refresh failed");
             }
-            await _wake.WaitAsync(TimeSpan.FromMinutes(30), stoppingToken);
+            await _wake.WaitAsync(wait, stoppingToken);
         }
     }
 

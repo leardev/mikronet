@@ -4,18 +4,19 @@ import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DataPur
 
 import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, SkeletonChart, Modal, SourceBadge, formatDeviceType, DeviceTypeIcon, NumberStepper } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork, mdiLanConnect, mdiCloudSearch, mdiChevronUp, mdiChevronDown } from '@mdi/js';
+import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork, mdiLanConnect, mdiCloudSearch, mdiChevronUp, mdiChevronDown, mdiPuzzleOutline } from '@mdi/js';
 import { formatUptime, formatPercent } from '../utils';
 import { DeviceTypes, type DeviceType, defaultPortForType } from '../deviceTypes';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useUrlState } from '../hooks/useUrlState';
 import { useAuth } from '../hooks/useAuth';
+import { useModules, MODULES } from '../hooks/useModules';
 import { SortableHeader, ColHeader } from '../components/SortableHeader';
 import { AlertsTab } from '../components/AlertsTab';
 import { AuditLogTab } from '../components/AuditLogTab';
 import styles from './SettingsPage.module.css';
 
-type SettingsTab = 'devices' | 'traffic' | 'retention' | 'auth' | 'alerts' | 'audit';
+type SettingsTab = 'devices' | 'modules' | 'traffic' | 'retention' | 'auth' | 'alerts' | 'audit';
 
 export function SettingsPage() {
   const [tab, setTab] = useUrlState<SettingsTab>('tab', 'devices');
@@ -28,6 +29,7 @@ export function SettingsPage() {
 
       <div className={styles.tabs}>
         <button className={`${styles.tab} ${tab === 'devices' ? styles.tabActive : ''}`} onClick={() => setTab('devices')}>Devices</button>
+        <button className={`${styles.tab} ${tab === 'modules' ? styles.tabActive : ''}`} onClick={() => setTab('modules')}>Modules</button>
         <button className={`${styles.tab} ${tab === 'traffic' ? styles.tabActive : ''}`} onClick={() => setTab('traffic')}>Traffic</button>
         <button className={`${styles.tab} ${tab === 'retention' ? styles.tabActive : ''}`} onClick={() => setTab('retention')}>Data Retention</button>
         <button className={`${styles.tab} ${tab === 'auth' ? styles.tabActive : ''}`} onClick={() => setTab('auth')}>Authentication</button>
@@ -36,6 +38,7 @@ export function SettingsPage() {
       </div>
 
       {tab === 'devices' && <DevicesTab />}
+      {tab === 'modules' && <ModulesTab />}
       {tab === 'traffic' && <TrafficSettingsTab />}
       {tab === 'retention' && <DataRetentionTab />}
       {tab === 'auth' && <AuthenticationTab />}
@@ -760,6 +763,56 @@ function InterfaceListPicker({ queryKey: qk, queryFn, label, placeholder, hint, 
       </div>
       <span className={styles.ifaceHint}>{hint}</span>
     </div>
+  );
+}
+
+/* ────────────────────── Modules Tab ────────────────────── */
+
+function ModulesTab() {
+  const queryClient = useQueryClient();
+  const { isEnabled, isLoading } = useModules();
+  const updateMut = useMutation({
+    mutationFn: api.updateModules,
+    onSuccess: (data) => queryClient.setQueryData(['modules'], data),
+  });
+
+  return (
+    <Card title="Modules">
+      <p className={styles.settingDesc} style={{ padding: '0 0 12px' }}>
+        Turn off the sections you don't need. A disabled module disappears from the sidebar and the
+        background services stop collecting the data only it uses, which lowers router, CPU and database load.
+        Data already stored is kept until its retention period expires. Dashboard, devices and latency monitoring are always on.
+      </p>
+      <div className={styles.settingsList}>
+        {MODULES.map(({ id, label, saves }) => {
+          const enabled = isEnabled(id) ?? true;
+          return (
+            <div key={id} className={styles.settingItem}>
+              <div className={styles.settingInfo}>
+                <div className={styles.settingHeader}>
+                  <MdiIcon path={mdiPuzzleOutline} size={15} className={styles.settingIcon} />
+                  <span className={styles.settingLabel}>{label}</span>
+                  <span className={`${styles.settingStatus} ${enabled ? styles.enabled : styles.disabled}`}>
+                    {enabled ? 'Enabled' : 'Disabled'}
+                  </span>
+                </div>
+                <p className={styles.settingDesc}>When off, stops: {saves}</p>
+              </div>
+              <label className={styles.switch}>
+                <input
+                  type="checkbox"
+                  aria-label={`${label} module`}
+                  checked={enabled}
+                  disabled={isLoading || updateMut.isPending}
+                  onChange={(e) => updateMut.mutate({ [id]: e.target.checked })}
+                />
+                <span className={styles.slider} />
+              </label>
+            </div>
+          );
+        })}
+      </div>
+    </Card>
   );
 }
 

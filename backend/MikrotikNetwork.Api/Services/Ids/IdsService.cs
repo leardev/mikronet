@@ -27,6 +27,7 @@ public sealed class IdsService : BackgroundService
     private readonly DnsAnalyzer _dns;
     private readonly RouterLogAnalyzer _log;
     private readonly ArpAnalyzer _arp;
+    private readonly ModuleSettings? _modules;
 
     public IdsService(
         IServiceScopeFactory scopeFactory,
@@ -35,13 +36,15 @@ public sealed class IdsService : BackgroundService
         IThreatIntelLookup intel,
         ILogger<IdsService> logger,
         IdsRuleStore? rules = null,
-        ClientDirectory? clients = null)
+        ClientDirectory? clients = null,
+        ModuleSettings? modules = null)
     {
         this.scopeFactory = scopeFactory;
         this.alertService = alertService;
         this.hub = hub;
         this.intel = intel;
         this.logger = logger;
+        _modules = modules;
         _rules = rules ?? IdsRuleStore.Defaults();
         _clients = clients ?? new ClientDirectory(scopeFactory, Microsoft.Extensions.Logging.Abstractions.NullLogger<ClientDirectory>.Instance);
         _dns = new DnsAnalyzer(intel, ResolveIp, () => _rules.Current);
@@ -381,6 +384,13 @@ public sealed class IdsService : BackgroundService
         {
             try
             {
+                if (_modules != null && !(await _modules.GetAsync(stoppingToken)).Security)
+                {
+                    // Nothing new is reported; still let incidents that were open go quiet and resolve
+                    if (_loaded) await FlushAsync(stoppingToken);
+                    await Task.Delay(FlushInterval, stoppingToken);
+                    continue;
+                }
                 if (!_loaded) await LoadOpenIncidentsAsync(stoppingToken);
                 if (_rules.ReloadIfChanged()) ResolveDisabledRules();
                 await _clients.GetAsync(stoppingToken);

@@ -26,7 +26,9 @@ public record DevicePollContext(
     /// Cross-device MAC→IP mapping for switch ARP enrichment.
     /// Populated by the orchestrator from other devices' ARP tables.
     /// </summary>
-    IReadOnlyDictionary<string, KnownMacInfo>? KnownMacIps = null
+    IReadOnlyDictionary<string, KnownMacInfo>? KnownMacIps = null,
+    /// <summary>Neighbors, bridge hosts and VLANs only feed the topology view; skip them when it is off.</summary>
+    bool CollectTopology = true
 );
 
 /// <summary>Known MAC address info from other devices (used for switch bridge host enrichment).</summary>
