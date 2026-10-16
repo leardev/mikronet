@@ -78,9 +78,9 @@ public abstract class E2eTestBase : IAsyncLifetime, IClassFixture<AspireAppFixtu
     /// </summary>
     protected async Task ClickSettingsTab(string name)
     {
-        var tab = Page.GetByRole(AriaRole.Button, new() { Name = name, Exact = true });
+        var tab = Page.GetByRole(AriaRole.Tab, new() { Name = name, Exact = true });
         await tab.ClickAsync();
-        await Expect(tab).ToHaveClassAsync(new Regex("tabActive"));
+        await Expect(tab).ToHaveAttributeAsync("aria-selected", "true");
     }
 
     protected async Task NavigateMobile(string linkName)

@@ -222,7 +222,7 @@ public class MobileDetailViewsTests : MobileTestBase
     public async Task UnifiIntegrationSiteDropdownOnMobile()
     {
         await NavigateTo("/settings");
-        var tab = Page.GetByRole(AriaRole.Button, new() { Name = "UniFi Integration", Exact = true });
+        var tab = Page.GetByRole(AriaRole.Tab, new() { Name = "UniFi Integration", Exact = true });
         if (await tab.CountAsync() > 0)
         {
             await ClickSettingsTab("UniFi Integration");

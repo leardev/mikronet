@@ -17,7 +17,7 @@ public class SettingsAuditTests : DesktopTestBase
     [Fact]
     public async Task ShouldShowAuditLogTabButton()
     {
-        var tab = Page.GetByRole(AriaRole.Button, new() { Name = "Audit Log", Exact = true });
+        var tab = Page.GetByRole(AriaRole.Tab, new() { Name = "Audit Log", Exact = true });
         await Expect(tab).ToBeVisibleAsync();
     }
 

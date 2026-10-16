@@ -17,7 +17,7 @@ public class SettingsAlertsTests : DesktopTestBase
     [Fact]
     public async Task ShouldShowAlertsTabButton()
     {
-        var tab = Page.GetByRole(AriaRole.Button, new() { Name = "Alerts", Exact = true });
+        var tab = Page.GetByRole(AriaRole.Tab, new() { Name = "Alerts", Exact = true });
         await Expect(tab).ToBeVisibleAsync();
     }
 

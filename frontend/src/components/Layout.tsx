@@ -9,6 +9,7 @@ import {
   mdiSwapHorizontal, mdiChartBoxOutline, mdiRadar, mdiShieldAlertOutline,
 } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
+import { SkeletonChart } from './ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useAuth } from '../hooks/useAuth';
@@ -244,7 +245,7 @@ export function Layout() {
               <MdiIcon path={mdiRefresh} size={20} className={refreshing ? styles.pullSpin : ''} />
             </div>
           )}
-          {authLoading ? null : authEnabled && !authenticated ? (
+          {authLoading ? <SkeletonChart height={320} /> : authEnabled && !authenticated ? (
             <div className={styles.loginPrompt}>
               <MdiIcon path={mdiServer} size={48} />
               <h2>MikroNet</h2>

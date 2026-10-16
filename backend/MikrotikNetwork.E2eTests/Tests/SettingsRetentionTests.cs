@@ -25,7 +25,7 @@ public class SettingsRetentionTests : DesktopTestBase
     [Fact]
     public async Task ShouldShowRetentionTabButton()
     {
-        var tab = Page.GetByRole(AriaRole.Button, new() { Name = "Data Retention", Exact = true });
+        var tab = Page.GetByRole(AriaRole.Tab, new() { Name = "Data Retention", Exact = true });
         await Expect(tab).ToBeVisibleAsync();
     }
 

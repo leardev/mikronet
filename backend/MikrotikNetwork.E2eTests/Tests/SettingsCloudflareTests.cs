@@ -17,7 +17,7 @@ public class SettingsCloudflareTests : DesktopTestBase
     [Fact]
     public async Task ShouldShowTrafficTabButton()
     {
-        var tab = Page.GetByRole(AriaRole.Button, new() { Name = "Traffic", Exact = true });
+        var tab = Page.GetByRole(AriaRole.Tab, new() { Name = "Traffic", Exact = true });
         await Expect(tab).ToBeVisibleAsync();
     }
 

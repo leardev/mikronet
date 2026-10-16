@@ -46,7 +46,7 @@ public class MobileSettingsTests : MobileTestBase
         var tabNames = new[] { "Devices", "Traffic", "Data Retention", "UniFi Integration" };
         foreach (var name in tabNames)
         {
-            var tab = Page.GetByRole(AriaRole.Button, new() { Name = name, Exact = true });
+            var tab = Page.GetByRole(AriaRole.Tab, new() { Name = name, Exact = true });
             if (await tab.CountAsync() > 0)
             {
                 await ClickSettingsTab(name);
@@ -58,7 +58,7 @@ public class MobileSettingsTests : MobileTestBase
     [Fact]
     public async Task DevicesTabShouldShowDeviceList()
     {
-        var devicesTab = Page.GetByRole(AriaRole.Button, new() { Name = "Devices", Exact = true });
+        var devicesTab = Page.GetByRole(AriaRole.Tab, new() { Name = "Devices", Exact = true });
         if (await devicesTab.CountAsync() > 0)
             await ClickSettingsTab("Devices");
 
@@ -70,7 +70,7 @@ public class MobileSettingsTests : MobileTestBase
     [Fact]
     public async Task DevicesTabShouldOpenAddDeviceModal()
     {
-        var devicesTab = Page.GetByRole(AriaRole.Button, new() { Name = "Devices", Exact = true });
+        var devicesTab = Page.GetByRole(AriaRole.Tab, new() { Name = "Devices", Exact = true });
         if (await devicesTab.CountAsync() > 0)
             await ClickSettingsTab("Devices");
 
@@ -125,7 +125,7 @@ public class MobileSettingsTests : MobileTestBase
     [Fact]
     public async Task UnifiIntegrationTabShouldShowConfigForm()
     {
-        var tab = Page.GetByRole(AriaRole.Button, new() { Name = "UniFi Integration", Exact = true });
+        var tab = Page.GetByRole(AriaRole.Tab, new() { Name = "UniFi Integration", Exact = true });
         if (await tab.CountAsync() > 0)
         {
             await ClickSettingsTab("UniFi Integration");
