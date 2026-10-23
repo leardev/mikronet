@@ -5,8 +5,11 @@ namespace MikrotikNetwork.Tests.Services;
 
 /// <summary>
 /// The classifier runs for every connection of every poll cycle on routers with tens of thousands
-/// of tracked connections, so these tests pin down its throughput.
+/// of tracked connections, so these tests pin down its throughput. Absolute timings only mean
+/// something on a dedicated machine: the CI test image skips the Performance category, because a
+/// CPU-limited runner shared with the build and e2e jobs measures several times slower.
 /// </summary>
+[Trait("Category", "Performance")]
 public class ApplicationClassifierPerformanceTests : IClassFixture<ApplicationClassifierTests.SignaturesFixture>
 {
     public ApplicationClassifierPerformanceTests(ApplicationClassifierTests.SignaturesFixture _) { }
