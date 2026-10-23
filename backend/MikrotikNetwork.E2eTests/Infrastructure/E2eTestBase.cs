@@ -85,18 +85,25 @@ public abstract class E2eTestBase : IAsyncLifetime, IClassFixture<AspireAppFixtu
 
     protected async Task NavigateMobile(string linkName)
     {
-        // Open hamburger menu (use Force in case sidebar overlay is covering it)
+        // The hamburger toggles, so it is only clicked while the menu is closed, and then the test
+        // waits for the open state. A blind second click after a fixed delay closes the menu again
+        // whenever a busy runner handles the first click late, leaving the links off-screen.
+        const string openSelector = "[class*='sidebarMobileOpen']";
         var hamburger = Page.Locator("header button").First;
-        await hamburger.ClickAsync(new() { Force = true });
-        await Page.WaitForTimeoutAsync(300);
-
-        // Ensure sidebar is open
-        var openSidebar = Page.Locator("[class*='sidebarMobileOpen']");
-        if (await openSidebar.CountAsync() == 0)
+        if (await Page.Locator(openSelector).CountAsync() == 0)
         {
-            // Sidebar didn't open, try clicking again
+            // Force in case the sidebar overlay is covering it
             await hamburger.ClickAsync(new() { Force = true });
-            await Page.WaitForTimeoutAsync(300);
+            try
+            {
+                await Page.WaitForSelectorAsync(openSelector, new() { Timeout = 5000 });
+            }
+            catch (TimeoutException)
+            {
+                // The click itself was lost (not merely slow): try once more
+                await hamburger.ClickAsync(new() { Force = true });
+                await Page.WaitForSelectorAsync(openSelector);
+            }
         }
 
         // Click the link
