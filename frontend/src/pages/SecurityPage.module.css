@@ -568,3 +568,13 @@
     gap: 16px;
   }
 }
+
+.authKeyBox {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.authKeySet {
+  color: var(--color-success);
+}

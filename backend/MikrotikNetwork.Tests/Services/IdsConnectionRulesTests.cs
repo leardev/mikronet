@@ -190,4 +190,61 @@ public class IdsConnectionRulesTests
 
         Assert.Equal(IdsSeverity.Info, finding.Severity);
     }
+
+    [Fact]
+    public void VpnTunnel_WireGuard_IsInfo()
+    {
+        var finding = Assert.Single(Evaluate([Conn("185.65.135.10", 51820, proto: "UDP", app: "WireGuard")]), f => f.RuleId == "vpn-tunnel");
+
+        Assert.Equal(IdsSeverity.Info, finding.Severity);
+        Assert.Contains("WireGuard", finding.Detail);
+    }
+
+    [Fact]
+    public void VpnTunnel_Pptp_IsWarning()
+    {
+        var finding = Assert.Single(Evaluate([Conn("185.65.135.10", 1723, app: "PPTP VPN")]), f => f.RuleId == "vpn-tunnel");
+
+        Assert.Equal(IdsSeverity.Warning, finding.Severity);
+        Assert.Contains("PPTP", finding.Title);
+    }
+
+    [Fact]
+    public void VpnTunnel_WifiCalling_IsNotAVpn()
+    {
+        var rows = new[] { Conn("80.187.1.1", 4500, proto: "UDP", app: "IPSec VPN", domain: "epdg.epc.mnc001.mcc262.pub.3gppnetwork.org") };
+
+        Assert.DoesNotContain(Evaluate(rows), f => f.RuleId == "vpn-tunnel");
+    }
+
+    [Fact]
+    public void RemoteDesktop_AnyDesk_IsInfo()
+    {
+        var finding = Assert.Single(Evaluate([Conn("195.181.174.1", 443, app: "AnyDesk", domain: "relay-1.net.anydesk.com")]), f => f.RuleId == "remote-desktop");
+
+        Assert.Equal(IdsSeverity.Info, finding.Severity);
+    }
+
+    [Fact]
+    public void RemoteDesktop_IcmpToAHoster_IsNotASession()
+    {
+        Assert.DoesNotContain(Evaluate([Conn("144.208.192.250", null, proto: "ICMP", app: "TeamViewer")]), f => f.RuleId == "remote-desktop");
+    }
+
+    [Fact]
+    public void PortForward_InboundService_IsReported_RiskyAndVpnPortsAreLeftToTheirRules()
+    {
+        var findings = Evaluate([
+            Conn("8.8.8.8", 8443, inbound: true, app: "Unknown"),
+            Conn("8.8.4.4", 8443, inbound: true, app: "Unknown"),
+            Conn("8.8.8.8", 3389, inbound: true),
+            Conn("8.8.8.8", 51820, proto: "UDP", inbound: true, app: "WireGuard"),
+            Conn("2600:1f18::1", null, proto: "ICMPV6", client: "2a00:6020::10", inbound: true, app: "ICMP"),
+        ]);
+
+        var forward = Assert.Single(findings, f => f.RuleId == "port-forward");
+        Assert.Equal(8443, forward.Port);
+        Assert.Equal(2, forward.Metric);
+        Assert.Contains(findings, f => f.RuleId == "vpn-tunnel" && f.Title.Contains("reachable"));
+    }
 }

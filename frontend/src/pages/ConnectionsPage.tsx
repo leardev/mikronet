@@ -12,6 +12,7 @@ import { DeviceIcon, effectiveIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec, buildFaviconDomains, asnToFaviconDomain } from '../utils';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
+import { ExternalTrafficToggle, useExternalOnly } from '../components/TimeRangeSelector';
 import { SortableHeader } from '../components/SortableHeader';
 import { FilterCombobox, type FilterComboboxOption } from '../components/FilterCombobox';
 import { ColumnPicker } from '../components/ColumnPicker';
@@ -25,6 +26,7 @@ import {
   fromLiveFindings,
   initialTracking,
   isNewFlow,
+  isPublicIp,
   NEW_FLOW_WINDOW_MS,
   type Detection,
   type DetectionSeverity,
@@ -118,6 +120,14 @@ function buildClientLookup(clientsList: ClientDto[] | undefined): ClientLookup {
   return { byMac, byIp };
 }
 
+/**
+ * Internet traffic: the peer has a public address that is not one of our own clients. The second
+ * check matters for IPv6, where LAN hosts carry global addresses and talk to each other over them.
+ */
+function isExternal(conn: ActiveConnectionDto, map: ClientLookup): boolean {
+  return isPublicIp(conn.peerIp) && !map.byIp.has(conn.peerIp);
+}
+
 function lookupClient(conn: ActiveConnectionDto, map: ClientLookup): ClientInfo | undefined {
   if (conn.clientMac) {
     const info = map.byMac.get(conn.clientMac.toUpperCase());
@@ -195,6 +205,8 @@ export function ConnectionsPage() {
   const [onlyNew, setOnlyNew] = useUrlState<string>('new');
   const [onlyFlagged, setOnlyFlagged] = useUrlState<string>('flagged');
   const [visibleColumns, setVisibleColumns] = useState<Set<SortKey>>(loadVisibleColumns);
+  // Shared with the Traffic, Clients and Map pages, and remembered like there
+  const [externalOnly, setExternalOnly] = useExternalOnly();
 
   useEffect(() => {
     try { localStorage.setItem(COLUMNS_STORAGE_KEY, JSON.stringify([...visibleColumns])); } catch { /* ignore */ }
@@ -221,8 +233,14 @@ export function ConnectionsPage() {
   });
   const clientLookup = useMemo(() => buildClientLookup(clientsList), [clientsList]);
 
-  // Changing the client filter swaps the row set, so "new" and the trend restart from scratch
-  const tracking = useConnectionTracking(data, isPlaceholderData, clientFilterParam.join(','), dataUpdatedAt);
+  // External Only scopes the whole page — table, insights and trends — like on the other pages
+  const scopedData = useMemo(
+    () => (externalOnly && data ? data.filter(c => isExternal(c, clientLookup)) : data),
+    [data, externalOnly, clientLookup],
+  );
+
+  // Changing the client filter or the scope swaps the row set, so "new" and the trend restart from scratch
+  const tracking = useConnectionTracking(scopedData, isPlaceholderData, `${clientFilterParam.join(',')}|${externalOnly ? 'ext' : 'all'}`, dataUpdatedAt);
   const now = dataUpdatedAt;
   const newFlowCount = useMemo(
     () => tracking.history.filter(h => now - h.t < NEW_FLOW_WINDOW_MS).reduce((s, h) => s + h.newFlows, 0),
@@ -232,10 +250,10 @@ export function ConnectionsPage() {
   // A flow can be reported before its client row exists server-side, which leaves the name blank
   // until the next poll. Filling it from the roster keeps the label stable from the first render.
   const connections = useMemo(() => {
-    const rows = data ?? [];
+    const rows = scopedData ?? [];
     if (rows.every(c => c.clientName)) return rows;
     return rows.map(c => (c.clientName ? c : { ...c, clientName: lookupClient(c, clientLookup)?.name ?? null }));
-  }, [data, clientLookup]);
+  }, [scopedData, clientLookup]);
 
   // Detections come from the backend IDS, which sees the router's whole connection table rather
   // than this capped slice. Narrowing the table never hides one — clicking one is how you narrow it.
@@ -461,6 +479,7 @@ export function ConnectionsPage() {
         icon={mdiSwapHorizontal}
         subtitle={`Live connection tracking · updated every ${REFRESH_SECONDS}s`}
       >
+        <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
         <RefreshButton queryKeys={['connections-active']} />
       </PageHeader>
 
@@ -557,7 +576,7 @@ export function ConnectionsPage() {
         history={tracking.history}
         detections={detections}
         newFlowCount={newFlowCount}
-        trendScope={clientFilterParam.length === 0 ? 'all clients' : clientFilterParam.length === 1 ? '1 client' : `${clientFilterParam.length} clients`}
+        trendScope={`${clientFilterParam.length === 0 ? 'all clients' : clientFilterParam.length === 1 ? '1 client' : `${clientFilterParam.length} clients`}${externalOnly ? ', internet only' : ''}`}
         renderClientIcon={c => (c.isRouterOriginated
           ? <MdiIcon path={mdiRouter} size={14} />
           : <DeviceIcon icon={resolveClientIcon(c, clientLookup)} size={14} />)}
@@ -577,10 +596,12 @@ export function ConnectionsPage() {
         ) : sorted.length === 0 ? (
           <EmptyState
             icon={<MdiIcon path={mdiSwapHorizontal} size={24} />}
-            title={hasFilters ? 'No matching connections' : isFetching ? 'Collecting connections…' : 'No active connections'}
+            title={hasFilters ? 'No matching connections' : externalOnly && (data?.length ?? 0) > 0 ? 'No internet connections' : isFetching ? 'Collecting connections…' : 'No active connections'}
             description={hasFilters
               ? 'No connections match the current filters.'
-              : isFetching
+              : externalOnly && (data?.length ?? 0) > 0
+                ? 'All current connections are local. Turn off External Only to see them.'
+                : isFetching
                 ? 'Waiting for the first router poll to finish — this list fills in on its own.'
                 : `Connections appear once a RouterOS router is polled (every ${REFRESH_SECONDS}s).`}
           />

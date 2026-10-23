@@ -620,6 +620,9 @@ export interface IdsFeedDto {
   entries: number;
   updatedAt: string | null;
   error: string | null;
+  /** abuse.ch lists only download with a (free) Auth-Key */
+  requiresAuthKey: boolean;
+  hasAuthKey: boolean;
 }
 
 export interface IdsSettingsDto {
@@ -705,6 +708,8 @@ export interface ClientSessionDto {
   interface: string | null;
   signal: number | null;
   wifiChannel: number | null;
+  /** Machine behind the MAC during this session — differs between sessions on a shared docking station */
+  hostname: string | null;
 }
 
 export interface TrafficTimePointDto {
@@ -1029,6 +1034,8 @@ export const api = {
   getIdsFeeds: () => fetchJson<IdsFeedDto[]>('/ids/feeds'),
   setIdsFeedEnabled: (id: string, enabled: boolean) => putJson<IdsFeedDto[]>(`/ids/feeds/${id}?enabled=${enabled}`, {}),
   refreshIdsFeeds: () => postJson<void>('/ids/feeds/refresh', {}),
+  /** Empty string removes the key; the key itself is never sent back */
+  setAbuseChAuthKey: (authKey: string) => putJson<IdsFeedDto[]>('/ids/feeds/abusech-key', { authKey }),
   getIdsSettings: () => fetchJson<IdsSettingsDto>('/ids/settings'),
   updateIdsSettings: (dto: IdsSettingsDto) => putJson<IdsSettingsDto>('/ids/settings', dto),
 
@@ -1555,7 +1562,10 @@ export interface DomainCategoryDto {
 
 export interface DomainIntelResultDto {
   domain: string;
+  /** Content categories: what the site is about */
   categories: DomainCategoryDto[];
+  /** Cloudflare security verdicts (Malware, Phishing, Command and Control…); empty for clean domains */
+  riskTypes: DomainCategoryDto[];
   popularityRank?: number;
   riskScore?: number;
   application?: string;

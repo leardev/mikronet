@@ -90,6 +90,7 @@ public static class IdsRuleCatalog
     public const string AddressList = "address-list";
     public const string ArpConflict = "arp-conflict";
     public const string ArpMultiIp = "arp-multi-ip";
+    public const string RouterHardening = "router-hardening";
 }
 
 public sealed record ThreatMatch(string FeedId, string FeedName, IdsSeverity Severity, string Category);

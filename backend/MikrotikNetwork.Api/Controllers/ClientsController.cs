@@ -113,7 +113,7 @@ public class ClientsController(AppDbContext db, ClientDirectory clientDirectory)
             .Select(s => new ClientSessionDto(
                 s.Id, s.ClientId, s.ConnectedAt, s.DisconnectedAt,
                 s.TxBytes, s.RxBytes, s.IpAddress, s.Interface,
-                s.Signal, s.WifiChannel
+                s.Signal, s.WifiChannel, s.Hostname
             ))
             .ToListAsync();
 

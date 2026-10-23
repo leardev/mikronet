@@ -361,4 +361,69 @@ public class IdsAnalyzerTests
         Assert.Contains(findings, f => f.Key == "addrlist|port_scanners|192.168.1.10" && f.Severity == IdsSeverity.Warning);
         Assert.Contains(findings, f => f.Key == "addrlist|port_scanners" && f.Metric == 2);
     }
+
+    [Fact]
+    public void RouterHardening_FlagsClearTextServicesAndProxies()
+    {
+        var device = Guid.NewGuid();
+        var tables = new Dictionary<string, IReadOnlyList<Dictionary<string, string>>>
+        {
+            ["/ip/service/print"] =
+            [
+                new() { ["name"] = "telnet", ["port"] = "23", ["disabled"] = "false", ["address"] = "" },
+                new() { ["name"] = "ftp", ["port"] = "21", ["disabled"] = "true" },
+                new() { ["name"] = "www", ["port"] = "80", ["disabled"] = "false", ["address"] = "192.168.88.0/24" },
+                new() { ["name"] = "api", ["port"] = "8728", ["disabled"] = "false" },
+            ],
+            ["/ip/socks/print"] = [new() { ["enabled"] = "true" }],
+            ["/ip/upnp/print"] = [new() { ["enabled"] = "false" }],
+            ["/user/print"] = [new() { ["name"] = "admin", ["disabled"] = "false" }],
+        };
+
+        var findings = RouterHardeningRules.Evaluate(device, "gw", tables, new HashSet<string>(["admin-user"]), DateTime.UtcNow);
+
+        Assert.Equal(IdsSeverity.Warning, Assert.Single(findings, f => f.Key.EndsWith("service-telnet")).Severity);
+        Assert.Equal(IdsSeverity.Info, Assert.Single(findings, f => f.Key.EndsWith("service-www")).Severity);
+        Assert.Equal(IdsSeverity.Warning, Assert.Single(findings, f => f.Key.EndsWith("socks")).Severity);
+        Assert.DoesNotContain(findings, f => f.Key.EndsWith("service-ftp") || f.Key.EndsWith("service-api") || f.Key.EndsWith("upnp"));
+        Assert.DoesNotContain(findings, f => f.Key.EndsWith("admin-user")); // ignored
+        Assert.All(findings, f => Assert.Equal(IdsRuleCatalog.RouterHardening, f.RuleId));
+    }
+
+    [Fact]
+    public void ParseUrlhausCsv_KeepsHostsOfOnlineUrls()
+    {
+        const string csv = """
+            ################################################################
+            # abuse.ch URLhaus Database Dump (CSV - recent URLs only)      #
+            # id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter
+            "3001","2026-10-23 10:00:00","http://evil.example/bin.sh","online","2026-10-23 10:05:00","malware_download","elf","https://urlhaus.abuse.ch/url/3001/","r"
+            "3002","2026-10-23 09:00:00","https://gone.example/x.exe","offline","","malware_download","exe","https://urlhaus.abuse.ch/url/3002/","r"
+            "3003","2026-10-23 08:00:00","http://203.0.113.9:8080/i","online","","malware_download","mozi","https://urlhaus.abuse.ch/url/3003/","r"
+            """;
+
+        Assert.Equal(["evil.example", "203.0.113.9"], ThreatIntelService.ParseEntries(ThreatIntelService.FeedFormat.UrlhausCsv, csv));
+    }
+
+    [Fact]
+    public void ParseThreatFoxJson_ReadsDomainAndUrlIocs()
+    {
+        const string json = """
+            {
+              "1": [{ "ioc_value": "c2.evil.example", "ioc_type": "domain", "threat_type": "botnet_cc" }],
+              "2": [{ "ioc_value": "https://payload.example/a.zip", "ioc_type": "url" }],
+              "3": [{ "ioc_value": "198.51.100.7:443", "ioc_type": "ip:port" }],
+              "4": [{ "ioc_value": "d41d8cd98f00b204e9800998ecf8427e", "ioc_type": "md5_hash" }]
+            }
+            """;
+
+        Assert.Equal(["c2.evil.example", "payload.example"], ThreatIntelService.ParseEntries(ThreatIntelService.FeedFormat.ThreatFoxJson, json));
+    }
+
+    [Fact]
+    public void AbuseChFeeds_RequireAuthKey_OthersDoNot()
+    {
+        var keyed = ThreatIntelService.Feeds.Where(f => f.RequiresAuthKey).Select(f => f.Id).Order();
+        Assert.Equal(["threatfox", "urlhaus"], keyed);
+    }
 }

@@ -324,8 +324,8 @@ public static class ApplicationClassifier
         var key = new CacheKey(proto, p, sp, asName, asDomain, hostname, hostnameFromReverseDns);
         if (_cache.TryGetValue(key, out var cached)) return cached;
 
-        var ctx = BuildContext(proto, p, sp, asName, asDomain, hostname, hostnameFromReverseDns);
-        var app = SelectBest(ctx, null).Rule?.App ?? Fallback(proto, p);
+        var app = IsDiagnostic(proto) ? Fallback(proto, 0)
+            : SelectBest(BuildContext(proto, p, sp, asName, asDomain, hostname, hostnameFromReverseDns), null).Rule?.App ?? Fallback(proto, p);
 
         if (Volatile.Read(ref _cacheSize) >= MaxCacheEntries)
         {
@@ -344,6 +344,7 @@ public static class ApplicationClassifier
         var proto = ToUpperIfNeeded(protocol);
         var p = port is > 0 ? port.Value : 0;
         var sp = sourcePort is > 0 ? sourcePort.Value : 0;
+        if (IsDiagnostic(proto)) return new Result(Fallback(proto, 0), "diagnostic", []);
         var ctx = BuildContext(proto, p, sp, asName, asDomain, hostname, hostnameFromReverseDns);
 
         var candidates = new List<Candidate>();
@@ -670,6 +671,13 @@ public static class ApplicationClassifier
         }
         return null;
     }
+
+    /// <summary>
+    /// ICMP is ping, traceroute and error reporting about other traffic — never an application of
+    /// its own. Matching it by peer would name every ping after whoever hosts the target (a RIPE
+    /// Atlas anchor on Anexia's network became "TeamViewer").
+    /// </summary>
+    private static bool IsDiagnostic(string proto) => proto is "ICMP" or "ICMPV6" or "IPV6-ICMP";
 
     /// <summary>
     /// No rule matched. Unknown ports keep their protocol/port label instead of a nondescript

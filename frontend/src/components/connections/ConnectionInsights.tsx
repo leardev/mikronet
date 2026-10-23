@@ -25,7 +25,8 @@ import {
 import { Link } from 'react-router';
 import type { ActiveConnectionDto } from '../../api';
 import { MdiIcon } from '../MdiIcon';
-import { SegmentedControl } from '../ui';
+import { SegmentedControl, LiveNumber } from '../ui';
+import { useLiveWindow } from '../../hooks/useLive';
 import { AppIcon, AsnIcon } from '../AppIcons';
 import { formatBytes, formatBitsPerSec, DOWNLOAD_COLOR, UPLOAD_COLOR } from '../../utils';
 import {
@@ -167,17 +168,7 @@ export function ConnectionInsights(props: ConnectionInsightsProps) {
 
       {!collapsed && (
         <div className={styles.body}>
-          <div className={styles.trendGrid}>
-            <ThroughputTrend history={history} />
-            <CountTrend
-              history={history}
-              title="Open connections"
-              dataKey="connections"
-              current={history.at(-1)?.connections}
-              note={history.length > 0 ? `${history.at(-1)!.flows.toLocaleString()} flows` : undefined}
-            />
-            <NewFlowsTrend history={history} />
-          </div>
+          <LiveTrends history={history} />
 
           <div className={styles.midGrid}>
             <DetectionsCard detections={detections} onSelect={props.onSelectDetection} />
@@ -262,6 +253,55 @@ function Flag({ code }: { code: string }) {
 
 const AXIS_TICK = { fill: 'var(--chart-axis-tick)', fontSize: 10 };
 
+/** The trends show up to the last 5 minutes of the page's own 5 s samples… */
+const TREND_WINDOW_MS = 5 * 60_000;
+/** …and never less than a minute, so the first samples after opening the page are not a sliver at the edge. */
+const TREND_MIN_WINDOW_MS = 60_000;
+/** One poll plus slack behind now, so the newest sample has arrived before the edge reaches it. */
+const TREND_LAG_MS = 6_000;
+
+type TimeDomain = [number, number];
+
+/**
+ * The three trend charts on one continuously sliding time axis: they scroll smoothly between
+ * polls instead of shifting a whole step left every 5 s. The history only starts when the page
+ * opens, so the window grows with it — from one minute up to five — instead of showing five
+ * mostly empty minutes. Kept in its own component so the window's ticks only re-render the charts.
+ */
+function LiveTrends({ history }: { history: readonly HistorySample[] }) {
+  const [, end] = useLiveWindow(TREND_WINDOW_MS, TREND_LAG_MS);
+  const first = history[0]?.t ?? end;
+  const domain: TimeDomain = [Math.max(end - TREND_WINDOW_MS, Math.min(first, end - TREND_MIN_WINDOW_MS)), end];
+  const last = history.at(-1);
+  return (
+    <div className={styles.trendGrid}>
+      <ThroughputTrend history={history} domain={domain} />
+      <CountTrend
+        history={history}
+        domain={domain}
+        title="Open connections"
+        dataKey="connections"
+        current={last?.connections}
+        note={last ? `${last.flows.toLocaleString()} flows` : undefined}
+      />
+      <NewFlowsTrend history={history} domain={domain} />
+    </div>
+  );
+}
+
+/**
+ * Bar width for one 5 s sample on a ~300 px trend chart: wide while the window is short, thin at
+ * five minutes. Rounded to whole pixels so it only changes in visible steps as the window grows.
+ */
+function barSizeFor([start, end]: TimeDomain): number {
+  const slots = Math.max(1, (end - start) / 5_000);
+  return Math.min(10, Math.max(2, Math.round(300 / slots * 0.6)));
+}
+
+function TimeAxis({ domain }: { domain: TimeDomain }) {
+  return <XAxis dataKey="t" type="number" scale="time" domain={domain} allowDataOverflow hide />;
+}
+
 interface TooltipPayload {
   dataKey?: string | number;
   value?: number;
@@ -309,13 +349,13 @@ function TrendCard({ title, value, note, legend, children, ready }: {
         {note && <span className={styles.trendNote}>{note}</span>}
       </div>
       <div className={styles.trendChart}>
-        {ready ? children : <div className={styles.trendEmpty}>Collecting samples… the trend fills in every 5 s</div>}
+        {ready ? children : <div className={styles.trendEmpty}>Collecting samples… the first points appear within ~10 s</div>}
       </div>
     </div>
   );
 }
 
-function ThroughputTrend({ history }: { history: readonly HistorySample[] }) {
+function ThroughputTrend({ history, domain }: { history: readonly HistorySample[]; domain: TimeDomain }) {
   const last = history.at(-1);
   return (
     <TrendCard
@@ -323,8 +363,8 @@ function ThroughputTrend({ history }: { history: readonly HistorySample[] }) {
       ready={history.length >= 2}
       value={
         <span className={styles.dualValue}>
-          <span><span className={styles.arrow}>↓</span>{formatBitsPerSec(last?.rx ?? 0)}</span>
-          <span><span className={styles.arrow}>↑</span>{formatBitsPerSec(last?.tx ?? 0)}</span>
+          <span><span className={styles.arrow}>↓</span><LiveNumber value={last?.rx ?? 0} format={formatBitsPerSec} /></span>
+          <span><span className={styles.arrow}>↑</span><LiveNumber value={last?.tx ?? 0} format={formatBitsPerSec} /></span>
         </span>
       }
       legend={
@@ -337,7 +377,7 @@ function ThroughputTrend({ history }: { history: readonly HistorySample[] }) {
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={history as HistorySample[]} margin={{ left: 0, right: 4, top: 4, bottom: 0 }}>
           <CartesianGrid vertical={false} stroke="var(--border-subtle)" />
-          <XAxis dataKey="t" hide />
+          {TimeAxis({ domain })}
           <YAxis
             width={64}
             tickFormatter={(v: number) => formatBitsPerSec(v)}
@@ -366,19 +406,20 @@ function ThroughputTrend({ history }: { history: readonly HistorySample[] }) {
   );
 }
 
-function CountTrend({ history, title, dataKey, current, note }: {
+function CountTrend({ history, domain, title, dataKey, current, note }: {
   history: readonly HistorySample[];
+  domain: TimeDomain;
   title: string;
   dataKey: 'connections';
   current: number | undefined;
   note?: string;
 }) {
   return (
-    <TrendCard title={title} value={(current ?? 0).toLocaleString()} note={note} ready={history.length >= 2}>
+    <TrendCard title={title} value={<LiveNumber value={current ?? 0} format={v => Math.round(v).toLocaleString()} />} note={note} ready={history.length >= 2}>
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={history as HistorySample[]} margin={{ left: 0, right: 4, top: 4, bottom: 0 }}>
           <CartesianGrid vertical={false} stroke="var(--border-subtle)" />
-          <XAxis dataKey="t" hide />
+          {TimeAxis({ domain })}
           <YAxis
             width={48}
             tick={AXIS_TICK}
@@ -405,20 +446,20 @@ function CountTrend({ history, title, dataKey, current, note }: {
   );
 }
 
-function NewFlowsTrend({ history }: { history: readonly HistorySample[] }) {
+function NewFlowsTrend({ history, domain }: { history: readonly HistorySample[]; domain: TimeDomain }) {
   const total = history.reduce((s, h) => s + h.newFlows, 0);
   const minutes = history.length >= 2 ? (history.at(-1)!.t - history[0].t) / 60_000 : 0;
   return (
     <TrendCard
       title="New flows per poll"
-      value={total.toLocaleString()}
+      value={<LiveNumber value={total} format={v => Math.round(v).toLocaleString()} />}
       note={minutes >= 1 ? `in the last ${Math.round(minutes)} min` : 'since the page opened'}
       ready={history.length >= 2}
     >
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={history as HistorySample[]} margin={{ left: 0, right: 4, top: 4, bottom: 0 }} barCategoryGap={1}>
+        <BarChart data={history as HistorySample[]} margin={{ left: 0, right: 4, top: 4, bottom: 0 }}>
           <CartesianGrid vertical={false} stroke="var(--border-subtle)" />
-          <XAxis dataKey="t" hide />
+          {TimeAxis({ domain })}
           <YAxis
             width={48}
             tick={AXIS_TICK}
@@ -433,7 +474,8 @@ function NewFlowsTrend({ history }: { history: readonly HistorySample[] }) {
             cursor={{ fill: 'var(--bg-hover)' }}
             content={<TrendTooltip rows={[{ key: 'newFlows', label: 'New flows', format: v => v.toLocaleString() }]} />}
           />
-          <Bar dataKey="newFlows" fill="var(--color-primary)" radius={[2, 2, 0, 0]} maxBarSize={14} isAnimationActive={false} />
+          {/* Width from the window, not recharts' auto width: that is recomputed every tick and the bars wobble */}
+          <Bar dataKey="newFlows" fill="var(--color-primary)" radius={[1, 1, 0, 0]} barSize={barSizeFor(domain)} isAnimationActive={false} />
         </BarChart>
       </ResponsiveContainer>
     </TrendCard>

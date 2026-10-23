@@ -51,7 +51,9 @@ builder.Services.AddHttpClient("ThreatIntel", client =>
 {
     client.Timeout = TimeSpan.FromMinutes(2);
     client.DefaultRequestHeaders.UserAgent.ParseAdd("MikroNet-IDS/1.0");
-});
+})
+    // abuse.ch puts the Auth-Key in the URL path; the default request logging would print it
+    .RemoveAllLoggers();
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<ModuleSettings>();
 builder.Services.AddSingleton<UnifiApiService>();

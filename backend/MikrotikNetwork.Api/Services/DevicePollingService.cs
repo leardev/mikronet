@@ -23,6 +23,7 @@ public partial class DevicePollingService(
     ModuleSettings moduleSettings,
     IHttpClientFactory httpClientFactory,
     IHubContext<NetworkHub> hub,
+    ClientDirectory clientDirectory,
     ILogger<DevicePollingService> logger) : BackgroundService
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
@@ -70,6 +71,13 @@ public partial class DevicePollingService(
     // Pings are expensive (RouterOS /ping with interval=1 costs ~1s per client). Rate-limiting
     // to once per 60 s per IP reduces RouterOS API load from N pings/5s to N pings/60s.
     private readonly ConcurrentDictionary<string, DateTime> _lastPingTime = new(StringComparer.OrdinalIgnoreCase);
+
+    // Consecutive unanswered liveness pings per client IP. Dozing phones and IoT radios miss a
+    // single ARP probe regularly, so one miss only schedules a quick retry; it takes
+    // PingMissesForOffline misses in a row to mark a client offline.
+    private readonly ConcurrentDictionary<string, int> _pingMisses = new(StringComparer.OrdinalIgnoreCase);
+    private const int PingMissesForOffline = 3;
+    private static readonly TimeSpan PingRetryAfterMiss = TimeSpan.FromSeconds(10);
 
     // Live active geo traffic snapshot — rebuilt every poll cycle from current connections
     private volatile IReadOnlyList<ActiveGeoCountryDto> _activeGeoCountries = [];
@@ -136,6 +144,8 @@ public partial class DevicePollingService(
         // Load MAC vendor database in the background
         _ = macVendor.TryLoadFullDatabaseAsync();
 
+        await CloseSessionsLeftOpenAsync(stoppingToken);
+
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -148,6 +158,29 @@ public partial class DevicePollingService(
             }
 
             await Task.Delay(PollInterval, stoppingToken);
+        }
+    }
+
+    /// <summary>Ends sessions that were open when the service last stopped, at the time their client was last seen.</summary>
+    private async Task CloseSessionsLeftOpenAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var scope = scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var open = await db.ClientSessions
+                .Where(s => s.DisconnectedAt == null)
+                .Select(s => new { Session = s, s.Client.LastSeenAt })
+                .ToListAsync(ct);
+            // Anything newer than a couple of polls is a quick restart: the session simply continues
+            var closed = ClientSessionTracker.CloseStale(open.Select(o => (o.Session, o.LastSeenAt)), DateTime.UtcNow, TimeSpan.FromMinutes(2));
+            if (closed == 0) return;
+            await db.SaveChangesAsync(ct);
+            logger.LogInformation("Closed {Count} client sessions left open while the service was down", closed);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Could not close client sessions left open by the previous run");
         }
     }
 
@@ -302,18 +335,29 @@ public partial class DevicePollingService(
         var device = await db.Devices.FindAsync([deviceId], ct);
         if (device == null) return;
 
-        await PollDeviceAsync(db, device, ct);
+        var transitions = await PollDeviceAsync(db, device, ct);
         await db.SaveChangesAsync(ct);
+
+        // Only after saving, so the pages these events refresh already read the new state
+        if (transitions.Count > 0) clientDirectory.Invalidate();
+        foreach (var t in transitions)
+        {
+            if (t.Change == ClientSessionTracker.Change.Disconnected)
+                await hub.ClientDisconnected(t.Client.MacAddress, t.Client.Hostname);
+            else
+                await hub.ClientConnected(t.Client.MacAddress, t.Client.Hostname, t.Client.IpAddress);
+        }
     }
 
-    private async Task PollDeviceAsync(AppDbContext db, Device device, CancellationToken ct)
+    /// <returns>The clients that connected, disconnected or changed machine during this poll.</returns>
+    private async Task<IReadOnlyList<ClientSessionTracker.Transition>> PollDeviceAsync(AppDbContext db, Device device, CancellationToken ct)
     {
         var poller = FindPoller(device);
         if (poller == null)
         {
             logger.LogWarning("No poller registered for device {Name} (type {Type})", device.Name, device.DeviceType);
             device.Status = DeviceStatus.Error;
-            return;
+            return [];
         }
 
         var prevStatus = device.Status;
@@ -441,7 +485,7 @@ public partial class DevicePollingService(
             }
 
             // --- Sync unified Client records ---
-            await SyncMikrotikClientsAsync(db, device, result.DhcpHostnames.ToDictionary(StringComparer.OrdinalIgnoreCase),
+            var transitions = await SyncMikrotikClientsAsync(db, device,
                 result.DhcpVendorClasses.ToDictionary(StringComparer.OrdinalIgnoreCase),
                 result.DhcpBoundMacs,
                 perClientBytes, localSubnets, routerOwnBytes,
@@ -478,6 +522,7 @@ public partial class DevicePollingService(
             await hub.MetricsUpdated();
 
             logger.LogDebug("Device {Name} polled successfully", device.Name);
+            return transitions;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -507,6 +552,7 @@ public partial class DevicePollingService(
                 await hub.DeviceStatusChanged(device.Id, device.Name, "Error");
             logger.LogWarning(ex, "Error polling device {Name}", device.Name);
         }
+        return [];
     }
 
     // ========== Persist WAN info ==========
@@ -917,6 +963,15 @@ public partial class DevicePollingService(
             return;
         }
         ids.ObserveAddressLists(device.Id, rows, now);
+
+        // Router settings for the hardening checks change rarely, so they share this cadence
+        var tables = new Dictionary<string, IReadOnlyList<Dictionary<string, string>>>();
+        foreach (var path in RouterHardeningRules.Paths)
+        {
+            try { tables[path] = await client.ExecuteAsync(path, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { /* package missing or no permission */ }
+        }
+        ids.ObserveRouterConfig(device.Id, device.Name, tables, now);
     }
 
     // ========== Connection Tracking → Traffic + Geo + Per-Client Bytes ==========
@@ -1507,9 +1562,24 @@ public partial class DevicePollingService(
 
     // ========== Sync Mikrotik Clients → unified Client table ==========
 
-    private async Task SyncMikrotikClientsAsync(
+    /// <summary>
+    /// The name a client goes by. The DHCP host-name (already on the ARP row, re-applied from the
+    /// live lease each poll) is what the machine calls itself and follows a MAC to whichever machine
+    /// holds it right now, so it always wins. Static-IP hosts send none; for them the router's DNS
+    /// names the address — IPv4 first, then each IPv6 address (SLAAC hosts are often only in DNS by
+    /// their AAAA record).
+    /// </summary>
+    private string? ClientHostname(string? leaseHostname, string? ipv4, IEnumerable<string> ipv6s)
+    {
+        if (leaseHostname != null) return leaseHostname;
+        if (ipv4 != null && _dnsReverseMap.TryGetValue(ipv4, out var v4)) return v4.Name;
+        foreach (var ip6 in ipv6s)
+            if (_dnsReverseMap.TryGetValue(ip6.Trim(), out var v6)) return v6.Name;
+        return null;
+    }
+
+    private async Task<List<ClientSessionTracker.Transition>> SyncMikrotikClientsAsync(
         AppDbContext db, Device device,
-        Dictionary<string, string> dhcpHostnames,
         Dictionary<string, string> dhcpVendorClasses,
         IReadOnlySet<string> dhcpBoundMacs,
         Dictionary<string, (long TxBytes, long RxBytes)> perClientBytes,
@@ -1604,25 +1674,11 @@ public partial class DevicePollingService(
                 if (!arp.IsComplete) continue;
 
                 var macUpper = arp.MacAddress.ToUpperInvariant();
-                // The active DHCP lease outranks the stored ARP hostname: it is the only source that
-                // follows a MAC to whichever machine currently owns it (e.g. a shared docking station).
                 // A bound lease without a host-name is a nameless machine on this MAC: the stored name
                 // belongs to whoever held it before and must not be reused.
                 var leaseOwnsMac = dhcpBoundMacs.Contains(macUpper);
-                var hostname = dhcpHostnames.TryGetValue(macUpper, out var dhcpName) ? dhcpName
-                    : leaseOwnsMac ? null
-                    : arp.Hostname;
-                // Fall back to router DNS cache / static entries (covers static-IP hosts like PVE).
-                // IPv4 names win: the IPv6 addresses are only asked when the IPv4 side has none.
-                if (hostname == null && arp.IpAddress != null && _dnsReverseMap.TryGetValue(arp.IpAddress, out var dnsName))
-                    hostname = dnsName.Name;
-                // Check all IPv6 addresses for DNS reverse entries
                 var arpIp6s = arp.Ipv6Address?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [];
-                if (hostname == null)
-                {
-                    foreach (var ip6 in arpIp6s)
-                        if (_dnsReverseMap.TryGetValue(ip6, out var dnsName6)) { hostname = dnsName6.Name; break; }
-                }
+                var hostname = ClientHostname(arp.Hostname, arp.IpAddress, arpIp6s);
 
                 if (arp.IpAddress != null) arpKnownIps.Add(arp.IpAddress);
                 foreach (var ip6 in arpIp6s) arpKnownIps.Add(ip6);
@@ -1823,7 +1879,7 @@ public partial class DevicePollingService(
                 }
                 var routerIp6Csv = routerIp6s.Count > 0 ? string.Join(",", routerIp6s) : null;
 
-                var routerMac = (device.MacAddress ?? $"02:FF:{device.Id.ToString()[..2]}:{device.Id.ToString()[2..4]}:{device.Id.ToString()[4..6]}:{device.Id.ToString()[6..8]}").ToUpperInvariant();
+                var routerMac = RouterClientMac(device);
                 if (existingClients.TryGetValue(routerMac, out var routerClient))
                 {
                     routerClient.Hostname = device.Name;
@@ -1866,7 +1922,7 @@ public partial class DevicePollingService(
             else
             {
                 // No router traffic this poll — zero rates but still connected
-                var routerMacFallback = (device.MacAddress ?? $"02:FF:{device.Id.ToString()[..2]}:{device.Id.ToString()[2..4]}:{device.Id.ToString()[4..6]}:{device.Id.ToString()[6..8]}").ToUpperInvariant();
+                var routerMacFallback = RouterClientMac(device);
                 if (existingClients.TryGetValue(routerMacFallback, out var idleRouter))
                 {
                     idleRouter.TxRate = 0;
@@ -1887,7 +1943,7 @@ public partial class DevicePollingService(
                 if (IsSyntheticClientIp(ip) && !arpKnownIps.Contains(ip) && IsInLocalSubnet(ip, localSubnets))
                     handledMacs.Add(SyntheticMacFromIp(ip).ToUpperInvariant());
             // Add the router's own MAC
-            var routerMacForDisconnect = (device.MacAddress ?? $"02:FF:{device.Id.ToString()[..2]}:{device.Id.ToString()[2..4]}:{device.Id.ToString()[4..6]}:{device.Id.ToString()[6..8]}").ToUpperInvariant();
+            var routerMacForDisconnect = RouterClientMac(device);
             handledMacs.Add(routerMacForDisconnect);
 
             // Build set of MACs this device has ever reported in ARP (current + historical)
@@ -1975,10 +2031,13 @@ public partial class DevicePollingService(
                 {
                     if (!existingClient.IsConnected) continue;
                     if (!arpMacs.Contains(mac)) continue;
-                    if (existingClient.TxRate > 0 || existingClient.RxRate > 0) continue;
                     if (existingClient.IpAddress == null) continue;
                     // Skip clients seen in connection tracking — they're actively communicating
-                    if (activeIps.Contains(existingClient.IpAddress)) continue;
+                    if (existingClient.TxRate > 0 || existingClient.RxRate > 0 || activeIps.Contains(existingClient.IpAddress))
+                    {
+                        _pingMisses.TryRemove(existingClient.IpAddress, out _);
+                        continue;
+                    }
                     // Skip the router itself
                     if (mac.Equals(routerMacForDisconnect, StringComparison.OrdinalIgnoreCase)) continue;
                     // Rate-limit: only ping each IP at most once per 60 seconds.
@@ -2031,12 +2090,22 @@ public partial class DevicePollingService(
                             r.TryGetValue("time", out _) ||
                             (r.TryGetValue("received", out var recv) && recv != "0"));
 
-                        if (!reachable)
+                        if (reachable)
                         {
-                            candidate.IsConnected = false;
-                            logger.LogDebug("Ping verify: {Ip} ({Host}) unreachable — marking offline",
-                                candidate.IpAddress, candidate.Hostname ?? mac);
+                            _pingMisses.TryRemove(candidate.IpAddress!, out _);
+                            continue;
                         }
+                        var misses = _pingMisses.AddOrUpdate(candidate.IpAddress!, 1, (_, n) => n + 1);
+                        if (misses < PingMissesForOffline)
+                        {
+                            // Probe again soon instead of after the full cooldown
+                            _lastPingTime[candidate.IpAddress!] = DateTime.UtcNow - pingCooldown + PingRetryAfterMiss;
+                            continue;
+                        }
+                        _pingMisses.TryRemove(candidate.IpAddress!, out _);
+                        candidate.IsConnected = false;
+                        logger.LogDebug("Ping verify: {Ip} ({Host}) unreachable {Misses}× — marking offline",
+                            candidate.IpAddress, candidate.Hostname ?? mac, misses);
                     }
                     catch (Exception ex)
                     {
@@ -2080,77 +2149,59 @@ public partial class DevicePollingService(
             }
 
             // --- Track connect/disconnect sessions ---
-            if (!clientsModule) return;
+            if (!clientsModule) return [];
 
-            // Load open sessions (DisconnectedAt == null) for all clients in one query.
-            // A client may have multiple open sessions (e.g. from a crash), so group by ClientId
-            // and keep the most recently connected session.
+            // A client may have several open sessions (e.g. after a crash): the newest one counts
             var openSessions = (await db.ClientSessions
                 .Where(s => s.DisconnectedAt == null)
                 .ToListAsync(ct))
                 .GroupBy(s => s.ClientId)
                 .ToDictionary(g => g.Key, g => g.OrderByDescending(s => s.ConnectedAt).First());
+            // Sessions that ended within the reconnect grace may simply continue
+            var graceStart = now - ClientSessionTracker.ReconnectGrace;
+            var recentlyClosed = (await db.ClientSessions
+                .Where(s => s.DisconnectedAt != null && s.DisconnectedAt >= graceStart)
+                .ToListAsync(ct))
+                .Where(s => !openSessions.ContainsKey(s.ClientId))
+                .GroupBy(s => s.ClientId)
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(s => s.DisconnectedAt).First());
 
-            foreach (var (_, client) in existingClients)
-            {
-                if (client.Id == 0) continue; // newly added, not yet saved — session will start next poll
-
-                var hasOpenSession = openSessions.TryGetValue(client.Id, out var session);
-
-                if (client.IsConnected && !hasOpenSession)
-                {
-                    // Transition: disconnected → connected — open a new session
-                    db.ClientSessions.Add(new ClientSession
-                    {
-                        ClientId = client.Id,
-                        ConnectedAt = now,
-                        IpAddress = client.IpAddress,
-                        Interface = client.Interface,
-                        Signal = client.Signal,
-                        WifiChannel = client.WifiChannel
-                    });
-                }
-                else if (client.IsConnected && hasOpenSession)
-                {
-                    // Still connected — accumulate session traffic from this poll's delta (IPv4 + all IPv6)
-                    var macUp = client.MacAddress.ToUpperInvariant();
-                    if (perClientBytes.TryGetValue(client.IpAddress ?? "", out var delta))
-                    {
-                        session!.TxBytes += delta.TxBytes;
-                        session.RxBytes += delta.RxBytes;
-                    }
-                    // Also accumulate traffic from all IPv6 addresses
-                    if (!string.IsNullOrEmpty(client.Ipv6Address))
-                    {
-                        foreach (var ip6 in client.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries))
-                        {
-                            if (perClientBytes.TryGetValue(ip6, out var ipv6Delta))
-                            {
-                                session!.TxBytes += ipv6Delta.TxBytes;
-                                session.RxBytes += ipv6Delta.RxBytes;
-                            }
-                        }
-                    }
-                    // Also check router's own traffic
-                    if (macUp == routerMacForDisconnect)
-                    {
-                        session!.TxBytes += routerOwnBytes.TxBytes;
-                        session.RxBytes += routerOwnBytes.RxBytes;
-                    }
-                }
-                else if (!client.IsConnected && hasOpenSession)
-                {
-                    // Transition: connected → disconnected — close the session.
-                    // Use LastSeenAt (when client was actually last in ARP) rather than now
-                    // (when disconnect was detected after the grace period expired).
-                    session!.DisconnectedAt = client.LastSeenAt;
-                }
-            }
+            var transitions = ClientSessionTracker.Apply(existingClients.Values, openSessions, recentlyClosed,
+                client => SessionTraffic(client, perClientBytes, routerOwnBytes, routerMacForDisconnect),
+                session => db.ClientSessions.Add(session), now);
+            foreach (var t in transitions.Where(t => t.Change == ClientSessionTracker.Change.IdentityChanged))
+                logger.LogInformation("Client {Mac}: now {New} (was {Old}) — new session", t.Client.MacAddress, t.Client.Hostname, t.PreviousHostname);
+            return transitions;
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to sync unified clients from {Name}", device.Name);
+            return [];
         }
+    }
+
+    /// <summary>The router's own client record: its MAC, or a placeholder derived from the device id when it reports none.</summary>
+    private static string RouterClientMac(Device device)
+    {
+        var id = device.Id.ToString();
+        return (device.MacAddress ?? $"02:FF:{id[..2]}:{id[2..4]}:{id[4..6]}:{id[6..8]}").ToUpperInvariant();
+    }
+
+    /// <summary>A client's bytes this poll: its IPv4 and every IPv6 address, plus the router's own traffic for the router.</summary>
+    private static (long TxBytes, long RxBytes) SessionTraffic(Client client,
+        Dictionary<string, (long TxBytes, long RxBytes)> perClientBytes, (long TxBytes, long RxBytes) routerOwnBytes, string routerMac)
+    {
+        long tx = 0, rx = 0;
+        if (perClientBytes.TryGetValue(client.IpAddress ?? "", out var v4)) { tx += v4.TxBytes; rx += v4.RxBytes; }
+        if (!string.IsNullOrEmpty(client.Ipv6Address))
+            foreach (var ip6 in client.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                if (perClientBytes.TryGetValue(ip6, out var v6)) { tx += v6.TxBytes; rx += v6.RxBytes; }
+        if (string.Equals(client.MacAddress, routerMac, StringComparison.OrdinalIgnoreCase))
+        {
+            tx += routerOwnBytes.TxBytes;
+            rx += routerOwnBytes.RxBytes;
+        }
+        return (tx, rx);
     }
 
     // ========== Network Helpers ==========

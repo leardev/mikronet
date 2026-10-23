@@ -651,7 +651,8 @@ public record ClientSessionDto(
     string? IpAddress,
     string? Interface,
     int? Signal,
-    int? WifiChannel
+    int? WifiChannel,
+    string? Hostname
 );
 
 // === Monitored Host Create ===
@@ -880,6 +881,11 @@ public record IdsFeedDto(
     bool Enabled,
     int Entries,
     DateTime? UpdatedAt,
-    string? Error);
+    string? Error,
+    bool RequiresAuthKey,
+    bool HasAuthKey);
 
 public record IdsSettingsDto(List<string> AddressListPatterns);
+
+/// <summary>abuse.ch Auth-Key for URLhaus/ThreatFox; null or empty removes it. Never returned by the API.</summary>
+public record AbuseChAuthKeyDto(string? AuthKey);

@@ -3,19 +3,20 @@ export const DOWNLOAD_COLOR = '#4da6ff';
 export const UPLOAD_COLOR = '#a78bfa';
 
 export function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
+  if (bytes < 0.5) return '0 B';
   const k = 1024;
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  const i = Math.min(sizes.length - 1, Math.max(0, Math.floor(Math.log(bytes) / Math.log(k))));
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
 
 export function formatBitsPerSec(bytesPerSec: number): string {
   const bits = bytesPerSec * 8;
-  if (bits === 0) return '0 bps';
+  if (bits < 0.05) return '0 bps';
   const k = 1000;
   const sizes = ['bps', 'Kbps', 'Mbps', 'Gbps'];
-  const i = Math.floor(Math.log(bits) / Math.log(k));
+  // Clamped: values below 1 bps (mid-animation) and above Gbps still get a unit
+  const i = Math.min(sizes.length - 1, Math.max(0, Math.floor(Math.log(bits) / Math.log(k))));
   return `${parseFloat((bits / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
 

@@ -24,6 +24,12 @@
       "dns.google", "cloudflare-dns.com", "one.one.one.one", "dns.quad9.net",
       "doh.opendns.com", "dns.nextdns.io", "dns.adguard-dns.com", "doh.mullvad.net"
     ],
+    "vpnApplications": [
+      "WireGuard", "OpenVPN", "IPSec VPN", "L2TP VPN", "PPTP VPN", "GRE / VPN",
+      "Tailscale", "ZeroTier", "NordVPN", "ExpressVPN", "Mullvad VPN", "ProtonVPN"
+    ],
+    "remoteDesktopApplications": ["AnyDesk", "TeamViewer", "RustDesk"],
+    "wifiCallingSuffixes": ["3gppnetwork.org"],
     "miningDomains": [
       "nicehash.com", "minexmr.com", "supportxmr.com", "moneroocean.stream", "hashvault.pro",
       "nanopool.org", "ethermine.org", "2miners.com", "f2pool.com", "viabtc.com", "antpool.com",
@@ -244,6 +250,57 @@
       ]
     },
     {
+      "id": "vpn-tunnel",
+      "title": "VPN tunnel",
+      "description": "A client tunnels its traffic through a VPN (WireGuard, OpenVPN, IPsec, commercial VPN apps, Tailscale, ZeroTier), out of sight of DNS logging and these rules. Usually legitimate; mute the clients that are supposed to.",
+      "severity": "info",
+      "_note": "Wi-Fi calling runs IPsec (500/4500) to the carrier's ePDG under 3gppnetwork.org and is not a VPN in this sense.",
+      "match": { "application": "@vpnApplications", "peer": "public" },
+      "exclude": [{ "domain": { "suffix": "@wifiCallingSuffixes" } }],
+      "groupBy": ["client", "direction"],
+      "metric": "totalBytes",
+      "alertTitle": "VPN tunnel",
+      "detail": "{client} tunnels through {application} to {hosts|list}{country|paren}",
+      "cases": [
+        {
+          "when": { "application": "PPTP VPN" },
+          "severity": "warning",
+          "alertTitle": "Insecure PPTP VPN",
+          "detail": "{client} uses PPTP to {hosts|list} — its MS-CHAPv2 encryption is broken; switch to WireGuard or IKEv2"
+        },
+        {
+          "when": { "direction": "inbound" },
+          "alertTitle": "VPN server reachable from the internet",
+          "detail": "{peers|n:internet host} reach {application} on {client}:{port} through a port forward"
+        }
+      ]
+    },
+    {
+      "id": "remote-desktop",
+      "title": "Remote-desktop session",
+      "description": "AnyDesk, TeamViewer or RustDesk connected to the internet: often IT support, but also the tool of choice for support scams.",
+      "severity": "info",
+      "match": { "direction": "outbound", "protocol": ["tcp", "udp"], "application": "@remoteDesktopApplications", "peer": "public" },
+      "groupBy": ["client"],
+      "metric": "totalBytes",
+      "alertTitle": "Remote-desktop session",
+      "detail": "{client} runs {application} to {hosts|list} — fine for your own support, suspicious if nobody asked for it"
+    },
+    {
+      "id": "port-forward",
+      "title": "Service exposed by port forward",
+      "description": "A LAN host answers TCP/UDP connections from the internet through a port forward (including ones UPnP opened without asking) or an IPv6 firewall rule. Risky ports and VPN servers have their own rules.",
+      "severity": "info",
+      "_note": "TCP/UDP only: ICMP has no port, and inbound ICMPv6 (Packet Too Big, unreachable, echo) must be allowed for IPv6 to work (RFC 4890).",
+      "match": { "direction": "inbound", "peer": "public", "protocol": ["tcp", "udp"] },
+      "exclude": [{ "port": "@riskyPorts" }, { "application": "@vpnApplications" }],
+      "groupBy": ["client", "port"],
+      "aggregate": { "peerCount": { "countDistinct": "peer" } },
+      "metric": "peerCount",
+      "alertTitle": "{protocol} {port} exposed to the internet",
+      "detail": "{peerCount|n:internet host} reached {client}:{port} from the internet (port forward, or IPv6 firewall rule) — check it is meant to be open; UPnP opens these on its own"
+    },
+    {
       "id": "smtp-outbound",
       "title": "Direct outbound SMTP",
       "description": "A client talking SMTP (port 25) straight to the internet, typical for spam bots. Exclude your mail server.",
@@ -301,13 +358,15 @@
       "id": "dns-category",
       "title": "High-risk domain category",
       "source": "DNS",
-      "description": "Cloudflare categorises a looked-up domain as malware, phishing, C2 or similar.",
+      "description": "Cloudflare categorises a looked-up domain as malware, phishing, C2 or similar. Needs the Cloudflare integration; up to fetchPerScan unknown domains are looked up per scan.",
       "severity": "warning",
       "detector": true,
       "params": {
         "critical": ["malware", "phishing", "command and control", "botnet", "spyware"],
-        "warning": ["cryptomining", "dga", "spam", "unwanted"],
-        "scanIntervalMinutes": 5
+        "warning": ["cryptomining", "dga", "spam", "unwanted", "dns tunneling", "brand embedding"],
+        "scanIntervalMinutes": 5,
+        "fetchPerScan": 40,
+        "ignoreSuffixes": "@localDnsSuffixes"
       }
     },
     {
@@ -403,6 +462,16 @@
       "severity": "warning",
       "detector": true,
       "params": { "threshold": 5 }
+    },
+    {
+      "id": "router-hardening",
+      "title": "Router hardening",
+      "source": "Router",
+      "description": "Router settings that weaken the router itself: Telnet/FTP/HTTP management, SOCKS or web proxy, bandwidth-test server, UPnP, the default 'admin' account.",
+      "severity": "info",
+      "detector": true,
+      "_note": "Checks: service-telnet, service-ftp, service-www, socks, web-proxy, bandwidth-server, upnp, admin-user. List the ones you accept in ignoreChecks.",
+      "params": { "ignoreChecks": [] }
     }
   ]
 }

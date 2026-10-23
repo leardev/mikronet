@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type ClientDto, type ClientUpdateDto } from '../api';
-import { Card, EmptyState, Button, SourceBadge, SkeletonTable, Skeleton, SearchInput, Tabs, Select } from '../components/ui';
+import { Card, EmptyState, Button, SourceBadge, SkeletonTable, Skeleton, SearchInput, Tabs, Select, LiveNumber } from '../components/ui';
 import { DeviceIcon, ALL_ICONS, effectiveIcon } from '../components/DeviceIcon';
 import { formatBytes, formatBitsPerSec, formatUptime, buildFaviconDomains } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
@@ -274,7 +274,7 @@ export function ClientsPage() {
             <span className={styles.statLabel}>Total</span>
           </div>
           <div className={styles.statItem}>
-            <span className={`${styles.statValue} ${styles.onlineStat}`}>{sorted.filter(c => c.isConnected).length}</span>
+            <span className={`${styles.statValue} ${styles.onlineStat}`}><LiveNumber value={sorted.filter(c => c.isConnected).length} /></span>
             <span className={styles.statLabel}>Online</span>
           </div>
           <div className={styles.statItem}>
@@ -287,7 +287,7 @@ export function ClientsPage() {
           </div>
           <div className={styles.statItem}>
             <span className={styles.statValue}>
-              {formatBitsPerSec(sorted.reduce((sum, c) => sum + c.txRate + c.rxRate, 0))}
+              <LiveNumber value={sorted.reduce((sum, c) => sum + c.txRate + c.rxRate, 0)} format={formatBitsPerSec} />
             </span>
             <span className={styles.statLabel}>Total Activity</span>
           </div>
@@ -518,15 +518,15 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
           <div className={styles.summaryStrip}>
             <div className={styles.summaryCard}>
               <span className={styles.summaryLabel}>Download</span>
-              <span className={`${styles.summaryValue} ${styles.download}`}>{formatBitsPerSec(client.rxRate)}</span>
+              <span className={`${styles.summaryValue} ${styles.download}`}><LiveNumber value={client.rxRate} format={formatBitsPerSec} /></span>
             </div>
             <div className={styles.summaryCard}>
               <span className={styles.summaryLabel}>Upload</span>
-              <span className={`${styles.summaryValue} ${styles.upload}`}>{formatBitsPerSec(client.txRate)}</span>
+              <span className={`${styles.summaryValue} ${styles.upload}`}><LiveNumber value={client.txRate} format={formatBitsPerSec} /></span>
             </div>
             <div className={styles.summaryCard}>
               <span className={styles.summaryLabel}>Total Usage</span>
-              <span className={styles.summaryValue}>{formatBytes(client.txBytes + client.rxBytes)}</span>
+              <span className={styles.summaryValue}><LiveNumber value={client.txBytes + client.rxBytes} format={formatBytes} /></span>
             </div>
             <div className={styles.summaryCard}>
               <span className={styles.summaryLabel}>Known Duration</span>
@@ -622,14 +622,14 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                 <span className={styles.bandwidthLabel}>Download</span>
                 <span className={`${styles.bandwidthValue} ${styles.download}`}>
                   <MdiIcon path={mdiArrowDown} size={12} />
-                  {formatBitsPerSec(client.rxRate)}
+                  <LiveNumber value={client.rxRate} format={formatBitsPerSec} />
                 </span>
               </div>
               <div className={styles.bandwidthItem}>
                 <span className={styles.bandwidthLabel}>Upload</span>
                 <span className={`${styles.bandwidthValue} ${styles.upload}`}>
                   <MdiIcon path={mdiArrowUp} size={12} />
-                  {formatBitsPerSec(client.txRate)}
+                  <LiveNumber value={client.txRate} format={formatBitsPerSec} />
                 </span>
               </div>
             </div>
@@ -932,7 +932,10 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                 <span className={styles.sessionSummaryText}>{activeSessionsCount} active / {sessions.length} total</span>
               </div>
               <div className={styles.sessionList}>
-                {sessions.map((s) => {
+                {sessions.map((s, i) => {
+                  // Sessions are newest first: the next one is the session before this
+                  const earlierHost = sessions[i + 1]?.hostname;
+                  const machineChanged = !!s.hostname && !!earlierHost && s.hostname.toLowerCase() !== earlierHost.toLowerCase();
                   const duration = s.disconnectedAt
                     ? formatConnectionDuration(s.connectedAt, s.disconnectedAt)
                     : formatConnectionDuration(s.connectedAt, new Date().toISOString());
@@ -962,8 +965,10 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                           <span className={styles.sessionMetaValue}>{s.signal != null ? `${s.signal} dBm` : '—'}</span>
                         </div>
                         <div className={styles.sessionMetaItem}>
-                          <span className={styles.sessionMetaLabel}>State</span>
-                          <span className={styles.sessionMetaValue}>{isActive ? 'Active' : 'Ended'}</span>
+                          <span className={styles.sessionMetaLabel}>Hostname</span>
+                          <span className={styles.sessionMetaValue} title={machineChanged ? `Different machine than the session before (${earlierHost})` : undefined}>
+                            {s.hostname ?? '—'}{machineChanged && <span className={styles.sessionMachineChanged}> · new machine</span>}
+                          </span>
                         </div>
                       </div>
                       {(s.txBytes > 0 || s.rxBytes > 0) && (
@@ -1033,21 +1038,21 @@ function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: 
         </div>
       </td>
       <td className={`${styles.bandwidthCell} mono`}>
-        {(c.txRate + c.rxRate) > 0 ? formatBitsPerSec(c.txRate + c.rxRate) : '0 bps'}
+        <LiveNumber value={c.txRate + c.rxRate} format={formatBitsPerSec} />
       </td>
       <td className={`${styles.bandwidthCell} mono`}>
-        {(c.txBytes + c.rxBytes) > 0 ? formatBytes(c.txBytes + c.rxBytes) : '—'}
+        {(c.txBytes + c.rxBytes) > 0 ? <LiveNumber value={c.txBytes + c.rxBytes} format={formatBytes} /> : '—'}
       </td>
       <td className={`${styles.bandwidthCell} mono`}>
         <span className={styles.download}>
           <MdiIcon path={mdiArrowDown} size={11} />
-          {c.rxRate > 0 ? formatBitsPerSec(c.rxRate) : '0 bps'}
+          <LiveNumber value={c.rxRate} format={formatBitsPerSec} />
         </span>
       </td>
       <td className={`${styles.bandwidthCell} mono`}>
         <span className={styles.upload}>
           <MdiIcon path={mdiArrowUp} size={11} />
-          {c.txRate > 0 ? formatBitsPerSec(c.txRate) : '0 bps'}
+          <LiveNumber value={c.txRate} format={formatBitsPerSec} />
         </span>
       </td>
     </tr>

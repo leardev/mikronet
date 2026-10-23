@@ -184,3 +184,82 @@ public static class AddressListRules
         return findings;
     }
 }
+
+/// <summary>
+/// Router configuration that weakens the router itself: clear-text management services, and the
+/// SOCKS and web proxies that hijacked MikroTiks (Meris, Glupteba) were made to run for botnets.
+/// Each check is one incident that stays open while the setting does.
+/// </summary>
+public static class RouterHardeningRules
+{
+    /// <summary>The router tables the checks read, by API path; a table the router could not return is absent.</summary>
+    public static readonly string[] Paths =
+        ["/ip/service/print", "/ip/socks/print", "/ip/proxy/print", "/tool/bandwidth-server/print", "/ip/upnp/print", "/user/print"];
+
+    public static IReadOnlyList<IdsFinding> Evaluate(
+        Guid deviceId,
+        string deviceName,
+        IReadOnlyDictionary<string, IReadOnlyList<Dictionary<string, string>>> tables,
+        IReadOnlySet<string> ignoreChecks,
+        DateTime now)
+    {
+        var findings = new List<IdsFinding>();
+
+        void Add(string check, IdsSeverity severity, string title, string detail, string? note = null)
+        {
+            if (ignoreChecks.Contains(check)) return;
+            findings.Add(new IdsFinding($"hardening|{deviceId}|{check}", RouterHardening, severity, title, detail)
+            {
+                DeviceId = deviceId,
+                Evidence = [new IdsEvidence(now, Note: note ?? check)],
+            });
+        }
+
+        if (tables.TryGetValue("/ip/service/print", out var services))
+        {
+            foreach (var svc in services)
+            {
+                if (!svc.TryGetValue("name", out var name) || IsTrue(svc, "disabled")) continue;
+                svc.TryGetValue("port", out var port);
+                var restricted = svc.TryGetValue("address", out var allowed) && !string.IsNullOrWhiteSpace(allowed);
+                var scope = restricted ? $"allowed from {allowed}" : "open to every address";
+                var label = name switch { "telnet" => "Telnet", "ftp" => "FTP", "www" => "Web (HTTP)", _ => null };
+                if (label == null) continue;
+                // Telnet and FTP send the admin password in clear text; plain HTTP WebFig less so with HTTPS around
+                var severity = name == "www" || restricted ? IdsSeverity.Info : IdsSeverity.Warning;
+                Add($"service-{name}", severity, $"{label} management enabled",
+                    $"{deviceName} accepts {label} on port {port ?? "?"} ({scope}) — it sends the login in clear text; disable it under IP → Services",
+                    $"/ip service {name}: {scope}");
+            }
+        }
+
+        if (Enabled(tables, "/ip/socks/print"))
+            Add("socks", IdsSeverity.Warning, "SOCKS proxy enabled on the router",
+                $"{deviceName} runs a SOCKS proxy — rarely configured on purpose, and the first thing botnets enable on hijacked MikroTiks; check /ip socks and its users");
+
+        if (Enabled(tables, "/ip/proxy/print"))
+            Add("web-proxy", IdsSeverity.Info, "Web proxy enabled on the router",
+                $"{deviceName} runs the HTTP web proxy — make sure the firewall keeps it off the WAN, hijacked routers use it to relay traffic");
+
+        if (Enabled(tables, "/tool/bandwidth-server/print"))
+            Add("bandwidth-server", IdsSeverity.Info, "Bandwidth-test server enabled",
+                $"{deviceName} answers bandwidth tests — only needed while testing; disable it under Tools → BTest Server");
+
+        if (Enabled(tables, "/ip/upnp/print"))
+            Add("upnp", IdsSeverity.Info, "UPnP enabled",
+                $"{deviceName} lets any LAN device open port forwards on its own via UPnP");
+
+        if (tables.TryGetValue("/user/print", out var users)
+            && users.Any(u => u.TryGetValue("name", out var n) && n == "admin" && !IsTrue(u, "disabled")))
+            Add("admin-user", IdsSeverity.Info, "Default 'admin' account",
+                $"{deviceName} still has the default 'admin' user — the first name every brute-force attempt tries; create a named admin and disable it");
+
+        return findings;
+    }
+
+    private static bool Enabled(IReadOnlyDictionary<string, IReadOnlyList<Dictionary<string, string>>> tables, string path) =>
+        tables.TryGetValue(path, out var rows) && rows.Any(r => IsTrue(r, "enabled"));
+
+    private static bool IsTrue(Dictionary<string, string> row, string key) =>
+        row.TryGetValue(key, out var v) && (v == "true" || v == "yes");
+}

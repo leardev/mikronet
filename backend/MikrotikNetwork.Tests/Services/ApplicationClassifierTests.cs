@@ -82,6 +82,17 @@ public class ApplicationClassifierTests : IClassFixture<ApplicationClassifierTes
         Assert.Equal(expected, ApplicationClassifier.Classify(proto, port));
     }
 
+    [Theory]
+    [InlineData("ICMP")]
+    [InlineData("ICMPV6")]
+    public void Classify_Icmp_IsNeverNamedAfterThePeer(string protocol)
+    {
+        // A ping to a RIPE Atlas anchor hosted by Anexia, or to Google, is still just ICMP
+        Assert.Equal("ICMP", ApplicationClassifier.Classify(protocol, null, asName: "Anexia Cloud Solutions GmbH",
+            hostname: "at-lei-as40980-client.anchors.atlas.ripe.net"));
+        Assert.Equal("ICMP", ApplicationClassifier.Classify(protocol, null, asName: "Google LLC", asDomain: "google.com"));
+    }
+
     [Fact]
     public void Classify_HighPort_ReturnsFallbackFormat()
     {

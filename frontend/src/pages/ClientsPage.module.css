@@ -1511,3 +1511,8 @@
   text-transform: none;
   letter-spacing: 0;
 }
+
+.sessionMachineChanged {
+  color: var(--color-warning);
+  font-weight: 500;
+}

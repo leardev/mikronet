@@ -24,6 +24,7 @@ public class IdsController(
     IdsRuleStore ruleStore,
     ClientDirectory clientDirectory,
     ThreatIntelService threatIntel,
+    CredentialProtectionService credentials,
     IHubContext<NetworkHub> hub) : ControllerBase
 {
     private const int MaxHours = 24 * 3650;
@@ -396,6 +397,31 @@ public class IdsController(
         return Ok(FeedDtos());
     }
 
+    /// <summary>Stores (encrypted) or removes the abuse.ch Auth-Key the URLhaus and ThreatFox feeds need.</summary>
+    [HttpPut("feeds/abusech-key")]
+    [Authorize(Policy = AuthConstants.AdminPolicy)]
+    public async Task<ActionResult<List<IdsFeedDto>>> SetAbuseChAuthKey([FromBody] AbuseChAuthKeyDto dto)
+    {
+        var value = dto.AuthKey?.Trim();
+        if (!string.IsNullOrEmpty(value) && (value.Length > 200 || value.Any(c => !char.IsAsciiLetterOrDigit(c))))
+            return BadRequest(new { error = "An abuse.ch Auth-Key consists of letters and digits only" });
+
+        var setting = await db.AppSettings.FindAsync(ThreatIntelService.AbuseChAuthKeySetting);
+        if (string.IsNullOrEmpty(value))
+        {
+            if (setting != null) db.AppSettings.Remove(setting);
+        }
+        else if (setting is null)
+            db.AppSettings.Add(new AppSetting { Key = ThreatIntelService.AbuseChAuthKeySetting, Value = credentials.Protect(value) });
+        else
+            setting.Value = credentials.Protect(value);
+
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Update", "ThreatIntelFeed", "abuse.ch", string.IsNullOrEmpty(value) ? "Auth-Key removed" : "Auth-Key set");
+        await db.SaveChangesAsync();
+        threatIntel.RequestRefresh(force: true);
+        return Ok(FeedDtos());
+    }
+
     /// <summary>Re-downloads every enabled feed in the background.</summary>
     [HttpPost("feeds/refresh")]
     [Authorize(Policy = AuthConstants.AdminPolicy)]
@@ -483,7 +509,7 @@ public class IdsController(
 
     private List<IdsFeedDto> FeedDtos() => [.. threatIntel.GetStatus().Select(s => new IdsFeedDto(
         s.Feed.Id, s.Feed.Name, s.Feed.Description, s.Feed.Kind.ToString(), SeverityName(s.Feed.Severity), s.Feed.InfoUrl,
-        s.Enabled, s.Entries, s.UpdatedAt, s.Error))];
+        s.Enabled, s.Entries, s.UpdatedAt, s.Error, s.Feed.RequiresAuthKey, threatIntel.HasAbuseChAuthKey))];
 
     private static string Describe(IdsSuppression s) =>
         string.Join(", ", new[]

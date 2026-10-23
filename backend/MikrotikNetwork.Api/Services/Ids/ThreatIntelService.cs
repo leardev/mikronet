@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using MikrotikNetwork.Api.Data;
@@ -18,14 +19,26 @@ public sealed partial class ThreatIntelService(
     IHttpClientFactory httpClientFactory,
     IConfiguration config,
     ILogger<ThreatIntelService> logger,
-    ModuleSettings? modules = null) : BackgroundService, IThreatIntelLookup
+    ModuleSettings? modules = null,
+    CredentialProtectionService? credentials = null) : BackgroundService, IThreatIntelLookup
 {
     public enum FeedKind { Ip, Domain }
-    public enum FeedFormat { Plain, SpamhausJson, Hosts, Onionoo }
+    public enum FeedFormat { Plain, SpamhausJson, Hosts, Onionoo, UrlhausCsv, ThreatFoxJson }
 
+    /// <param name="Urls">May contain <see cref="AuthKeyPlaceholder"/>: such a feed needs the abuse.ch Auth-Key.</param>
     public sealed record FeedDefinition(
         string Id, string Name, string Description, FeedKind Kind, FeedFormat Format,
-        IdsSeverity Severity, string Category, string[] Urls, string InfoUrl);
+        IdsSeverity Severity, string Category, string[] Urls, string InfoUrl)
+    {
+        public bool RequiresAuthKey => Urls.Any(u => u.Contains(AuthKeyPlaceholder, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// abuse.ch retired its anonymous downloads (they answer 410 Gone): datasets now need a free
+    /// Auth-Key from https://auth.abuse.ch/, which goes into the URL path. Stored encrypted.
+    /// </summary>
+    public const string AuthKeyPlaceholder = "{authKey}";
+    public const string AbuseChAuthKeySetting = "ids.feed.abusech.authKey";
 
     public sealed record FeedStatus(FeedDefinition Feed, bool Enabled, int Entries, DateTime? UpdatedAt, string? Error);
 
@@ -40,12 +53,12 @@ public sealed partial class ThreatIntelService(
         new("feodo", "abuse.ch Feodo Tracker", "Botnet command-and-control servers (Dridex, Emotet, QakBot…).",
             FeedKind.Ip, FeedFormat.Plain, IdsSeverity.Critical, "botnet-c2",
             ["https://feodotracker.abuse.ch/downloads/ipblocklist.txt"], "https://feodotracker.abuse.ch/"),
-        new("urlhaus", "abuse.ch URLhaus", "Hosts currently distributing malware.",
-            FeedKind.Domain, FeedFormat.Hosts, IdsSeverity.Critical, "malware",
-            ["https://urlhaus.abuse.ch/downloads/hostfile/"], "https://urlhaus.abuse.ch/"),
-        new("threatfox", "abuse.ch ThreatFox", "Domains of malware C2 and payload infrastructure.",
-            FeedKind.Domain, FeedFormat.Hosts, IdsSeverity.Critical, "malware",
-            ["https://threatfox.abuse.ch/downloads/hostfile/"], "https://threatfox.abuse.ch/"),
+        new("urlhaus", "abuse.ch URLhaus", "Hosts currently distributing malware. Needs a free abuse.ch Auth-Key.",
+            FeedKind.Domain, FeedFormat.UrlhausCsv, IdsSeverity.Critical, "malware",
+            [$"https://urlhaus-api.abuse.ch/v2/files/exports/{AuthKeyPlaceholder}/recent.csv"], "https://urlhaus.abuse.ch/"),
+        new("threatfox", "abuse.ch ThreatFox", "Domains of malware C2 and payload infrastructure. Needs a free abuse.ch Auth-Key.",
+            FeedKind.Domain, FeedFormat.ThreatFoxJson, IdsSeverity.Critical, "malware",
+            [$"https://threatfox-api.abuse.ch/v2/files/exports/{AuthKeyPlaceholder}/recent.json"], "https://threatfox.abuse.ch/"),
         new("tor-exit", "Tor exit nodes", "Addresses that relay Tor traffic to the internet — inbound connections from these are anonymous.",
             FeedKind.Ip, FeedFormat.Plain, IdsSeverity.Info, "tor-exit",
             ["https://check.torproject.org/torbulkexitlist"], "https://metrics.torproject.org/"),
@@ -132,6 +145,11 @@ public sealed partial class ThreatIntelService(
         }
     }
 
+    private volatile string? _abuseChAuthKey;
+
+    /// <summary>Whether an abuse.ch Auth-Key is configured (the key itself never leaves the service).</summary>
+    public bool HasAbuseChAuthKey => _abuseChAuthKey != null;
+
     public IReadOnlyList<FeedStatus> GetStatus()
     {
         var enabled = _enabled;
@@ -155,6 +173,9 @@ public sealed partial class ThreatIntelService(
                     .Where(s => s.Key.StartsWith("ids.feed."))
                     .ToDictionaryAsync(s => s.Key, s => s.Value, ct);
                 _enabled = [.. Feeds.Where(f => settings.GetValueOrDefault(SettingKey(f.Id), "true") == "true").Select(f => f.Id)];
+                _abuseChAuthKey = settings.TryGetValue(AbuseChAuthKeySetting, out var protectedKey) && credentials != null
+                    ? UnprotectOrNull(protectedKey)
+                    : null;
             }
 
             foreach (var feed in Feeds)
@@ -199,10 +220,14 @@ public sealed partial class ThreatIntelService(
 
         try
         {
+            var authKey = _abuseChAuthKey;
+            if (feed.RequiresAuthKey && authKey == null)
+                throw new InvalidOperationException("Needs a free abuse.ch Auth-Key (auth.abuse.ch) — abuse.ch no longer serves this list anonymously");
+
             var http = httpClientFactory.CreateClient("ThreatIntel");
             var body = new StringBuilder();
             foreach (var url in feed.Urls)
-                body.AppendLine(await http.GetStringAsync(url, ct));
+                body.AppendLine(await http.GetStringAsync(url.Replace(AuthKeyPlaceholder, Uri.EscapeDataString(authKey ?? ""), StringComparison.Ordinal), ct));
             var content = body.ToString();
             // Parsed into a fresh state and swapped in whole, so a broken download never empties a working feed
             var fresh = Parse(feed, content, DateTime.UtcNow);
@@ -233,6 +258,16 @@ public sealed partial class ThreatIntelService(
             }
             state.Error = ex.Message.Length > 300 ? ex.Message[..300] : ex.Message;
             _states[feed.Id] = state;
+        }
+    }
+
+    private string? UnprotectOrNull(string protectedKey)
+    {
+        try { return string.IsNullOrWhiteSpace(protectedKey) ? null : credentials!.Unprotect(protectedKey); }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Stored abuse.ch Auth-Key could not be decrypted; set it again on the Security page");
+            return null;
         }
     }
 
@@ -285,6 +320,14 @@ public sealed partial class ThreatIntelService(
                 foreach (var (ip, _) in ParseOnionooEndpoints(content)) yield return ip;
                 yield break;
 
+            case FeedFormat.UrlhausCsv:
+                foreach (var host in ParseUrlhausCsv(content)) yield return host;
+                yield break;
+
+            case FeedFormat.ThreatFoxJson:
+                foreach (var host in ParseThreatFoxJson(content)) yield return host;
+                yield break;
+
             default:
                 foreach (var raw in content.Split('\n'))
                 {
@@ -305,6 +348,57 @@ public sealed partial class ThreatIntelService(
                 }
                 yield break;
         }
+    }
+
+    /// <summary>
+    /// Hosts of the URLs still online in a URLhaus export:
+    /// "id","dateadded","url","url_status","last_online","threat","tags","urlhaus_link","reporter".
+    /// The export also lists URLs already taken down; only "online" ones are current.
+    /// </summary>
+    public static IEnumerable<string> ParseUrlhausCsv(string content)
+    {
+        foreach (var raw in content.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line[0] == '#') continue;
+            var fields = line.Split("\",\"");
+            if (fields.Length < 4) continue;
+            var url = fields[2].Trim('"');
+            var status = fields[3].Trim('"');
+            if (!status.Equals("online", StringComparison.OrdinalIgnoreCase)) continue;
+            if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Host.Length > 0) yield return uri.Host;
+        }
+    }
+
+    /// <summary>
+    /// Domains from a ThreatFox JSON export: an object of id → [ioc…]. Domain IOCs give their value,
+    /// URL IOCs their host; IP:port and hash IOCs do not name a domain.
+    /// </summary>
+    public static IEnumerable<string> ParseThreatFoxJson(string content)
+    {
+        using var doc = JsonDocument.Parse(content);
+        var hosts = new List<string>();
+        if (doc.RootElement.ValueKind != JsonValueKind.Object) return hosts;
+        foreach (var entry in doc.RootElement.EnumerateObject())
+        {
+            if (entry.Value.ValueKind != JsonValueKind.Array) continue;
+            foreach (var ioc in entry.Value.EnumerateArray())
+            {
+                if (!ioc.TryGetProperty("ioc_type", out var typeEl) || !ioc.TryGetProperty("ioc_value", out var valueEl)) continue;
+                var value = valueEl.GetString();
+                if (string.IsNullOrWhiteSpace(value)) continue;
+                switch (typeEl.GetString())
+                {
+                    case "domain":
+                        hosts.Add(value.Trim());
+                        break;
+                    case "url" when Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) && uri.Host.Length > 0:
+                        hosts.Add(uri.Host);
+                        break;
+                }
+            }
+        }
+        return hosts;
     }
 
     /// <summary>"or_addresses" endpoints from an Onionoo details document: "1.2.3.4:9001", "[2001:db8::1]:443".</summary>

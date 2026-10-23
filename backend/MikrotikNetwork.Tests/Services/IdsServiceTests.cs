@@ -306,4 +306,14 @@ public sealed class IdsServiceTests : IDisposable
     {
         Assert.Equal(expected, IdsService.RiskOf(json).Severity);
     }
+
+    [Theory]
+    [InlineData("""[{"id":117,"name":"Command and Control & Botnet","super_category_id":21}]""", IdsSeverity.Critical)]
+    [InlineData("""[{"id":176,"name":"DNS Tunneling"}]""", IdsSeverity.Warning)]
+    [InlineData("", null)]
+    [InlineData("{}", null)]
+    public void RiskOf_CloudflareRiskTypes(string json, IdsSeverity? expected)
+    {
+        Assert.Equal(expected, IdsService.RiskOf(json).Severity);
+    }
 }

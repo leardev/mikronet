@@ -5,6 +5,7 @@ import { formatBytes, formatBitsPerSec } from '../utils';
 import { getAppColor, useFaviconColors, AppIcon } from './AppIcons';
 import { DeviceIcon, guessIcon } from './DeviceIcon';
 import { pollIntervalFor } from './TimeRangeSelector';
+import { useLiveWindow, toLiveSeries } from '../hooks/useLive';
 import {
     ResponsiveContainer,
     LineChart,
@@ -40,6 +41,28 @@ function formatTime(timestamp: string, hours: number): string {
     return d.toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
+/** Bucket width of /traffic/timeseries and /timeseries/talkers for a range — mirrors TrafficController. */
+function timelineBucketMs(hours: number): number {
+    const seconds = hours <= 0.25 ? 10 : hours <= 1 ? 30 : hours <= 6 ? 120 : hours <= 24 ? 300 : hours <= 168 ? 1800 : 3600;
+    return seconds * 1000;
+}
+
+/** Sliding x-domain for a timeline: two buckets plus one poll behind now, so complete data always reaches the edge. */
+function useTimelineWindow(hours: number): [number, number] {
+    const bucketMs = timelineBucketMs(hours);
+    return useLiveWindow(hours * 3_600_000, 2 * bucketMs + pollIntervalFor(hours));
+}
+
+type TimelineRow = Record<string, number> & { t: number };
+
+function zeroRow(names: string[]) {
+    return (t: number): TimelineRow => {
+        const row = { t, Total: 0 } as TimelineRow;
+        for (const n of names) row[n] = 0;
+        return row;
+    };
+}
+
 function formatPeakTime(iso: string | null): string {
     if (!iso) return '';
     const d = new Date(iso);
@@ -50,12 +73,13 @@ function formatPeakTime(iso: string | null): string {
 interface CustomTooltipProps {
     active?: boolean;
     payload?: Array<{ dataKey?: string | number; value?: number; color?: string }>;
-    label?: string;
+    label?: string | number;
+    hours: number;
     colorMap: Record<string, string>;
     nameMap?: Record<string, string>;
 }
 
-function CustomTooltip({ active, payload, label, colorMap, nameMap }: CustomTooltipProps) {
+function CustomTooltip({ active, payload, label, hours, colorMap, nameMap }: CustomTooltipProps) {
     if (!active || !payload || payload.length === 0) return null;
     const sorted = [...payload]
         .filter(p => (p.value ?? 0) > 0)
@@ -64,7 +88,7 @@ function CustomTooltip({ active, payload, label, colorMap, nameMap }: CustomTool
 
     return (
         <div className={styles.tooltip}>
-            <div className={styles.tooltipTime}>{label}</div>
+            <div className={styles.tooltipTime}>{typeof label === 'number' ? formatTime(new Date(label).toISOString(), hours) : label}</div>
             <div className={styles.tooltipList}>
                 {sorted.slice(0, 8).map(entry => {
                     const name = entry.dataKey as string;
@@ -178,6 +202,7 @@ interface AppChartProps {
 
 function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChartProps) {
     const [hoveredSeries, setHoveredSeries] = useState<string | null>(null);
+    const [windowStart, windowEnd] = useTimelineWindow(hours);
     const seriesNamesList = useMemo(() => data?.seriesNames ?? [], [data]);
     const colorVersion = useFaviconColors(seriesNamesList);
 
@@ -194,10 +219,7 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
         }
 
         const rows = data.points.map(pt => {
-            const row: Record<string, string | number> = {
-                time: formatTime(pt.timestamp, hours),
-                _ts: pt.timestamp,
-            };
+            const row = { t: Date.parse(pt.timestamp) } as TimelineRow;
             let pointTotal = 0;
             for (const n of names) row[n] = 0;
             for (const s of pt.series) {
@@ -214,7 +236,8 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
 
         const style = getComputedStyle(document.documentElement);
         colors['Total'] = style.getPropertyValue('--chart-total-line').trim() || '#ffffff';
-        return { chartData: rows, seriesNames: names, colorMap: colors, totalByApp: totals };
+        const series = toLiveSeries(rows, timelineBucketMs(hours), zeroRow(names));
+        return { chartData: series, seriesNames: names, colorMap: colors, totalByApp: totals };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [data, hours, colorVersion]);
 
@@ -238,7 +261,12 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
                             strokeDasharray="none"
                         />
                         <XAxis
-                            dataKey="time"
+                            dataKey="t"
+                            type="number"
+                            scale="time"
+                            domain={[windowStart, windowEnd]}
+                            allowDataOverflow
+                            tickFormatter={(v: number) => formatTime(new Date(v).toISOString(), hours)}
                             stroke="none"
                             fontSize={10}
                             tick={{ fill: 'var(--chart-axis-tick)' }}
@@ -261,7 +289,7 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
                             tickCount={4}
                         />
                         <Tooltip
-                            content={<CustomTooltip colorMap={colorMap} />}
+                            content={<CustomTooltip hours={hours} colorMap={colorMap} />}
                             cursor={{ stroke: 'var(--border-default)', strokeWidth: 1 }}
                             isAnimationActive={false}
                         />
@@ -334,6 +362,7 @@ interface TalkerChartProps {
 
 function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: TalkerChartProps) {
     const [hoveredSeries, setHoveredSeries] = useState<string | null>(null);
+    const [windowStart, windowEnd] = useTimelineWindow(hours);
     const { chartData, talkerNames, colorMap, nameMap, iconMap, totalByKey } = useMemo(() => {
         if (!data || data.points.length === 0)
             return { chartData: [], talkerNames: [] as string[], colorMap: {} as Record<string, string>, nameMap: {} as Record<string, string>, iconMap: {} as Record<string, string>, totalByKey: {} as Record<string, number> };
@@ -367,10 +396,7 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
         totals['Other'] = 0;
 
         const rows = data.points.map(pt => {
-            const row: Record<string, string | number> = {
-                time: formatTime(pt.timestamp, hours),
-                _ts: pt.timestamp,
-            };
+            const row = { t: Date.parse(pt.timestamp) } as TimelineRow;
             let pointTotal = 0;
             for (const n of names) row[n] = 0;
             for (const s of pt.series) {
@@ -387,7 +413,8 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
         const style = getComputedStyle(document.documentElement);
         colors['Total'] = style.getPropertyValue('--chart-total-line').trim() || '#ffffff';
         nm['Total'] = 'Total';
-        return { chartData: rows, talkerNames: names, colorMap: colors, nameMap: nm, iconMap: icm, totalByKey: totals };
+        const series = toLiveSeries(rows, timelineBucketMs(hours), zeroRow(names));
+        return { chartData: series, talkerNames: names, colorMap: colors, nameMap: nm, iconMap: icm, totalByKey: totals };
     }, [data, hours]);
 
     if (!data || chartData.length < 2) {
@@ -410,7 +437,12 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
                             strokeDasharray="none"
                         />
                         <XAxis
-                            dataKey="time"
+                            dataKey="t"
+                            type="number"
+                            scale="time"
+                            domain={[windowStart, windowEnd]}
+                            allowDataOverflow
+                            tickFormatter={(v: number) => formatTime(new Date(v).toISOString(), hours)}
                             stroke="none"
                             fontSize={10}
                             tick={{ fill: 'var(--chart-axis-tick)' }}
@@ -433,7 +465,7 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
                             tickCount={4}
                         />
                         <Tooltip
-                            content={<CustomTooltip colorMap={colorMap} nameMap={nameMap} />}
+                            content={<CustomTooltip hours={hours} colorMap={colorMap} nameMap={nameMap} />}
                             cursor={{ stroke: 'var(--border-default)', strokeWidth: 1 }}
                             isAnimationActive={false}
                         />

@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { mdiChevronUp, mdiChevronDown, mdiChevronLeft, mdiChevronRight, mdiMagnify, mdiClose } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import styles from './ui.module.css';
@@ -25,6 +25,26 @@ export function StatCard({ label, value, trend }: { label: string; value: ReactN
         </div>
       )}
     </div>
+  );
+}
+
+/* ---- Live Number ---- */
+/**
+ * A polled number. It shows only real values — no counting through made-up in-between ones —
+ * and briefly fades in when the shown text changes, so an update is noticeable but calm.
+ * Tabular digits keep its width steady.
+ */
+export function LiveNumber({ value, format = (v) => String(Math.round(v)) }: {
+  value: number;
+  format?: (value: number) => string;
+}) {
+  const text = format(value);
+  // The first value just appears; only later changes get the fade
+  const [initial] = useState(text);
+  return (
+    <span className={styles.liveNumber}>
+      <span key={text} className={text !== initial ? styles.liveNumberChanged : undefined}>{text}</span>
+    </span>
   );
 }
 

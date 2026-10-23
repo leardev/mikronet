@@ -105,7 +105,7 @@ public sealed class IdsRuleParams
         new Dictionary<string, IReadOnlyDictionary<string, Kind>>
         {
             [DnsThreat] = new Dictionary<string, Kind> { ["ignoreSuffixes"] = Kind.Strings },
-            [DnsCategory] = new Dictionary<string, Kind> { ["critical"] = Kind.Strings, ["warning"] = Kind.Strings, ["scanIntervalMinutes"] = Kind.Number },
+            [DnsCategory] = new Dictionary<string, Kind> { ["critical"] = Kind.Strings, ["warning"] = Kind.Strings, ["scanIntervalMinutes"] = Kind.Number, ["fetchPerScan"] = Kind.Number, ["ignoreSuffixes"] = Kind.Strings },
             [DnsTunnel] = new Dictionary<string, Kind>
             {
                 ["windowMinutes"] = Kind.Number, ["uniqueNames"] = Kind.Number, ["avgLength"] = Kind.Number,
@@ -123,6 +123,7 @@ public sealed class IdsRuleParams
             [AddressList] = new Dictionary<string, Kind> { ["patterns"] = Kind.Strings },
             [ArpConflict] = new Dictionary<string, Kind> { ["memoryMinutes"] = Kind.Number },
             [ArpMultiIp] = new Dictionary<string, Kind> { ["threshold"] = Kind.Number },
+            [RouterHardening] = new Dictionary<string, Kind> { ["ignoreChecks"] = Kind.Strings },
         };
 
     internal static IdsRuleParams Parse(string ruleId, JsonObject? obj, string path, IdsRuleLists lists)

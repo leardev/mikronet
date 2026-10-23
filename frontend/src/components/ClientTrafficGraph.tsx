@@ -2,24 +2,29 @@ import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { formatBitsPerSec, DOWNLOAD_COLOR, UPLOAD_COLOR } from '../utils';
+import { useLiveWindow, toLiveSeries } from '../hooks/useLive';
+import { LiveNumber } from './ui';
 import { ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid, Area, AreaChart } from 'recharts';
 import styles from './ClientTrafficGraph.module.css';
 
 
+// bucketMs mirrors the bucket width of /traffic/clients/{id}/timeseries for that range
 const RANGES = [
-    { label: '5m', hours: 5 / 60 },
-    { label: '30m', hours: 0.5 },
-    { label: '1h', hours: 1 },
-    { label: '6h', hours: 6 },
-    { label: '24h', hours: 24 },
+    { label: '5m', hours: 5 / 60, bucketMs: 5_000 },
+    { label: '30m', hours: 0.5, bucketMs: 10_000 },
+    { label: '1h', hours: 1, bucketMs: 10_000 },
+    { label: '6h', hours: 6, bucketMs: 60_000 },
+    { label: '24h', hours: 24, bucketMs: 300_000 },
 ] as const;
+
+const POLL_MS = 5_000;
 
 interface Props {
     clientId: number;
 }
 
-function formatTime(timestamp: string): string {
-    const d = new Date(timestamp);
+function formatTime(t: number): string {
+    const d = new Date(t);
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
@@ -33,14 +38,17 @@ export function ClientTrafficGraph({ clientId }: Props) {
         refetchInterval: 5_000,
     });
 
+    // Two buckets and a poll behind now: the newest complete bucket has always arrived
+    const [windowStart, windowEnd] = useLiveWindow(range.hours * 3_600_000, 2 * range.bucketMs + POLL_MS);
+
     const chartData = useMemo(() => {
         if (!points || points.length === 0) return [];
-        return points.map((p) => ({
-            time: formatTime(p.timestamp),
+        return toLiveSeries(points.map((p) => ({
+            t: Date.parse(p.timestamp),
             download: p.rxBytesPerSec,
             upload: p.txBytesPerSec,
-        }));
-    }, [points]);
+        })), range.bucketMs, (t) => ({ t, download: 0, upload: 0 }));
+    }, [points, range.bucketMs]);
 
     const currentDown = chartData.length > 0 ? chartData[chartData.length - 1].download : 0;
     const currentUp = chartData.length > 0 ? chartData[chartData.length - 1].upload : 0;
@@ -65,12 +73,12 @@ export function ClientTrafficGraph({ clientId }: Props) {
                 <div className={styles.legendItem}>
                     <span className={styles.legendDot} style={{ background: DOWNLOAD_COLOR }} />
                     Down
-                    <span className={styles.legendValue}>{formatBitsPerSec(currentDown)}</span>
+                    <span className={styles.legendValue}><LiveNumber value={currentDown} format={formatBitsPerSec} /></span>
                 </div>
                 <div className={styles.legendItem}>
                     <span className={styles.legendDot} style={{ background: UPLOAD_COLOR }} />
                     Up
-                    <span className={styles.legendValue}>{formatBitsPerSec(currentUp)}</span>
+                    <span className={styles.legendValue}><LiveNumber value={currentUp} format={formatBitsPerSec} /></span>
                 </div>
             </div>
             {chartData.length < 2 ? (
@@ -95,7 +103,12 @@ export function ClientTrafficGraph({ clientId }: Props) {
                             strokeDasharray="3 3"
                         />
                         <XAxis
-                            dataKey="time"
+                            dataKey="t"
+                            type="number"
+                            scale="time"
+                            domain={[windowStart, windowEnd]}
+                            allowDataOverflow
+                            tickFormatter={formatTime}
                             stroke="none"
                             fontSize={9}
                             tick={{ fill: 'var(--chart-axis-tick)' }}
@@ -126,6 +139,7 @@ export function ClientTrafficGraph({ clientId }: Props) {
                                 padding: '6px 10px',
                             }}
                             labelStyle={{ color: 'var(--chart-axis-tick)', fontSize: 10, marginBottom: 2 }}
+                            labelFormatter={(t) => formatTime(Number(t))}
                             formatter={(value, name) => [
                                 formatBitsPerSec(Number(value)),
                                 name === 'download' ? 'Download' : 'Upload',

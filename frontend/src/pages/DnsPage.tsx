@@ -190,6 +190,9 @@ export function DnsPage() {
   // Resolve category: prefer Cloudflare API result, fall back to local
   const resolveCategory = useCallback((domain: string): { name: string; color: string } | null => {
     const cfResult = cfCategories?.[domain.toLowerCase()];
+    // A security verdict outranks what the site is about
+    const risk = cfResult?.riskTypes?.[0];
+    if (risk) return { name: risk.name, color: '#f03d3d' }; // hex: badges append alpha
     if (cfResult && cfResult.categories.length > 0) {
       const cat = cfResult.categories[0];
       // Map Cloudflare category to a local color if available, otherwise use a default

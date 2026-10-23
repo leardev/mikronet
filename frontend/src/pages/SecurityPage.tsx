@@ -1095,6 +1095,19 @@ function FeedsTab({ isAdmin }: { isAdmin: boolean }) {
   const { data: feeds, isLoading } = useQuery({ queryKey: ['ids', 'feeds'], queryFn: () => api.getIdsFeeds(), refetchInterval: 30_000 });
   const { data: settings } = useQuery({ queryKey: ['ids', 'settings'], queryFn: () => api.getIdsSettings() });
   const [patternsDraft, setPatternsDraft] = useState<string | null>(null);
+  const [authKeyDraft, setAuthKeyDraft] = useState('');
+
+  const saveAuthKey = useMutation({
+    mutationFn: (key: string) => api.setAbuseChAuthKey(key),
+    onSuccess: (next, key) => {
+      queryClient.setQueryData(['ids', 'feeds'], next);
+      setAuthKeyDraft('');
+      toast.success(key ? 'Auth-Key saved — downloading URLhaus and ThreatFox' : 'Auth-Key removed');
+    },
+    onError: (e) => toast.error(String(e)),
+  });
+  const needsAuthKey = feeds?.some(f => f.requiresAuthKey) ?? false;
+  const hasAuthKey = feeds?.some(f => f.hasAuthKey) ?? false;
 
   const toggle = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api.setIdsFeedEnabled(id, enabled),
@@ -1172,6 +1185,37 @@ function FeedsTab({ isAdmin }: { isAdmin: boolean }) {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {needsAuthKey && (
+          <div className={styles.authKeyBox}>
+            <p className={styles.muted}>
+              <strong>abuse.ch Auth-Key</strong> — URLhaus and ThreatFox only download with a free key from{' '}
+              <a href="https://auth.abuse.ch/" target="_blank" rel="noopener noreferrer">auth.abuse.ch</a>.
+              It is stored encrypted and never shown again.{' '}
+              {hasAuthKey ? <span className={styles.authKeySet}>A key is set.</span> : 'No key set.'}
+            </p>
+            {isAdmin && (
+              <div className={styles.patternRow}>
+                <input
+                  className={styles.textInput}
+                  type="password"
+                  autoComplete="off"
+                  value={authKeyDraft}
+                  placeholder={hasAuthKey ? 'Enter a new key to replace it' : 'Paste your Auth-Key'}
+                  onChange={e => setAuthKeyDraft(e.target.value)}
+                  aria-label="abuse.ch Auth-Key"
+                />
+                <Button size="small" disabled={!authKeyDraft.trim() || saveAuthKey.isPending} onClick={() => saveAuthKey.mutate(authKeyDraft.trim())}>
+                  Save
+                </Button>
+                {hasAuthKey && (
+                  <Button size="small" variant="secondary" disabled={saveAuthKey.isPending} onClick={() => saveAuthKey.mutate('')}>
+                    Remove
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </Card>

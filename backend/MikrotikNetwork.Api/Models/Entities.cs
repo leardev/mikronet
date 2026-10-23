@@ -439,6 +439,10 @@ public class ClientSession
 
     /// <summary>WiFi channel at connection time.</summary>
     public int? WifiChannel { get; set; }
+
+    /// <summary>Host-name of the machine behind the MAC during this session; tells apart machines sharing a docking station.</summary>
+    [MaxLength(200)]
+    public string? Hostname { get; set; }
 }
 
 // === UniFi Network Application Integration ===
@@ -949,6 +953,13 @@ public class DomainCategoryCache
 
     /// <summary>JSON array of category objects from Cloudflare: [{id, name, super_category_id}]</summary>
     public string CategoriesJson { get; set; } = "[]";
+
+    /// <summary>JSON array of Cloudflare security categories (risk_types): malware, phishing, C2… Same shape as CategoriesJson.</summary>
+    public string RiskTypesJson { get; set; } = "[]";
+
+    /// <summary>Application Cloudflare attributes the domain to, e.g. "Google".</summary>
+    [MaxLength(100)]
+    public string? Application { get; set; }
 
     public int? PopularityRank { get; set; }
 

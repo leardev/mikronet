@@ -423,6 +423,10 @@ namespace MikrotikNetwork.Api.Migrations
                     b.Property<DateTime?>("DisconnectedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Hostname")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<string>("Interface")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
@@ -720,6 +724,10 @@ namespace MikrotikNetwork.Api.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<string>("Application")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<string>("CategoriesJson")
                         .IsRequired()
                         .HasColumnType("text");
@@ -740,6 +748,10 @@ namespace MikrotikNetwork.Api.Migrations
 
                     b.Property<double?>("RiskScore")
                         .HasColumnType("double precision");
+
+                    b.Property<string>("RiskTypesJson")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.HasKey("Id");
 

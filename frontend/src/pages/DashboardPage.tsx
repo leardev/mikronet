@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type DashboardLatencyDto, type DeviceDto } from '../api';
-import { StatCard, Card, StatusBadge, EmptyState, SourceBadge, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonTable, SkeletonChart } from '../components/ui';
+import { StatCard, Card, StatusBadge, EmptyState, SourceBadge, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonTable, SkeletonChart, LiveNumber } from '../components/ui';
 import { formatBitsPerSec, formatUptime, formatLatency } from '../utils';
 import { mdiServer, mdiArrowDown, mdiArrowUp, mdiViewDashboard } from '@mdi/js';
 import { MdiIcon } from '../components/MdiIcon';
@@ -9,7 +9,8 @@ import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { TargetIcon } from '../components/TargetIcons';
 import { FirmwareCard } from '../components/FirmwareCard';
-import { LineChart, Line, ResponsiveContainer, YAxis, Tooltip, CartesianGrid } from 'recharts';
+import { LineChart, Line, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
+import { useLiveWindow } from '../hooks/useLive';
 import { TimeRangeSelector, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { SortableHeader } from '../components/SortableHeader';
 import styles from './DashboardPage.module.css';
@@ -62,12 +63,12 @@ export function DashboardPage() {
       <div className={styles.stats}>
         <StatCard label="Devices" value={data.totalDevices} />
         <StatCard label="Online" value={data.onlineDevices} />
-        <StatCard label="Clients" value={data.totalClients} />
+        <StatCard label="Clients" value={<LiveNumber value={data.totalClients} />} />
         <StatCard label="Download" value={
-          <span className={styles.download}><MdiIcon path={mdiArrowDown} size={14} />{formatBitsPerSec(data.totalThroughputRx)}</span>
+          <span className={styles.download}><MdiIcon path={mdiArrowDown} size={14} /><LiveNumber value={data.totalThroughputRx} format={formatBitsPerSec} /></span>
         } />
         <StatCard label="Upload" value={
-          <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={14} />{formatBitsPerSec(data.totalThroughputTx)}</span>
+          <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={14} /><LiveNumber value={data.totalThroughputTx} format={formatBitsPerSec} /></span>
         } />
         <StatCard label="Alerts" value={data.alertCount} />
       </div>
@@ -132,6 +133,12 @@ export function DashboardPage() {
   );
 }
 
+/* ---- Latency ---- */
+
+function formatClock(t: number): string {
+  return new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
 const LATENCY_COLORS: Record<string, string> = {
   google: '#4285f4',
   cloudflare: '#f48120',
@@ -155,8 +162,12 @@ function LatencyCard({ target, hours }: { target: DashboardLatencyDto; hours: nu
     refetchInterval: pollIntervalFor(hours),
   });
 
+  // One poll plus one ~5.5 s measurement interval behind now
+  const [windowStart, windowEnd] = useLiveWindow(hours * 3_600_000, pollIntervalFor(hours) + 6_000);
+
   const chartData = useMemo(() =>
     data?.measurements.map((m) => ({
+      t: Date.parse(m.timestamp),
       ms: m.latencyMs ?? 0,
     })) ?? []
     , [data]);
@@ -180,6 +191,7 @@ function LatencyCard({ target, hours }: { target: DashboardLatencyDto; hours: nu
           <ResponsiveContainer width="100%" height={80}>
             <LineChart data={chartData} margin={{ left: 4, right: 4, top: 4, bottom: 4 }}>
               <CartesianGrid horizontal={true} vertical={false} stroke="var(--chart-grid)" strokeDasharray="3 3" />
+              <XAxis dataKey="t" type="number" scale="time" domain={[windowStart, windowEnd]} allowDataOverflow hide />
               <YAxis
                 type="number"
                 domain={[0, (max: number) => Math.ceil(max * 1.1)]}
@@ -194,7 +206,8 @@ function LatencyCard({ target, hours }: { target: DashboardLatencyDto; hours: nu
               />
               <Tooltip
                 contentStyle={{ background: 'var(--chart-tooltip-bg)', border: '1px solid var(--chart-tooltip-border)', borderRadius: 6, fontSize: 12, color: 'var(--chart-tooltip-text)', padding: '4px 8px' }}
-                labelStyle={{ display: 'none' }}
+                labelFormatter={(t) => formatClock(Number(t))}
+                labelStyle={{ color: 'var(--chart-axis-tick)', fontSize: 10 }}
                 formatter={(value) => [`${Number(value).toFixed(1)} ms`, 'Latency']}
                 isAnimationActive={false}
               />

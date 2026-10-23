@@ -191,6 +191,11 @@ public sealed class IdsService : BackgroundService
     public void ObserveAddressLists(Guid deviceId, IReadOnlyList<Dictionary<string, string>> rows, DateTime now) =>
         Report(AddressListRules.Evaluate(deviceId, rows, AddressListPatterns, ResolveIp, now), now);
 
+    public void ObserveRouterConfig(Guid deviceId, string deviceName,
+        IReadOnlyDictionary<string, IReadOnlyList<Dictionary<string, string>>> tables, DateTime now) =>
+        Report(RouterHardeningRules.Evaluate(deviceId, deviceName, tables,
+            _rules.Current.Params(IdsRuleCatalog.RouterHardening).Set("ignoreChecks"), now), now);
+
     public void ForgetDevice(Guid deviceId)
     {
         lock (_lock)
@@ -484,8 +489,9 @@ public sealed class IdsService : BackgroundService
     }
 
     /// <summary>
-    /// Checks recently resolved domains against the Cloudflare category cache. Cache only: the
-    /// classification API is queried by the DNS page, not once per DNS query.
+    /// Checks recently resolved domains against the Cloudflare category cache. Domains never seen
+    /// before are looked up first, a limited number per scan (fetchPerScan) so a busy network
+    /// cannot exhaust the API quota; the rest follow on later scans as they are queried again.
     /// </summary>
     private async Task ScanDomainCategoriesAsync(CancellationToken ct)
     {
@@ -496,17 +502,48 @@ public sealed class IdsService : BackgroundService
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var now = DateTime.UtcNow;
         var categoryParams = _rules.Current.Params(IdsRuleCatalog.DnsCategory);
+
+        var budget = categoryParams.Int("fetchPerScan", 40);
+        var intelService = scope.ServiceProvider.GetService<CloudflareDomainIntelService>();
+        if (budget > 0 && intelService != null && await db.CloudflareConfigs.AnyAsync(c => c.Enabled, ct))
+        {
+            try
+            {
+                // Most-queried first: those are the lookups that matter if one turns out malicious.
+                // Local zones never reach Cloudflare: the configured list, plus the zones the LAN's
+                // own hostnames live in (pve01.home.example → *.home.example).
+                var localSuffixes = categoryParams.Strings("ignoreSuffixes")
+                    .Concat((await _clients.GetAsync(ct)).Addresses
+                        .Select(a => a.Value.Name)
+                        .Where(n => n.IndexOf('.') is > 0 and var i && i < n.Length - 1)
+                        .Select(n => n[n.IndexOf('.')..].ToLowerInvariant()))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var candidates = recent
+                    .OrderByDescending(r => r.Clients.Count)
+                    .Select(r => r.Domain)
+                    .Where(d => !localSuffixes.Any(sfx => d.EndsWith(sfx, StringComparison.OrdinalIgnoreCase)));
+                var unknown = await intelService.UncachedAsync(candidates, ct);
+                if (unknown.Count > 0)
+                    await intelService.GetBulkCategoriesAsync(unknown, maxFetch: budget, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogDebug(ex, "Cloudflare prefetch for the dns-category rule failed");
+            }
+        }
+
         foreach (var chunk in recent.Chunk(500))
         {
             var clientsByDomain = chunk.ToDictionary(r => r.Domain, r => r.Clients, StringComparer.OrdinalIgnoreCase);
             var names = clientsByDomain.Keys.ToList();
             var cached = await db.DomainCategoryCache.AsNoTracking()
                 .Where(c => names.Contains(c.Domain))
-                .Select(c => new { c.Domain, c.CategoriesJson })
+                .Select(c => new { c.Domain, c.CategoriesJson, c.RiskTypesJson })
                 .ToListAsync(ct);
             foreach (var hit in cached)
             {
-                var (severity, category) = RiskOf(hit.CategoriesJson, categoryParams);
+                // Security verdicts (risk types) first: content categories rarely say "malware"
+                var (severity, category) = Worst(RiskOf(hit.RiskTypesJson, categoryParams), RiskOf(hit.CategoriesJson, categoryParams));
                 if (severity == null || !clientsByDomain.TryGetValue(hit.Domain, out var clients)) continue;
                 foreach (var clientIp in clients)
                 {
@@ -557,7 +594,14 @@ public sealed class IdsService : BackgroundService
         {
             return (null, "");
         }
+        catch (InvalidOperationException)
+        {
+            return (null, ""); // not an array
+        }
     }
+
+    private static (IdsSeverity? Severity, string Category) Worst((IdsSeverity? Severity, string Category) a, (IdsSeverity? Severity, string Category) b) =>
+        a.Severity == null ? b : b.Severity > a.Severity ? b : a;
 
     private static bool ContainsAny(string s, IReadOnlyList<string> parts) =>
         parts.Any(p => s.Contains(p, StringComparison.OrdinalIgnoreCase));
