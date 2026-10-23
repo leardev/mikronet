@@ -12,14 +12,17 @@ import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useUrlState } from '../hooks/useUrlState';
 import { useAuth } from '../hooks/useAuth';
 import { useModules, MODULES } from '../hooks/useModules';
+import { useInstanceName, DEFAULT_INSTANCE_NAME } from '../hooks/useBranding';
+import { useToast } from '../components/Toast';
 import { SortableHeader, ColHeader } from '../components/SortableHeader';
 import { AlertsTab } from '../components/AlertsTab';
 import { AuditLogTab } from '../components/AuditLogTab';
 import styles from './SettingsPage.module.css';
 
-type SettingsTab = 'devices' | 'modules' | 'traffic' | 'retention' | 'auth' | 'alerts' | 'audit';
+type SettingsTab = 'general' | 'devices' | 'modules' | 'traffic' | 'retention' | 'auth' | 'alerts' | 'audit';
 
 const SETTINGS_TABS: TabItem<SettingsTab>[] = [
+  { id: 'general', label: 'General' },
   { id: 'devices', label: 'Devices' },
   { id: 'modules', label: 'Modules' },
   { id: 'traffic', label: 'Traffic' },
@@ -38,6 +41,7 @@ export function SettingsPage() {
 
       <Tabs items={SETTINGS_TABS} value={tab} onChange={setTab} />
 
+      {tab === 'general' && <GeneralTab />}
       {tab === 'devices' && <DevicesTab />}
       {tab === 'modules' && <ModulesTab />}
       {tab === 'traffic' && <TrafficSettingsTab />}
@@ -46,6 +50,45 @@ export function SettingsPage() {
       {tab === 'alerts' && <AlertsTab />}
       {tab === 'audit' && <AuditLogTab />}
     </div>
+  );
+}
+
+function GeneralTab() {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const instanceName = useInstanceName();
+  const [draft, setDraft] = useState<string | null>(null);
+  const value = draft ?? instanceName;
+
+  const saveMut = useMutation({
+    mutationFn: (name: string) => api.updateBranding(name),
+    onSuccess: (next) => {
+      queryClient.setQueryData(['branding'], next);
+      setDraft(null);
+      toast.success('Instance name saved');
+    },
+    onError: (e) => toast.error(String(e)),
+  });
+
+  return (
+    <Card title="Instance">
+      <p className={styles.settingDesc} style={{ padding: '0 0 12px' }}>
+        The name shown in the sidebar, the browser tab and on the sign-in screen — useful to tell several
+        installations apart. Leave it empty to use the default, {DEFAULT_INSTANCE_NAME}.
+      </p>
+      <div className={styles.instanceRow}>
+        <Input
+          label="Instance name"
+          value={value}
+          maxLength={60}
+          placeholder={DEFAULT_INSTANCE_NAME}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <Button disabled={draft === null || draft.trim() === instanceName || saveMut.isPending} onClick={() => saveMut.mutate(value.trim())}>
+          Save
+        </Button>
+      </div>
+    </Card>
   );
 }
 

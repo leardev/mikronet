@@ -2,6 +2,9 @@ namespace MikrotikNetwork.Api.Dtos;
 
 // === App Settings DTOs ===
 
+/// <summary>Display name of this installation.</summary>
+public record BrandingDto(string? InstanceName);
+
 public record AppSettingsDto(
     bool DnsEnrichment,
     int RetentionDeviceMetricsDays,

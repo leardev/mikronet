@@ -55,6 +55,17 @@
   overflow: hidden;
 }
 
+.logoMark {
+  flex-shrink: 0;
+}
+
+/* A long instance name is cut off rather than pushing the collapse button out */
+.logoName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .logoBtn {
   display: flex;
   align-items: center;
@@ -137,6 +148,7 @@ button.navItem {
   width: 28px;
   height: 28px;
   margin-left: auto;
+  flex-shrink: 0;
   border-radius: 6px;
   border: none;
   background: transparent;

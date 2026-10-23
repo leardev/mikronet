@@ -625,6 +625,11 @@ export interface IdsFeedDto {
   hasAuthKey: boolean;
 }
 
+/** Display name of this installation (sidebar, browser tab, login screen) */
+export interface BrandingDto {
+  instanceName: string;
+}
+
 export interface IdsSettingsDto {
   addressListPatterns: string[];
 }
@@ -1150,6 +1155,9 @@ export const api = {
   resetClients: () => deleteReq('/clients'),
 
   // === App Settings ===
+  getBranding: () => fetchJson<BrandingDto>('/settings/branding'),
+  /** Empty name restores the default */
+  updateBranding: (instanceName: string) => putJson<BrandingDto>('/settings/branding', { instanceName }),
   getAppSettings: () => fetchJson<AppSettingsDto>('/settings'),
   updateAppSettings: (dto: AppSettingsUpdateDto) => putJson<AppSettingsDto>('/settings', dto),
   purgeExpiredData: () => postJson<DataPurgeResultDto>('/settings/purge', {}),

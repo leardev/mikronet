@@ -53,6 +53,41 @@ public class SettingsController(AppDbContext db, IHubContext<NetworkHub> hub) : 
         return Ok(BuildDto(settings));
     }
 
+    public const string InstanceNameKey = "app.instanceName";
+    public const string DefaultInstanceName = "MikroNet";
+    private const int MaxInstanceNameLength = 60;
+
+    /// <summary>Name of this installation (sidebar, browser tab, login screen). Public: the login screen shows it before sign-in.</summary>
+    [HttpGet("branding")]
+    [AllowAnonymous]
+    public async Task<ActionResult<BrandingDto>> GetBranding()
+    {
+        var name = await db.AppSettings.AsNoTracking().Where(s => s.Key == InstanceNameKey).Select(s => s.Value).FirstOrDefaultAsync();
+        return Ok(new BrandingDto(string.IsNullOrWhiteSpace(name) ? DefaultInstanceName : name));
+    }
+
+    /// <summary>Renames this installation; an empty name restores the default.</summary>
+    [HttpPut("branding")]
+    public async Task<ActionResult<BrandingDto>> UpdateBranding([FromBody] BrandingDto dto)
+    {
+        var name = dto.InstanceName?.Trim() ?? "";
+        if (name.Length > MaxInstanceNameLength)
+            return BadRequest(new { error = $"The name can be at most {MaxInstanceNameLength} characters" });
+        if (name.Any(char.IsControl))
+            return BadRequest(new { error = "The name cannot contain control characters" });
+
+        var existing = await db.AppSettings.FindAsync(InstanceNameKey);
+        if (name.Length == 0 || name == DefaultInstanceName)
+        {
+            if (existing != null) db.AppSettings.Remove(existing);
+        }
+        else await UpsertAsync(InstanceNameKey, name);
+
+        await AuditHelper.LogAsync(db, hub, HttpContext, "Update", "Settings", null, $"Renamed instance to '{(name.Length == 0 ? DefaultInstanceName : name)}'");
+        await db.SaveChangesAsync();
+        return Ok(new BrandingDto(name.Length == 0 ? DefaultInstanceName : name));
+    }
+
     [HttpPost("purge")]
     public async Task<ActionResult<DataPurgeResultDto>> PurgeNow()
     {

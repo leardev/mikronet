@@ -746,3 +746,14 @@
   color: var(--color-error);
   font-weight: 500;
 }
+
+.instanceRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  max-width: 480px;
+}
+
+.instanceRow > :first-child {
+  flex: 1;
+}

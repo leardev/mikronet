@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useCallback, type TouchEvent } from 'react
 import { Outlet, NavLink, useLocation } from 'react-router';
 import {
   mdiViewDashboard, mdiAccountMultiple, mdiSwapVertical, mdiEarth,
-  mdiCog, mdiServer, mdiBackburger, mdiMenu,
+  mdiCog, mdiBackburger, mdiMenu,
   mdiClose, mdiRefresh, mdiLogin, mdiLogout,
   mdiWeatherNight, mdiWeatherSunny,
   mdiLan, mdiDns, mdiTextBoxMultiple,
@@ -17,6 +17,8 @@ import { useTheme } from '../hooks/useTheme';
 import { useSignalR } from '../hooks/useSignalR';
 import { useModules } from '../hooks/useModules';
 import { useNewVersionAvailable } from '../hooks/useNewVersionAvailable';
+import { useInstanceName } from '../hooks/useBranding';
+import { AppLogo } from './AppLogo';
 import type { ModuleId } from '../api';
 import styles from './Layout.module.css';
 
@@ -83,6 +85,12 @@ export function Layout() {
 
   const pageTitle =
     ALL_NAV_ITEMS.find((n) => n.to === location.pathname)?.label ?? 'Dashboard';
+  const instanceName = useInstanceName();
+
+  // "Clients · Home Lab" — tells several open instances apart in the browser's tab bar
+  useEffect(() => {
+    document.title = `${pageTitle} · ${instanceName}`;
+  }, [pageTitle, instanceName]);
 
   // Close mobile menu on navigation (state-during-render pattern)
   const [prevPath, setPrevPath] = useState(location.pathname);
@@ -148,12 +156,12 @@ export function Layout() {
         <div className={styles.logo}>
           {!isMobile && collapsed ? (
             <button className={styles.logoBtn} onClick={toggleCollapsed} title="Expand sidebar">
-              <MdiIcon path={mdiServer} size={20} />
+              <AppLogo size={24} />
             </button>
           ) : (
             <>
-              <MdiIcon path={mdiServer} size={20} />
-              <span>MikroNet</span>
+              <AppLogo size={24} className={styles.logoMark} />
+              <span className={styles.logoName} title={instanceName}>{instanceName}</span>
               {!isMobile && (
                 <button className={styles.collapseBtn} onClick={toggleCollapsed} title="Collapse sidebar">
                   <MdiIcon path={mdiBackburger} size={16} />
@@ -259,8 +267,8 @@ export function Layout() {
           )}
           {authLoading ? <SkeletonChart height={320} /> : authEnabled && !authenticated ? (
             <div className={styles.loginPrompt}>
-              <MdiIcon path={mdiServer} size={48} />
-              <h2>MikroNet</h2>
+              <AppLogo size={56} />
+              <h2>{instanceName}</h2>
               <p>Sign in to access the network dashboard.</p>
               <button className={styles.loginBtn} onClick={signIn}>
                 <MdiIcon path={mdiLogin} size={18} />
