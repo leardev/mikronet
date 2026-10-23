@@ -1,16 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <!-- leardev colours: slate tile, amber network hub -->
-  <rect width="64" height="64" rx="14" fill="#2b3e50"/>
-  <g stroke="#eeae4e" stroke-width="3.4" stroke-linecap="round">
-    <path d="M32 36 L32 17"/>
-    <path d="M32 36 L15.5 45.5"/>
-    <path d="M32 36 L48.5 45.5"/>
+  <!-- MikroNet: an "M" drawn as a network path, a node on every corner, white on near-black like the MikroTik mark -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#24272d"/>
+      <stop offset="1" stop-color="#0f1012"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <path d="M17 45 V21 L32 35 L47 21 V45" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#ffffff">
+    <circle cx="17" cy="45" r="4.6"/>
+    <circle cx="17" cy="21" r="4.6"/>
+    <circle cx="47" cy="21" r="4.6"/>
+    <circle cx="47" cy="45" r="4.6"/>
+    <circle cx="32" cy="35" r="6.2"/>
   </g>
-  <g fill="#eeae4e">
-    <circle cx="32" cy="36" r="6.2"/>
-    <circle cx="32" cy="17" r="4.6"/>
-    <circle cx="15.5" cy="45.5" r="4.6"/>
-    <circle cx="48.5" cy="45.5" r="4.6"/>
-  </g>
-  <circle cx="32" cy="36" r="2.5" fill="#2b3e50"/>
+  <circle cx="32" cy="35" r="2.5" fill="#17191d"/>
 </svg>
