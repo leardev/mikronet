@@ -10,6 +10,22 @@ variables:
   POSTGRES_DB: mikrotik_network
   POSTGRES_USER: postgres
 
+# Docker 29 pushes an image index and its child manifests almost at once; the registry (metadata
+# database on) rejects the index when it arrives a few ms before a child ("blob unknown to
+# registry"). The children are stored by then, so pushing again succeeds.
+.docker-login: &docker-login
+  - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin
+    $CI_REGISTRY
+  - |
+    push() {
+      for attempt in 1 2 3; do
+        docker push "$1" && return 0
+        echo "Push of $1 failed (attempt $attempt), retrying in 5 s"
+        sleep 5
+      done
+      return 1
+    }
+
 # ─── Check (Renovate) ────────────────────────────────────────────────────────
 
 renovate:
@@ -36,13 +52,11 @@ build-backend:
   image: docker
   services:
     - docker:dind
-  before_script:
-    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin
-      $CI_REGISTRY
+  before_script: *docker-login
   script:
     - docker build -t $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA -f
       backend/Dockerfile backend/
-    - docker push $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
+    - push $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"
@@ -52,14 +66,12 @@ build-frontend:
   image: docker
   services:
     - docker:dind
-  before_script:
-    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin
-      $CI_REGISTRY
+  before_script: *docker-login
   script:
     - docker build --build-arg GIT_HASH=$CI_COMMIT_SHORT_SHA
       -t $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA -f
       frontend/Dockerfile frontend/
-    - docker push $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
+    - push $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"
@@ -145,14 +157,12 @@ push-backend:
   services:
     - docker:dind
   needs: [ unit-tests, e2e-tests ]
-  before_script:
-    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin
-      $CI_REGISTRY
+  before_script: *docker-login
   script:
     - docker pull $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
     - docker tag $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
       $CI_REGISTRY_IMAGE/backend:latest
-    - docker push $CI_REGISTRY_IMAGE/backend:latest
+    - push $CI_REGISTRY_IMAGE/backend:latest
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
 
@@ -162,13 +172,11 @@ push-frontend:
   services:
     - docker:dind
   needs: [ unit-tests, e2e-tests ]
-  before_script:
-    - echo -n $CI_JOB_TOKEN | docker login -u gitlab-ci-token --password-stdin
-      $CI_REGISTRY
+  before_script: *docker-login
   script:
     - docker pull $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
     - docker tag $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
       $CI_REGISTRY_IMAGE/frontend:latest
-    - docker push $CI_REGISTRY_IMAGE/frontend:latest
+    - push $CI_REGISTRY_IMAGE/frontend:latest
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
