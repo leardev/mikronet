@@ -111,17 +111,14 @@ public class MobileClientsTests : MobileTestBase
     {
         var searchInput = Page.Locator("input[type='search'], input[placeholder*='earch']");
         await searchInput.First.FillAsync("Gaming PC");
-        await Page.WaitForTimeoutAsync(500);
 
-        var main = Page.Locator("main");
-        var text = await main.TextContentAsync();
-        Assert.Contains("Gaming PC", text ?? "");
+        // Waiting assertions instead of a fixed delay: a busy runner can take longer than 500 ms
+        // to filter and re-render the list, and a single snapshot then misses the result.
+        await Expect(Page.Locator("main")).ToContainTextAsync("Gaming PC");
 
-        // Clear search
+        // Clear search: at least 10 rows come back
         await searchInput.First.FillAsync("");
-        await Page.WaitForTimeoutAsync(500);
-
         var rows = Page.Locator("table tbody tr");
-        Assert.True(await rows.CountAsync() >= 10, "Expected rows to return after clearing search");
+        await Expect(rows.Nth(9)).ToBeAttachedAsync();
     }
 }
