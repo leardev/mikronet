@@ -53,7 +53,7 @@
   padding: 5px 6px;
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-family: inherit;
   font-size: 12px;
   color: var(--text-primary);
@@ -117,7 +117,7 @@
   padding: 0 10px;
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-family: inherit;
   font-size: 12px;
   color: var(--text-primary);
@@ -268,7 +268,7 @@
 .liveBadge {
   display: inline-block;
   padding: 1px 6px;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--color-error-subtle);
   color: var(--color-error);
   font-size: 10px;
@@ -283,7 +283,7 @@
   justify-content: center;
   width: 22px;
   height: 22px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   flex-shrink: 0;
 }
 
@@ -493,7 +493,7 @@
   margin-top: 8px;
   padding: 8px 12px;
   border: 1px solid var(--color-error);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-size: 13px;
   color: var(--color-error);
   overflow-wrap: anywhere;

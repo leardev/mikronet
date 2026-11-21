@@ -6,7 +6,7 @@ export function PageHeader({ title, icon, subtitle, children }: { title: string;
   return (
     <div className={styles.header}>
       <div className={styles.titleRow}>
-        {icon && <MdiIcon path={icon} size={20} />}
+        {icon && <span className={styles.titleIcon}><MdiIcon path={icon} size={18} /></span>}
         <h1 className={styles.title}>{title}</h1>
       </div>
       {subtitle && <span className={styles.subtitle}>{subtitle}</span>}

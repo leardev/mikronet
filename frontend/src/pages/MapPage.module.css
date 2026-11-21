@@ -48,7 +48,7 @@
   padding: 16px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   min-width: 0;
   overflow: hidden;
 }
@@ -59,7 +59,7 @@
   justify-content: center;
   width: 36px;
   height: 36px;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--color-primary-subtle);
   color: var(--color-primary);
   flex-shrink: 0;
@@ -94,7 +94,7 @@
 .globeWrapper {
   position: relative;
   background: var(--bg-elevated);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-default);
 }
 
@@ -138,7 +138,7 @@
   background: var(--bg-elevated);
   opacity: 0.92;
   padding: 6px 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-default);
   pointer-events: none;
 }
@@ -343,7 +343,7 @@
 .detailStat {
   padding: 10px 12px;
   background: var(--bg-surface);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
 }
 
@@ -516,7 +516,7 @@
   padding: 8px 10px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 
 .detailItemHeader {

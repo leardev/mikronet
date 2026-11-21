@@ -43,7 +43,7 @@
   min-height: 400px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
 }
 
@@ -218,7 +218,7 @@
   height: 100%;
   box-sizing: border-box;
   border: 1px dashed var(--border-default);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--bg-base);
   cursor: grab;
 }
@@ -276,7 +276,7 @@
   position: fixed;
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: 10px 14px;
   font-size: 13px;
   color: var(--text-primary);

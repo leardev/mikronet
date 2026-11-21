@@ -8,12 +8,26 @@
 .titleRow {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 12px;
+}
+
+.titleIcon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+    border-radius: var(--radius-md);
+    color: var(--color-blue-light);
+    background: var(--color-primary-subtle);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 22%, transparent);
 }
 
 .title {
-    font-size: 20px;
-    font-weight: 600;
+    font-size: 22px;
+    font-weight: 650;
+    letter-spacing: -0.025em;
     margin: 0;
     white-space: nowrap;
 }

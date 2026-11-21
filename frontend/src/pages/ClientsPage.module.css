@@ -15,7 +15,7 @@
   padding: 12px 16px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
 }
 
 .statItem {
@@ -526,7 +526,7 @@
   padding: 12px 14px;
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   min-width: 0;
   min-height: 74px;
 }
@@ -576,7 +576,7 @@
   padding: 12px 14px;
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   min-width: 0;
   min-height: 84px;
 }
@@ -733,7 +733,7 @@
   gap: 10px;
   padding: 12px;
   border: 1px solid var(--border-default);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
   min-width: 0;
 }
@@ -954,7 +954,7 @@
   align-items: center;
   gap: 8px;
   padding: 5px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-default);
   background: var(--bg-surface);
 }
@@ -975,7 +975,7 @@
 .destCard {
   padding: 12px;
   border: 1px solid var(--border-default);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
   display: flex;
   flex-direction: column;
@@ -1173,7 +1173,7 @@
 .editInput {
   background: var(--bg-base);
   border: 1px solid var(--border-default);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: 0 12px;
   height: 32px;
   font-size: 14px;
@@ -1205,7 +1205,7 @@
   height: 32px;
   background: var(--bg-base);
   border: 1px solid var(--border-default);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
   cursor: pointer;
   transition: all 100ms;
@@ -1397,7 +1397,7 @@
 
 .sessionItem {
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   display: flex;

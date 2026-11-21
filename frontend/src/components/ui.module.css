@@ -1,26 +1,43 @@
 /* ---- Stat Card ---- */
 .statCard {
-  background: var(--bg-elevated);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--card-sheen), var(--bg-elevated);
   border: 1px solid var(--border-default);
-  border-radius: 8px;
-  padding: 16px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  padding: 16px 18px 18px;
+  overflow: hidden;
+  container-type: inline-size;
+  transition: border-color 160ms ease-out;
+}
+
+.statCard:hover {
+  border-color: var(--border-strong);
 }
 
 .statValue {
-  font-size: 28px;
+  order: 2;
+  /* Shrinks with the tile so values like "642.2 Kbps" stay on one line */
+  font-size: clamp(18px, 15.5cqi, 26px);
   font-weight: 600;
+  letter-spacing: -0.025em;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
-  line-height: 1.2;
+  line-height: 1.15;
 }
 
 .statLabel {
-  font-size: 11px;
+  order: 1;
+  font-size: 12.5px;
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-tertiary);
-  margin-top: 4px;
+  color: var(--text-secondary);
+}
+
+.statTrend {
+  order: 3;
 }
 
 .statTrend {
@@ -45,13 +62,13 @@
 .badge {
   display: inline-flex;
   align-items: center;
-  border-radius: 4px;
-  padding: 2px 8px;
+  border-radius: 999px;
+  padding: 2px 9px;
   font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  gap: 4px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  gap: 5px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 18%, transparent);
 }
 
 .badgeDot {
@@ -114,19 +131,22 @@
 
 /* ---- Card ---- */
 .card {
-  background: var(--bg-elevated);
+  background: var(--card-sheen), var(--bg-elevated);
   border: 1px solid var(--border-default);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
 }
 
 .cardHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 16px 12px;
-  border-bottom: 1px solid var(--border-default);
+  min-height: 52px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border-subtle);
   font-size: 14px;
   font-weight: 600;
+  letter-spacing: -0.005em;
 }
 
 .cardActions {
@@ -135,7 +155,7 @@
 }
 
 .cardBody {
-  padding: 16px;
+  padding: 18px;
 }
 
 /* ---- Buttons ---- */
@@ -143,7 +163,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-weight: 500;
   cursor: pointer;
   transition: all 120ms ease-out;
@@ -173,6 +193,7 @@
 .btn-primary {
   background: var(--color-primary);
   color: #fff;
+  box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.18) inset, 0 1px 2px rgba(0, 0, 0, 0.25);
 }
 
 .btn-primary:hover {
@@ -189,9 +210,10 @@
 }
 
 .btn-secondary {
-  background: transparent;
+  background: var(--bg-surface);
   border: 1px solid var(--border-default);
-  color: var(--text-secondary);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-card);
 }
 
 .btn-secondary:hover {
@@ -219,7 +241,7 @@
   height: 28px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
@@ -264,8 +286,8 @@
   height: 20px;
   padding: 0;
   background: var(--bg-active);
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
   cursor: pointer;
   transition: background 150ms, border-color 150ms;
 }
@@ -279,7 +301,8 @@
   height: 14px;
   border-radius: 50%;
   background: var(--text-secondary);
-  transition: transform 150ms, background 150ms;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform 180ms cubic-bezier(0.32, 0.72, 0, 1), background 150ms;
 }
 
 .toggleOn {
@@ -299,7 +322,7 @@
 
 .toggle:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px var(--color-primary-subtle);
+  box-shadow: 0 0 0 3px var(--color-primary-subtle);
 }
 
 /* ---- Filter Chip ---- */
@@ -307,11 +330,11 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
-  padding: 0 10px;
+  height: 26px;
+  padding: 0 11px;
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
-  border-radius: 6px;
+  border-radius: 999px;
   font-family: inherit;
   font-size: 11px;
   font-weight: 500;
@@ -328,8 +351,8 @@
 
 .filterChipActive {
   background: var(--color-primary-subtle);
-  border-color: var(--color-primary);
-  color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 50%, transparent);
+  color: var(--color-blue-light);
 }
 
 /* ---- Tabs ---- */
@@ -337,7 +360,7 @@
   display: flex;
   align-items: center;
   gap: 16px;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .tabList {
@@ -353,7 +376,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 16px;
+  padding: 10px 14px;
   margin-bottom: -1px;
   background: none;
   border: none;
@@ -382,8 +405,8 @@
 }
 
 .tabCount {
-  padding: 1px 6px;
-  border-radius: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
   background: var(--bg-hover);
   color: var(--text-secondary);
   font-size: 11px;
@@ -402,9 +425,11 @@
 .segmented {
   display: inline-flex;
   flex-shrink: 0;
+  gap: 2px;
+  padding: 2px;
   background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
 }
 
 .segment {
@@ -413,44 +438,34 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 28px;
+  height: 24px;
   padding: 0 10px;
   background: transparent;
   border: none;
+  border-radius: var(--radius-sm);
   font-family: inherit;
   font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
   white-space: nowrap;
   cursor: pointer;
-  transition: background 120ms, color 120ms;
-}
-
-.segment + .segment::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 6px;
-  bottom: 6px;
-  width: 1px;
-  background: var(--border-default);
+  transition: background 120ms, color 120ms, box-shadow 120ms;
 }
 
 .segment:hover {
-  background: var(--bg-hover);
   color: var(--text-primary);
 }
 
 .segmentActive,
 .segmentActive:hover {
-  background: var(--color-primary);
-  color: #fff;
-  border-radius: 4px;
+  background: var(--bg-active);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-raised);
 }
 
-.segmentActive::before,
-.segmentActive + .segment::before {
-  display: none;
+[data-theme="light"] .segmentActive,
+[data-theme="light"] .segmentActive:hover {
+  background: var(--bg-elevated);
 }
 
 /* ---- Search Input ---- */
@@ -470,11 +485,11 @@
 
 .searchInput {
   width: 100%;
-  height: 28px;
+  height: 30px;
   padding: 0 28px 0 30px;
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-family: inherit;
   font-size: 12px;
   color: var(--text-primary);
@@ -492,7 +507,7 @@
 
 .searchInput:focus {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px var(--color-primary-subtle);
+  box-shadow: 0 0 0 3px var(--color-primary-subtle);
 }
 
 .searchClear {
@@ -552,7 +567,7 @@
 .input {
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: 0 12px;
   height: 32px;
   font-size: 14px;
@@ -564,7 +579,7 @@
 
 .input:focus {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px var(--color-primary-subtle);
+  box-shadow: 0 0 0 3px var(--color-primary-subtle);
 }
 
 .inputError {
@@ -597,7 +612,7 @@
   padding: 0 22px 0 10px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   color: var(--text-primary);
   font-size: 13px;
   font-family: inherit;
@@ -610,7 +625,7 @@
 
 .stepperInput:focus {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px var(--color-primary-subtle);
+  box-shadow: 0 0 0 3px var(--color-primary-subtle);
 }
 
 .stepperSmall .stepperInput {
@@ -674,7 +689,9 @@
 .overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -684,15 +701,15 @@
 .modal {
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   max-width: 480px;
   width: 100%;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-overlay);
 }
 
 .modalHeader {
   padding: 20px 24px 16px;
-  border-bottom: 1px solid var(--border-default);
+  border-bottom: 1px solid var(--border-subtle);
   font-size: 16px;
   font-weight: 600;
 }
@@ -703,7 +720,7 @@
 
 .modalFooter {
   padding: 16px 24px 20px;
-  border-top: 1px solid var(--border-default);
+  border-top: 1px solid var(--border-subtle);
   display: flex;
   justify-content: flex-end;
   gap: 8px;
@@ -789,7 +806,7 @@
 .skeletonTable {
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
 }
 
@@ -810,7 +827,7 @@
   padding: 16px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
 }
 
 /* ---- Live Number ---- */
