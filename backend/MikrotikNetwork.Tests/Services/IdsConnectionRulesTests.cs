@@ -70,6 +70,20 @@ public class IdsConnectionRulesTests
     }
 
     [Fact]
+    public void RiskyPort_Udp_IsIgnored_ButInboundUdpIsStillAPortForward()
+    {
+        // Steam game traffic on UDP 27017 is not MongoDB (which is TCP only).
+        var findings = Evaluate([
+            Conn("155.133.248.38", 27017, proto: "UDP", app: "Steam", tx: 64, rx: 72),
+            Conn("8.8.8.8", 27017, proto: "UDP", inbound: true, app: "Unknown"),
+        ]);
+
+        Assert.DoesNotContain(findings, f => f.RuleId == IdsRuleCatalog.RiskyPort);
+        Assert.Contains(findings, f => f.RuleId == "port-forward" && f.Port == 27017);
+        Assert.Contains(Evaluate([Conn("155.133.248.38", 27017)]), f => f.RuleId == IdsRuleCatalog.RiskyPort);
+    }
+
+    [Fact]
     public void RiskyPort_LanPeer_IsIgnored()
     {
         Assert.DoesNotContain(Evaluate([Conn("192.168.1.20", 445)]), f => f.RuleId == IdsRuleCatalog.RiskyPort);
