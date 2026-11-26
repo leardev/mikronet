@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type ClientDto, type ClientUpdateDto } from '../api';
 import { Card, EmptyState, Button, SourceBadge, SkeletonTable, Skeleton, SearchInput, Tabs, Select, LiveNumber } from '../components/ui';
 import { DeviceIcon, ALL_ICONS, effectiveIcon } from '../components/DeviceIcon';
-import { formatBytes, formatBitsPerSec, formatUptime, buildFaviconDomains } from '../utils';
+import { formatBytes, formatBitsPerSec, formatUptime, buildFaviconDomains, formatShare } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiAccountMultiple, mdiArrowDown, mdiArrowUp, mdiEthernet, mdiWifi, mdiClock, mdiPulse, mdiEarth, mdiHistory } from '@mdi/js';
 import { AppIcon, FaviconImg, VendorIcon, AsnIcon } from '../components/AppIcons';
@@ -732,7 +732,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                           <div className={styles.trafficServiceTitleWrap}>
                             <span className={styles.trafficServiceTitle}>{a.application}</span>
                             <div className={styles.trafficServiceMetaRow}>
-                              <span className={styles.trafficServiceMeta}>{a.percentage.toFixed(1)}% of traffic</span>
+                              <span className={styles.trafficServiceMeta}>{formatShare(a.percentage, a.totalBytes)} of traffic</span>
                               {primaryCategory && (
                                 <span
                                   className={styles.trafficServiceCategory}
@@ -753,6 +753,13 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                         </div>
                       </div>
 
+                      <div className={styles.trafficShareBar} aria-hidden="true">
+                        <div
+                          className={styles.trafficShareFill}
+                          style={{ width: `${Math.max(a.percentage, a.totalBytes > 0 ? 1 : 0)}%`, background: primaryCategory?.color }}
+                        />
+                      </div>
+
                       {a.topDestinations && a.topDestinations.length > 0 && (
                         <div className={styles.destListCompact}>
                           {a.topDestinations.slice(0, 4).map((d, i) => {
@@ -771,12 +778,13 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                                     />
                                   )}
                                   <span className={styles.destRowDomain} title={domain || d.ip || 'Unknown'}>{domain || d.ip || 'Unknown'}</span>
+                                  <span className={styles.destRowTotal}>{formatBytes(d.rxBytes + d.txBytes)}</span>
                                 </div>
                                 <div className={styles.destRowDetail}>
-                                  {d.ip && <span className={styles.destRowIpInline} title={d.ip}>{d.ip}</span>}
+                                  {protocolLabel && <span className={`${styles.protocolBadge} ${getPortBadgeClass(d.protocol)}`}>{protocolLabel}</span>}
+                                  {portLabel && <span className={`${styles.portBadge} ${getPortBadgeClass(d.protocol)}`}>{portLabel}</span>}
+                                  {d.ip && domain && <span className={styles.destRowIpInline} title={d.ip}>{d.ip}</span>}
                                   <span className={styles.destRowBytes}>
-                                    {protocolLabel && <span className={`${styles.protocolBadge} ${getPortBadgeClass(d.protocol)}`}>{protocolLabel}</span>}
-                                    {portLabel && <span className={`${styles.portBadge} ${getPortBadgeClass(d.protocol)}`}>{portLabel}</span>}
                                     <span className={styles.download}>↓{formatBytes(d.rxBytes)}</span>
                                     <span className={styles.upload}>↑{formatBytes(d.txBytes)}</span>
                                   </span>
@@ -787,14 +795,13 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                         </div>
                       )}
 
-                      <div className={styles.trafficServiceFooter}>
-                        <span className={styles.trafficServiceHint}>
-                          {a.topDestinations?.length ?? 0} destinations
-                        </span>
-                        <span className={styles.trafficServiceHint}>
-                          {(a.rxBytes + a.txBytes) > 0 ? `${a.percentage.toFixed(1)}% share` : 'No usage'}
-                        </span>
-                      </div>
+                      {(a.topDestinations?.length ?? 0) > 4 && (
+                        <div className={styles.trafficServiceFooter}>
+                          <span className={styles.trafficServiceHint}>
+                            +{a.topDestinations!.length - 4} more destination{a.topDestinations!.length - 4 === 1 ? '' : 's'}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   );
                 })}

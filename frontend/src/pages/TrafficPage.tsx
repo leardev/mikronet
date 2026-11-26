@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type TrafficByClientDto, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
 import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable, SearchInput, Tabs } from '../components/ui';
-import { formatBytes, buildFaviconDomains } from '../utils';
+import { formatBytes, buildFaviconDomains, formatShare } from '../utils';
 import { getDomainCategory } from '../domainCategories';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiPulse, mdiArrowDown, mdiArrowUp, mdiChevronRight, mdiEarth, mdiAccountMultiple, mdiLan, mdiServerNetwork, mdiMapMarker, mdiSwapVertical } from '@mdi/js';
@@ -342,7 +342,7 @@ export function TrafficPage() {
                 >
                   <AppIcon name={b.name} size={Math.max(16, Math.round(b.r * 0.52))} />
                   {b.r >= 26 && <span className={styles.bubbleName}>{b.name}</span>}
-                  {b.r >= 40 && <span className={styles.bubblePercent}>{b.percentage}%</span>}
+                  {b.r >= 40 && <span className={styles.bubblePercent}>{formatShare(b.percentage, b.total)}</span>}
                 </div>
               ))}
               {hoveredBubble && (() => {
@@ -366,7 +366,7 @@ export function TrafficPage() {
                       <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} /> {formatBytes(b.rx)}</span>
                       <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} /> {formatBytes(b.tx)}</span>
                     </div>
-                    <div className={styles.bubbleTooltipTotal}>{formatBytes(b.total)} total ({b.percentage}%)</div>
+                    <div className={styles.bubbleTooltipTotal}>{formatBytes(b.total)} total ({formatShare(b.percentage, b.total)})</div>
                   </div>
                 );
               })()}
@@ -416,7 +416,7 @@ export function TrafficPage() {
                             <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={11} />{formatBytes(a.txBytes)}</span>
                           </td>
                           <td className={styles.thRight}>{formatBytes(a.totalBytes)}</td>
-                          <td className={styles.thRight}>{a.percentage}%</td>
+                          <td className={styles.thRight}>{formatShare(a.percentage, a.totalBytes)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -618,7 +618,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
         </div>
         <div className={styles.summaryCard}>
           <span className={styles.summaryLabel}>Share</span>
-          <span className={styles.summaryValue}>{(summary?.percentage ?? 0).toFixed(1)}%</span>
+          <span className={styles.summaryValue}>{formatShare(summary?.percentage ?? 0, summary?.totalBytes)}</span>
         </div>
       </div>
 

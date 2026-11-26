@@ -104,3 +104,13 @@ export function getStatusColor(status: string): string {
       return 'var(--text-tertiary)';
   }
 }
+
+/**
+ * Formats a traffic share percentage. Shares that are tiny but non-zero
+ * (including ones the backend already rounded down to 0) show as "<0.1%"
+ * instead of a misleading "0%".
+ */
+export function formatShare(pct: number, bytes?: number): string {
+  if ((pct > 0 && pct < 0.1) || (pct === 0 && (bytes ?? 0) > 0)) return '<0.1%';
+  return `${Number(pct.toFixed(1))}%`;
+}

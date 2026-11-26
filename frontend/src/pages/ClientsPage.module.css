@@ -295,7 +295,8 @@
 }
 
 .splitSide {
-  width: 400px;
+  /* Grows with the viewport so wide screens get a readable panel */
+  width: clamp(400px, 30vw, 560px);
   flex-shrink: 0;
   position: sticky;
   top: 16px;
@@ -809,6 +810,21 @@
   font-variant-numeric: tabular-nums;
 }
 
+.trafficShareBar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-subtle);
+  overflow: hidden;
+  margin-top: -2px;
+}
+
+.trafficShareFill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--color-primary);
+  opacity: 0.85;
+}
+
 .trafficServiceFooter {
   display: flex;
   align-items: center;
@@ -834,7 +850,7 @@
 .destListCompact {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .destRowCompact {
@@ -872,6 +888,16 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.destRowTotal {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .destRowIp {
@@ -886,17 +912,17 @@
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 4px;
-  font-size: 9px;
+  gap: 6px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
 .destRowDetail {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   padding-left: 19px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-tertiary);
   white-space: nowrap;
   overflow: hidden;
