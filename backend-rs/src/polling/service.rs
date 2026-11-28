@@ -2007,9 +2007,7 @@ impl PollingService {
         match crate::services::ping::ping(target, StdDuration::from_secs(3)).await {
             Ok(ms) => (host.id, ts, Some(ms)),
             Err(e) => {
-                if e != "TimedOut" {
-                    tracing::debug!("Latency probe to {} ({target}) failed: {e}", host.host);
-                }
+                crate::services::ping::report_failure(&host.host, target, &e);
                 (host.id, ts, None)
             }
         }
