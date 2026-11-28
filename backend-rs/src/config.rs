@@ -1,0 +1,57 @@
+//! Configuration from the same environment variables the .NET backend reads.
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub connection_string: String,
+    pub listen: String,
+    pub geoip_mmdb_path: Option<String>,
+    pub geoip_token: Option<String>,
+    pub dpapi_keys_path: String,
+    pub ids_rules_file: Option<String>,
+    pub test_jwt_key: Option<String>,
+    pub cors_origins: Vec<String>,
+    pub seed_demo_data: bool,
+    pub dns_syslog_port: u16,
+    pub disable_background: bool,
+}
+
+fn env(k: &str) -> Option<String> {
+    std::env::var(k).ok().filter(|v| !v.is_empty())
+}
+
+impl Config {
+    pub fn from_env() -> Self {
+        let listen = env("LISTEN_ADDR")
+            .or_else(|| {
+                env("ASPNETCORE_URLS").map(|u| {
+                    let first = u.split(';').next().unwrap_or("").to_string();
+                    let port = first.rsplit(':').next().unwrap_or("8080").trim_end_matches('/').to_string();
+                    format!("0.0.0.0:{port}")
+                })
+            })
+            .unwrap_or_else(|| "0.0.0.0:8080".into());
+        let mut cors: Vec<String> = (0..10).filter_map(|i| env(&format!("Cors__Origins__{i}"))).collect();
+        if cors.is_empty() {
+            cors.push(env("CORS_ORIGIN").unwrap_or_else(|| "http://localhost:5173".into()));
+        }
+        Config {
+            connection_string: env("ConnectionStrings__DefaultConnection").or_else(|| env("DATABASE_URL")).unwrap_or_else(|| {
+                "Host=localhost;Port=5432;Database=mikrotik_network;Username=postgres;Password=postgres".into()
+            }),
+            listen,
+            geoip_mmdb_path: env("GeoIp__MmdbPath").or_else(|| Some("/data/geoip/ipinfo_lite.mmdb".into())),
+            geoip_token: env("GeoIp__Token"),
+            dpapi_keys_path: env("DPAPI_KEYS_PATH").unwrap_or_else(|| "keys".into()),
+            ids_rules_file: env("Ids__RulesFile"),
+            test_jwt_key: env("TestJwtKey").or_else(|| env("TEST_JWT_KEY")),
+            cors_origins: cors,
+            seed_demo_data: env("SEED_DEMO_DATA").is_some_and(|v| v.eq_ignore_ascii_case("true")),
+            dns_syslog_port: env("DNS_SYSLOG_PORT").and_then(|p| p.parse().ok()).unwrap_or(5353),
+            disable_background: env("DISABLE_BACKGROUND_SERVICES").is_some_and(|v| v.eq_ignore_ascii_case("true")),
+        }
+    }
+
+    pub fn is_test_mode(&self) -> bool {
+        self.test_jwt_key.is_some()
+    }
+}

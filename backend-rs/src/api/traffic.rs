@@ -1,0 +1,1202 @@
+//! /api/v1/traffic
+
+use std::collections::{HashMap, HashSet};
+
+use axum::Router;
+use axum::extract::{Path, State};
+use axum::response::Response;
+use axum::routing::get;
+use chrono::{DateTime, Duration, NaiveDateTime, Utc};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::api::Q;
+use crate::api::dto::TrafficDestinationDto;
+use crate::auth::Viewer;
+use crate::error::{ApiError, ApiResult, ok};
+use crate::models::{Client, Ts};
+use crate::services::classifier;
+use crate::state::AppCtx;
+
+pub fn routes() -> Router<AppCtx> {
+    Router::new()
+        .route("/api/v1/traffic/classify", get(classify))
+        .route("/api/v1/traffic/applications", get(by_application))
+        .route("/api/v1/traffic/search", get(search))
+        .route("/api/v1/traffic/applications/destinations/{*app}", get(destinations_by_app))
+        .route("/api/v1/traffic/applications/clients/{*app}", get(clients_by_app))
+        .route("/api/v1/traffic/clients/{id}/applications", get(client_applications))
+        .route("/api/v1/traffic/clients/{id}/timeseries", get(client_timeseries))
+        .route("/api/v1/traffic/clients/{id}/activity", get(client_activity))
+        .route("/api/v1/traffic/geo", get(geo))
+        .route("/api/v1/traffic/geo/active", get(geo_active))
+        .route("/api/v1/traffic/geo/{cc}", get(geo_country))
+        .route("/api/v1/traffic/timeseries", get(timeline))
+        .route("/api/v1/traffic/timeseries/talkers", get(talkers))
+}
+
+/// Math.Round(x, 1) (banker's rounding)
+pub fn round1(x: f64) -> f64 {
+    (x * 10.0).round_ties_even() / 10.0
+}
+
+pub fn pct(part: i64, total: i64) -> f64 {
+    if total > 0 { round1(part as f64 / total as f64 * 100.0) } else { 0.0 }
+}
+
+fn d24() -> f64 {
+    24.0
+}
+fn d1() -> f64 {
+    1.0
+}
+
+/// ASP.NET DateTime binding: ISO-8601 with or without offset (no offset = UTC in the container).
+pub fn de_opt_datetime<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Ts>, D::Error> {
+    let s: Option<String> = Option::deserialize(d)?;
+    let Some(s) = s.filter(|s| !s.is_empty()) else { return Ok(None) };
+    parse_datetime(&s).map(Some).ok_or_else(|| serde::de::Error::custom(format!("The value '{s}' is not valid.")))
+}
+
+pub fn parse_datetime(s: &str) -> Option<Ts> {
+    if let Ok(d) = DateTime::parse_from_rfc3339(s) {
+        return Some(d.with_timezone(&Utc));
+    }
+    for f in ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S"] {
+        if let Ok(n) = NaiveDateTime::parse_from_str(s, f) {
+            return Some(n.and_utc());
+        }
+    }
+    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok().map(|d| d.and_hms_opt(0, 0, 0).unwrap().and_utc())
+}
+
+pub fn merge_protocol_strings<'a>(protocols: impl IntoIterator<Item = Option<&'a str>>) -> String {
+    let mut v: Vec<String> = protocols.into_iter().flatten().filter(|p| !p.is_empty()).map(|p| p.to_lowercase()).collect();
+    v.sort();
+    v.dedup();
+    if v.is_empty() { "unknown".into() } else { v.join("/") }
+}
+
+// ---------------------------------------------------------------- classify
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClassifyQ {
+    protocol: Option<String>,
+    port: Option<i32>,
+    src_port: Option<i32>,
+    ip: Option<String>,
+    hostname: Option<String>,
+    as_name: Option<String>,
+    as_domain: Option<String>,
+    #[serde(default)]
+    hostname_from_reverse_dns: bool,
+}
+
+async fn classify(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<ClassifyQ>) -> ApiResult<Response> {
+    let protocol = q.protocol.unwrap_or_else(|| "TCP".into());
+    if let Some(ip) = &q.ip {
+        if ip.parse::<std::net::IpAddr>().is_err() {
+            return Err(ApiError::bad_request_json(json!({ "title": "Invalid IP address", "detail": ip })));
+        }
+    }
+    let (mut as_name, mut as_domain, mut hostname) = (q.as_name, q.as_domain, q.hostname);
+    let mut from_ptr = q.hostname_from_reverse_dns;
+    if let Some(ip) = &q.ip {
+        if as_name.is_none() || as_domain.is_none() {
+            let g = ctx.geo.lookup(ip);
+            if as_name.is_none() {
+                as_name = g.as_ref().and_then(|g| g.as_name.clone());
+            }
+            if as_domain.is_none() {
+                as_domain = g.as_ref().and_then(|g| g.as_domain.clone());
+            }
+        }
+        if hostname.is_none() {
+            if let Ok(addr) = ip.parse() {
+                if let Ok(Ok(names)) = tokio::time::timeout(std::time::Duration::from_secs(2), ctx.ext.resolver.reverse_lookup(addr)).await {
+                    if let Some(n) = names.iter().next() {
+                        hostname = Some(n.to_utf8().trim_end_matches('.').to_string());
+                        from_ptr = true;
+                    }
+                }
+            }
+        }
+    }
+    let r = classifier::global().explain(&protocol, q.port, as_name.as_deref(), as_domain.as_deref(), hostname.as_deref(), 15, from_ptr, q.src_port);
+    ok(json!({
+        "app": r.app,
+        "source": r.source,
+        "protocol": protocol.to_uppercase(),
+        "port": q.port,
+        "srcPort": q.src_port,
+        "ip": q.ip,
+        "hostname": hostname,
+        "asName": as_name,
+        "asDomain": as_domain,
+        "candidates": r.candidates,
+    }))
+}
+
+// ---------------------------------------------------------------- applications
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppQ {
+    #[serde(default = "d24")]
+    hours: f64,
+    device_id: Option<Uuid>,
+    #[serde(default)]
+    external_only: bool,
+}
+
+#[derive(sqlx::FromRow)]
+#[sqlx(rename_all = "PascalCase")]
+struct CombinedRow {
+    row_type: String,
+    application: String,
+    domain: Option<String>,
+    ip: Option<String>,
+    asn: Option<String>,
+    port: Option<i32>,
+    protocol: Option<String>,
+    tx_bytes: i64,
+    rx_bytes: i64,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct PortBreakdown {
+    port: i32,
+    tx_bytes: i64,
+    rx_bytes: i64,
+    total_bytes: i64,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct TrafficByApplicationDto {
+    application: String,
+    tx_bytes: i64,
+    rx_bytes: i64,
+    total_bytes: i64,
+    percentage: f64,
+    top_destinations: Option<Vec<TrafficDestinationDto>>,
+    port_breakdown: Option<Vec<PortBreakdown>>,
+}
+
+fn dest(domain: Option<String>, ip: Option<String>, asn: Option<String>, port: Option<i32>, protocol: String, tx: i64, rx: i64) -> TrafficDestinationDto {
+    TrafficDestinationDto { domain, ip, asn, port, protocol: Some(protocol), tx_bytes: tx, rx_bytes: rx, total_bytes: tx + rx, country_code: None }
+}
+
+/// Groups rows by (domain, ip, asn, port) in first-seen order.
+fn group_dests<T, K: PartialEq + Clone>(rows: &[T], key: impl Fn(&T) -> K) -> Vec<(K, Vec<&T>)> {
+    let mut out: Vec<(K, Vec<&T>)> = vec![];
+    let mut idx: HashMap<usize, usize> = HashMap::new();
+    let _ = &mut idx;
+    for r in rows {
+        let k = key(r);
+        match out.iter_mut().find(|(ek, _)| *ek == k) {
+            Some((_, v)) => v.push(r),
+            None => out.push((k, vec![r])),
+        }
+    }
+    out
+}
+
+fn sort_take(mut v: Vec<TrafficDestinationDto>, n: usize) -> Vec<TrafficDestinationDto> {
+    v.sort_by(|a, b| b.total_bytes.cmp(&a.total_bytes));
+    v.truncate(n);
+    v
+}
+
+async fn by_application(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<AppQ>) -> ApiResult<Response> {
+    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+    let mut tx = ctx.db.begin().await?;
+    sqlx::query("SET LOCAL jit = off").execute(&mut *tx).await?;
+    let rows = sqlx::query_as::<_, CombinedRow>(
+        r#"WITH agg AS (
+                SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol",
+                       SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
+                FROM "TrafficEntries"
+                WHERE "Timestamp" >= $1
+                  AND "IsRouterOriginated" = false
+                  AND (CAST($2 AS TEXT) IS NULL OR CAST("DeviceId" AS TEXT) = CAST($2 AS TEXT))
+                  AND ($3 = false OR "DestinationCountry" IS NOT NULL)
+                GROUP BY "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol"
+            ),
+            app_totals AS (
+                SELECT "Application", SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
+                FROM agg GROUP BY "Application"
+            ),
+            dest_totals AS (
+                SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port",
+                       SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
+                FROM agg GROUP BY "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port"
+            ),
+            ranked AS (
+                SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port",
+                       ROW_NUMBER() OVER (PARTITION BY "Application" ORDER BY "TxBytes" + "RxBytes" DESC) AS "Rank"
+                FROM dest_totals
+            )
+            SELECT 'app' AS "RowType", "Application", CAST(NULL AS text) AS "Domain", CAST(NULL AS text) AS "Ip",
+                   CAST(NULL AS text) AS "Asn", CAST(NULL AS int) AS "Port", CAST(NULL AS text) AS "Protocol",
+                   "TxBytes"::bigint AS "TxBytes", "RxBytes"::bigint AS "RxBytes"
+            FROM app_totals
+            UNION ALL
+            SELECT 'dest', a."Application", a."DestinationDomain", a."DestinationIp", a."DestinationAsn", a."Port", a."Protocol",
+                   a."TxBytes"::bigint, a."RxBytes"::bigint
+            FROM agg a
+            JOIN ranked r
+              ON a."Application" = r."Application"
+             AND (a."DestinationDomain" = r."DestinationDomain" OR (a."DestinationDomain" IS NULL AND r."DestinationDomain" IS NULL))
+             AND (a."DestinationIp" = r."DestinationIp" OR (a."DestinationIp" IS NULL AND r."DestinationIp" IS NULL))
+             AND (a."DestinationAsn" = r."DestinationAsn" OR (a."DestinationAsn" IS NULL AND r."DestinationAsn" IS NULL))
+             AND (a."Port" = r."Port" OR (a."Port" IS NULL AND r."Port" IS NULL))
+            WHERE r."Rank" <= 5"#,
+    )
+    .bind(since)
+    .bind(q.device_id)
+    .bind(q.external_only)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let mut grouped: Vec<&CombinedRow> = rows.iter().filter(|r| r.row_type == "app").collect();
+    grouped.sort_by(|a, b| (b.tx_bytes + b.rx_bytes).cmp(&(a.tx_bytes + a.rx_bytes)));
+    let total_tx: i64 = grouped.iter().map(|g| g.tx_bytes).sum();
+    let total_rx: i64 = grouped.iter().map(|g| g.rx_bytes).sum();
+    let grand = total_tx + total_rx;
+
+    // dest rows per app, then merged per (domain, ip, asn, port)
+    let dest_rows: Vec<&CombinedRow> = rows.iter().filter(|r| r.row_type == "dest").collect();
+    let mut by_app: Vec<(String, Vec<&CombinedRow>)> = vec![];
+    let mut app_idx: HashMap<&str, usize> = HashMap::new();
+    for d in &dest_rows {
+        match app_idx.get(d.application.as_str()) {
+            Some(&i) => by_app[i].1.push(d),
+            None => {
+                app_idx.insert(&d.application, by_app.len());
+                by_app.push((d.application.clone(), vec![d]));
+            }
+        }
+    }
+    let mut dest_by_app: HashMap<String, Vec<TrafficDestinationDto>> = HashMap::new();
+    for (app, list) in by_app {
+        let groups = group_dests(&list, |d| (d.domain.clone(), d.ip.clone(), d.asn.clone(), d.port));
+        let v = groups
+            .into_iter()
+            .map(|((domain, ip, asn, port), g)| {
+                let tx: i64 = g.iter().map(|x| x.tx_bytes).sum();
+                let rx: i64 = g.iter().map(|x| x.rx_bytes).sum();
+                dest(domain, ip, asn, port, merge_protocol_strings(g.iter().map(|x| x.protocol.as_deref())), tx, rx)
+            })
+            .collect();
+        dest_by_app.insert(app, sort_take(v, 5));
+    }
+
+    let apps: Vec<TrafficByApplicationDto> = grouped
+        .iter()
+        .map(|g| TrafficByApplicationDto {
+            application: g.application.clone(),
+            tx_bytes: g.tx_bytes,
+            rx_bytes: g.rx_bytes,
+            total_bytes: g.tx_bytes + g.rx_bytes,
+            percentage: 0.0,
+            top_destinations: dest_by_app.get(&g.application).cloned(),
+            port_breakdown: None,
+        })
+        .collect();
+    let mut merged = merge_unclassified(apps, &dest_by_app);
+    for a in merged.iter_mut() {
+        a.percentage = pct(a.total_bytes, grand);
+    }
+    merged.sort_by(|a, b| b.total_bytes.cmp(&a.total_bytes));
+    ok(json!({ "totalTxBytes": total_tx, "totalRxBytes": total_rx, "applications": merged }))
+}
+
+fn merge_unclassified(apps: Vec<TrafficByApplicationDto>, dest_by_app: &HashMap<String, Vec<TrafficDestinationDto>>) -> Vec<TrafficByApplicationDto> {
+    let mut result = vec![];
+    let mut tcp: Vec<(i32, TrafficByApplicationDto)> = vec![];
+    let mut udp: Vec<(i32, TrafficByApplicationDto)> = vec![];
+    let mut ex_tcp = None;
+    let mut ex_udp = None;
+    for a in apps {
+        if let Some(p) = a.application.strip_prefix("TCP/").and_then(|p| p.parse::<i32>().ok()) {
+            tcp.push((p, a));
+        } else if let Some(p) = a.application.strip_prefix("UDP/").and_then(|p| p.parse::<i32>().ok()) {
+            udp.push((p, a));
+        } else if a.application == "TCP" {
+            ex_tcp = Some(a);
+        } else if a.application == "UDP" {
+            ex_udp = Some(a);
+        } else {
+            result.push(a);
+        }
+    }
+    for (name, ports, existing) in [("TCP", tcp, ex_tcp), ("UDP", udp, ex_udp)] {
+        if ports.is_empty() && existing.is_none() {
+            continue;
+        }
+        let tx = ports.iter().map(|p| p.1.tx_bytes).sum::<i64>() + existing.as_ref().map(|e| e.tx_bytes).unwrap_or(0);
+        let rx = ports.iter().map(|p| p.1.rx_bytes).sum::<i64>() + existing.as_ref().map(|e| e.rx_bytes).unwrap_or(0);
+        let mut sorted: Vec<&(i32, TrafficByApplicationDto)> = ports.iter().collect();
+        sorted.sort_by(|a, b| b.1.total_bytes.cmp(&a.1.total_bytes));
+        let breakdown: Vec<PortBreakdown> = sorted
+            .iter()
+            .map(|(p, a)| PortBreakdown { port: *p, tx_bytes: a.tx_bytes, rx_bytes: a.rx_bytes, total_bytes: a.total_bytes })
+            .collect();
+        let all: Vec<TrafficDestinationDto> = ports
+            .iter()
+            .flat_map(|p| dest_by_app.get(&p.1.application).cloned().unwrap_or_default())
+            .chain(dest_by_app.get(name).cloned().unwrap_or_default())
+            .collect();
+        let groups = group_dests(&all, |d| (d.domain.clone(), d.ip.clone(), d.asn.clone()));
+        let dests: Vec<TrafficDestinationDto> = groups
+            .into_iter()
+            .map(|((domain, ip, asn), g)| {
+                let tx: i64 = g.iter().map(|x| x.tx_bytes).sum();
+                let rx: i64 = g.iter().map(|x| x.rx_bytes).sum();
+                let total: i64 = g.iter().map(|x| x.total_bytes).sum();
+                let mut d = dest(domain, ip, asn, g[0].port, merge_protocol_strings(g.iter().map(|x| x.protocol.as_deref())), tx, rx);
+                d.total_bytes = total;
+                d
+            })
+            .collect();
+        result.push(TrafficByApplicationDto {
+            application: name.into(),
+            tx_bytes: tx,
+            rx_bytes: rx,
+            total_bytes: tx + rx,
+            percentage: 0.0,
+            top_destinations: Some(sort_take(dests, 5)),
+            port_breakdown: Some(breakdown),
+        });
+    }
+    result
+}
+
+// ---------------------------------------------------------------- search
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchQ {
+    q: Option<String>,
+    #[serde(default = "d24")]
+    hours: f64,
+    #[serde(default)]
+    external_only: bool,
+}
+
+const SEARCH_FILTER: &str = r#""Timestamp" >= $1 AND NOT "IsRouterOriginated" AND (
+    strpos(lower("Application"), $2) > 0 OR strpos(lower("DestinationDomain"), $2) > 0 OR strpos(lower("DestinationIp"), $2) > 0 OR
+    strpos(lower("DestinationAsn"), $2) > 0 OR strpos(lower("SourceIp"), $2) > 0)
+    AND ($3 = false OR "DestinationCountry" IS NOT NULL)"#;
+
+async fn search(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<SearchQ>) -> ApiResult<Response> {
+    let Some(term) = q.q else { return Err(ApiError::required("q")) };
+    let Some(term) = Some(term).filter(|s| !s.trim().is_empty() && s.chars().count() >= 2) else {
+        return ok(json!({ "applications": [] }));
+    };
+    let term = term.trim().to_lowercase();
+    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+    let by_app: Vec<(String, i64, i64)> = sqlx::query_as(&format!(
+        r#"SELECT "Application", COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
+           WHERE {SEARCH_FILTER} GROUP BY "Application" ORDER BY COALESCE(SUM("TxBytes"),0) + COALESCE(SUM("RxBytes"),0) DESC LIMIT 20"#
+    ))
+    .bind(since)
+    .bind(&term)
+    .bind(q.external_only)
+    .fetch_all(&ctx.db)
+    .await?;
+    let grand: i64 = by_app.iter().map(|a| a.1 + a.2).sum();
+    let client_data: Vec<(String, String, i64, i64)> = sqlx::query_as(&format!(
+        r#"SELECT "Application", "SourceIp", COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
+           WHERE {SEARCH_FILTER} AND "SourceIp" IS NOT NULL GROUP BY "Application", "SourceIp""#
+    ))
+    .bind(since)
+    .bind(&term)
+    .bind(q.external_only)
+    .fetch_all(&ctx.db)
+    .await?;
+    let dir = ctx.clients.get().await;
+    let name_of = |ip: &str| dir.find_ip(Some(ip)).filter(|c| c.has_name).map(|c| c.name.clone());
+    let mut clients_by_app: HashMap<String, Vec<(String, i64, i64)>> = HashMap::new();
+    for (app, ip, tx, rx) in client_data {
+        clients_by_app.entry(app).or_default().push((ip, tx, rx));
+    }
+    let dest_data: Vec<(String, Option<String>, Option<String>, Option<String>, Option<i32>, String, Option<String>, i64, i64)> =
+        sqlx::query_as(&format!(
+            r#"SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry",
+                  COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
+               WHERE {SEARCH_FILTER}
+               GROUP BY "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry""#
+        ))
+        .bind(since)
+        .bind(&term)
+        .bind(q.external_only)
+        .fetch_all(&ctx.db)
+        .await?;
+    let mut dests_by_app: HashMap<String, Vec<DestRow>> = HashMap::new();
+    for (app, domain, ip, asn, port, protocol, country, tx, rx) in dest_data {
+        dests_by_app.entry(app).or_default().push(DestRow { domain, ip, asn, port, protocol: Some(protocol), country, tx, rx });
+    }
+    let results: Vec<serde_json::Value> = by_app
+        .iter()
+        .map(|(app, tx, rx)| {
+            let mut cl = clients_by_app.get(app).cloned().unwrap_or_default();
+            cl.sort_by(|a, b| (b.1 + b.2).cmp(&(a.1 + a.2)));
+            cl.truncate(10);
+            let clients: Vec<_> =
+                cl.iter().map(|(ip, tx, rx)| json!({ "sourceIp": ip, "hostname": name_of(ip), "txBytes": tx, "rxBytes": rx })).collect();
+            json!({
+                "application": app,
+                "txBytes": tx,
+                "rxBytes": rx,
+                "totalBytes": tx + rx,
+                "percentage": pct(tx + rx, grand),
+                "destinations": merge_dests_with_country(dests_by_app.get(app).map(Vec::as_slice).unwrap_or(&[]), 5),
+                "clients": clients,
+            })
+        })
+        .collect();
+    ok(json!({ "applications": results }))
+}
+
+struct DestRow {
+    domain: Option<String>,
+    ip: Option<String>,
+    asn: Option<String>,
+    port: Option<i32>,
+    protocol: Option<String>,
+    country: Option<String>,
+    tx: i64,
+    rx: i64,
+}
+
+fn merge_dests_with_country(rows: &[DestRow], take: usize) -> Vec<TrafficDestinationDto> {
+    let groups = group_dests(rows, |d| (d.domain.clone(), d.ip.clone(), d.asn.clone(), d.port));
+    let v = groups
+        .into_iter()
+        .map(|((domain, ip, asn, port), g)| {
+            let tx: i64 = g.iter().map(|x| x.tx).sum();
+            let rx: i64 = g.iter().map(|x| x.rx).sum();
+            let mut countries: Vec<(String, i64)> = vec![];
+            for x in g.iter().filter(|x| x.country.is_some()) {
+                let c = x.country.clone().unwrap();
+                match countries.iter_mut().find(|(k, _)| *k == c) {
+                    Some((_, t)) => *t += x.tx + x.rx,
+                    None => countries.push((c, x.tx + x.rx)),
+                }
+            }
+            countries.sort_by(|a, b| b.1.cmp(&a.1));
+            let mut d = dest(domain, ip, asn, port, merge_protocol_strings(g.iter().map(|x| x.protocol.as_deref())), tx, rx);
+            d.country_code = countries.first().map(|c| c.0.clone());
+            d
+        })
+        .collect();
+    sort_take(v, take)
+}
+
+fn merged_app_filter(app: &str) -> (&'static str, String) {
+    if app == "TCP" || app == "UDP" {
+        (r#"("Application" = $2 OR "Application" LIKE $2 || '/%')"#, app.to_string())
+    } else {
+        (r#""Application" = $2"#, app.to_string())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HoursExtQ {
+    #[serde(default = "d24")]
+    hours: f64,
+    #[serde(default)]
+    external_only: bool,
+}
+
+async fn destinations_by_app(State(ctx): State<AppCtx>, _v: Viewer, Path(app): Path<String>, Q(q): Q<HoursExtQ>) -> ApiResult<Response> {
+    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+    let (filter, bind) = merged_app_filter(&app);
+    let rows: Vec<(Option<String>, Option<String>, Option<String>, Option<i32>, String, Option<String>, i64, i64)> = sqlx::query_as(&format!(
+        r#"SELECT "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry",
+              COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
+           WHERE "Timestamp" >= $1 AND NOT "IsRouterOriginated" AND {filter} AND ($3 = false OR "DestinationCountry" IS NOT NULL)
+           GROUP BY "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry""#
+    ))
+    .bind(since)
+    .bind(bind)
+    .bind(q.external_only)
+    .fetch_all(&ctx.db)
+    .await?;
+    let rows: Vec<DestRow> = rows
+        .into_iter()
+        .map(|(domain, ip, asn, port, protocol, country, tx, rx)| DestRow { domain, ip, asn, port, protocol: Some(protocol), country, tx, rx })
+        .collect();
+    ok(merge_dests_with_country(&rows, 50))
+}
+
+async fn clients_by_app(State(ctx): State<AppCtx>, _v: Viewer, Path(app): Path<String>, Q(q): Q<HoursExtQ>) -> ApiResult<Response> {
+    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+    let (filter, bind) = merged_app_filter(&app);
+    let rows: Vec<(String, Option<String>, i64, i64)> = sqlx::query_as(&format!(
+        r#"SELECT COALESCE("SourceMac", "SourceIp") AS k, (array_agg("SourceIp" ORDER BY "Timestamp" DESC, "Id" DESC))[1],
+              COALESCE(SUM("TxBytes"),0)::bigint AS tx, COALESCE(SUM("RxBytes"),0)::bigint AS rx FROM "TrafficEntries"
+           WHERE "Timestamp" >= $1 AND NOT "IsRouterOriginated" AND ("SourceMac" IS NOT NULL OR "SourceIp" IS NOT NULL)
+             AND {filter} AND ($3 = false OR "DestinationCountry" IS NOT NULL)
+           GROUP BY COALESCE("SourceMac", "SourceIp") ORDER BY 3 + 4 DESC"#
+    ))
+    .bind(since)
+    .bind(bind)
+    .bind(q.external_only)
+    .fetch_all(&ctx.db)
+    .await?;
+    let dir = ctx.clients.get().await;
+    let mut sorted = rows;
+    sorted.sort_by(|a, b| (b.2 + b.3).cmp(&(a.2 + a.3)));
+    ok(sorted
+        .into_iter()
+        .map(|(k, ip, tx, rx)| {
+            let name = dir.resolve(Some(&k), ip.as_deref()).filter(|c| c.has_name).map(|c| c.name.clone());
+            json!({ "sourceIp": ip.unwrap_or(k), "hostname": name, "txBytes": tx, "rxBytes": rx })
+        })
+        .collect::<Vec<_>>())
+}
+
+// ---------------------------------------------------------------- per client
+
+fn client_ips(c: &Client) -> Vec<String> {
+    let mut v = vec![];
+    if let Some(ip) = &c.ip_address {
+        v.push(ip.clone());
+    }
+    if let Some(v6) = c.ipv6_address.as_ref().filter(|s| !s.is_empty()) {
+        v.extend(v6.split(',').map(str::trim).filter(|x| !x.is_empty()).map(str::to_string));
+    }
+    v
+}
+
+const CLIENT_MATCH: &str = r#"("SourceMac" = $2 OR ("SourceMac" IS NULL AND "SourceIp" IS NOT NULL AND "SourceIp" = ANY($3)))"#;
+
+async fn load_client(ctx: &AppCtx, id: i64) -> anyhow::Result<Option<Client>> {
+    Ok(sqlx::query_as::<_, Client>(r#"SELECT * FROM "Clients" WHERE "Id" = $1"#).bind(id).fetch_optional(&ctx.db).await?)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientAppsQ {
+    #[serde(default = "d24")]
+    hours: f64,
+    #[serde(default)]
+    external_only: bool,
+    #[serde(default, deserialize_with = "de_opt_datetime")]
+    from: Option<Ts>,
+    #[serde(default, deserialize_with = "de_opt_datetime")]
+    to: Option<Ts>,
+}
+
+fn problem400(title: &str) -> ApiError {
+    ApiError::bad_request_json(json!({ "type": "https://tools.ietf.org/html/rfc9110#section-15.5.1", "title": title, "status": 400 }))
+}
+
+async fn client_applications(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i64>, Q(q): Q<ClientAppsQ>) -> ApiResult<Response> {
+    if let (Some(f), Some(t)) = (q.from, q.to) {
+        if f >= t {
+            return Err(problem400("'from' must be before 'to'"));
+        }
+    }
+    let Some(client) = load_client(&ctx, id).await? else { return Err(ApiError::NotFound) };
+    let since = q.from.unwrap_or_else(|| Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64));
+    let mac = client.mac_address.to_uppercase();
+    let ips = client_ips(&client);
+    let base = format!(
+        r#""Timestamp" >= $1 AND ($4::timestamptz IS NULL OR "Timestamp" < $4) AND {CLIENT_MATCH} AND ($5 = false OR "DestinationCountry" IS NOT NULL)"#
+    );
+    let grouped: Vec<(String, i64, i64)> = sqlx::query_as(&format!(
+        r#"SELECT "Application", COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries" WHERE {base}
+           GROUP BY "Application" ORDER BY COALESCE(SUM("TxBytes"),0) + COALESCE(SUM("RxBytes"),0) DESC"#
+    ))
+    .bind(since)
+    .bind(&mac)
+    .bind(&ips)
+    .bind(q.to)
+    .bind(q.external_only)
+    .fetch_all(&ctx.db)
+    .await?;
+    let total_tx: i64 = grouped.iter().map(|g| g.1).sum();
+    let total_rx: i64 = grouped.iter().map(|g| g.2).sum();
+    let grand = total_tx + total_rx;
+    let app_names: Vec<String> = grouped.iter().map(|g| g.0.clone()).collect();
+    let dq: Vec<(String, Option<String>, Option<String>, Option<String>, Option<i32>, String, i64, i64)> = sqlx::query_as(&format!(
+        r#"SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol",
+              COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
+           WHERE {base} AND "Application" = ANY($6)
+           GROUP BY "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol""#
+    ))
+    .bind(since)
+    .bind(&mac)
+    .bind(&ips)
+    .bind(q.to)
+    .bind(q.external_only)
+    .bind(&app_names)
+    .fetch_all(&ctx.db)
+    .await?;
+    let mut dest_by_app: HashMap<String, Vec<DestRow>> = HashMap::new();
+    for (app, domain, ip, asn, port, protocol, tx, rx) in &dq {
+        dest_by_app.entry(app.clone()).or_default().push(DestRow {
+            domain: domain.clone(),
+            ip: ip.clone(),
+            asn: asn.clone(),
+            port: *port,
+            protocol: Some(protocol.clone()),
+            country: None,
+            tx: *tx,
+            rx: *rx,
+        });
+    }
+    let apps: Vec<serde_json::Value> = grouped
+        .iter()
+        .map(|(app, tx, rx)| {
+            let dests = dest_by_app.get(app).map(|d| {
+                let mut v = merge_dests_with_country(d, 5);
+                for x in v.iter_mut() {
+                    x.country_code = None;
+                }
+                v
+            });
+            json!({ "application": app, "txBytes": tx, "rxBytes": rx, "totalBytes": tx + rx, "percentage": pct(tx + rx, grand), "topDestinations": dests })
+        })
+        .collect();
+    let groups = group_dests(&dq, |d| (d.1.clone(), d.2.clone()));
+    let top: Vec<TrafficDestinationDto> = groups
+        .into_iter()
+        .map(|((domain, ip), g)| {
+            let tx: i64 = g.iter().map(|x| x.6).sum();
+            let rx: i64 = g.iter().map(|x| x.7).sum();
+            dest(domain, ip, g.first().and_then(|x| x.3.clone()), None, merge_protocol_strings(g.iter().map(|x| Some(x.5.as_str()))), tx, rx)
+        })
+        .collect();
+    ok(json!({ "totalTxBytes": total_tx, "totalRxBytes": total_rx, "applications": apps, "topDestinations": sort_take(top, 15) }))
+}
+
+#[derive(Deserialize)]
+struct HoursQ1 {
+    #[serde(default = "d1")]
+    hours: f64,
+}
+
+async fn client_timeseries(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i64>, Q(q): Q<HoursQ1>) -> ApiResult<Response> {
+    let Some(client) = load_client(&ctx, id).await? else { return Err(ApiError::NotFound) };
+    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+    let bucket: i64 = match q.hours {
+        h if h <= 0.25 => 5,
+        h if h <= 1.0 => 10,
+        h if h <= 6.0 => 60,
+        h if h <= 24.0 => 300,
+        _ => 900,
+    };
+    let raw: Vec<(Ts, i64, i64)> =
+        sqlx::query_as(&format!(r#"SELECT "Timestamp","TxBytes","RxBytes" FROM "TrafficEntries" WHERE "Timestamp" >= $1 AND {CLIENT_MATCH}"#))
+            .bind(since)
+            .bind(client.mac_address.to_uppercase())
+            .bind(client_ips(&client))
+            .fetch_all(&ctx.db)
+            .await?;
+    let mut buckets: Vec<(i64, i64, i64)> = vec![];
+    let mut idx: HashMap<i64, usize> = HashMap::new();
+    for (ts, tx, rx) in raw {
+        let epoch = ts.timestamp();
+        let b = epoch - epoch % bucket;
+        match idx.get(&b) {
+            Some(&i) => {
+                buckets[i].1 += tx;
+                buckets[i].2 += rx;
+            }
+            None => {
+                idx.insert(b, buckets.len());
+                buckets.push((b, tx, rx));
+            }
+        }
+    }
+    buckets.sort_by_key(|b| b.0);
+    ok(buckets
+        .into_iter()
+        .map(|(b, tx, rx)| {
+            json!({ "timestamp": DateTime::from_timestamp(b, 0).unwrap(), "txBytesPerSec": tx / bucket, "rxBytesPerSec": rx / bucket })
+        })
+        .collect::<Vec<_>>())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActivityQ {
+    #[serde(default = "d24")]
+    hours: f64,
+    slots: Option<i64>,
+    #[serde(default)]
+    external_only: bool,
+}
+
+async fn client_activity(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i64>, Q(q): Q<ActivityQ>) -> ApiResult<Response> {
+    let slots = q.slots.unwrap_or(60);
+    if q.hours <= 0.0 || q.hours > 24.0 * 31.0 {
+        return Err(problem400("'hours' must be between 0 and 744"));
+    }
+    if !(1..=500).contains(&slots) {
+        return Err(problem400("'slots' must be between 1 and 500"));
+    }
+    let Some(client) = load_client(&ctx, id).await? else { return Err(ApiError::NotFound) };
+    let slot_ms = (q.hours * 3_600_000.0 / slots as f64).round_ties_even() as i64;
+    let now_ms = Utc::now().timestamp_millis();
+    let first = now_ms / slot_ms * slot_ms - (slots - 1) * slot_ms;
+    let since = DateTime::from_timestamp_millis(first).unwrap();
+    let per_poll: Vec<(Ts, String, i64, i64)> = sqlx::query_as(&format!(
+        r#"SELECT "Timestamp", "Application", COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
+           WHERE "Timestamp" >= $1 AND {CLIENT_MATCH} AND ($4 = false OR "DestinationCountry" IS NOT NULL)
+           GROUP BY "Timestamp", "Application""#
+    ))
+    .bind(since)
+    .bind(client.mac_address.to_uppercase())
+    .bind(client_ips(&client))
+    .bind(q.external_only)
+    .fetch_all(&ctx.db)
+    .await?;
+    let mut by_slot: Vec<(i64, Vec<(String, i64, i64)>)> = vec![];
+    let mut idx: HashMap<i64, usize> = HashMap::new();
+    for (ts, app, tx, rx) in per_poll {
+        let ms = ts.timestamp_millis();
+        let key = ms - (ms - first) % slot_ms;
+        let i = *idx.entry(key).or_insert_with(|| {
+            by_slot.push((key, vec![]));
+            by_slot.len() - 1
+        });
+        let list = &mut by_slot[i].1;
+        match list.iter_mut().find(|(a, _, _)| *a == app) {
+            Some(e) => {
+                e.1 += tx;
+                e.2 += rx;
+            }
+            None => list.push((app, tx, rx)),
+        }
+    }
+    by_slot.sort_by_key(|s| s.0);
+    let out: Vec<serde_json::Value> = by_slot
+        .into_iter()
+        .filter_map(|(k, mut apps)| {
+            apps.retain(|a| a.1 + a.2 > 0);
+            apps.sort_by(|a, b| (b.1 + b.2).cmp(&(a.1 + a.2)));
+            if apps.is_empty() {
+                return None;
+            }
+            Some(json!({
+                "start": DateTime::from_timestamp_millis(k).unwrap(),
+                "applications": apps.into_iter().map(|(n, tx, rx)| json!({ "name": n, "txBytes": tx, "rxBytes": rx })).collect::<Vec<_>>(),
+            }))
+        })
+        .collect();
+    ok(json!({ "slotMs": slot_ms, "slots": out }))
+}
+
+// ---------------------------------------------------------------- geo
+
+#[derive(Deserialize)]
+struct HoursQ24 {
+    #[serde(default = "d24")]
+    hours: f64,
+}
+
+#[derive(sqlx::FromRow)]
+#[sqlx(rename_all = "PascalCase")]
+struct GeoRow {
+    row_type: String,
+    application: Option<String>,
+    domain: Option<String>,
+    ip: Option<String>,
+    asn: Option<String>,
+    port: Option<i32>,
+    protocol: Option<String>,
+    tx_bytes: Option<i64>,
+    rx_bytes: Option<i64>,
+    cnt: Option<i64>,
+}
+
+async fn geo_country(State(ctx): State<AppCtx>, _v: Viewer, Path(cc): Path<String>, Q(q): Q<HoursQ24>) -> ApiResult<Response> {
+    if cc.chars().count() != 2 {
+        return Err(ApiError::NotFound);
+    }
+    let cc = cc.to_uppercase();
+    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+    let name: Option<String> = sqlx::query_scalar(
+        r#"SELECT "CountryName" FROM "GeoTrafficSummaries" WHERE "CountryCode" = $1 AND "CountryName" IS NOT NULL LIMIT 1"#,
+    )
+    .bind(&cc)
+    .fetch_optional(&ctx.db)
+    .await?;
+    let mut tx = ctx.db.begin().await?;
+    sqlx::query("SET LOCAL jit = off").execute(&mut *tx).await?;
+    sqlx::query("SET LOCAL work_mem = '128MB'").execute(&mut *tx).await?;
+    let rows = sqlx::query_as::<_, GeoRow>(
+        r#"WITH filtered AS MATERIALIZED (
+                SELECT "Application", "Protocol", "Port", "DestinationDomain", "DestinationIp", "DestinationAsn", "TxBytes", "RxBytes"
+                FROM "TrafficEntries"
+                WHERE "Timestamp" >= $1 AND "IsRouterOriginated" = false AND "DestinationCountry" = $2
+            ),
+            summary AS (SELECT SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes", COUNT(*) AS "Cnt" FROM filtered),
+            app_totals AS (
+                SELECT "Application", SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes" FROM filtered
+                GROUP BY "Application" ORDER BY SUM("TxBytes" + "RxBytes") DESC LIMIT 10
+            ),
+            proto_totals AS (
+                SELECT "Protocol", "Port", SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes" FROM filtered
+                GROUP BY "Protocol", "Port" ORDER BY SUM("TxBytes" + "RxBytes") DESC LIMIT 10
+            ),
+            dest_pairs AS (
+                SELECT "DestinationDomain", "DestinationIp", "DestinationAsn", "Protocol", SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
+                FROM filtered GROUP BY "DestinationDomain", "DestinationIp", "DestinationAsn", "Protocol"
+            ),
+            dest_totals AS (
+                SELECT "DestinationDomain", "DestinationIp", "DestinationAsn",
+                       string_agg(DISTINCT lower("Protocol"), '/' ORDER BY lower("Protocol")) AS "Protocol",
+                       SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
+                FROM dest_pairs GROUP BY "DestinationDomain", "DestinationIp", "DestinationAsn"
+                ORDER BY SUM("TxBytes" + "RxBytes") DESC LIMIT 10
+            )
+            SELECT 'summary' AS "RowType", CAST(NULL AS text) AS "Application", CAST(NULL AS text) AS "Domain",
+                   CAST(NULL AS text) AS "Ip", CAST(NULL AS text) AS "Asn", CAST(NULL AS int) AS "Port",
+                   CAST(NULL AS text) AS "Protocol", "TxBytes"::bigint AS "TxBytes", "RxBytes"::bigint AS "RxBytes", "Cnt"
+            FROM summary
+            UNION ALL SELECT 'app', "Application", NULL, NULL, NULL, NULL, NULL, "TxBytes"::bigint, "RxBytes"::bigint, CAST(NULL AS bigint) FROM app_totals
+            UNION ALL SELECT 'proto', NULL, NULL, NULL, NULL, "Port", "Protocol", "TxBytes"::bigint, "RxBytes"::bigint, CAST(NULL AS bigint) FROM proto_totals
+            UNION ALL SELECT 'dest', NULL, "DestinationDomain", "DestinationIp", "DestinationAsn", NULL, "Protocol", "TxBytes"::bigint, "RxBytes"::bigint, CAST(NULL AS bigint) FROM dest_totals"#,
+    )
+    .bind(since)
+    .bind(&cc)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let summary = rows.iter().find(|r| r.row_type == "summary");
+    let total_tx = summary.and_then(|s| s.tx_bytes).unwrap_or(0);
+    let total_rx = summary.and_then(|s| s.rx_bytes).unwrap_or(0);
+    let cnt = summary.and_then(|s| s.cnt).unwrap_or(0);
+    let grand = total_tx + total_rx;
+    let sorted = |t: &str| -> Vec<&GeoRow> {
+        let mut v: Vec<&GeoRow> = rows.iter().filter(|r| r.row_type == t).collect();
+        v.sort_by(|a, b| {
+            (b.tx_bytes.unwrap_or(0) + b.rx_bytes.unwrap_or(0)).cmp(&(a.tx_bytes.unwrap_or(0) + a.rx_bytes.unwrap_or(0)))
+        });
+        v
+    };
+    let apps: Vec<_> = sorted("app")
+        .into_iter()
+        .map(|a| {
+            let (t, r) = (a.tx_bytes.unwrap_or(0), a.rx_bytes.unwrap_or(0));
+            json!({ "application": a.application, "txBytes": t, "rxBytes": r, "totalBytes": t + r, "percentage": pct(t + r, grand) })
+        })
+        .collect();
+    let protos: Vec<_> = sorted("proto")
+        .into_iter()
+        .map(|p| {
+            let (t, r) = (p.tx_bytes.unwrap_or(0), p.rx_bytes.unwrap_or(0));
+            let proto = p.protocol.clone().unwrap_or_default();
+            let name = match p.port.filter(|x| *x > 0) {
+                Some(port) => classifier::global().classify_by_port(&proto, port).unwrap_or_else(|| format!("{proto}/{port}")),
+                None => proto.clone(),
+            };
+            json!({ "protocol": proto, "port": p.port, "name": name, "txBytes": t, "rxBytes": r, "totalBytes": t + r })
+        })
+        .collect();
+    let dests: Vec<_> = sorted("dest")
+        .into_iter()
+        .map(|d| {
+            let (t, r) = (d.tx_bytes.unwrap_or(0), d.rx_bytes.unwrap_or(0));
+            dest(d.domain.clone(), d.ip.clone(), d.asn.clone(), None, d.protocol.clone().unwrap_or_default(), t, r)
+        })
+        .collect();
+    ok(json!({
+        "countryCode": cc,
+        "countryName": name,
+        "txBytes": total_tx,
+        "rxBytes": total_rx,
+        "connectionCount": cnt,
+        "topApplications": apps,
+        "topProtocols": protos,
+        "topDestinations": dests,
+    }))
+}
+
+async fn geo(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<HoursQ24>) -> ApiResult<Response> {
+    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+    let raw: Vec<(String, Option<String>, i64, i64, i64)> = sqlx::query_as(
+        r#"SELECT "CountryCode","CountryName","TxBytes","RxBytes","ConnectionCount" FROM "GeoTrafficSummaries" WHERE "BucketTime" >= $1"#,
+    )
+    .bind(since)
+    .fetch_all(&ctx.db)
+    .await?;
+    let mut out: Vec<(String, Option<String>, i64, i64, i64)> = vec![];
+    let mut idx: HashMap<String, usize> = HashMap::new();
+    for (cc, name, tx, rx, c) in raw {
+        match idx.get(&cc) {
+            Some(&i) => {
+                out[i].2 += tx;
+                out[i].3 += rx;
+                out[i].4 += c;
+            }
+            None => {
+                idx.insert(cc.clone(), out.len());
+                out.push((cc, name, tx, rx, c));
+            }
+        }
+    }
+    out.sort_by(|a, b| (b.2 + b.3).cmp(&(a.2 + a.3)));
+    ok(out
+        .into_iter()
+        .map(|(cc, n, tx, rx, c)| json!({ "countryCode": cc, "countryName": n, "txBytes": tx, "rxBytes": rx, "connectionCount": c }))
+        .collect::<Vec<_>>())
+}
+
+async fn geo_active(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> {
+    ok(&*ctx.ext.polling.active_geo_countries())
+}
+
+// ---------------------------------------------------------------- timelines
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TimelineQ {
+    #[serde(default = "d24")]
+    hours: f64,
+    top_n: Option<i64>,
+    device_id: Option<Uuid>,
+    #[serde(default)]
+    external_only: bool,
+}
+
+fn timeline_bucket(hours: f64) -> i64 {
+    match hours {
+        h if h <= 0.25 => 10,
+        h if h <= 1.0 => 30,
+        h if h <= 6.0 => 120,
+        h if h <= 24.0 => 300,
+        h if h <= 168.0 => 1800,
+        _ => 3600,
+    }
+}
+
+#[derive(sqlx::FromRow)]
+#[sqlx(rename_all = "PascalCase")]
+struct TimelineRow {
+    row_type: String,
+    bucket: Option<Ts>,
+    application: String,
+    tx_bytes: i64,
+    rx_bytes: i64,
+    rank: i32,
+}
+
+const TIMELINE_TAIL: &str = r#"
+            app_totals AS (
+                SELECT "Application", SUM(tx + rx) AS "Total", ROW_NUMBER() OVER (ORDER BY SUM(tx + rx) DESC) AS "Rank"
+                FROM bucket_agg GROUP BY "Application" ORDER BY SUM(tx + rx) DESC LIMIT $5
+            )
+            SELECT 'app' AS "RowType", CAST(NULL AS timestamptz) AS "Bucket", at."Application",
+                   at."Total"::bigint AS "TxBytes", 0::bigint AS "RxBytes", at."Rank"::int AS "Rank"
+            FROM app_totals at
+            UNION ALL
+            SELECT 'bucket' AS "RowType", to_timestamp(ba.bucket_num * $1::bigint) AT TIME ZONE 'UTC' AS "Bucket",
+                   CASE WHEN ba."Application" IN (SELECT "Application" FROM app_totals) THEN ba."Application" ELSE 'Other' END AS "Application",
+                   SUM(ba.tx)::bigint / $1 AS "TxBytes", SUM(ba.rx)::bigint / $1 AS "RxBytes", 0 AS "Rank"
+            FROM bucket_agg ba
+            GROUP BY ba.bucket_num, CASE WHEN ba."Application" IN (SELECT "Application" FROM app_totals) THEN ba."Application" ELSE 'Other' END"#;
+
+async fn timeline(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<TimelineQ>) -> ApiResult<Response> {
+    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+    let bucket = timeline_bucket(q.hours);
+    let top_n = q.top_n.unwrap_or(10);
+    let device_ids: Vec<Uuid> = q.device_id.into_iter().collect();
+    let head = if bucket % 60 == 0 {
+        r#"WITH bucket_agg AS MATERIALIZED (
+                SELECT EXTRACT(EPOCH FROM "Bucket")::bigint / $1 AS bucket_num, "Application", SUM("TxBytes") AS tx, SUM("RxBytes") AS rx
+                FROM "TrafficEntries1Min"
+                WHERE "Bucket" >= $2 AND (NOT $3::boolean OR "DeviceId" = ANY($4)) AND (NOT $6::boolean OR "IsExternal" = true)
+                GROUP BY bucket_num, "Application"
+            ),"#
+    } else {
+        r#"WITH bucket_agg AS MATERIALIZED (
+                SELECT EXTRACT(EPOCH FROM "Timestamp")::bigint / $1 AS bucket_num, "Application", SUM("TxBytes") AS tx, SUM("RxBytes") AS rx
+                FROM "TrafficEntries"
+                WHERE "Timestamp" >= $2 AND "IsRouterOriginated" = false AND (NOT $3::boolean OR "DeviceId" = ANY($4))
+                  AND (NOT $6::boolean OR "DestinationCountry" IS NOT NULL)
+                GROUP BY bucket_num, "Application"
+            ),"#
+    };
+    let rows = sqlx::query_as::<_, TimelineRow>(&format!("{head}{TIMELINE_TAIL}"))
+        .bind(bucket)
+        .bind(since)
+        .bind(q.device_id.is_some())
+        .bind(&device_ids)
+        .bind(top_n)
+        .bind(q.external_only)
+        .fetch_all(&ctx.db)
+        .await?;
+    let mut apps: Vec<&TimelineRow> = rows.iter().filter(|r| r.row_type == "app").collect();
+    apps.sort_by_key(|r| r.rank);
+    let mut series_names: Vec<String> = apps.iter().map(|r| r.application.clone()).collect();
+    let buckets: Vec<&TimelineRow> = rows.iter().filter(|r| r.row_type == "bucket").collect();
+    if buckets.iter().any(|b| b.application == "Other") {
+        series_names.push("Other".into());
+    }
+    let mut points: Vec<(Ts, Vec<serde_json::Value>, i64)> = vec![];
+    let mut idx: HashMap<Ts, usize> = HashMap::new();
+    for b in buckets {
+        let Some(t) = b.bucket else { continue };
+        let i = *idx.entry(t).or_insert_with(|| {
+            points.push((t, vec![], 0));
+            points.len() - 1
+        });
+        points[i].1.push(json!({ "name": b.application, "txBytes": b.tx_bytes, "rxBytes": b.rx_bytes }));
+        points[i].2 += b.tx_bytes + b.rx_bytes;
+    }
+    points.sort_by_key(|p| p.0);
+    let (mut peak, mut peak_time) = (0i64, None);
+    for p in &points {
+        if p.2 > peak {
+            peak = p.2;
+            peak_time = Some(p.0);
+        }
+    }
+    ok(json!({
+        "points": points.into_iter().map(|(t, s, _)| json!({ "timestamp": t, "series": s })).collect::<Vec<_>>(),
+        "seriesNames": series_names,
+        "peakBytesPerSec": peak,
+        "peakTime": peak_time,
+    }))
+}
+
+async fn talkers(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<TimelineQ>) -> ApiResult<Response> {
+    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+    let top_n = q.top_n.unwrap_or(10);
+    let bucket = timeline_bucket(q.hours);
+    let filter = r#""Timestamp" >= $1 AND NOT "IsRouterOriginated" AND ("SourceMac" IS NOT NULL OR "SourceIp" IS NOT NULL)
+        AND ($2::uuid IS NULL OR "DeviceId" = $2) AND ($3 = false OR "DestinationCountry" IS NOT NULL)"#;
+    let candidates: Vec<(String, Option<String>, i64)> = sqlx::query_as(&format!(
+        r#"SELECT COALESCE("SourceMac","SourceIp"), (array_agg("SourceIp" ORDER BY "Timestamp" DESC, "Id" DESC))[1], COALESCE(SUM("TxBytes" + "RxBytes"),0)::bigint
+           FROM "TrafficEntries" WHERE {filter} GROUP BY COALESCE("SourceMac","SourceIp") ORDER BY 3 DESC LIMIT $4"#
+    ))
+    .bind(since)
+    .bind(q.device_id)
+    .bind(q.external_only)
+    .bind(top_n * 3)
+    .fetch_all(&ctx.db)
+    .await?;
+    let dir = ctx.clients.get().await;
+    let mut key_to_name: HashMap<String, String> = HashMap::new();
+    let mut key_to_icon: HashMap<String, String> = HashMap::new();
+    let lc = |s: &str| s.to_lowercase();
+    let mut seen_keys: HashSet<String> = HashSet::new();
+    for (k, _, _) in &candidates {
+        if !seen_keys.insert(lc(k)) {
+            continue;
+        }
+        let Some(c) = dir.resolve(Some(k), None) else { continue };
+        key_to_icon.entry(lc(k)).or_insert_with(|| c.icon.clone());
+        if !c.has_name {
+            continue;
+        }
+        key_to_name.entry(lc(k)).or_insert_with(|| c.name.clone());
+        key_to_icon.entry(lc(&c.name)).or_insert_with(|| c.icon.clone());
+    }
+    for (k, ip, _) in &candidates {
+        key_to_name.entry(lc(k)).or_insert_with(|| ip.clone().unwrap_or_else(|| k.clone()));
+    }
+    struct Merged {
+        key: String,
+        ips: Vec<Option<String>>,
+        total: i64,
+        keys: HashSet<String>,
+    }
+    let mut merged: Vec<Merged> = vec![];
+    for (k, ip, total) in &candidates {
+        let name = key_to_name[&lc(k)].clone();
+        match merged.iter_mut().find(|m| m.key.eq_ignore_ascii_case(&name)) {
+            Some(m) => {
+                m.ips.push(ip.clone());
+                m.total += total;
+                m.keys.insert(lc(k));
+            }
+            None => merged.push(Merged { key: name, ips: vec![ip.clone()], total: *total, keys: [lc(k)].into_iter().collect() }),
+        }
+    }
+    merged.sort_by(|a, b| b.total.cmp(&a.total));
+    merged.truncate(top_n.max(0) as usize);
+    let all_keys: HashSet<String> = merged.iter().flat_map(|m| m.keys.iter().cloned()).collect();
+
+    let raw: Vec<(Ts, String, i64, i64)> = sqlx::query_as(&format!(
+        r#"SELECT "Timestamp", COALESCE("SourceMac","SourceIp"), "TxBytes", "RxBytes" FROM "TrafficEntries" WHERE {filter}"#
+    ))
+    .bind(since)
+    .bind(q.device_id)
+    .bind(q.external_only)
+    .fetch_all(&ctx.db)
+    .await?;
+    let mut groups: Vec<((i64, String), i64, i64)> = vec![];
+    let mut gidx: HashMap<(i64, String), usize> = HashMap::new();
+    for (ts, k, tx, rx) in raw {
+        let e = ts.timestamp();
+        let b = e - e % bucket;
+        let key = if all_keys.contains(&lc(&k)) { key_to_name.get(&lc(&k)).cloned().unwrap_or(k) } else { "Other".into() };
+        let gk = (b, key);
+        match gidx.get(&gk) {
+            Some(&i) => {
+                groups[i].1 += tx;
+                groups[i].2 += rx;
+            }
+            None => {
+                gidx.insert(gk.clone(), groups.len());
+                groups.push((gk, tx, rx));
+            }
+        }
+    }
+    let mut points: Vec<(i64, Vec<serde_json::Value>, i64)> = vec![];
+    let mut pidx: HashMap<i64, usize> = HashMap::new();
+    for ((b, key), tx, rx) in groups {
+        let i = *pidx.entry(b).or_insert_with(|| {
+            points.push((b, vec![], 0));
+            points.len() - 1
+        });
+        let (t, r) = (tx / bucket, rx / bucket);
+        points[i].1.push(json!({ "name": key, "txBytes": t, "rxBytes": r }));
+        points[i].2 += t + r;
+    }
+    points.sort_by_key(|p| p.0);
+    let (mut peak, mut peak_time) = (0i64, None);
+    for p in &points {
+        if p.2 > peak {
+            peak = p.2;
+            peak_time = DateTime::from_timestamp(p.0, 0);
+        }
+    }
+    let talkers: Vec<serde_json::Value> = merged
+        .iter()
+        .map(|m| {
+            let primary = m.ips.iter().flatten().find(|ip| !ip.contains(':')).cloned().or_else(|| m.ips.first().cloned().flatten());
+            let icon = key_to_icon
+                .get(&lc(&m.key))
+                .cloned()
+                .or_else(|| key_to_icon.get(&lc(primary.as_deref().unwrap_or(""))).cloned())
+                .unwrap_or_else(|| "unknown".into());
+            json!({
+                "ip": primary.clone().unwrap_or_else(|| m.key.clone()),
+                "hostname": if Some(&m.key) == primary.as_ref() { None } else { Some(m.key.clone()) },
+                "icon": icon,
+                "totalBytes": m.total,
+            })
+        })
+        .collect();
+    ok(json!({
+        "points": points.into_iter().map(|(b, s, _)| json!({ "timestamp": DateTime::from_timestamp(b, 0), "series": s })).collect::<Vec<_>>(),
+        "talkers": talkers,
+        "peakBytesPerSec": peak,
+        "peakTime": peak_time,
+    }))
+}

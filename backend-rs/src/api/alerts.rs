@@ -1,0 +1,258 @@
+//! /api/v1/alerts
+
+use std::collections::HashMap;
+
+use axum::Router;
+use axum::extract::{Path, State};
+use axum::response::Response;
+use axum::routing::{get, post, put};
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::api::{Body, Q, audit, settings_with_prefix, upsert_setting};
+use crate::auth::{Admin, Viewer};
+use crate::error::{ApiError, ApiResult, created, no_content, ok};
+use crate::models::{ALERT_CHANNELS, ALERT_EVENT_TYPES, AlertRule, Ts, parse_enum};
+use crate::state::AppCtx;
+
+pub fn routes() -> Router<AppCtx> {
+    Router::new()
+        .route("/api/v1/alerts/rules", get(get_rules).post(create_rule))
+        .route("/api/v1/alerts/rules/{id}", put(update_rule).delete(delete_rule))
+        .route("/api/v1/alerts/settings", get(get_settings).put(update_settings))
+        .route("/api/v1/alerts/notifications", get(notifications))
+        .route("/api/v1/alerts/test", post(test_alert))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AlertRuleDto {
+    id: Uuid,
+    name: String,
+    event_type: String,
+    channel: String,
+    threshold: Option<f64>,
+    cooldown_minutes: i32,
+    enabled: bool,
+    created_at: Ts,
+}
+
+fn to_dto(r: AlertRule) -> AlertRuleDto {
+    AlertRuleDto {
+        id: r.id,
+        name: r.name,
+        event_type: r.event_type,
+        channel: r.channel,
+        threshold: r.threshold,
+        cooldown_minutes: r.cooldown_minutes,
+        enabled: r.enabled,
+        created_at: r.created_at,
+    }
+}
+
+fn err(msg: String) -> ApiError {
+    ApiError::bad_request_json(json!({ "error": msg }))
+}
+
+async fn get_rules(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
+    let rules = sqlx::query_as::<_, AlertRule>(r#"SELECT * FROM "AlertRules" ORDER BY "Name""#).fetch_all(&ctx.db).await?;
+    ok(rules.into_iter().map(to_dto).collect::<Vec<_>>())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AlertRuleCreateDto {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    event_type: String,
+    #[serde(default)]
+    channel: String,
+    threshold: Option<f64>,
+    cooldown_minutes: Option<i32>,
+}
+
+async fn create_rule(State(ctx): State<AppCtx>, Admin(user): Admin, Body(dto): Body<AlertRuleCreateDto>) -> ApiResult<Response> {
+    let et = parse_enum(ALERT_EVENT_TYPES, &dto.event_type).ok_or_else(|| err(format!("Invalid event type: {}", dto.event_type)))?;
+    let ch = parse_enum(ALERT_CHANNELS, &dto.channel).ok_or_else(|| err(format!("Invalid channel: {}", dto.channel)))?;
+    let rule = AlertRule {
+        id: Uuid::new_v4(),
+        name: dto.name,
+        event_type: et.into(),
+        channel: ch.into(),
+        threshold: dto.threshold,
+        cooldown_minutes: dto.cooldown_minutes.unwrap_or(5),
+        enabled: true,
+        created_at: Utc::now(),
+    };
+    sqlx::query(
+        r#"INSERT INTO "AlertRules" ("Id","Name","EventType","Channel","Threshold","CooldownMinutes","Enabled","CreatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7,$8)"#,
+    )
+    .bind(rule.id)
+    .bind(&rule.name)
+    .bind(&rule.event_type)
+    .bind(&rule.channel)
+    .bind(rule.threshold)
+    .bind(rule.cooldown_minutes)
+    .bind(rule.enabled)
+    .bind(rule.created_at)
+    .execute(&ctx.db)
+    .await?;
+    audit(&ctx, &user, "Create", "AlertRule", Some(rule.id.to_string()), Some(format!("Created alert rule '{}'", rule.name))).await?;
+    created(to_dto(rule))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AlertRuleUpdateDto {
+    name: Option<String>,
+    event_type: Option<String>,
+    channel: Option<String>,
+    threshold: Option<f64>,
+    cooldown_minutes: Option<i32>,
+    enabled: Option<bool>,
+    #[serde(default)]
+    clear_threshold: bool,
+}
+
+async fn update_rule(
+    State(ctx): State<AppCtx>,
+    Admin(user): Admin,
+    Path(id): Path<Uuid>,
+    Body(dto): Body<AlertRuleUpdateDto>,
+) -> ApiResult<Response> {
+    let Some(mut rule) = sqlx::query_as::<_, AlertRule>(r#"SELECT * FROM "AlertRules" WHERE "Id" = $1"#)
+        .bind(id)
+        .fetch_optional(&ctx.db)
+        .await?
+    else {
+        return Err(ApiError::NotFound);
+    };
+    if dto.name.as_ref().is_some_and(|n| n.trim().is_empty()) {
+        return Err(err("Name must not be empty".into()));
+    }
+    let et = match &dto.event_type {
+        Some(e) => Some(parse_enum(ALERT_EVENT_TYPES, e).ok_or_else(|| err(format!("Invalid event type: {e}")))?),
+        None => None,
+    };
+    let ch = match &dto.channel {
+        Some(c) => Some(parse_enum(ALERT_CHANNELS, c).ok_or_else(|| err(format!("Invalid channel: {c}")))?),
+        None => None,
+    };
+    if let Some(n) = dto.name {
+        rule.name = n.trim().to_string();
+    }
+    if let Some(e) = et {
+        rule.event_type = e.into();
+    }
+    if let Some(c) = ch {
+        rule.channel = c.into();
+    }
+    if dto.clear_threshold {
+        rule.threshold = None;
+    } else if dto.threshold.is_some() {
+        rule.threshold = dto.threshold;
+    }
+    if let Some(c) = dto.cooldown_minutes {
+        rule.cooldown_minutes = c;
+    }
+    if let Some(e) = dto.enabled {
+        rule.enabled = e;
+    }
+    sqlx::query(
+        r#"UPDATE "AlertRules" SET "Name"=$2,"EventType"=$3,"Channel"=$4,"Threshold"=$5,"CooldownMinutes"=$6,"Enabled"=$7 WHERE "Id"=$1"#,
+    )
+    .bind(rule.id)
+    .bind(&rule.name)
+    .bind(&rule.event_type)
+    .bind(&rule.channel)
+    .bind(rule.threshold)
+    .bind(rule.cooldown_minutes)
+    .bind(rule.enabled)
+    .execute(&ctx.db)
+    .await?;
+    audit(&ctx, &user, "Update", "AlertRule", Some(rule.id.to_string()), Some(format!("Updated alert rule '{}'", rule.name))).await?;
+    ok(to_dto(rule))
+}
+
+async fn delete_rule(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    let Some(name) = sqlx::query_scalar::<_, String>(r#"DELETE FROM "AlertRules" WHERE "Id" = $1 RETURNING "Name""#)
+        .bind(id)
+        .fetch_optional(&ctx.db)
+        .await?
+    else {
+        return Err(ApiError::NotFound);
+    };
+    audit(&ctx, &user, "Delete", "AlertRule", Some(id.to_string()), Some(format!("Deleted alert rule '{name}'"))).await?;
+    no_content()
+}
+
+async fn get_settings(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
+    let s = settings_with_prefix(&ctx.db, "alert.").await?;
+    let masked: serde_json::Map<String, serde_json::Value> = s
+        .into_iter()
+        .map(|(k, v)| {
+            let hide = k.contains("password") || k.contains("token") || k.contains("Token");
+            let val = if hide { "***".to_string() } else { v };
+            (k, json!(val))
+        })
+        .collect();
+    ok(masked)
+}
+
+async fn update_settings(State(ctx): State<AppCtx>, _a: Admin, Body(s): Body<HashMap<String, String>>) -> ApiResult<Response> {
+    let mut tx = ctx.db.begin().await?;
+    for (k, v) in s {
+        if !k.starts_with("alert.") || v == "***" {
+            continue;
+        }
+        upsert_setting(&mut *tx, &k, &v).await?;
+    }
+    tx.commit().await?;
+    no_content()
+}
+
+#[derive(Deserialize)]
+struct LimitQuery {
+    limit: Option<i64>,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+#[sqlx(rename_all = "PascalCase")]
+struct AlertNotificationDto {
+    id: i64,
+    event_type: String,
+    channel: String,
+    message: String,
+    delivered: bool,
+    error: Option<String>,
+    created_at: Ts,
+}
+
+async fn notifications(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<LimitQuery>) -> ApiResult<Response> {
+    let limit = q.limit.unwrap_or(50).min(200).max(0);
+    let rows = sqlx::query_as::<_, AlertNotificationDto>(
+        r#"SELECT "Id","EventType","Channel","Message","Delivered","Error","CreatedAt" FROM "AlertNotifications" ORDER BY "CreatedAt" DESC LIMIT $1"#,
+    )
+    .bind(limit)
+    .fetch_all(&ctx.db)
+    .await?;
+    ok(rows)
+}
+
+#[derive(Deserialize)]
+struct AlertTestDto {
+    #[serde(default)]
+    channel: String,
+}
+
+async fn test_alert(State(ctx): State<AppCtx>, _a: Admin, Body(dto): Body<AlertTestDto>) -> ApiResult<Response> {
+    let ch = parse_enum(ALERT_CHANNELS, &dto.channel).ok_or_else(|| err(format!("Invalid channel: {}", dto.channel)))?;
+    match ctx.alerts.send_test(ch).await {
+        Ok(()) => ok(json!({ "message": format!("Test alert sent via {ch}") })),
+        Err(e) => Err(err(e.to_string())),
+    }
+}

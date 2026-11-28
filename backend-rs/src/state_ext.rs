@@ -1,0 +1,95 @@
+//! Services wired up after the core state, startup tasks and background workers.
+
+use hickory_resolver::TokioAsyncResolver;
+
+use crate::ids::IdsService;
+use crate::polling::service::PollingService;
+use crate::server::RateLimiter;
+use crate::services::cache::MemCache;
+use crate::services::router_logs::RouterLogStream;
+use crate::services::unifi_api::UnifiApi;
+use crate::state::AppCtx;
+
+pub struct Ext {
+    pub rate_limiter: RateLimiter,
+    pub polling: PollingService,
+    pub ids: IdsService,
+    pub unifi: UnifiApi,
+    pub resolver: TokioAsyncResolver,
+    pub cache: MemCache,
+    pub router_logs: RouterLogStream,
+}
+
+impl Ext {
+    pub fn new(config: &crate::config::Config) -> Self {
+        let resolver = TokioAsyncResolver::tokio_from_system_conf().unwrap_or_else(|_| {
+            TokioAsyncResolver::tokio(hickory_resolver::config::ResolverConfig::default(), hickory_resolver::config::ResolverOpts::default())
+        });
+        Ext {
+            rate_limiter: RateLimiter::default(),
+            polling: PollingService::default(),
+            ids: IdsService::new(config.ids_rules_file.clone(), config.geoip_mmdb_path.as_deref()),
+            unifi: UnifiApi::new(),
+            resolver,
+            cache: MemCache::default(),
+            router_logs: RouterLogStream::default(),
+        }
+    }
+}
+
+impl Ext {
+    pub fn invalidate_poll_cache(&self, device: Option<uuid::Uuid>) {
+        self.polling.invalidate_cache(device);
+    }
+}
+
+/// One-off startup work that must finish before serving (Program.cs).
+pub async fn startup(ctx: &AppCtx) -> anyhow::Result<()> {
+    let devices: Vec<(uuid::Uuid, String)> =
+        sqlx::query_as(r#"SELECT "Id","EncryptedPassword" FROM "Devices" WHERE "EncryptedPassword" NOT LIKE 'DPAPI:%'"#)
+            .fetch_all(&ctx.db)
+            .await?;
+    for (id, pw) in &devices {
+        sqlx::query(r#"UPDATE "Devices" SET "EncryptedPassword" = $2 WHERE "Id" = $1"#)
+            .bind(id)
+            .bind(ctx.creds.migrate_legacy(pw))
+            .execute(&ctx.db)
+            .await?;
+    }
+    let configs: Vec<(uuid::Uuid, String)> =
+        sqlx::query_as(r#"SELECT "Id","EncryptedApiKey" FROM "UnifiConfigs" WHERE "EncryptedApiKey" NOT LIKE 'DPAPI:%'"#)
+            .fetch_all(&ctx.db)
+            .await?;
+    for (id, k) in &configs {
+        sqlx::query(r#"UPDATE "UnifiConfigs" SET "EncryptedApiKey" = $2 WHERE "Id" = $1"#)
+            .bind(id)
+            .bind(ctx.creds.migrate_legacy(k))
+            .execute(&ctx.db)
+            .await?;
+    }
+    if !devices.is_empty() || !configs.is_empty() {
+        tracing::info!(
+            "[Startup] Migrated {} device passwords and {} API keys from Base64 to DPAPI encryption",
+            devices.len(),
+            configs.len()
+        );
+    }
+    Ok(())
+}
+
+pub fn spawn_background(ctx: &AppCtx) {
+    if ctx.config.disable_background {
+        return;
+    }
+    tokio::spawn(ctx.alerts.clone().run());
+    tokio::spawn(crate::services::geoip::run_mmdb_update(ctx.geo.clone(), ctx.config.geoip_token.clone()));
+    tokio::spawn(PollingService::run(ctx.clone()));
+    tokio::spawn(crate::services::retention::run(ctx.clone()));
+    tokio::spawn(crate::services::firmware::run(ctx.clone()));
+    tokio::spawn(crate::services::dns_syslog::run(ctx.clone()));
+    tokio::spawn(crate::services::watchdog::run(ctx.clone()));
+    tokio::spawn(RouterLogStream::run(ctx.clone()));
+    tokio::spawn(crate::services::reports::run(ctx.clone()));
+    tokio::spawn(crate::ids::threat_intel::ThreatIntel::run(ctx.clone()));
+    tokio::spawn(crate::ids::IdsService::run(ctx.clone()));
+}

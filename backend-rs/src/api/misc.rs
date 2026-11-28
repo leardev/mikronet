@@ -1,0 +1,239 @@
+//! /api/v1/latency, /api/v1/firmware, /api/v1/logs, /api/v1/connections
+
+use std::cmp::Ordering;
+
+use axum::Router;
+use axum::extract::{Path, State};
+use axum::response::Response;
+use axum::routing::{delete, get};
+use chrono::{Duration, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::api::{Body, Q};
+use crate::auth::Viewer;
+use crate::error::{ApiError, ApiResult, created, no_content, ok};
+use crate::models::{MonitoredHost, Ts};
+use crate::services::routeros_version;
+use crate::state::AppCtx;
+
+pub fn routes() -> Router<AppCtx> {
+    Router::new()
+        .route("/api/v1/latency/hosts", get(hosts).post(create_host))
+        .route("/api/v1/latency/hosts/{id}", get(host_detail).merge(delete(delete_host)))
+        .route("/api/v1/firmware", get(firmware))
+        .route("/api/v1/logs", get(logs))
+        .route("/api/v1/connections/active", get(active_connections))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MonitoredHostDto {
+    id: Uuid,
+    label: String,
+    host: String,
+    enabled: bool,
+    sort_order: i32,
+    latest_latency_ms: Option<f64>,
+}
+
+async fn hosts(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> {
+    let hosts = sqlx::query_as::<_, MonitoredHost>(r#"SELECT * FROM "MonitoredHosts" ORDER BY "SortOrder""#).fetch_all(&ctx.db).await?;
+    let mut out = vec![];
+    for h in hosts {
+        let latest: Option<Option<f64>> = sqlx::query_scalar(
+            r#"SELECT "LatencyMs" FROM "LatencyMeasurements" WHERE "MonitoredHostId" = $1 ORDER BY "Timestamp" DESC LIMIT 1"#,
+        )
+        .bind(h.id)
+        .fetch_optional(&ctx.db)
+        .await?;
+        out.push(MonitoredHostDto {
+            id: h.id,
+            label: h.label,
+            host: h.host,
+            enabled: h.enabled,
+            sort_order: h.sort_order,
+            latest_latency_ms: latest.flatten(),
+        });
+    }
+    ok(out)
+}
+
+#[derive(Deserialize)]
+struct HoursQ {
+    hours: Option<f64>,
+}
+
+async fn host_detail(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<Uuid>, Q(q): Q<HoursQ>) -> ApiResult<Response> {
+    let Some(h) = sqlx::query_as::<_, MonitoredHost>(r#"SELECT * FROM "MonitoredHosts" WHERE "Id" = $1"#).bind(id).fetch_optional(&ctx.db).await?
+    else {
+        return Err(ApiError::NotFound);
+    };
+    let since = Utc::now() - Duration::milliseconds((q.hours.unwrap_or(24.0) * 3_600_000.0) as i64);
+    let mut m: Vec<(Ts, Option<f64>, bool)> = sqlx::query_as(
+        r#"SELECT "Timestamp","LatencyMs","IsTimeout" FROM "LatencyMeasurements" WHERE "MonitoredHostId" = $1 AND "Timestamp" >= $2 ORDER BY "Timestamp""#,
+    )
+    .bind(id)
+    .bind(since)
+    .fetch_all(&ctx.db)
+    .await?;
+    const MAX: usize = 200;
+    if m.len() > MAX {
+        let step = m.len() as f64 / MAX as f64;
+        let mut ds = Vec::with_capacity(MAX);
+        for i in 0..MAX {
+            let start = (i as f64 * step) as usize;
+            let end = (((i + 1) as f64 * step) as usize).min(m.len());
+            let mut best = m[start];
+            for x in &m[start + 1..end] {
+                if x.1.unwrap_or(0.0) > best.1.unwrap_or(0.0) {
+                    best = *x;
+                }
+            }
+            ds.push(best);
+        }
+        m = ds;
+    }
+    let latest = m.last().and_then(|x| x.1);
+    ok(json!({
+        "host": MonitoredHostDto { id: h.id, label: h.label, host: h.host, enabled: h.enabled, sort_order: h.sort_order, latest_latency_ms: latest },
+        "measurements": m.iter().map(|(t, l, to)| json!({ "timestamp": t, "latencyMs": l, "isTimeout": to })).collect::<Vec<_>>(),
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HostCreate {
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    host: String,
+    #[serde(default)]
+    sort_order: i32,
+}
+
+async fn create_host(State(ctx): State<AppCtx>, _v: Viewer, Body(d): Body<HostCreate>) -> ApiResult<Response> {
+    let id = Uuid::new_v4();
+    sqlx::query(r#"INSERT INTO "MonitoredHosts" ("Id","Label","Host","Enabled","SortOrder") VALUES ($1,$2,$3,true,$4)"#)
+        .bind(id)
+        .bind(&d.label)
+        .bind(&d.host)
+        .bind(d.sort_order)
+        .execute(&ctx.db)
+        .await?;
+    created(MonitoredHostDto { id, label: d.label, host: d.host, enabled: true, sort_order: d.sort_order, latest_latency_ms: None })
+}
+
+async fn delete_host(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    let n = sqlx::query(r#"DELETE FROM "MonitoredHosts" WHERE "Id" = $1"#).bind(id).execute(&ctx.db).await?.rows_affected();
+    if n == 0 {
+        return Err(ApiError::NotFound);
+    }
+    no_content()
+}
+
+async fn firmware(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> {
+    let all: Vec<(String, String, Option<String>, Ts)> =
+        sqlx::query_as(r#"SELECT "Channel","Version","ChangelogUrl","CheckedAt" FROM "FirmwareReleases""#).fetch_all(&ctx.db).await?;
+    let mut releases = all.clone();
+    releases.sort_by(|a, b| match routeros_version::compare(&b.1, &a.1) {
+        Ordering::Equal => a.0.cmp(&b.0),
+        o => o,
+    });
+    releases.truncate(20);
+    let devices: Vec<(Uuid, String, String, Option<String>)> = sqlx::query_as(
+        r#"SELECT "Id","Name","FirmwareVersion","Model" FROM "Devices" WHERE "FirmwareVersion" IS NOT NULL AND "DeviceType" IN ('RouterOsRouter','RouterOsSwitch')
+           ORDER BY CASE WHEN "DeviceType" = 'RouterOsRouter' THEN 0 ELSE 1 END, "Name""#,
+    )
+    .fetch_all(&ctx.db)
+    .await?;
+    let stable = routeros_version::latest(all.iter().filter(|r| r.0 == "stable").map(|r| r.1.as_str())).map(str::to_string);
+    let lts = routeros_version::latest(all.iter().filter(|r| r.0 == "long-term").map(|r| r.1.as_str())).map(str::to_string);
+    let outdated: Vec<_> = devices
+        .iter()
+        .filter(|d| routeros_version::is_outdated(d.2.split(' ').next().unwrap_or(""), stable.as_deref(), lts.as_deref()))
+        .map(|(id, n, v, m)| json!({ "deviceId": id, "name": n, "currentVersion": v, "model": m }))
+        .collect();
+    ok(json!({
+        "latestStable": stable,
+        "latestLts": lts,
+        "releases": releases.iter().map(|(c, v, u, t)| json!({ "channel": c, "version": v, "changelogUrl": u, "checkedAt": t })).collect::<Vec<_>>(),
+        "outdatedDevices": outdated,
+    }))
+}
+
+async fn logs(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> {
+    let entries = ctx.ext.router_logs.recent(&ctx).await;
+    ok(json!({ "entries": entries, "connected": ctx.ext.router_logs.is_connected() }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActiveQ {
+    protocol: Option<String>,
+    port: Option<i32>,
+    asn: Option<String>,
+    client: Option<String>,
+    max_closed_seconds: Option<f64>,
+    #[serde(default)]
+    active_only: bool,
+    limit: Option<i64>,
+}
+
+async fn active_connections(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<ActiveQ>) -> ApiResult<Response> {
+    let conns = ctx.ext.polling.active_connections();
+    let tokens: Vec<String> = q.client.map(|c| c.split(',').map(str::trim).filter(|x| !x.is_empty()).map(str::to_string).collect()).unwrap_or_default();
+    let max_closed = q.max_closed_seconds.unwrap_or(30.0);
+    let dir = ctx.clients.get().await;
+    let mut result = Vec::with_capacity(conns.len());
+    for mut c in conns {
+        if !c.is_open && (max_closed <= 0.0 || c.closed_seconds.is_none_or(|s| s > max_closed)) {
+            continue;
+        }
+        if q.active_only && !c.is_active {
+            continue;
+        }
+        if q.protocol.as_ref().is_some_and(|p| !c.protocol.eq_ignore_ascii_case(p)) {
+            continue;
+        }
+        if q.port.is_some() && c.port != q.port {
+            continue;
+        }
+        if let Some(a) = &q.asn {
+            if c.as_name.as_ref().is_none_or(|n| !n.to_lowercase().contains(&a.to_lowercase())) {
+                continue;
+            }
+        }
+        let m = dir.resolve(c.client_mac.as_deref(), Some(&c.client_ip));
+        if !tokens.is_empty() {
+            let name = m.as_ref().map(|x| x.name.to_lowercase());
+            let hit = tokens.iter().any(|t| {
+                c.client_mac.as_ref().is_some_and(|mac| mac.eq_ignore_ascii_case(t))
+                    || c.client_ip.eq_ignore_ascii_case(t)
+                    || name.as_ref().is_some_and(|n| n.contains(&t.to_lowercase()))
+            });
+            if !hit {
+                continue;
+            }
+        }
+        if let Some(m) = m {
+            c.client_name = Some(m.name.clone());
+            c.client_icon = Some(m.icon.clone());
+            c.client_id = Some(m.id);
+        }
+        result.push(c);
+    }
+    let cap = q.limit.unwrap_or(500).clamp(1, 2000) as usize;
+    let flagged = ctx.ext.ids.get_live_flow_ids();
+    let rate_cmp = |a: &crate::polling::dto::ActiveConnectionDto, b: &crate::polling::dto::ActiveConnectionDto| {
+        (b.tx_rate + b.rx_rate).cmp(&(a.tx_rate + a.rx_rate)).then(b.total_bytes.cmp(&a.total_bytes))
+    };
+    let mut evidence: Vec<_> = result.iter().filter(|c| flagged.contains(&c.id)).take(cap).cloned().collect();
+    let mut rest: Vec<_> = result.into_iter().filter(|c| !flagged.contains(&c.id)).collect();
+    rest.sort_by(rate_cmp);
+    rest.truncate(cap - evidence.len());
+    evidence.extend(rest);
+    evidence.sort_by(rate_cmp);
+    ok(evidence)
+}
