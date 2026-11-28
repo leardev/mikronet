@@ -477,13 +477,23 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
     }
 
     [HttpGet("clients/{clientId:long}/applications")]
-    public async Task<ActionResult<ClientTrafficSummaryDto>> GetApplicationsByClient(long clientId, [FromQuery] double hours = 24, [FromQuery] bool externalOnly = false)
+    public async Task<ActionResult<ClientTrafficSummaryDto>> GetApplicationsByClient(
+        long clientId,
+        [FromQuery] double hours = 24,
+        [FromQuery] bool externalOnly = false,
+        [FromQuery] DateTime? from = null,
+        [FromQuery] DateTime? to = null)
     {
+        if (from.HasValue && to.HasValue && from.Value >= to.Value)
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "'from' must be before 'to'");
+
         var client = await db.Clients.FindAsync(clientId);
         if (client == null) return NotFound();
         if (client.IpAddress == null && client.MacAddress == null) return Ok(new ClientTrafficSummaryDto(0, 0, [], []));
 
-        var since = DateTime.UtcNow.AddHours(-hours);
+        // An explicit from/to window (the client timeline's selection) overrides the rolling "last N hours"
+        var since = from?.ToUniversalTime() ?? DateTime.UtcNow.AddHours(-hours);
+        DateTime? until = to?.ToUniversalTime();
         var mac = client.MacAddress.ToUpperInvariant();
 
         // Collect all IPs for this client (IPv4 + all individual IPv6 addresses) — used as fallback for legacy entries without SourceMac
@@ -494,7 +504,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
 
         // Match by MAC (handles IP changes), with IP fallback for entries before SourceMac was added
         var clientQuery = ApplyExternalFilter(
-            db.TrafficEntries.Where(t => t.Timestamp >= since && (
+            db.TrafficEntries.Where(t => t.Timestamp >= since && (until == null || t.Timestamp < until) && (
                 t.SourceMac == mac ||
                 (t.SourceMac == null && t.SourceIp != null && clientIps.Contains(t.SourceIp))
             )),
@@ -518,7 +528,7 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
         // Fetch top destinations per application for this client
         var appNames = grouped.Select(g => g.Application).ToList();
         var destQuery = await ApplyExternalFilter(
-            db.TrafficEntries.Where(t => t.Timestamp >= since && appNames.Contains(t.Application) && (
+            db.TrafficEntries.Where(t => t.Timestamp >= since && (until == null || t.Timestamp < until) && appNames.Contains(t.Application) && (
                 t.SourceMac == mac ||
                 (t.SourceMac == null && t.SourceIp != null && clientIps.Contains(t.SourceIp))
             )),
@@ -632,6 +642,70 @@ public class TrafficController(AppDbContext db, DevicePollingService pollingServ
             .ToList();
 
         return Ok(buckets);
+    }
+
+    /// <summary>
+    /// A client's activity over the last <paramref name="hours"/>, split into <paramref name="slots"/>
+    /// equal slots with the bytes of every application in each — feeds the client timeline bar.
+    /// </summary>
+    [HttpGet("clients/{clientId:long}/activity")]
+    public async Task<ActionResult<ClientActivityDto>> GetClientActivity(
+        long clientId,
+        [FromQuery] double hours = 24,
+        [FromQuery] int slots = 60,
+        [FromQuery] bool externalOnly = false)
+    {
+        if (hours <= 0 || hours > 24 * 31)
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "'hours' must be between 0 and 744");
+        if (slots < 1 || slots > 500)
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "'slots' must be between 1 and 500");
+
+        var client = await db.Clients.FindAsync(clientId);
+        if (client == null) return NotFound();
+
+        // Slots sit on multiples of slotMs since the epoch, so they don't shift between polls and
+        // the frontend can compute the same boundaries; the newest slot is the one still filling.
+        var slotMs = (long)Math.Round(hours * 3_600_000 / slots);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var firstSlotMs = nowMs / slotMs * slotMs - (slots - 1) * slotMs;
+        var since = DateTime.UnixEpoch.AddMilliseconds(firstSlotMs);
+        var mac = client.MacAddress.ToUpperInvariant();
+
+        var clientIps = new List<string>();
+        if (client.IpAddress != null) clientIps.Add(client.IpAddress);
+        if (!string.IsNullOrEmpty(client.Ipv6Address))
+            clientIps.AddRange(client.Ipv6Address.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+        // Collapse to one row per poll and application in the database (a poll writes one row per
+        // connection), then bucket into slots here
+        var perPoll = await ApplyExternalFilter(
+            db.TrafficEntries.Where(t => t.Timestamp >= since && (
+                t.SourceMac == mac ||
+                (t.SourceMac == null && t.SourceIp != null && clientIps.Contains(t.SourceIp))
+            )),
+            externalOnly)
+            .GroupBy(t => new { t.Timestamp, t.Application })
+            .Select(g => new { g.Key.Timestamp, g.Key.Application, TxBytes = g.Sum(t => t.TxBytes), RxBytes = g.Sum(t => t.RxBytes) })
+            .ToListAsync();
+
+        var result = perPoll
+            .GroupBy(r =>
+            {
+                var ms = (long)(DateTime.SpecifyKind(r.Timestamp, DateTimeKind.Utc) - DateTime.UnixEpoch).TotalMilliseconds;
+                return ms - (ms - firstSlotMs) % slotMs;
+            })
+            .OrderBy(g => g.Key)
+            .Select(g => new ClientActivitySlotDto(
+                DateTime.UnixEpoch.AddMilliseconds(g.Key),
+                g.GroupBy(r => r.Application)
+                    .Select(a => new TrafficTimelineSeriesDto(a.Key, a.Sum(r => r.TxBytes), a.Sum(r => r.RxBytes)))
+                    .Where(a => a.TxBytes + a.RxBytes > 0)
+                    .OrderByDescending(a => a.TxBytes + a.RxBytes)
+                    .ToList()))
+            .Where(s => s.Applications.Count > 0)
+            .ToList();
+
+        return Ok(new ClientActivityDto(slotMs, result));
     }
 
     [HttpGet("geo/{countryCode:length(2)}")]

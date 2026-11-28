@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using MikrotikNetwork.Api.Controllers;
+using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Dtos;
 using MikrotikNetwork.Api.Models;
 using MikrotikNetwork.Api.Services;
@@ -182,5 +183,88 @@ public class TrafficControllerTests
         var searchResult = Assert.IsType<TrafficSearchResultDto>(okResult.Value);
         Assert.Single(searchResult.Applications);
         Assert.Equal("Steam", searchResult.Applications[0].Application);
+    }
+
+    private static async Task<(AppDbContext db, DateTime now)> SeedClientWindowAsync()
+    {
+        var db = TestDbContextFactory.Create();
+        var deviceId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+        db.Devices.Add(new Device { Id = deviceId, Name = "R1", Host = "10.0.0.1", Port = 8728, Username = "admin", EncryptedPassword = "x", DeviceType = DeviceType.RouterOsRouter, Status = DeviceStatus.Online });
+        db.Clients.Add(new Client { Id = 1, MacAddress = "AA:BB:CC:DD:EE:01", IpAddress = "10.0.0.50", Source = "Mikrotik", FirstSeenAt = now, LastSeenAt = now });
+        db.TrafficEntries.AddRange(
+            new TrafficEntry { DeviceId = deviceId, Timestamp = now.AddHours(-3), SourceMac = "AA:BB:CC:DD:EE:01", Application = "Steam", Protocol = "TCP", TxBytes = 100, RxBytes = 9000 },
+            new TrafficEntry { DeviceId = deviceId, Timestamp = now.AddMinutes(-90), SourceMac = "AA:BB:CC:DD:EE:01", Application = "HTTPS", Protocol = "TCP", TxBytes = 10, RxBytes = 20 },
+            new TrafficEntry { DeviceId = deviceId, Timestamp = now.AddMinutes(-5), SourceMac = "AA:BB:CC:DD:EE:01", Application = "DNS", Protocol = "UDP", TxBytes = 1, RxBytes = 2 }
+        );
+        await db.SaveChangesAsync();
+        return (db, now);
+    }
+
+    [Fact]
+    public async Task GetApplicationsByClient_FromTo_OnlyCountsEntriesInsideWindow()
+    {
+        var (db, now) = await SeedClientWindowAsync();
+        var controller = new TrafficController(db, null!, null!, ClientDirectory.For(db));
+
+        var result = await controller.GetApplicationsByClient(1, hours: 24, from: now.AddHours(-2), to: now.AddHours(-1));
+        var summary = Assert.IsType<ClientTrafficSummaryDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+
+        var app = Assert.Single(summary.Applications);
+        Assert.Equal("HTTPS", app.Application);
+        Assert.Equal(10, summary.TotalTxBytes);
+        Assert.Equal(20, summary.TotalRxBytes);
+    }
+
+    [Fact]
+    public async Task GetApplicationsByClient_WithoutWindow_UsesRollingHours()
+    {
+        var (db, _) = await SeedClientWindowAsync();
+        var controller = new TrafficController(db, null!, null!, ClientDirectory.For(db));
+
+        var result = await controller.GetApplicationsByClient(1, hours: 2);
+        var summary = Assert.IsType<ClientTrafficSummaryDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+
+        Assert.Equal(["HTTPS", "DNS"], summary.Applications.Select(a => a.Application));
+    }
+
+    [Fact]
+    public async Task GetApplicationsByClient_FromAfterTo_ReturnsBadRequest()
+    {
+        var (db, now) = await SeedClientWindowAsync();
+        var controller = new TrafficController(db, null!, null!, ClientDirectory.For(db));
+
+        var result = await controller.GetApplicationsByClient(1, from: now, to: now.AddHours(-1));
+        var problem = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal(400, problem.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetClientActivity_SplitsTrafficIntoAlignedSlotsPerApplication()
+    {
+        var (db, now) = await SeedClientWindowAsync();
+        var controller = new TrafficController(db, null!, null!, ClientDirectory.For(db));
+
+        // 2h in 12 slots → 10-minute slots; the 3h-old Steam entry falls outside the range
+        var result = await controller.GetClientActivity(1, hours: 2, slots: 12);
+        var activity = Assert.IsType<ClientActivityDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+
+        Assert.Equal(600_000, activity.SlotMs);
+        Assert.Equal(["HTTPS", "DNS"], activity.Slots.Select(s => Assert.Single(s.Applications).Name));
+        Assert.All(activity.Slots, s =>
+            Assert.Equal(0, (long)(s.Start - DateTime.UnixEpoch).TotalMilliseconds % activity.SlotMs));
+        var https = activity.Slots[0];
+        Assert.InRange(now - https.Start, TimeSpan.FromMinutes(90), TimeSpan.FromMinutes(100));
+        Assert.Equal(10, https.Applications[0].TxBytes);
+    }
+
+    [Fact]
+    public async Task GetClientActivity_InvalidSlots_ReturnsBadRequest()
+    {
+        var (db, _) = await SeedClientWindowAsync();
+        var controller = new TrafficController(db, null!, null!, ClientDirectory.For(db));
+
+        var result = await controller.GetClientActivity(1, hours: 1, slots: 0);
+        Assert.Equal(400, Assert.IsType<ObjectResult>(result.Result).StatusCode);
     }
 }

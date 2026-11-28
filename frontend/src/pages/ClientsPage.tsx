@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { api, type ClientDto, type ClientUpdateDto } from '../api';
 import { Card, EmptyState, Button, SourceBadge, SkeletonTable, Skeleton, SearchInput, Tabs, Select, LiveNumber } from '../components/ui';
 import { DeviceIcon, ALL_ICONS, effectiveIcon } from '../components/DeviceIcon';
@@ -12,6 +12,7 @@ import { DetailPanel } from '../components/DetailPanel';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { SortableHeader } from '../components/SortableHeader';
 import { ClientTrafficGraph } from '../components/ClientTrafficGraph';
+import { ClientTimeline, formatWindow, type TimeWindow } from '../components/ClientTimeline';
 import { ExportButton } from '../components/ExportButton';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
@@ -264,7 +265,7 @@ export function ClientsPage() {
         <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
         <TimeRangeSelector value={hours} onChange={setHours} />
         <ExportButton csvUrl={api.exportClientsCsv()} jsonUrl={api.exportClientsJson()} />
-        <RefreshButton queryKeys={['clients', 'client-traffic', 'client-sessions']} />
+        <RefreshButton queryKeys={['clients', 'client-traffic', 'client-sessions', 'client-timeline']} />
       </PageHeader>
 
       {sorted.length > 0 && (
@@ -428,10 +429,17 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
     onSuccess: onSaved,
   });
 
+  // Window picked on the timeline; it belongs to the range it was picked in, so changing the range returns to live
+  const [picked, setPicked] = useState<{ hours: number; window: TimeWindow } | null>(null);
+  const timeWindow = picked?.hours === hours ? picked.window : null;
+  const rangeLabel = timeWindow ? formatWindow(timeWindow, hours) : formatTimeRange(hours);
+
   const { data: trafficData, isLoading: trafficLoading } = useQuery({
-    queryKey: ['client-traffic', client.id, hours, externalOnly],
-    queryFn: () => api.getClientTraffic(client.id, hours, externalOnly),
-    refetchInterval: pollIntervalFor(hours),
+    queryKey: ['client-traffic', client.id, hours, externalOnly, timeWindow?.from, timeWindow?.to],
+    queryFn: () => api.getClientTraffic(client.id, hours, externalOnly, timeWindow),
+    // A window that has fully passed won't change any more
+    refetchInterval: () => (timeWindow && timeWindow.to <= Date.now() ? false : pollIntervalFor(hours)),
+    placeholderData: keepPreviousData,
   });
 
   const { data: sessions } = useQuery({
@@ -699,6 +707,17 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
         </>
       )}
 
+      {(activeTab === 'traffic' || activeTab === 'destinations') && (
+        <ClientTimeline
+          clientId={client.id}
+          hours={hours}
+          externalOnly={externalOnly}
+          sessions={sessions}
+          selection={timeWindow}
+          onSelect={(w) => setPicked(w ? { hours, window: w } : null)}
+        />
+      )}
+
       {/* Traffic Tab */}
       {activeTab === 'traffic' && (
         <>
@@ -712,7 +731,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
           ) : trafficData && trafficData.applications.length > 0 ? (
             <div className={styles.detailSection}>
               <div className={styles.detailSectionTitle}>
-                Applications ({formatTimeRange(hours)})
+                Applications ({rangeLabel})
                 {' — '}
                 <span className={styles.download}><MdiIcon path={mdiArrowDown} size={9} />{formatBytes(trafficData.totalRxBytes)}</span>
                 {' '}
@@ -810,7 +829,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
           ) : (
             <div className={styles.emptyTab}>
               <MdiIcon path={mdiEarth} size={20} className={styles.emptyTabIcon} />
-              <span>No traffic data for {formatTimeRange(hours)}</span>
+              <span>No traffic data for {rangeLabel}</span>
             </div>
           )}
         </>
@@ -829,7 +848,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
           ) : trafficData && trafficData.topDestinations && trafficData.topDestinations.length > 0 ? (
             <div className={styles.detailSection}>
               <div className={styles.detailSectionTitle}>
-                Top Destinations ({formatTimeRange(hours)})
+                Top Destinations ({rangeLabel})
                 {' — '}
                 <span className={styles.download}><MdiIcon path={mdiArrowDown} size={9} />{formatBytes(trafficData.totalRxBytes)}</span>
                 {' '}
@@ -922,7 +941,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
           ) : (
             <div className={styles.emptyTab}>
               <MdiIcon path={mdiClock} size={20} className={styles.emptyTabIcon} />
-              <span>No destination data for {formatTimeRange(hours)}</span>
+              <span>No destination data for {rangeLabel}</span>
             </div>
           )}
         </>

@@ -450,6 +450,21 @@ public record ClientTrafficSummaryDto(
     IReadOnlyList<TrafficDestinationDto> TopDestinations
 );
 
+/// <summary>One slot of a client's activity timeline: bytes per application, in total (not per second).</summary>
+public record ClientActivitySlotDto(
+    DateTime Start,
+    IReadOnlyList<TrafficTimelineSeriesDto> Applications
+);
+
+/// <summary>
+/// A client's traffic split into equal slots aligned to multiples of <c>SlotMs</c> since the Unix
+/// epoch, newest slot (still filling) last. Only slots with traffic are listed.
+/// </summary>
+public record ClientActivityDto(
+    long SlotMs,
+    IReadOnlyList<ClientActivitySlotDto> Slots
+);
+
 // === Traffic Timeline DTOs ===
 
 public record TrafficTimelinePointDto(

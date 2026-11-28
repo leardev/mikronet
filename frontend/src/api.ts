@@ -736,6 +736,17 @@ export interface TrafficTimelinePointDto {
   series: TrafficTimelineSeriesDto[];
 }
 
+/** One slot of a client's activity timeline: total bytes per application in that slot. */
+export interface ClientActivitySlotDto {
+  start: string;
+  applications: TrafficTimelineSeriesDto[];
+}
+
+export interface ClientActivityDto {
+  slotMs: number;
+  slots: ClientActivitySlotDto[];
+}
+
 export interface TrafficTimelineDto {
   points: TrafficTimelinePointDto[];
   seriesNames: string[];
@@ -1072,10 +1083,15 @@ export const api = {
     if (externalOnly) params.set('externalOnly', 'true');
     return fetchJson<TrafficSearchResultDto>(`/traffic/search?${params.toString()}`);
   },
-  getClientTraffic: (clientId: number, hours?: number, externalOnly?: boolean) => {
+  /** `window` (epoch ms, from the client timeline) overrides the rolling `hours` range. */
+  getClientTraffic: (clientId: number, hours?: number, externalOnly?: boolean, window?: { from: number; to: number } | null) => {
     const params = new URLSearchParams();
     if (hours) params.set('hours', String(hours));
     if (externalOnly) params.set('externalOnly', 'true');
+    if (window) {
+      params.set('from', new Date(window.from).toISOString());
+      params.set('to', new Date(window.to).toISOString());
+    }
     const qs = params.toString();
     return fetchJson<ClientTrafficSummaryDto>(`/traffic/clients/${clientId}/applications${qs ? `?${qs}` : ''}`);
   },
@@ -1084,6 +1100,11 @@ export const api = {
     if (hours) params.set('hours', String(hours));
     const qs = params.toString();
     return fetchJson<TrafficTimePointDto[]>(`/traffic/clients/${clientId}/timeseries${qs ? `?${qs}` : ''}`);
+  },
+  getClientActivity: (clientId: number, hours: number, slots: number, externalOnly?: boolean) => {
+    const params = new URLSearchParams({ hours: String(hours), slots: String(slots) });
+    if (externalOnly) params.set('externalOnly', 'true');
+    return fetchJson<ClientActivityDto>(`/traffic/clients/${clientId}/activity?${params.toString()}`);
   },
   getGeoTraffic: (hours?: number) =>
     fetchJson<GeoTrafficCountryDto[]>(`/traffic/geo${hours ? `?hours=${hours}` : ''}`),
