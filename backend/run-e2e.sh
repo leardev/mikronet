@@ -42,7 +42,8 @@ exec docker run --rm -t \
     set -e
     # .NET resolves special folders to "" when they do not exist, and NuGet would then write .local/ into the repo
     mkdir -p "$HOME/.local/share" "$DOTNET_CLI_HOME"
-    [ -d frontend/node_modules ] || (cd frontend && npm ci)
+    # The dev compose file leaves an empty node_modules mount point behind, so check for an actual install
+    [ -x frontend/node_modules/.bin/vite ] || (cd frontend && npm ci)
     dotnet build "$0"
     dotnet test "$0" --no-build --logger "console;verbosity=normal" --blame-hang-timeout 4m "$@"
   ' "$csproj" "$@"

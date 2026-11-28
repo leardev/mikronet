@@ -80,6 +80,23 @@ interface ArcDatum {
   rxBytes: number;
 }
 
+/*
+ * Globe accessors live outside the component on purpose: globe.gl rebuilds a whole layer (every
+ * country polygon, every arc) when an accessor prop changes identity, so an inline arrow function
+ * made each re-render — a row click, every poll — re-tessellate the globe. On a slow CPU that took
+ * seconds per click.
+ */
+const arcStartLat = (d: object) => (d as ArcDatum).startLat;
+const arcStartLng = (d: object) => (d as ArcDatum).startLng;
+const arcEndLat = (d: object) => (d as ArcDatum).endLat;
+const arcEndLng = (d: object) => (d as ArcDatum).endLng;
+const arcColor = (d: object) => (d as ArcDatum).color;
+const arcStroke = (d: object) => (d as ArcDatum).stroke;
+const sideColorLight = () => 'rgba(180,200,220,0.6)';
+const sideColorDark = () => 'rgba(0,20,50,0.6)';
+const strokeColorLight = () => '#b0b4ba';
+const strokeColorDark = () => '#2e3035';
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type GlobeFeature = any;
 
@@ -469,19 +486,19 @@ export function MapPage() {
                 atmosphereAltitude={0.15}
                 polygonsData={countries}
                 polygonCapColor={capColor}
-                polygonSideColor={() => theme === 'light' ? 'rgba(180,200,220,0.6)' : 'rgba(0,20,50,0.6)'}
-                polygonStrokeColor={() => theme === 'light' ? '#b0b4ba' : '#2e3035'}
+                polygonSideColor={theme === 'light' ? sideColorLight : sideColorDark}
+                polygonStrokeColor={theme === 'light' ? strokeColorLight : strokeColorDark}
                 polygonLabel={labelFn}
                 polygonAltitude={altFn}
                 polygonsTransitionDuration={300}
                 arcsData={arcsData}
                 arcsTransitionDuration={0}
-                arcStartLat={(d: object) => (d as ArcDatum).startLat}
-                arcStartLng={(d: object) => (d as ArcDatum).startLng}
-                arcEndLat={(d: object) => (d as ArcDatum).endLat}
-                arcEndLng={(d: object) => (d as ArcDatum).endLng}
-                arcColor={(d: object) => (d as ArcDatum).color}
-                arcStroke={(d: object) => (d as ArcDatum).stroke}
+                arcStartLat={arcStartLat}
+                arcStartLng={arcStartLng}
+                arcEndLat={arcEndLat}
+                arcEndLng={arcEndLng}
+                arcColor={arcColor}
+                arcStroke={arcStroke}
                 arcDashLength={1}
                 arcDashGap={0}
                 arcDashAnimateTime={0}

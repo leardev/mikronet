@@ -15,9 +15,8 @@ public class DashboardFirmwareTests : DesktopTestBase
     [Fact]
     public async Task ShouldRenderFirmwareSection()
     {
-        var main = Page.Locator("main");
-        var text = await main.TextContentAsync();
-        Assert.Matches(@"(?i)firmware|version|up.to.date|no firmware", text ?? "");
+        // The firmware card fills in after its own request; a one-off TextContentAsync races it on slow runners
+        await Expect(Page.Locator("main")).ToContainTextAsync(new Regex("firmware|version|up.to.date|no firmware", RegexOptions.IgnoreCase));
     }
 
     [Fact]
