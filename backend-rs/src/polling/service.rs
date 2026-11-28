@@ -9,7 +9,6 @@ use std::time::{Duration as StdDuration, Instant};
 use arc_swap::ArcSwap;
 use chrono::{DateTime, Duration, Timelike, Utc};
 use dashmap::DashMap;
-use parking_lot::Mutex;
 use regex::Regex;
 use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
@@ -93,7 +92,6 @@ pub struct PollingService {
     dns_schedule: DnsCacheSchedule,
     unifi_connected_macs: ArcSwap<HashSet<String>>,
     wan_cache: tokio::sync::Mutex<WanCache>,
-    ping_clients: Mutex<Option<(Option<surge_ping::Client>, Option<surge_ping::Client>)>>,
 }
 
 /// Per-client byte deltas for one poll, keyed by lower-cased IP.
@@ -1997,20 +1995,6 @@ impl PollingService {
         Ok(())
     }
 
-    fn ping_client(&self, v6: bool) -> Option<surge_ping::Client> {
-        let mut g = self.ping_clients.lock();
-        if g.is_none() {
-            let v4c = surge_ping::Client::new(&surge_ping::Config::default()).ok();
-            let v6c = surge_ping::Client::new(&surge_ping::Config::builder().kind(surge_ping::ICMP::V6).build()).ok();
-            if v4c.is_none() {
-                tracing::warn!("ICMP sockets unavailable — latency probes will time out");
-            }
-            *g = Some((v4c, v6c));
-        }
-        let (a, b) = g.as_ref().unwrap();
-        if v6 { b.clone() } else { a.clone() }
-    }
-
     async fn ping_host(&self, host: &MonitoredHost) -> (Uuid, Ts, Option<f64>) {
         let ts = Utc::now();
         let target: IpAddr = match host.host.parse() {
@@ -2020,12 +2004,14 @@ impl PollingService {
                 _ => return (host.id, ts, None),
             },
         };
-        let Some(client) = self.ping_client(target.is_ipv6()) else { return (host.id, ts, None) };
-        let mut pinger = client.pinger(target, surge_ping::PingIdentifier(rand::random())).await;
-        pinger.timeout(StdDuration::from_secs(3));
-        match pinger.ping(surge_ping::PingSequence(0), &[0u8; 32]).await {
-            Ok((_, rtt)) => (host.id, ts, Some(rtt.as_millis() as f64)),
-            Err(_) => (host.id, ts, None),
+        match crate::services::ping::ping(target, StdDuration::from_secs(3)).await {
+            Ok(ms) => (host.id, ts, Some(ms)),
+            Err(e) => {
+                if e != "TimedOut" {
+                    tracing::debug!("Latency probe to {} ({target}) failed: {e}", host.host);
+                }
+                (host.id, ts, None)
+            }
         }
     }
 }
