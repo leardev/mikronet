@@ -18,6 +18,7 @@ import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { useUrlState } from '../hooks/useUrlState';
 import { useTheme } from '../hooks/useTheme';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 import styles from './MapPage.module.css';
 
 const TOPO_URL = 'https://unpkg.com/world-atlas@2/countries-110m.json';
@@ -92,6 +93,9 @@ const arcEndLat = (d: object) => (d as ArcDatum).endLat;
 const arcEndLng = (d: object) => (d as ArcDatum).endLng;
 const arcColor = (d: object) => (d as ArcDatum).color;
 const arcStroke = (d: object) => (d as ArcDatum).stroke;
+/** How long the globe keeps rendering after the last change (controls damping, polygon transitions). */
+const GLOBE_SETTLE_MS = 1500;
+
 const sideColorLight = () => 'rgba(180,200,220,0.6)';
 const sideColorDark = () => 'rgba(0,20,50,0.6)';
 const strokeColorLight = () => '#b0b4ba';
@@ -103,6 +107,7 @@ type GlobeFeature = any;
 export function MapPage() {
   const isMobile = useIsMobile();
   const { theme } = useTheme();
+  const reducedMotion = usePrefersReducedMotion();
   const globeHeight = isMobile ? 300 : 560;
   const globeRef = useRef<any>(null);    // eslint-disable-line @typescript-eslint/no-explicit-any
   const containerRef = useRef<HTMLDivElement>(null);
@@ -233,7 +238,7 @@ export function MapPage() {
   // Two spheres per arc: upload (home→country, blue) and download (country→home, purple).
   // Period is bandwidth-driven: slowest = 5000ms (refetch interval), fastest ~800ms (at 1Gbit).
   useEffect(() => {
-    if (!isGlobeReady || !globeRef.current || arcsData.length === 0) return;
+    if (!isGlobeReady || !globeRef.current || arcsData.length === 0 || reducedMotion) return;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const scene = (globeRef.current as any).scene?.() as THREE.Scene | undefined;
     if (!scene) return;
@@ -348,7 +353,48 @@ export function MapPage() {
       matTx.dispose();
       matRx.dispose();
     };
-  }, [arcsData, isGlobeReady]);
+  }, [arcsData, isGlobeReady, reducedMotion]);
+
+  // With reduced motion nothing on the globe moves by itself, so it only renders while something
+  // changes: the user drags, zooms or hovers it, or its data or theme changes. Otherwise globe.gl
+  // redraws every frame, which on a machine without GPU acceleration (software WebGL) keeps the
+  // main thread busy enough to make the whole page sluggish.
+  const wakeGlobeRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const globe = globeRef.current;
+    const el = containerRef.current;
+    if (!isGlobeReady || !reducedMotion || !globe || !el) return;
+
+    let idleTimer: number | undefined;
+    const settle = () => {
+      window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => globe.pauseAnimation(), GLOBE_SETTLE_MS);
+    };
+    const hold = () => {
+      window.clearTimeout(idleTimer);
+      globe.resumeAnimation();
+    };
+    const wake = () => { hold(); settle(); };
+
+    wakeGlobeRef.current = wake;
+    settle();
+    el.addEventListener('pointerdown', hold);
+    window.addEventListener('pointerup', settle);
+    el.addEventListener('pointermove', wake);
+    el.addEventListener('wheel', wake, { passive: true });
+    return () => {
+      window.clearTimeout(idleTimer);
+      el.removeEventListener('pointerdown', hold);
+      window.removeEventListener('pointerup', settle);
+      el.removeEventListener('pointermove', wake);
+      el.removeEventListener('wheel', wake);
+      wakeGlobeRef.current = () => {};
+      globe.resumeAnimation();
+    };
+  }, [isGlobeReady, reducedMotion]);
+
+  // New polygons, arcs or colours have to be drawn (and transitioned) even while paused
+  useEffect(() => { wakeGlobeRef.current(); }, [countries, arcsData, effectiveGeoData, theme]);
 
   // Polygon color — blue intensity by connection count
   const capColor = useCallback((feat: GlobeFeature) => {

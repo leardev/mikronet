@@ -16,7 +16,11 @@ public abstract class E2eTestBase : IAsyncLifetime, IClassFixture<AspireAppFixtu
 
     public virtual async Task InitializeAsync()
     {
-        Context = await App.Browser.NewContextAsync(GetContextOptions());
+        var options = GetContextOptions();
+        // CI runners have no GPU: WebGL is software-rendered, and the map's animated globe alone kept
+        // the main thread busy enough to time out clicks. With reduced motion the app stops animating.
+        options.ReducedMotion ??= ReducedMotion.Reduce;
+        Context = await App.Browser.NewContextAsync(options);
         Page = await Context.NewPageAsync();
         await Authenticate();
     }
