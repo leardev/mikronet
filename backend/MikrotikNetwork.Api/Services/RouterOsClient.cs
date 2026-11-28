@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using MikrotikNetwork.Api.Services.Polling;
 
 namespace MikrotikNetwork.Api.Services;
 
@@ -21,7 +22,7 @@ public sealed class RouterOsClient : IDisposable
     // Every API word starts with a 1-5 byte length; unbuffered, each of those is its own socket read
     private readonly BufferedStream _reader;
     private readonly byte[] _oneByte = new byte[1];
-    private readonly Dictionary<string, List<Dictionary<string, string>>> _pollCache = new(StringComparer.Ordinal);
+    private readonly RouterOsReadCache _readCache = new();
 
     /// <summary>When the router last answered a command; lets callers skip a liveness probe on a busy connection.</summary>
     public DateTime LastActivityUtc { get; private set; } = DateTime.UtcNow;
@@ -124,21 +125,18 @@ public sealed class RouterOsClient : IDisposable
     }
 
     /// <summary>
-    /// Like <see cref="ExecuteWordsAsync"/>, but answered from memory if the same read already ran since
-    /// <see cref="ClearPollCache"/>. For configuration tables that several pollers read within one cycle
-    /// (addresses, interfaces, routes). Callers must treat the result as read-only.
+    /// Like <see cref="ExecuteWordsAsync"/>, but answered from memory while the last identical read
+    /// is younger than <paramref name="maxAge"/> (see <see cref="RouterOsReadAge"/>). For tables that
+    /// change far less often than the poll runs. Callers must treat the result as read-only.
     /// </summary>
-    public async Task<List<Dictionary<string, string>>> ExecuteCachedAsync(string command, CancellationToken ct, params string[] words)
+    public Task<List<Dictionary<string, string>>> ExecuteCachedAsync(string command, TimeSpan maxAge, CancellationToken ct, params string[] words)
     {
         var key = words.Length == 0 ? command : $"{command}\n{string.Join('\n', words)}";
-        if (_pollCache.TryGetValue(key, out var cached)) return cached;
-        var result = await ExecuteWordsAsync(command, words, ct);
-        _pollCache[key] = result;
-        return result;
+        return _readCache.GetOrFetchAsync(key, maxAge, () => ExecuteWordsAsync(command, words, ct));
     }
 
-    /// <summary>Forget memoized reads; call at the start of each poll cycle.</summary>
-    public void ClearPollCache() => _pollCache.Clear();
+    /// <summary>Forget cached reads so the next poll re-reads everything from the router.</summary>
+    public void InvalidateCache() => _readCache.Clear();
 
     private async Task<List<Dictionary<string, string>>> ReadResponseAsync(CancellationToken ct)
     {

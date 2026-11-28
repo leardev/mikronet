@@ -123,6 +123,7 @@ public partial class DevicePollingService(
     // Address lists change slowly and can be large, so they are read far less often than conntrack
     private static readonly TimeSpan AddressListPollInterval = TimeSpan.FromSeconds(60);
     private readonly ConcurrentDictionary<Guid, DateTime> _lastAddressListPoll = new();
+    private readonly DnsCacheSchedule _dnsCacheSchedule = new();
 
     // Set of MAC addresses reported as connected by the UniFi API (shared between polls)
     private volatile HashSet<string> _unifiConnectedMacs = new(StringComparer.OrdinalIgnoreCase);
@@ -260,6 +261,7 @@ public partial class DevicePollingService(
             if (!knownDeviceIds.Contains(id)) _deviceLastPollTime.TryRemove(id, out _);
         foreach (var id in _deviceLastPollStart.Keys)
             if (!knownDeviceIds.Contains(id)) _deviceLastPollStart.TryRemove(id, out _);
+        _dnsCacheSchedule.RetainDevices(knownDeviceIds);
         foreach (var id in _lastAddressListPoll.Keys)
             if (!knownDeviceIds.Contains(id))
             {
@@ -470,15 +472,15 @@ public partial class DevicePollingService(
             {
                 rosClient = await ros.GetConnectionAsync(device, password, ct);
 
-                // DNS cache enrichment (if enabled) — names flows and, as a fallback, static-IP clients
+                // DNS cache enrichment (if enabled) — names flows and, as a fallback, static-IP clients.
+                // The connection poll reads the cache when it is due (see DnsCacheSchedule).
                 var dnsEnrichment = await db.AppSettings.FindAsync(["traffic.dnsEnrichment"], ct);
-                if ((dnsEnrichment == null || dnsEnrichment.Value == "true") && (modules.NeedsFlowDetails || modules.Clients))
-                    await PollDnsCacheAsync(rosClient, ct);
+                var readDnsCache = (dnsEnrichment == null || dnsEnrichment.Value == "true") && (modules.NeedsFlowDetails || modules.Clients);
 
                 // Connection tracking → Traffic + Geo + per-client bandwidth
                 (perClientBytes, localSubnets, routerOwnBytes) = await PollConnectionsWithClientBytesAsync(
                     rosClient, db, device, result.LanInterfaces.ToHashSet(StringComparer.OrdinalIgnoreCase),
-                    result.OwnIpAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase), ipToMac, elapsedSeconds, modules, ct);
+                    result.OwnIpAddresses.ToHashSet(StringComparer.OrdinalIgnoreCase), ipToMac, elapsedSeconds, modules, readDnsCache, ct);
 
                 if (device.DeviceType == DeviceType.RouterOsRouter && modules.Security)
                     await PollAddressListsAsync(rosClient, device, ct);
@@ -977,7 +979,7 @@ public partial class DevicePollingService(
     // ========== Connection Tracking → Traffic + Geo + Per-Client Bytes ==========
 
     private async Task<(Dictionary<string, (long TxBytes, long RxBytes)>, List<(byte[] Network, int Prefix)>, (long TxBytes, long RxBytes))> PollConnectionsWithClientBytesAsync(
-        RouterOsClient client, AppDbContext db, Device device, HashSet<string> lanInterfaces, HashSet<string> routerOwnIps, Dictionary<string, string> ipToMac, double elapsedSeconds, ModuleState modules, CancellationToken ct)
+        RouterOsClient client, AppDbContext db, Device device, HashSet<string> lanInterfaces, HashSet<string> routerOwnIps, Dictionary<string, string> ipToMac, double elapsedSeconds, ModuleState modules, bool readDnsCache, CancellationToken ct)
     {
         var perClientBytes = new Dictionary<string, (long TxBytes, long RxBytes)>(StringComparer.OrdinalIgnoreCase);
         List<(byte[] Network, int Prefix)> localSubnets = [];
@@ -1002,6 +1004,9 @@ public partial class DevicePollingService(
             _connLastActive.TryRemove(device.Id, out _);
             // Stale byte baselines would turn into one huge delta once the table is read again
             _prevConnectionBytes.TryRemove(device.Id, out _);
+            // No flows to name: the cache only feeds static-IP client names, so the periodic refresh is enough
+            if (readDnsCache && _dnsCacheSchedule.ShouldDump(device.Id, DateTime.UtcNow, [], _ => true))
+                await PollDnsCacheAsync(client, ct);
             localSubnets = await FetchLocalSubnetsAsync(client, lanInterfaces, ct);
             return (perClientBytes, localSubnets, (routerTxBytes, routerRxBytes));
         }
@@ -1020,6 +1025,11 @@ public partial class DevicePollingService(
 
             // Merge both tables — processing is identical; addresses are just wider
             var allConnections = connections.Concat(connections6).ToList();
+
+            // Read after the connection table, so a destination looked up just now is already in it
+            if (readDnsCache && _dnsCacheSchedule.ShouldDump(device.Id, DateTime.UtcNow,
+                    ConnectionDestinationIps(allConnections), ip => _dnsReverseMap.ContainsKey(ip)))
+                await PollDnsCacheAsync(client, ct);
 
             // Fetch subnets only from LAN interfaces so we can identify local clients
             // without picking up ISP/carrier/VPN-side addresses.
@@ -2007,7 +2017,7 @@ public partial class DevicePollingService(
                 var portToBridge = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 try
                 {
-                    var bridgePorts = await rosClient.ExecuteAsync("/interface/bridge/port/print", ct);
+                    var bridgePorts = await rosClient.ExecuteCachedAsync("/interface/bridge/port/print", RouterOsReadAge.Config, ct);
                     foreach (var bp in bridgePorts)
                     {
                         if (bp.TryGetValue("interface", out var port) && bp.TryGetValue("bridge", out var bridge))
@@ -2213,7 +2223,7 @@ public partial class DevicePollingService(
         // IPv4 addresses
         try
         {
-            var addresses = await client.ExecuteCachedAsync("/ip/address/print", ct);
+            var addresses = await client.ExecuteCachedAsync("/ip/address/print", RouterOsReadAge.Dynamic, ct);
             foreach (var addr in addresses)
             {
                 if (lanInterfaces.Count > 0 && addr.TryGetValue("interface", out var iface) && !lanInterfaces.Contains(iface)) continue;
@@ -2225,7 +2235,7 @@ public partial class DevicePollingService(
         // IPv6 addresses — graceful no-op if IPv6 is disabled
         try
         {
-            var addresses6 = await client.ExecuteCachedAsync("/ipv6/address/print", ct);
+            var addresses6 = await client.ExecuteCachedAsync("/ipv6/address/print", RouterOsReadAge.Dynamic, ct);
             foreach (var addr in addresses6)
             {
                 if (lanInterfaces.Count > 0 && addr.TryGetValue("interface", out var iface) && !lanInterfaces.Contains(iface)) continue;
@@ -2641,6 +2651,17 @@ public partial class DevicePollingService(
     }
 
     // ========== Helpers ==========
+
+    /// <summary>Destination address of every conntrack row, parsed the same way the connection loop does.</summary>
+    public static IEnumerable<string> ConnectionDestinationIps(IEnumerable<Dictionary<string, string>> connections)
+    {
+        foreach (var conn in connections)
+        {
+            if (!conn.TryGetValue("dst-address", out var raw)) continue;
+            var ip = conn.ContainsKey("dst-port") ? raw : ParseAddress(raw).Ip;
+            if (ip != null) yield return ip;
+        }
+    }
 
     private static (string? Ip, int? Port) ParseAddress(string addrRaw)
     {

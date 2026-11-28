@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ReactFlow,
   Controls,
@@ -90,7 +90,18 @@ function deviceIcon(n: TopologyNodeDto, clients: ClientDirectory) {
   return deviceTypeIconPath(n.deviceType);
 }
 
+/** How long until the next device poll has re-read the router after a refresh-config request. */
+const CONFIG_REREAD_MS = 7_000;
+
 export function TopologyPage() {
+  const queryClient = useQueryClient();
+  // The backend keeps VLANs, interfaces and neighbors cached for up to minutes; Refresh makes the
+  // next poll re-read them, then fetches the topology again once that poll has run.
+  const refreshDeviceConfig = useCallback(() => {
+    api.refreshDeviceConfig()
+      .then(() => setTimeout(() => queryClient.invalidateQueries({ queryKey: ['topology'] }), CONFIG_REREAD_MS))
+      .catch(() => { /* the immediate refetch still runs */ });
+  }, [queryClient]);
   const { data, isLoading, dataUpdatedAt } = useQuery({
     queryKey: ['topology'],
     queryFn: async () => {
@@ -110,7 +121,7 @@ export function TopologyPage() {
             <span className={styles.legendItem}><span className={`${styles.legendDot} ${styles.clientDot}`} /> Client</span>
           </div>
         )}
-        <RefreshButton queryKeys={['topology']} />
+        <RefreshButton queryKeys={['topology']} onRefresh={refreshDeviceConfig} />
       </PageHeader>
       {isLoading ? (
         <SkeletonChart height={500} />

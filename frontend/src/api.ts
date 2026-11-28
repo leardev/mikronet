@@ -994,6 +994,8 @@ export const api = {
   getDeviceInterfaceLists: (id: string) => fetchJson<string[]>(`/devices/${id}/interface-lists`),
   probeInterfaceLists: (dto: { host: string; port: number; username: string; password: string }) =>
     postJson<string[]>('/devices/probe-interface-lists', dto),
+  /** The next poll re-reads every device's configuration instead of using its poll cache (up to 5 min old). */
+  refreshDeviceConfig: () => fetch(`${BASE}/devices/refresh-config`, { method: 'POST', headers: authHeaders() }).then(ensureOk),
   resetDeviceClients: (id: string) => fetch(`${BASE}/devices/${id}/reset-clients`, { method: 'POST', headers: authHeaders() }).then(ensureOk),
 
   getLatencyHosts: () => fetchJson<MonitoredHostDto[]>('/latency/hosts'),

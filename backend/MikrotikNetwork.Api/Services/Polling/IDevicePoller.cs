@@ -16,6 +16,12 @@ public interface IDevicePoller : IDisposable
 
     /// <summary>Dispose any persistent connection for the given device.</summary>
     void DisposeConnection(Guid deviceId);
+
+    /// <summary>
+    /// Drop cached reads so the next poll re-reads the device's configuration — for one device, or
+    /// for every device when <paramref name="deviceId"/> is null. Pollers without a cache ignore it.
+    /// </summary>
+    void InvalidateCache(Guid? deviceId) { }
 }
 
 /// <summary>Context passed to a poller with everything it needs to poll a device.</summary>

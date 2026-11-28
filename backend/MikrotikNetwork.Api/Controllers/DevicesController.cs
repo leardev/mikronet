@@ -6,13 +6,14 @@ using MikrotikNetwork.Api.Data;
 using MikrotikNetwork.Api.Dtos;
 using MikrotikNetwork.Api.Models;
 using MikrotikNetwork.Api.Services;
+using MikrotikNetwork.Api.Services.Polling;
 
 namespace MikrotikNetwork.Api.Controllers;
 
 [ApiController]
 [Route("api/v1/[controller]")]
 [Authorize(Policy = AuthConstants.ViewerPolicy)]
-public class DevicesController(AppDbContext db, CredentialProtectionService credentials, IHubContext<NetworkHub> hub) : ControllerBase
+public class DevicesController(AppDbContext db, CredentialProtectionService credentials, IHubContext<NetworkHub> hub, IEnumerable<IDevicePoller> pollers) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<DeviceDto>>> GetAll()
@@ -110,7 +111,20 @@ public class DevicesController(AppDbContext db, CredentialProtectionService cred
 
         await AuditHelper.LogAsync(db, hub, HttpContext, "Update", "Device", device.Id.ToString(), $"Updated device '{device.Name}'");
         await db.SaveChangesAsync();
+        // Interface-list overrides change how the cached config is read: start from fresh reads
+        foreach (var poller in pollers) poller.InvalidateCache(device.Id);
         return Ok(ToDto(device));
+    }
+
+    /// <summary>
+    /// Makes the next poll re-read every device's configuration (interfaces, addresses, VLANs,
+    /// neighbors) instead of answering from the poll cache, which otherwise keeps it for up to 5 minutes.
+    /// </summary>
+    [HttpPost("refresh-config")]
+    public IActionResult RefreshConfig()
+    {
+        foreach (var poller in pollers) poller.InvalidateCache(null);
+        return NoContent();
     }
 
     /// <summary>

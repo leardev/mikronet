@@ -8,13 +8,16 @@ interface RefreshButtonProps {
     /** Query key prefixes to refetch. When omitted, every query on the page is refetched. */
     queryKeys?: string[];
     label?: string;
+    /** Extra work on click, before the queries are refetched (e.g. asking the backend to re-read a device) */
+    onRefresh?: () => void;
 }
 
-export function RefreshButton({ queryKeys, label }: RefreshButtonProps) {
+export function RefreshButton({ queryKeys, label, onRefresh }: RefreshButtonProps) {
     const queryClient = useQueryClient();
     const fetching = useIsFetching() > 0;
 
     function handleRefresh() {
+        onRefresh?.();
         if (queryKeys && queryKeys.length > 0) {
             for (const key of queryKeys) queryClient.invalidateQueries({ queryKey: [key] });
         } else {

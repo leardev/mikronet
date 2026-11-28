@@ -1,5 +1,6 @@
 using System.Reflection;
 using MikrotikNetwork.Api.Services;
+using MikrotikNetwork.Api.Services.Polling;
 
 namespace MikrotikNetwork.Tests.Services;
 
@@ -166,20 +167,22 @@ public class RouterOsClientTests
     }
 
     [Fact]
-    public async Task ExecuteCachedAsync_ParsesRows_AndAsksTheRouterOncePerPoll()
+    public async Task ExecuteCachedAsync_ParsesRows_AndAsksTheRouterOnceWithinMaxAge()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var (port, received, _) = await StartFakeRouterAsync(cts.Token);
         using var client = await RouterOsClient.ConnectAsync("127.0.0.1", port, TimeSpan.FromSeconds(5), cts.Token);
 
-        var first = await client.ExecuteCachedAsync("/ip/address/print", cts.Token);
-        var second = await client.ExecuteCachedAsync("/ip/address/print", cts.Token);
-        client.ClearPollCache();
-        var third = await client.ExecuteCachedAsync("/ip/route/print", cts.Token, "?dst-address=0.0.0.0/0");
+        var first = await client.ExecuteCachedAsync("/ip/address/print", RouterOsReadAge.Config, cts.Token);
+        var second = await client.ExecuteCachedAsync("/ip/address/print", RouterOsReadAge.Config, cts.Token);
+        var route = await client.ExecuteCachedAsync("/ip/route/print", RouterOsReadAge.Config, cts.Token, "?dst-address=0.0.0.0/0");
+        client.InvalidateCache();
+        var afterInvalidate = await client.ExecuteCachedAsync("/ip/address/print", RouterOsReadAge.Config, cts.Token);
 
         Assert.Same(first, second);
+        Assert.NotSame(first, afterInvalidate);
         Assert.Equal(["10.0.0.1/24", "192.168.1.1/24"], first.Select(r => r["address"]));
-        Assert.Equal(2, third.Count);
-        Assert.Equal([["/ip/address/print"], ["/ip/route/print", "?dst-address=0.0.0.0/0"]], received());
+        Assert.Equal(2, route.Count);
+        Assert.Equal([["/ip/address/print"], ["/ip/route/print", "?dst-address=0.0.0.0/0"], ["/ip/address/print"]], received());
     }
 }

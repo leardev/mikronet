@@ -38,7 +38,6 @@ public sealed class RouterOsPoller : IDevicePoller
     {
         var device = context.Device;
         var client = await GetOrConnectAsync(device, context.DecryptedPassword, ct);
-        client.ClearPollCache();
 
         // System info
         var (cpu, memUsed, memTotal, uptime, model, firmware, serial, mac) = await PollSystemInfoAsync(client, device, ct);
@@ -103,6 +102,12 @@ public sealed class RouterOsPoller : IDevicePoller
     public async Task<RouterOsClient> GetConnectionAsync(Device device, string password, CancellationToken ct)
     {
         return await GetOrConnectAsync(device, password, ct);
+    }
+
+    public void InvalidateCache(Guid? deviceId)
+    {
+        foreach (var (id, client) in _persistentClients)
+            if (deviceId is null || id == deviceId) client.InvalidateCache();
     }
 
     public void DisposeConnection(Guid deviceId)
@@ -180,7 +185,8 @@ public sealed class RouterOsPoller : IDevicePoller
 
         try
         {
-            var routerboard = await client.ExecuteSingleAsync("/system/routerboard/print", ct);
+            // Model and serial never change while connected; a reboot means a new connection anyway
+            var routerboard = (await client.ExecuteCachedAsync("/system/routerboard/print", RouterOsReadAge.Connection, ct)).FirstOrDefault();
             if (routerboard != null)
             {
                 if (routerboard.TryGetValue("serial-number", out var s)) serial = s;
@@ -193,7 +199,7 @@ public sealed class RouterOsPoller : IDevicePoller
         {
             try
             {
-                var ifaces = await client.ExecuteCachedAsync("/interface/print", ct);
+                var ifaces = await client.ExecuteCachedAsync("/interface/print", RouterOsReadAge.Config, ct);
                 mac = ifaces
                     .Where(i => i.ContainsKey("mac-address") && i.TryGetValue("type", out var t) && t == "ether")
                     .Select(i => i["mac-address"])
@@ -221,7 +227,7 @@ public sealed class RouterOsPoller : IDevicePoller
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             try
             {
-                allListMembers = await client.ExecuteCachedAsync("/interface/list/member/print", ct);
+                allListMembers = await client.ExecuteCachedAsync("/interface/list/member/print", RouterOsReadAge.Config, ct);
                 foreach (var member in allListMembers)
                 {
                     if (!member.TryGetValue("list", out var list)) continue;
@@ -248,7 +254,7 @@ public sealed class RouterOsPoller : IDevicePoller
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             try
             {
-                allListMembers ??= await client.ExecuteCachedAsync("/interface/list/member/print", ct);
+                allListMembers ??= await client.ExecuteCachedAsync("/interface/list/member/print", RouterOsReadAge.Config, ct);
                 foreach (var member in allListMembers)
                 {
                     if (!member.TryGetValue("list", out var list)) continue;
@@ -274,7 +280,7 @@ public sealed class RouterOsPoller : IDevicePoller
 
         try
         {
-            var interfaces = await client.ExecuteCachedAsync("/interface/print", ct);
+            var interfaces = await client.ExecuteCachedAsync("/interface/print", RouterOsReadAge.Config, ct);
             foreach (var iface in interfaces)
             {
                 if (!iface.TryGetValue("name", out var name)) continue;
@@ -304,7 +310,7 @@ public sealed class RouterOsPoller : IDevicePoller
     {
         async Task<List<Dictionary<string, string>>> TryFetch(string command, params string[] words)
         {
-            try { return await client.ExecuteCachedAsync(command, ct, words); }
+            try { return await client.ExecuteCachedAsync(command, RouterOsReadAge.Dynamic, ct, words); }
             catch { return []; } // IPv6, DHCP or PPPoE may simply not be configured
         }
 
@@ -375,7 +381,7 @@ public sealed class RouterOsPoller : IDevicePoller
         var ownIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            var addresses = await client.ExecuteCachedAsync("/ip/address/print", ct);
+            var addresses = await client.ExecuteCachedAsync("/ip/address/print", RouterOsReadAge.Dynamic, ct);
             foreach (var addr in addresses)
             {
                 if (!addr.TryGetValue("address", out var cidr)) continue;
@@ -388,7 +394,7 @@ public sealed class RouterOsPoller : IDevicePoller
 
         try
         {
-            var addresses6 = await client.ExecuteCachedAsync("/ipv6/address/print", ct);
+            var addresses6 = await client.ExecuteCachedAsync("/ipv6/address/print", RouterOsReadAge.Dynamic, ct);
             foreach (var addr in addresses6)
             {
                 if (!addr.TryGetValue("address", out var cidr)) continue;
@@ -501,7 +507,7 @@ public sealed class RouterOsPoller : IDevicePoller
             {
                 try
                 {
-                    var bridgeHosts = await client.ExecuteCachedAsync("/interface/bridge/host/print", ct);
+                    var bridgeHosts = await client.ExecuteCachedAsync("/interface/bridge/host/print", RouterOsReadAge.Dynamic, ct);
                     foreach (var host in bridgeHosts)
                     {
                         if (!host.TryGetValue("mac-address", out var mac)) continue;
@@ -646,7 +652,7 @@ public sealed class RouterOsPoller : IDevicePoller
         var types = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            foreach (var row in await client.ExecuteCachedAsync("/interface/print", ct))
+            foreach (var row in await client.ExecuteCachedAsync("/interface/print", RouterOsReadAge.Config, ct))
                 if (row.TryGetValue("name", out var name) && row.TryGetValue("type", out var type))
                     types[name] = type;
         }
@@ -658,7 +664,7 @@ public sealed class RouterOsPoller : IDevicePoller
     {
         try
         {
-            return ParseNeighbors(await client.ExecuteAsync("/ip/neighbor/print", ct), interfaceTypes);
+            return ParseNeighbors(await client.ExecuteCachedAsync("/ip/neighbor/print", RouterOsReadAge.Dynamic, ct), interfaceTypes);
         }
         catch (Exception ex)
         {
@@ -734,7 +740,7 @@ public sealed class RouterOsPoller : IDevicePoller
     {
         try
         {
-            return ParseBridgeHosts(await client.ExecuteCachedAsync("/interface/bridge/host/print", ct));
+            return ParseBridgeHosts(await client.ExecuteCachedAsync("/interface/bridge/host/print", RouterOsReadAge.Dynamic, ct));
         }
         catch (Exception ex)
         {
@@ -764,9 +770,9 @@ public sealed class RouterOsPoller : IDevicePoller
     private async Task<List<PolledVlan>> PollVlansAsync(RouterOsClient client, IReadOnlyDictionary<string, string> interfaceTypes, CancellationToken ct)
     {
         List<Dictionary<string, string>> bridgeVlans = [], vlanInterfaces = [];
-        try { bridgeVlans = await client.ExecuteCachedAsync("/interface/bridge/vlan/print", ct); }
+        try { bridgeVlans = await client.ExecuteCachedAsync("/interface/bridge/vlan/print", RouterOsReadAge.Config, ct); }
         catch (Exception ex) { _logger.LogDebug(ex, "Bridge VLAN table not available"); }
-        try { vlanInterfaces = await client.ExecuteCachedAsync("/interface/vlan/print", ct); }
+        try { vlanInterfaces = await client.ExecuteCachedAsync("/interface/vlan/print", RouterOsReadAge.Config, ct); }
         catch (Exception ex) { _logger.LogDebug(ex, "VLAN interfaces not available"); }
         return ParseVlans(bridgeVlans, vlanInterfaces, interfaceTypes);
     }
@@ -845,7 +851,7 @@ public sealed class RouterOsPoller : IDevicePoller
             // Primary: find the 0.0.0.0/0 route with the lowest distance (main route wins)
             try
             {
-                var routes = await client.ExecuteCachedAsync("/ip/route/print", ct, DefaultRoute4Query);
+                var routes = await client.ExecuteCachedAsync("/ip/route/print", RouterOsReadAge.Dynamic, ct, DefaultRoute4Query);
                 var defaultRoute = routes
                     .Where(r =>
                         r.TryGetValue("dst-address", out var dst) && dst == "0.0.0.0/0" &&
@@ -887,7 +893,7 @@ public sealed class RouterOsPoller : IDevicePoller
                     {
                         try
                         {
-                            var dhcpClients = await client.ExecuteCachedAsync("/ip/dhcp-client/print", ct);
+                            var dhcpClients = await client.ExecuteCachedAsync("/ip/dhcp-client/print", RouterOsReadAge.Dynamic, ct);
                             var active = dhcpClients.FirstOrDefault(d =>
                                 d.TryGetValue("status", out var s) && s == "bound" &&
                                 d.TryGetValue("interface", out var di) &&
@@ -909,7 +915,7 @@ public sealed class RouterOsPoller : IDevicePoller
                     // Fallback: get IP from address list (skip disabled entries)
                     if (wanIp == null && wanIface != null)
                     {
-                        var addresses = await client.ExecuteCachedAsync("/ip/address/print", ct);
+                        var addresses = await client.ExecuteCachedAsync("/ip/address/print", RouterOsReadAge.Dynamic, ct);
                         var wanAddr = addresses.FirstOrDefault(a =>
                             a.TryGetValue("interface", out var ai) &&
                             string.Equals(ai, wanIface, StringComparison.OrdinalIgnoreCase) &&
@@ -931,7 +937,7 @@ public sealed class RouterOsPoller : IDevicePoller
                 {
                     var wanListNames = device.WanInterfaceList
                         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    var listMembers = await client.ExecuteCachedAsync("/interface/list/member/print", ct);
+                    var listMembers = await client.ExecuteCachedAsync("/interface/list/member/print", RouterOsReadAge.Config, ct);
                     string? configuredWanIface = null;
                     foreach (var member in listMembers)
                     {
@@ -946,7 +952,7 @@ public sealed class RouterOsPoller : IDevicePoller
                     if (configuredWanIface != null)
                     {
                         wanIface = configuredWanIface;
-                        var addresses = await client.ExecuteCachedAsync("/ip/address/print", ct);
+                        var addresses = await client.ExecuteCachedAsync("/ip/address/print", RouterOsReadAge.Dynamic, ct);
                         var wanAddr = addresses.FirstOrDefault(a =>
                             a.TryGetValue("interface", out var ai) &&
                             string.Equals(ai, wanIface, StringComparison.OrdinalIgnoreCase));
@@ -995,7 +1001,7 @@ public sealed class RouterOsPoller : IDevicePoller
             {
                 try
                 {
-                    var ifaces = await client.ExecuteCachedAsync("/interface/print", ct);
+                    var ifaces = await client.ExecuteCachedAsync("/interface/print", RouterOsReadAge.Config, ct);
                     var wanIfaceData = ifaces.FirstOrDefault(i =>
                         i.TryGetValue("name", out var n) && string.Equals(n, wanIface, StringComparison.OrdinalIgnoreCase));
                     if (wanIfaceData != null && wanIfaceData.TryGetValue("last-link-up-time", out var linkUp))
@@ -1030,7 +1036,7 @@ public sealed class RouterOsPoller : IDevicePoller
 
         try
         {
-            var routes = await client.ExecuteCachedAsync("/ipv6/route/print", ct, DefaultRoute6Query);
+            var routes = await client.ExecuteCachedAsync("/ipv6/route/print", RouterOsReadAge.Dynamic, ct, DefaultRoute6Query);
             var defaultRoute = routes
                 .Where(r =>
                     r.TryGetValue("dst-address", out var dst) && dst == "::/0" &&
@@ -1059,7 +1065,7 @@ public sealed class RouterOsPoller : IDevicePoller
         string? ipv6Address = null;
         try
         {
-            var addresses = await client.ExecuteCachedAsync("/ipv6/address/print", ct);
+            var addresses = await client.ExecuteCachedAsync("/ipv6/address/print", RouterOsReadAge.Dynamic, ct);
             var candidates = addresses.Where(a =>
                 !(a.TryGetValue("link-local", out var ll) && ll == "true") &&
                 !(a.TryGetValue("disabled", out var dis) && dis == "true") &&
