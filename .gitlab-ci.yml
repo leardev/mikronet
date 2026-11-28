@@ -9,6 +9,9 @@ variables:
   POSTGRES_PASSWORD: e2e_test_password
   POSTGRES_DB: mikrotik_network
   POSTGRES_USER: postgres
+  # Build and test the Rust backend (backend-rs/) instead of the .NET one (backend/). On by default on
+  # this branch; set RUST_BACKEND=false when running a pipeline to build the .NET backend again.
+  RUST_BACKEND: "true"
 
 # Docker 29 pushes an image index and its child manifests almost at once; the registry (metadata
 # database on) rejects the index when it arrives a few ms before a child ("blob unknown to
@@ -54,12 +57,21 @@ build-backend:
     - docker:dind
   before_script: *docker-login
   script:
-    - docker build -t $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA -f
-      backend/Dockerfile backend/
+    - |
+      if [ "$RUST_BACKEND" = "true" ]; then BACKEND_DIR=backend-rs; else BACKEND_DIR=backend; fi
+      echo "Building the backend image from $BACKEND_DIR/"
+      docker build -t $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA -f $BACKEND_DIR/Dockerfile $BACKEND_DIR/
     - push $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
+    # Rust builds also get a branch tag (e.g. backend:feat-rust-rewrite) for easy testing
+    - |
+      if [ "$RUST_BACKEND" = "true" ]; then
+        docker tag $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_REF_SLUG
+        push $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_REF_SLUG
+      fi
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"
+    - if: $RUST_BACKEND == "true" && $CI_COMMIT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
 
 build-frontend:
   stage: build
@@ -72,9 +84,16 @@ build-frontend:
       -t $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA -f
       frontend/Dockerfile frontend/
     - push $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
+    # Matching frontend tag for the Rust test builds (e.g. frontend:feat-rust-rewrite)
+    - |
+      if [ "$RUST_BACKEND" = "true" ]; then
+        docker tag $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_REF_SLUG
+        push $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_REF_SLUG
+      fi
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"
+    - if: $RUST_BACKEND == "true" && $CI_COMMIT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
 
 
 # ─── Test ─────────────────────────────────────────────────────────────────────
@@ -91,6 +110,24 @@ unit-tests:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"
+
+rust-tests:
+  stage: test
+  image: rust:1.100-slim-bookworm
+  needs: []
+  variables:
+    CARGO_HOME: $CI_PROJECT_DIR/.cargo
+    CARGO_TERM_COLOR: never
+  cache:
+    key:
+      prefix: rust-cargo
+      files: [backend-rs/Cargo.lock]
+    paths: [.cargo/registry]
+  script:
+    - cd backend-rs
+    - cargo test --lib --locked
+  rules:
+    - if: $RUST_BACKEND == "true" && $CI_PIPELINE_SOURCE != "schedule"
 
 e2e-tests:
   stage: test
