@@ -15,8 +15,11 @@ public class DashboardFirmwareTests : DesktopTestBase
     [Fact]
     public async Task ShouldRenderFirmwareSection()
     {
-        // The firmware card fills in after its own request; a one-off TextContentAsync races it on slow runners
-        await Expect(Page.Locator("main")).ToContainTextAsync(new Regex("firmware|version|up.to.date|no firmware", RegexOptions.IgnoreCase));
+        // The firmware card fills in after its own request, which takes a while on a slow CI runner.
+        // Case is spelled out in the pattern rather than relying on RegexOptions reaching the browser:
+        // with the flag, CI still reported no match for a page showing "Firmware Status".
+        await Expect(Page.Locator("main")).ToContainTextAsync(
+            new Regex("[Ff]irmware|[Vv]ersion|[Uu]p.to.date"), new() { Timeout = 15_000 });
     }
 
     [Fact]
