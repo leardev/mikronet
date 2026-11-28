@@ -31,7 +31,7 @@ This starts three containers:
 | Service      | Port  | Description             |
 |--------------|-------|-------------------------|
 | **frontend** | 8080  | React UI (nginx)        |
-| **backend**  | 5130  | .NET 10 API             |
+| **backend**  | 5130  | .NET 11 API             |
 | **postgres** | 5432  | PostgreSQL 17           |
 
 Open **http://localhost:8080** in your browser.
@@ -51,7 +51,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 ## Architecture
 
 - **Frontend:** React + TypeScript + Vite
-- **Backend:** .NET 10 Web API (C#) + Entity Framework Core
+- **Backend:** .NET 11 Web API (C#) + Entity Framework Core
 - **Database:** PostgreSQL 17 (auto-migrated on startup)
 
 ## Traffic Classification

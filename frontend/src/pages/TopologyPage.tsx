@@ -23,7 +23,8 @@ import { SkeletonChart, EmptyState } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
-import { getIconPath, guessIcon } from '../components/DeviceIcon';
+import { getIconPath } from '../components/DeviceIcon';
+import { useClientDirectory, clientIconFor, type ClientDirectory } from '../components/ClientIcon';
 import { mdiLan } from '@mdi/js';
 import { deviceTypeIconPath, tierForType, formatDeviceType } from '../deviceTypes';
 import styles from './TopologyPage.module.css';
@@ -82,10 +83,9 @@ function portVlansText(meta: LinkMeta | undefined, names: Map<number, string>): 
   return lines.join('\n');
 }
 
-function deviceIcon(n: TopologyNodeDto) {
+function deviceIcon(n: TopologyNodeDto, clients: ClientDirectory) {
   if (n.deviceType === 'Client') {
-    const resolved = (n.icon && n.icon !== 'unknown') ? n.icon : guessIcon(n.name, n.macVendor);
-    return getIconPath(resolved);
+    return getIconPath(clientIconFor({ ip: n.host, hostname: n.name, vendor: n.macVendor, icon: n.icon }, clients));
   }
   return deviceTypeIconPath(n.deviceType);
 }
@@ -337,6 +337,7 @@ async function buildGraph({ nodes, links, vlans }: TopologyDto): Promise<Topolog
 /* ── Node and edge renderers ── */
 function DeviceNodeView({ data }: NodeProps<DeviceNode>) {
   const { device, radius } = data;
+  const clients = useClientDirectory();
   const isInternet = device.id === INTERNET_ID;
   const isClient = device.deviceType === 'Client';
   const status = device.status.toLowerCase();
@@ -352,7 +353,7 @@ function DeviceNodeView({ data }: NodeProps<DeviceNode>) {
       <Handle type="target" position={Position.Top} className={styles.handle} isConnectable={false} />
       <div className={`${styles.nodeCircle} ${circleCls}`} style={{ width: radius * 2, height: radius * 2 }}>
         <MdiIcon
-          path={deviceIcon(device)}
+          path={deviceIcon(device, clients)}
           size={isClient ? 14 : 18}
           className={isClient ? styles.clientIcon : styles.nodeIcon}
         />

@@ -24,7 +24,8 @@ import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector';
 import { DetailPanel } from '../components/DetailPanel';
-import { FilterCombobox } from '../components/FilterCombobox';
+import { FilterCombobox, type FilterComboboxOption } from '../components/FilterCombobox';
+import { ClientIcon, useClientDirectory, clientDisplayName } from '../components/ClientIcon';
 import { MdiIcon } from '../components/MdiIcon';
 import { useUrlState, useUrlArrayState, useUrlNumberState, useSetUrlState } from '../hooks/useUrlState';
 import { useAuth } from '../hooks/useAuth';
@@ -448,7 +449,8 @@ function IncidentPanel({ id, rules, isAdmin, expanded, onToggleExpand, onClose }
             {clientText(incident) && (
               <>
                 <dt>Client</dt>
-                <dd>
+                <dd className={styles.clientValue}>
+                  <ClientIcon mac={incident.clientMac} ip={incident.clientIp} hostname={incident.clientName} size={14} />
                   {incident.clientId !== null
                     ? <Link to={`/clients?client=${incident.clientId}`}>{clientText(incident)}</Link>
                     : clientText(incident)}
@@ -661,11 +663,8 @@ function trafficText(s: IdsSuppressionDto): string | null {
 }
 
 function useMuteClients() {
-  const { data } = useQuery({ queryKey: ['ids', 'clients'], queryFn: () => api.getClients(), staleTime: 60_000 });
-  return useMemo(() => {
-    const list = data ?? [];
-    return { list, byKey: new Map(list.map(c => [c.macAddress.toUpperCase(), c])) };
-  }, [data]);
+  const { clients: list } = useClientDirectory();
+  return useMemo(() => ({ list, byKey: new Map(list.map(c => [c.macAddress.toUpperCase(), c])) }), [list]);
 }
 
 function MutesTab({ isAdmin }: { isAdmin: boolean }) {
@@ -827,10 +826,11 @@ function MuteEditor({ mute, rules, clients, onClose }: {
   const ruleOptions = useMemo(() => rules.map(r => ({ value: r.id, label: r.title, sublabel: r.source })), [rules]);
   const clientsByKey = useMemo(() => new Map(clients.map(c => [c.macAddress.toUpperCase(), c])), [clients]);
   const clientOptions = useMemo(() => {
-    const options = clients.map(c => ({
+    const options: FilterComboboxOption[] = clients.map(c => ({
       value: c.macAddress.toUpperCase(),
-      label: c.displayName ?? c.hostname ?? c.macAddress,
+      label: clientDisplayName(c),
       sublabel: [c.ipAddress, c.macAddress].filter(Boolean).join(' · '),
+      icon: <ClientIcon client={c} size={14} />,
     }));
     // Keys saved earlier (an IP, a client since removed) stay selectable
     for (const key of mute?.clients ?? [])

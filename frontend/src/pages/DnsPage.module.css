@@ -364,3 +364,9 @@
     gap: 16px;
   }
 }
+
+.inlineClientIcon {
+  margin-right: 6px;
+  vertical-align: -2px;
+  color: var(--text-secondary);
+}

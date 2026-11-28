@@ -578,3 +578,10 @@
 .authKeySet {
   color: var(--color-success);
 }
+
+.clientValue {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}

@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 COPY MikrotikNetwork.Api/MikrotikNetwork.Api.csproj MikrotikNetwork.Api/
@@ -7,7 +7,7 @@ RUN dotnet restore MikrotikNetwork.Api/MikrotikNetwork.Api.csproj
 COPY MikrotikNetwork.Api/ MikrotikNetwork.Api/
 RUN dotnet publish MikrotikNetwork.Api/MikrotikNetwork.Api.csproj -c Release -o /app/publish --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 EXPOSE 8080
 

@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
-import { api, type NetworkReportSummaryDto, type NetworkReportDetailDto, type ReportSettingsDto, type ClientDto } from '../api';
+import { api, type NetworkReportSummaryDto, type NetworkReportDetailDto, type ReportSettingsDto } from '../api';
 import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, StatCard, IconButton } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { MdiIcon } from '../components/MdiIcon';
-import { DeviceIcon, effectiveIcon } from '../components/DeviceIcon';
+import { ClientIcon } from '../components/ClientIcon';
 import { AppIcon } from '../components/AppIcons';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../components/Toast';
@@ -235,19 +235,8 @@ function ReportSettingsCard() {
   );
 }
 
-/** Client rows in the report only carry mac/IP/name — look up the live client list to reuse its icon. */
-function useClientIconLookup() {
-  const { data: clients } = useQuery({ queryKey: ['clients'], queryFn: () => api.getClients() });
-  return useMemo(() => {
-    const byMac = new Map<string, ClientDto>();
-    for (const c of clients ?? []) byMac.set(c.macAddress.toLowerCase(), c);
-    return byMac;
-  }, [clients]);
-}
-
 function ReportDetail({ detail }: { detail: NetworkReportDetailDto }) {
   const { data } = detail;
-  const clientsByMac = useClientIconLookup();
 
   const chartData = useMemo(
     () => data.dailyVolume.map((d) => ({
@@ -322,12 +311,11 @@ function ReportDetail({ detail }: { detail: NetworkReportDetailDto }) {
                 <thead><tr><th>Client</th><th>Data</th></tr></thead>
                 <tbody>
                   {data.topClients.map((c) => {
-                    const client = c.macAddress ? clientsByMac.get(c.macAddress.toLowerCase()) : undefined;
                     return (
                       <tr key={c.macAddress ?? c.ipAddress}>
                         <td>
                           <span className={styles.cellWithIcon}>
-                            <DeviceIcon icon={client ? effectiveIcon(client) : 'unknown'} size={16} />
+                            <ClientIcon mac={c.macAddress} ip={c.ipAddress} hostname={c.displayName} size={16} />
                             {c.displayName ?? c.ipAddress ?? c.macAddress}
                           </span>
                         </td>
@@ -349,12 +337,11 @@ function ReportDetail({ detail }: { detail: NetworkReportDetailDto }) {
               <thead><tr><th>Device</th><th>IP address</th><th>First seen</th></tr></thead>
               <tbody>
                 {data.newDevices.map((nd) => {
-                  const client = clientsByMac.get(nd.macAddress.toLowerCase());
                   return (
                     <tr key={nd.macAddress}>
                       <td>
                         <span className={styles.cellWithIcon}>
-                          <DeviceIcon icon={client ? effectiveIcon(client) : 'unknown'} size={16} />
+                          <ClientIcon mac={nd.macAddress} hostname={nd.displayName} size={16} />
                           {nd.displayName ?? nd.macAddress}
                         </span>
                       </td>

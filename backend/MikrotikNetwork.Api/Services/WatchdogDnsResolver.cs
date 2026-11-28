@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Net;
 using DnsClient;
 using DnsClient.Protocol;
+// .NET 11 added System.Net.AddressRecord; the DNS answers here are DnsClient's
+using AddressRecord = DnsClient.Protocol.AddressRecord;
 
 namespace MikrotikNetwork.Api.Services;
 

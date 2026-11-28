@@ -3,10 +3,11 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tansta
 import { api, type ClientDto, type ClientUpdateDto } from '../api';
 import { Card, EmptyState, Button, SourceBadge, SkeletonTable, Skeleton, SearchInput, Tabs, Select, LiveNumber } from '../components/ui';
 import { DeviceIcon, ALL_ICONS, effectiveIcon } from '../components/DeviceIcon';
-import { formatBytes, formatBitsPerSec, formatUptime, buildFaviconDomains, formatShare } from '../utils';
+import { ClientIcon } from '../components/ClientIcon';
+import { formatBytes, formatBitsPerSec, formatUptime, formatShare } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiAccountMultiple, mdiArrowDown, mdiArrowUp, mdiEthernet, mdiWifi, mdiClock, mdiPulse, mdiEarth, mdiHistory } from '@mdi/js';
-import { AppIcon, FaviconImg, VendorIcon, AsnIcon } from '../components/AppIcons';
+import { AppIcon, DestinationIcon, VendorIcon, AsnIcon } from '../components/AppIcons';
 import { TimeRangeSelector, formatTimeRange, ExternalTrafficToggle, useExternalOnly, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { DetailPanel } from '../components/DetailPanel';
 import { useResizableColumns } from '../hooks/useResizableColumns';
@@ -473,7 +474,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
 
       <div className={styles.detailHeader}>
         <span className={`${styles.statusDot} ${client.isConnected ? styles.online : styles.offline}`} />
-        <DeviceIcon icon={effectiveIcon(client)} size={24} />
+        <ClientIcon client={client} size={24} />
         <div className={styles.detailHeaderInfo}>
           <span className={styles.detailHeaderName} title={name}>{name}</span>
           <span className={styles.detailHeaderMac} title={client.macAddress}>{macTailValue}</span>
@@ -783,19 +784,12 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                         <div className={styles.destListCompact}>
                           {a.topDestinations.slice(0, 4).map((d, i) => {
                             const domain = d.domain;
-                            const faviconDomains = buildFaviconDomains(domain, d.asn);
                             const portLabel = formatPortLabel(d.port, d.protocol);
                             const protocolLabel = formatProtocolLabel(d.protocol);
                             return (
                               <div key={i} className={styles.destRowCompact}>
                                 <div className={styles.destRowInfo}>
-                                  {faviconDomains.length > 0 && (
-                                    <FaviconImg
-                                      domain={faviconDomains[0]}
-                                      fallbackDomains={faviconDomains.slice(1)}
-                                      size={14}
-                                    />
-                                  )}
+                                  <DestinationIcon domain={domain} asn={d.asn} size={14} />
                                   <span className={styles.destRowDomain} title={domain || d.ip || 'Unknown'}>{domain || d.ip || 'Unknown'}</span>
                                   <span className={styles.destRowTotal}>{formatBytes(d.rxBytes + d.txBytes)}</span>
                                 </div>
@@ -876,7 +870,6 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                 {trafficData.topDestinations.map((d, i) => {
                   const domain = d.domain;
                   const category = domain ? getDomainCategory(domain) : null;
-                  const faviconDomains = buildFaviconDomains(domain, d.asn);
                   const total = d.rxBytes + d.txBytes;
                   const maxTotal = trafficData.topDestinations[0].rxBytes + trafficData.topDestinations[0].txBytes;
                   const pct = maxTotal > 0 ? (total / maxTotal) * 100 : 0;
@@ -887,13 +880,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                     <div key={i} className={styles.destCard}>
                       <div className={styles.destCardHeader}>
                         <span className={styles.destCardRank}>#{i + 1}</span>
-                        {faviconDomains.length > 0 && (
-                          <FaviconImg
-                            domain={faviconDomains[0]}
-                            fallbackDomains={faviconDomains.slice(1)}
-                            size={16}
-                          />
-                        )}
+                        <DestinationIcon domain={domain} asn={d.asn} size={16} />
                         <div className={styles.destCardName}>
                           <div className={styles.destCardTitleRow}>
                             <span className={styles.destCardDomain} title={domain || d.ip || 'Unknown'}>
@@ -1040,7 +1027,7 @@ function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: 
     <tr className={`${styles.clickableRow} ${active ? styles.activeRow : ''}`} onClick={onClick}>
       <td className={styles.nameCell}>
         <span className={`${styles.statusDot} ${styles.nameDot} ${c.isConnected ? styles.online : styles.offline}`} />
-        <DeviceIcon icon={effectiveIcon(c)} size={16} className={styles.nameIcon} />
+        <ClientIcon client={c} size={16} className={styles.nameIcon} />
         <span className={styles.clientName} title={name}>{name}</span>
         {' '}
         <span className={styles.macSuffix}>{suffix}</span>

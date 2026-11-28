@@ -2,11 +2,12 @@ import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type TrafficByClientDto, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
 import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable, SearchInput, Tabs } from '../components/ui';
-import { formatBytes, buildFaviconDomains, formatShare } from '../utils';
+import { formatBytes, formatShare } from '../utils';
 import { getDomainCategory } from '../domainCategories';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiPulse, mdiArrowDown, mdiArrowUp, mdiChevronRight, mdiEarth, mdiAccountMultiple, mdiLan, mdiServerNetwork, mdiMapMarker, mdiSwapVertical } from '@mdi/js';
-import { AppIcon, getAppColor, FaviconImg, useFaviconColors, AsnIcon } from '../components/AppIcons';
+import { AppIcon, getAppColor, DestinationIcon, useFaviconColors, AsnIcon } from '../components/AppIcons';
+import { ClientIcon } from '../components/ClientIcon';
 import { TimeRangeSelector, formatTimeRange, ExternalTrafficToggle, useExternalOnly, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { TrafficTimeline } from '../components/TrafficTimeline';
 import { DetailPanel } from '../components/DetailPanel';
@@ -799,7 +800,6 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
 
 function DestinationCard({ dest, rank, maxBytes }: { dest: TrafficDestinationDto; rank: number; maxBytes: number }) {
   const label = dest.domain || dest.ip || 'Unknown';
-  const faviconDomains = buildFaviconDomains(dest.domain, dest.asn);
   const category = dest.domain ? getDomainCategory(dest.domain) : null;
   const pct = maxBytes > 0 ? (dest.totalBytes / maxBytes) * 100 : 0;
   const rxShare = dest.totalBytes > 0 ? (dest.rxBytes / dest.totalBytes) * 100 : 50;
@@ -810,9 +810,7 @@ function DestinationCard({ dest, rank, maxBytes }: { dest: TrafficDestinationDto
     <div className={styles.destCard}>
       <div className={styles.destCardHeader}>
         <span className={styles.destCardRank}>#{rank}</span>
-        {faviconDomains.length > 0 && (
-          <FaviconImg domain={faviconDomains[0]} fallbackDomains={faviconDomains.slice(1)} size={16} className={styles.favicon} />
-        )}
+        <DestinationIcon domain={dest.domain} asn={dest.asn} size={16} className={styles.favicon} />
         <div className={styles.destCardName}>
           <span className={styles.destCardDomain} title={label}>{label}</span>
           {dest.ip && dest.domain && <span className={styles.destCardIp} title={dest.ip}>{dest.ip}</span>}
@@ -855,7 +853,10 @@ function ClientBar({ client, maxBytes }: { client: TrafficByClientDto; maxBytes:
   return (
     <div className={styles.clientBar}>
       <div className={styles.clientBarTop}>
-        <span className={styles.clientBarName} title={`${clientLabel(client)} (${client.sourceIp})`}>{clientLabel(client)}</span>
+        <span className={styles.clientBarIdentity}>
+          <ClientIcon ip={client.sourceIp} hostname={client.hostname} size={14} className={styles.clientBarIcon} />
+          <span className={styles.clientBarName} title={`${clientLabel(client)} (${client.sourceIp})`}>{clientLabel(client)}</span>
+        </span>
         <span className={styles.clientBarTotal}>{formatBytes(total)}</span>
       </div>
       <div className={styles.destCardBarTrack}>
@@ -875,6 +876,7 @@ function ClientCard({ client, rank, maxBytes, appTotal }: { client: TrafficByCli
     <div className={styles.destCard}>
       <div className={styles.destCardHeader}>
         <span className={styles.destCardRank}>#{rank}</span>
+        <ClientIcon ip={client.sourceIp} hostname={client.hostname} size={16} className={styles.clientBarIcon} />
         <div className={styles.destCardName}>
           <span className={styles.destCardDomain} title={clientLabel(client)}>{clientLabel(client)}</span>
           <span className={styles.destCardIp} title={client.sourceIp}>{client.sourceIp}</span>
@@ -900,19 +902,11 @@ function ClientCard({ client, rank, maxBytes, appTotal }: { client: TrafficByCli
 function DestinationRow({ dest }: { dest: TrafficDestinationDto }) {
   const domain = dest.domain;
   const ip = dest.ip;
-  const faviconDomains = buildFaviconDomains(domain, dest.asn);
   return (
     <div className={styles.detailItem}>
       <div className={styles.destInfo}>
         <div className={styles.destDomain} title={domain || ip || 'Unknown'}>
-          {faviconDomains.length > 0 && (
-            <FaviconImg
-              domain={faviconDomains[0]}
-              fallbackDomains={faviconDomains.slice(1)}
-              size={16}
-              className={styles.favicon}
-            />
-          )}
+          <DestinationIcon domain={domain} asn={dest.asn} size={16} className={styles.favicon} />
           {domain || ip || 'Unknown'}
         </div>
         {ip && <div className={styles.destIp} title={ip}>{ip}{dest.port ? `:${dest.port}` : ''}{dest.protocol ? `/${dest.protocol}` : ''}</div>}

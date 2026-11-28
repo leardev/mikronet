@@ -15,7 +15,7 @@ import {
   mdiClock, mdiEye, mdiLan, mdiServerNetwork,
 } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
-import { asnToFaviconDomain } from '../utils';
+import { asnToFaviconDomain, buildFaviconDomains } from '../utils';
 import { useIcon, loadIcon, iconUrl, resolveIconUrl } from './iconLoader';
 import type { ReactNode } from 'react';
 
@@ -184,13 +184,14 @@ const APP_COLORS: Record<string, string> = {
 /* ------------------------------------------------------------------ */
 
 export function FaviconImg({ domain, fallbackDomain, fallbackDomains, size = 16, className }: { domain: string; fallbackDomain?: string; fallbackDomains?: string[]; size?: number; className?: string }) {
-  // Build ordered list of unique domains to try
-  const domains = useMemo(() => {
-    const list: string[] = [domain];
-    if (fallbackDomains) list.push(...fallbackDomains);
-    else if (fallbackDomain) list.push(fallbackDomain);
-    return [...new Map(list.map(d => [d.toLowerCase(), d])).values()];
-  }, [domain, fallbackDomain, fallbackDomains]);
+  // Build ordered list of unique domains to try. Keyed on the contents, not the array: callers
+  // pass a fresh fallbackDomains array every render, which would otherwise restart the cascade
+  // on each poll.
+  const key = [domain, ...(fallbackDomains ?? (fallbackDomain ? [fallbackDomain] : []))].join('\n');
+  const domains = useMemo(
+    () => [...new Map(key.split('\n').map(d => [d.toLowerCase(), d])).values()],
+    [key],
+  );
 
   // Which candidate is being tried; reset when the candidate list itself changes
   const [attempt, setAttempt] = useState({ domains, level: 0 });
@@ -213,6 +214,26 @@ export function FaviconImg({ domain, fallbackDomain, fallbackDomains, size = 16,
         : <MdiIcon path={mdiEarth} size={size} style={{ color: '#9ca3af' }} />}
     </span>
   );
+}
+
+/* ------------------------------------------------------------------ */
+/*  DestinationIcon — the icon for a remote destination: its site's   */
+/*  favicon, then its base domain's, then the AS organisation's, then */
+/*  a globe. Use this wherever a domain/IP destination is listed.     */
+/* ------------------------------------------------------------------ */
+export function DestinationIcon({ domain, asn, asDomain, size = 16, className }: {
+  domain?: string | null;
+  /** AS organisation name, e.g. "Cloudflare, Inc." */
+  asn?: string | null;
+  /** Exact AS domain when known (GeoIP data) */
+  asDomain?: string | null;
+  size?: number;
+  className?: string;
+}) {
+  const domains = buildFaviconDomains(domain, asn);
+  if (asDomain && !domains.some(d => d.toLowerCase() === asDomain.toLowerCase())) domains.push(asDomain);
+  if (domains.length === 0) return null;
+  return <FaviconImg domain={domains[0]} fallbackDomains={domains.slice(1)} size={size} className={className} />;
 }
 
 /* ------------------------------------------------------------------ */

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, type TrafficTimelineDto, type TopTalkerTimelineDto } from '../api';
 import { formatBytes, formatBitsPerSec } from '../utils';
 import { getAppColor, useFaviconColors, AppIcon } from './AppIcons';
-import { DeviceIcon, guessIcon } from './DeviceIcon';
+import { ClientIcon, type ClientRef } from './ClientIcon';
 import { pollIntervalFor } from './TimeRangeSelector';
 import { useLiveWindow, toLiveSeries } from '../hooks/useLive';
 import {
@@ -363,19 +363,19 @@ interface TalkerChartProps {
 function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: TalkerChartProps) {
     const [hoveredSeries, setHoveredSeries] = useState<string | null>(null);
     const [windowStart, windowEnd] = useTimelineWindow(hours);
-    const { chartData, talkerNames, colorMap, nameMap, iconMap, totalByKey } = useMemo(() => {
+    const { chartData, talkerNames, colorMap, nameMap, refMap, totalByKey } = useMemo(() => {
         if (!data || data.points.length === 0)
-            return { chartData: [], talkerNames: [] as string[], colorMap: {} as Record<string, string>, nameMap: {} as Record<string, string>, iconMap: {} as Record<string, string>, totalByKey: {} as Record<string, number> };
+            return { chartData: [], talkerNames: [] as string[], colorMap: {} as Record<string, string>, nameMap: {} as Record<string, string>, refMap: {} as Record<string, ClientRef>, totalByKey: {} as Record<string, number> };
 
         const nm: Record<string, string> = {};
-        const icm: Record<string, string> = {};
+        const refs: Record<string, ClientRef> = {};
         const allKeys: string[] = [];
         const totals: Record<string, number> = {};
         for (const t of data.talkers) {
             // Backend now sends canonical key (hostname) as series name
             const key = t.hostname || t.ip;
             nm[key] = t.hostname || t.ip;
-            icm[key] = (!t.icon || t.icon === 'unknown') ? guessIcon(t.hostname, null) : t.icon;
+            refs[key] = { ip: t.ip, hostname: t.hostname, icon: t.icon };
             allKeys.push(key);
             totals[key] = t.totalBytes;
         }
@@ -392,7 +392,6 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
             colors[key] = key === 'Other' ? '#6b7280' : TALKER_COLORS[i % TALKER_COLORS.length];
         });
         nm['Other'] = 'Other';
-        icm['Other'] = 'unknown';
         totals['Other'] = 0;
 
         const rows = data.points.map(pt => {
@@ -414,7 +413,7 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
         colors['Total'] = style.getPropertyValue('--chart-total-line').trim() || '#ffffff';
         nm['Total'] = 'Total';
         const series = toLiveSeries(rows, timelineBucketMs(hours), zeroRow(names));
-        return { chartData: series, talkerNames: names, colorMap: colors, nameMap: nm, iconMap: icm, totalByKey: totals };
+        return { chartData: series, talkerNames: names, colorMap: colors, nameMap: nm, refMap: refs, totalByKey: totals };
     }, [data, hours]);
 
     if (!data || chartData.length < 2) {
@@ -516,7 +515,7 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
                     >
                         <span className={styles.legendDot} style={{ background: colorMap[key] }} />
                         <span className={styles.legendIcon}>
-                            <DeviceIcon icon={iconMap[key] || 'unknown'} size={14} />
+                            <ClientIcon {...refMap[key]} size={14} />
                         </span>
                         <span className={styles.legendName}>{nameMap[key] || key}</span>
                         <span className={styles.legendBytes}>

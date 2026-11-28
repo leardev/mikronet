@@ -873,6 +873,18 @@
   min-width: 0;
 }
 
+.clientBarIdentity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.clientBarIcon {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
 .clientBarName {
   font-size: 13px;
   color: var(--text-primary);

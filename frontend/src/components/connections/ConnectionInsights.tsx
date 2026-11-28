@@ -28,6 +28,7 @@ import { MdiIcon } from '../MdiIcon';
 import { SegmentedControl, LiveNumber } from '../ui';
 import { useLiveWindow } from '../../hooks/useLive';
 import { AppIcon, AsnIcon } from '../AppIcons';
+import { ClientIcon } from '../ClientIcon';
 import { formatBytes, formatBitsPerSec, DOWNLOAD_COLOR, UPLOAD_COLOR } from '../../utils';
 import {
   clientKey,
@@ -94,7 +95,6 @@ export interface ConnectionInsightsProps {
   newFlowCount: number;
   /** What the trend charts cover — they follow only the client filter, never the table filters. */
   trendScope: string;
-  renderClientIcon: (c: ActiveConnectionDto) => ReactNode;
   selected: {
     applications: ReadonlySet<string>;
     clients: ReadonlySet<string>;
@@ -190,7 +190,7 @@ export function ConnectionInsights(props: ConnectionInsightsProps) {
               metric={metric}
               selected={props.selected.clients}
               onToggle={props.onToggleClient}
-              icon={item => props.renderClientIcon(item.sample)}
+              icon={item => <ClientIcon mac={item.sample.clientMac} ip={item.sample.clientIp} hostname={item.sample.clientName} icon={item.sample.clientIcon} router={item.sample.isRouterOriginated} size={14} />}
             />
             <BreakdownCard
               title="Countries"

@@ -7,7 +7,7 @@ This application recreates the **Ubiquiti UniFi Network Server** experience for 
 ## Architecture
 
 - **Frontend:** React (TypeScript) with Vite, styled-components or CSS modules following the UniFi design system
-- **Backend:** .NET 10 Web API (C#)
+- **Backend:** .NET 11 Web API (C#)
 - **Database:** PostgreSQL via Entity Framework Core (code-first migrations)
 - **Communication:** REST API (JSON), with potential for SignalR for real-time updates
 - **Device Communication:** Mikrotik RouterOS API (port 8728/8729) and SwitchOS API

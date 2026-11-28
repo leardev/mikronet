@@ -1,6 +1,6 @@
 # Environment for running the e2e suite locally, mirroring the e2e-tests CI job.
 # Contains only tooling; the repo is bind-mounted at runtime by run-e2e.sh.
-FROM mcr.microsoft.com/dotnet/sdk:10.0
+FROM mcr.microsoft.com/dotnet/sdk:11.0
 
 ARG PLAYWRIGHT_VERSION
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright

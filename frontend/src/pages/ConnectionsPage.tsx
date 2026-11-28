@@ -3,12 +3,12 @@ import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { api, type ActiveConnectionDto, type ClassificationExplainDto, type ClientDto } from '../api';
+import { api, type ActiveConnectionDto, type ClassificationExplainDto } from '../api';
 import { Card, EmptyState, SkeletonTable, NumberStepper, SearchInput, Button, Select } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiRouter, mdiEarth, mdiFlagOffOutline, mdiBug, mdiAlert, mdiAlertOctagon, mdiInformationOutline } from '@mdi/js';
+import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiEarth, mdiFlagOffOutline, mdiBug, mdiAlert, mdiAlertOctagon, mdiInformationOutline } from '@mdi/js';
 import { AppIcon, FaviconImg, AsnIcon, isProtocolIcon } from '../components/AppIcons';
-import { DeviceIcon, effectiveIcon } from '../components/DeviceIcon';
+import { ClientIcon, useClientDirectory, clientDisplayName, type ClientDirectory, type ClientRef } from '../components/ClientIcon';
 import { formatBytes, formatBitsPerSec, buildFaviconDomains, asnToFaviconDomain } from '../utils';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
@@ -95,49 +95,19 @@ function formatSeconds(seconds: number | null): string {
   return `${Math.floor(seconds / 86400)}d ${Math.floor((seconds % 86400) / 3600)}h`;
 }
 
-type ClientInfo = { icon: string; name: string };
-type ClientLookup = { byMac: Map<string, ClientInfo>; byIp: Map<string, ClientInfo> };
-
-/**
- * Real client names and icons (matching the Clients page): explicit user-set icon, or the same
- * hostname/vendor guess the Clients page falls back to. Keyed by MAC (primary) and IP
- * (secondary, for hosts without a MAC match e.g. some IPv6-only entries).
- */
-function buildClientLookup(clientsList: ClientDto[] | undefined): ClientLookup {
-  const byMac = new Map<string, ClientInfo>();
-  const byIp = new Map<string, ClientInfo>();
-  for (const c of clientsList ?? []) {
-    const info: ClientInfo = {
-      icon: effectiveIcon(c),
-      name: c.displayName ?? c.hostname ?? c.macAddress,
-    };
-    byMac.set(c.macAddress.toUpperCase(), info);
-    if (c.ipAddress) byIp.set(c.ipAddress, info);
-    if (c.ipv6Address) {
-      for (const ip6 of c.ipv6Address.split(',').map(s => s.trim()).filter(Boolean)) byIp.set(ip6, info);
-    }
-  }
-  return { byMac, byIp };
-}
+type ClientLookup = ClientDirectory;
 
 /**
  * Internet traffic: the peer has a public address that is not one of our own clients. The second
  * check matters for IPv6, where LAN hosts carry global addresses and talk to each other over them.
  */
 function isExternal(conn: ActiveConnectionDto, map: ClientLookup): boolean {
-  return isPublicIp(conn.peerIp) && !map.byIp.has(conn.peerIp);
+  return isPublicIp(conn.peerIp) && !map.hasIp(conn.peerIp);
 }
 
-function lookupClient(conn: ActiveConnectionDto, map: ClientLookup): ClientInfo | undefined {
-  if (conn.clientMac) {
-    const info = map.byMac.get(conn.clientMac.toUpperCase());
-    if (info) return info;
-  }
-  return map.byIp.get(conn.clientIp);
-}
-
-function resolveClientIcon(conn: ActiveConnectionDto, map: ClientLookup): string {
-  return lookupClient(conn, map)?.icon ?? conn.clientIcon ?? 'unknown';
+/** Everything a flow knows about its client, for ClientIcon and the directory lookup. */
+function clientRef(conn: ActiveConnectionDto): ClientRef {
+  return { mac: conn.clientMac, ip: conn.clientIp, hostname: conn.clientName, icon: conn.clientIcon };
 }
 
 function destinationLabel(c: ActiveConnectionDto): string {
@@ -226,12 +196,8 @@ export function ConnectionsPage() {
   });
 
   // Real client roster (same source the Clients page uses) so filter/row icons match exactly.
-  const { data: clientsList } = useQuery({
-    queryKey: ['clients'],
-    queryFn: () => api.getClients(),
-    staleTime: 30 * 1000,
-  });
-  const clientLookup = useMemo(() => buildClientLookup(clientsList), [clientsList]);
+  const clientLookup = useClientDirectory();
+  const clientsList = clientLookup.clients;
 
   // External Only scopes the whole page — table, insights and trends — like on the other pages
   const scopedData = useMemo(
@@ -252,7 +218,11 @@ export function ConnectionsPage() {
   const connections = useMemo(() => {
     const rows = scopedData ?? [];
     if (rows.every(c => c.clientName)) return rows;
-    return rows.map(c => (c.clientName ? c : { ...c, clientName: lookupClient(c, clientLookup)?.name ?? null }));
+    return rows.map(c => {
+      if (c.clientName) return c;
+      const known = clientLookup.find(clientRef(c));
+      return { ...c, clientName: known ? clientDisplayName(known) : null };
+    });
   }, [scopedData, clientLookup]);
 
   // Detections come from the backend IDS, which sees the router's whole connection table rather
@@ -290,18 +260,16 @@ export function ConnectionsPage() {
       if (c.ipAddress) addresses.add(c.ipAddress);
       for (const ip6 of c.ipv6Address?.split(',').map(s => s.trim()).filter(Boolean) ?? []) addresses.add(ip6);
       map.set(c.macAddress.toUpperCase(), {
-        label: c.displayName ?? c.hostname ?? c.macAddress,
+        label: clientDisplayName(c),
         addresses,
-        icon: <DeviceIcon icon={effectiveIcon(c)} size={14} />,
+        icon: <ClientIcon client={c} size={14} />,
       });
     }
     for (const c of connections) {
       const key = clientKey(c);
       let entry = map.get(key);
       if (!entry) {
-        const icon = c.isRouterOriginated
-          ? <MdiIcon path={mdiRouter} size={14} />
-          : <DeviceIcon icon={resolveClientIcon(c, clientLookup)} size={14} />;
+        const icon = <ClientIcon {...clientRef(c)} router={c.isRouterOriginated} size={14} />;
         entry = { label: c.clientName ?? c.clientMac ?? c.clientIp, addresses: new Set(), icon };
         map.set(key, entry);
       }
@@ -316,8 +284,8 @@ export function ConnectionsPage() {
     // Keep a filtered-out client selectable even once its last flow expires
     for (const key of clientFilter) {
       if (!map.has(key)) {
-        const known = clientLookup.byMac.get(key.toUpperCase()) ?? clientLookup.byIp.get(key);
-        options.push({ value: key, label: known?.name ?? key, sublabel: known ? key : undefined });
+        const known = clientLookup.find({ mac: key, ip: key });
+        options.push({ value: key, label: known ? clientDisplayName(known) : key, sublabel: known ? key : undefined });
       }
     }
     return options.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
@@ -577,9 +545,6 @@ export function ConnectionsPage() {
         detections={detections}
         newFlowCount={newFlowCount}
         trendScope={`${clientFilterParam.length === 0 ? 'all clients' : clientFilterParam.length === 1 ? '1 client' : `${clientFilterParam.length} clients`}${externalOnly ? ', internet only' : ''}`}
-        renderClientIcon={c => (c.isRouterOriginated
-          ? <MdiIcon path={mdiRouter} size={14} />
-          : <DeviceIcon icon={resolveClientIcon(c, clientLookup)} size={14} />)}
         selected={{ applications: applicationFilter, clients: clientFilter, countries: countryFilter, asns: asnFilter }}
         onToggleApplication={app => toggleIn(applicationFilter, app, setApplicationFilter)}
         onToggleClient={key => toggleIn(clientFilter, key, setClientFilter)}
@@ -636,7 +601,6 @@ export function ConnectionsPage() {
                     key={c.id}
                     conn={c}
                     columns={columns}
-                    clientLookup={clientLookup}
                     isClientFiltered={clientFilter.has(clientKey(c))}
                     isNew={isNewFlow(tracking, c.id, now)}
                     flag={flagsById.get(c.id)}
@@ -664,10 +628,9 @@ const FLAG_ICONS: Record<DetectionSeverity, { path: string; className: string }>
   info: { path: mdiInformationOutline, className: styles.flagInfo },
 };
 
-function ConnectionRow({ conn, columns, clientLookup, isClientFiltered, isNew, flag, onSelectClient }: {
+function ConnectionRow({ conn, columns, isClientFiltered, isNew, flag, onSelectClient }: {
   conn: ActiveConnectionDto;
   columns: readonly { id: SortKey; label: string; align?: 'right' }[];
-  clientLookup: ClientLookup;
   isClientFiltered: boolean;
   isNew: boolean;
   flag: RowFlag | undefined;
@@ -722,9 +685,7 @@ function ConnectionRow({ conn, columns, clientLookup, isClientFiltered, isNew, f
                   ? 'Clear client filter'
                   : `Show only ${clientLabel(conn)}${conn.clientMac ? ` · ${conn.clientMac}` : ''}`}
               >
-                {conn.isRouterOriginated
-                  ? <MdiIcon path={mdiRouter} size={14} className={styles.rowIcon} />
-                  : <DeviceIcon icon={resolveClientIcon(conn, clientLookup)} size={14} className={styles.rowIcon} />}
+                <ClientIcon {...clientRef(conn)} router={conn.isRouterOriginated} size={14} className={styles.rowIcon} />
                 <span className={styles.clientName}>{conn.clientName ?? conn.clientIp}</span>
                 {conn.clientName && <span className={styles.subtle}>{conn.clientIp}</span>}
               </button>
