@@ -1,0 +1,252 @@
+import type { Page } from '@playwright/test';
+import { test, expect, apiRequest, dialog, expectSortableColumns, navigateTo, unique } from './fixtures';
+
+// Settings that change what other pages show (modules, device list, instance name, purges) are covered
+// by destructive.spec.ts, which runs after everything else.
+test.describe.configure({ mode: 'serial' });
+
+async function openSettings(page: Page, tab: string) {
+  await navigateTo(page, '/settings');
+  const t = page.getByRole('tab', { name: tab, exact: true });
+  await t.click();
+  await expect(t).toHaveAttribute('aria-selected', 'true');
+}
+
+test('every tab opens and is kept in the URL', async ({ page }) => {
+  await navigateTo(page, '/settings');
+  for (const [tab, id, heading] of [
+    ['General', 'general', 'Instance'],
+    ['Devices', 'devices', 'Add Device'],
+    ['Modules', 'modules', 'Modules'],
+    ['Traffic', 'traffic', 'Traffic Classification'],
+    ['Data Retention', 'retention', 'Retention Periods'],
+    ['Authentication', 'auth', 'OIDC Authentication'],
+    ['Alerts', 'alerts', 'Alert Rules'],
+    ['Audit Log', 'audit', 'Audit Log'],
+  ]) {
+    await page.getByRole('tab', { name: tab, exact: true }).click();
+    // Devices is the default tab and leaves the URL clean
+    if (id === 'devices') await expect(page).not.toHaveURL(/tab=/);
+    else await expect(page).toHaveURL(new RegExp(`tab=${id}`));
+    await expect(page.locator('main')).toContainText(heading);
+  }
+  await page.reload();
+  await expect(page.getByRole('tab', { name: 'Audit Log', exact: true })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('general: save is only enabled for a changed name', async ({ page }) => {
+  await openSettings(page, 'General');
+  const name = page.getByLabel('Instance name');
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toBeDisabled();
+  const current = await name.inputValue();
+  await name.fill(`${current} x`);
+  await expect(save).toBeEnabled();
+  await name.fill(current);
+  await expect(save).toBeDisabled();
+});
+
+test('devices: sort every column', async ({ page }) => {
+  await openSettings(page, 'Devices');
+  await expectSortableColumns(page.locator('main table').first(),
+    ['Status', 'Name', 'Source', 'Type', 'IP Address', 'MAC Address', 'Model', 'Firmware', 'CPU', 'Uptime']);
+});
+
+test('devices: every add dialog opens and cancels', async ({ page }) => {
+  await openSettings(page, 'Devices');
+  for (const [item, title, placeholder] of [
+    ['RouterOS', 'Add RouterOS Device', 'Core Router'],
+    ['TP-Link Switch', 'Add TP-Link Switch', 'Office Switch'],
+    ['SwitchOS', 'Add SwitchOS Device', 'Core Switch'],
+  ]) {
+    await page.getByRole('button', { name: 'Add Device' }).click();
+    await page.getByRole('button', { name: item, exact: true }).click();
+    const d = dialog(page, title);
+    await expect(d.getByLabel('Name', { exact: true })).toHaveAttribute('placeholder', placeholder);
+    await d.getByRole('button', { name: 'Cancel' }).click();
+    await expect(d).toHaveCount(0);
+  }
+
+  // The menu closes on an outside click
+  await page.getByRole('button', { name: 'Add Device' }).click();
+  await expect(page.getByRole('button', { name: 'UniFi Controller' })).toBeVisible();
+  await page.locator('main h1').click();
+  await expect(page.getByRole('button', { name: 'UniFi Controller' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Add Device' }).click();
+  await page.getByRole('button', { name: 'UniFi Controller' }).click();
+  const unifi = dialog(page, 'Add UniFi Controller');
+  await expect(unifi.getByRole('button', { name: 'Save & Connect' })).toBeDisabled();
+  await unifi.getByLabel('API Host').fill('https://127.0.0.1:1');
+  await unifi.getByLabel('API Key').fill('e2e');
+  await expect(unifi.getByRole('button', { name: 'Save & Connect' })).toBeEnabled();
+  await unifi.getByRole('button', { name: 'Cancel' }).click();
+  await expect(unifi).toHaveCount(0);
+});
+
+test('devices: RouterOS interface lists can only be fetched with credentials', async ({ page }) => {
+  await openSettings(page, 'Devices');
+  await page.getByRole('button', { name: 'Add Device' }).click();
+  await page.getByRole('button', { name: 'RouterOS', exact: true }).click();
+  const d = dialog(page, 'Add RouterOS Device');
+  const fetch = d.getByRole('button', { name: 'Fetch Interface Lists' });
+  await expect(fetch).toBeDisabled();
+  await expect(d).toContainText('Fill Host, Port, Username and Password first');
+  // An unreachable address: the e2e backend has no route to any device anyway
+  await d.getByLabel('Host / IP').fill('127.0.0.1');
+  await d.getByLabel('API Port').fill('1');
+  await d.getByLabel('Password').fill('secret');
+  await expect(fetch).toBeEnabled();
+  await d.getByRole('button', { name: 'Cancel' }).click();
+});
+
+test('devices: the edit dialog shows the device and cancels', async ({ page }) => {
+  await openSettings(page, 'Devices');
+  const row = page.locator('main table tbody tr').filter({ hasText: 'Office Switch' });
+  await row.getByRole('button', { name: 'Edit' }).click();
+  const d = page.getByRole('dialog', { name: /^Edit .* — Office Switch$/ });
+  await expect(d.getByLabel('Name', { exact: true })).toHaveValue('Office Switch');
+  await expect(d.getByLabel('Password')).toHaveAttribute('placeholder', 'Leave blank to keep current');
+  await d.getByRole('button', { name: 'Cancel' }).click();
+  await expect(d).toHaveCount(0);
+});
+
+test('modules and traffic: every module and DNS enrichment has a switch', async ({ page }) => {
+  await openSettings(page, 'Modules');
+  for (const m of ['Clients', 'Traffic', 'Connections', 'Security', 'Map', 'Topology', 'DNS', 'Watchdog', 'Logs', 'Reports']) {
+    await expect(page.getByRole('switch', { name: `${m} module` })).toBeChecked();
+  }
+  await page.getByRole('tab', { name: 'Traffic', exact: true }).click();
+  await expect(page.getByRole('switch', { name: 'DNS enrichment' })).toBeVisible();
+});
+
+test('traffic: Cloudflare form validates and tests the connection', async ({ page }) => {
+  await openSettings(page, 'Traffic');
+  const test_ = page.getByRole('button', { name: 'Test Connection' });
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await expect(test_).toBeDisabled();
+  await expect(save).toBeDisabled();
+  await page.getByLabel('Account ID').fill('e2e-account');
+  await page.getByLabel('API Token').fill('e2e-token');
+  await expect(save).toBeEnabled();
+  await test_.click();
+  // No internet in the e2e stack, so the check fails
+  await expect(page.locator('main')).toContainText('Connection failed');
+});
+
+test('retention: steppers save, confirmations cancel', async ({ page }) => {
+  await openSettings(page, 'Data Retention');
+  const input = page.getByRole('spinbutton', { name: 'Router Logs' });
+  const before = Number(await input.inputValue());
+  const stepper = input.locator('xpath=..');
+  let save = apiRequest(page, '/api/v1/settings', 'PUT');
+  await stepper.getByRole('button', { name: 'Increase' }).click();
+  await save;
+  await expect(input).toHaveValue(String(before + 1));
+  save = apiRequest(page, '/api/v1/settings', 'PUT');
+  await stepper.getByRole('button', { name: 'Decrease' }).click();
+  await save;
+  await expect(input).toHaveValue(String(before));
+
+  for (const [open, confirm] of [['Reset All Stats', 'Confirm Reset'], ['Reset Clients', 'Confirm Reset'], ['Purge All', 'Confirm Purge']]) {
+    await page.getByRole('button', { name: open, exact: true }).click();
+    await expect(page.getByRole('button', { name: confirm })).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page.getByRole('button', { name: open, exact: true })).toBeVisible();
+  }
+});
+
+test('authentication: editing enables saving', async ({ page }) => {
+  await openSettings(page, 'Authentication');
+  const save = page.getByRole('button', { name: 'Save Configuration' });
+  await expect(save).toBeDisabled();
+  const enabled = page.getByRole('checkbox', { name: /^Enabled/ });
+  await enabled.click();
+  await expect(page.locator('main')).toContainText('Authentication required');
+  await expect(save).toBeEnabled();
+  await enabled.click();
+  await expect(page.locator('main')).toContainText('Bootstrap mode (no auth)');
+  for (const placeholder of ['https://auth.example.com/application/o/myapp', 'my-app-client-id', 'groups', 'network-admins, infra-team', 'network-viewers, all-staff']) {
+    await page.getByPlaceholder(placeholder).fill('e2e');
+  }
+  await expect(save).toBeEnabled();
+});
+
+test('alerts: add, toggle, edit and delete a rule', async ({ page }) => {
+  await openSettings(page, 'Alerts');
+  await page.getByRole('button', { name: 'Add Rule' }).click();
+  const add = dialog(page, 'Add Alert Rule');
+  await expect(add.getByRole('button', { name: 'Create' }).or(add.getByRole('button', { name: 'Save' }))).toBeDisabled();
+  const name = unique('e2e alert');
+  await add.getByLabel('Name', { exact: true }).fill(name);
+  await add.getByLabel('Event Type').selectOption('IdsIncident');
+  await expect(add.getByLabel('Minimum severity')).toBeVisible();
+  await add.getByLabel('Event Type').selectOption('HighCpu');
+  await add.getByLabel('Threshold (optional)').fill('90');
+  await add.getByLabel('Channel').selectOption('Webhook');
+  await add.getByLabel('Cooldown (minutes)').fill('30');
+  await add.getByRole('button', { name: 'Create' }).or(add.getByRole('button', { name: 'Save' })).click();
+  await expect(add).toHaveCount(0);
+
+  const row = page.locator('main table tbody tr').filter({ hasText: name });
+  await expect(row).toContainText('HighCpu');
+  await expect(row).toContainText('Webhook');
+  await row.getByRole('switch', { name: 'Disable' }).click();
+  await expect(row.getByRole('switch', { name: 'Enable' })).toBeVisible();
+
+  await row.getByRole('button', { name: 'Edit' }).click();
+  const edit = dialog(page, 'Edit Alert Rule');
+  await expect(edit.getByLabel('Name', { exact: true })).toHaveValue(name);
+  await edit.getByLabel('Name', { exact: true }).fill(`${name} edited`);
+  await edit.getByRole('button', { name: 'Save' }).or(edit.getByRole('button', { name: 'Update' })).click();
+  const edited = page.locator('main table tbody tr').filter({ hasText: `${name} edited` });
+  await expect(edited).toBeVisible();
+  await edited.getByRole('button', { name: 'Delete' }).click();
+  await expect(edited).toHaveCount(0);
+});
+
+test('alerts: the add dialog cancels', async ({ page }) => {
+  await openSettings(page, 'Alerts');
+  await page.getByRole('button', { name: 'Add Rule' }).click();
+  await dialog(page, 'Add Alert Rule').getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog(page, 'Add Alert Rule')).toHaveCount(0);
+});
+
+test('alerts: channel sections expand, save and test', async ({ page }) => {
+  await openSettings(page, 'Alerts');
+  for (const [title, field] of [['Email (SMTP)', 'SMTP Host'], ['Webhook', 'Webhook URL'], ['Telegram', 'Bot Token']]) {
+    await page.getByText(title, { exact: true }).click();
+    await expect(page.getByLabel(field)).toBeVisible();
+  }
+  // Only one section is open at a time
+  await expect(page.getByLabel('Webhook URL')).toHaveCount(0);
+  await page.getByText('Telegram', { exact: true }).click();
+  await expect(page.getByLabel('Bot Token')).toHaveCount(0);
+
+  await page.getByText('Webhook', { exact: true }).click();
+  const url = page.getByLabel('Webhook URL');
+  const original = await url.inputValue();
+  await url.fill('http://192.0.2.1/e2e-hook');
+  const save = apiRequest(page, '/api/v1/alerts/settings', 'PUT');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await save;
+  const test_ = apiRequest(page, '/api/v1/alerts/test', 'POST');
+  await page.getByRole('button', { name: 'Test', exact: true }).click();
+  await test_;
+  await url.fill(original);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Notification History')).toBeVisible();
+});
+
+test('audit log lists recent changes and pages through them', async ({ page }) => {
+  await openSettings(page, 'Audit Log');
+  const rows = page.locator('main table tbody tr');
+  await expect(rows.first()).toBeVisible();
+  const next = page.getByRole('button', { name: 'Next page' });
+  if (await next.count() && await next.isEnabled()) {
+    await next.click();
+    await expect(page.locator('main')).toContainText(/Page 2 of \d+/);
+    await page.getByRole('button', { name: 'Previous page' }).click();
+    await expect(page.locator('main')).toContainText(/Page 1 of \d+/);
+  }
+});

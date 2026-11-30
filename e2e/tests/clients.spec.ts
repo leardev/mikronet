@@ -1,0 +1,93 @@
+import type { Page } from '@playwright/test';
+import {
+  test,
+  expect,
+  apiRequest,
+  exerciseTimeRange,
+  expectDownload,
+  expectSortableColumns,
+  navigateTo,
+} from './fixtures';
+
+const rows = (page: Page) => page.locator('main table tbody tr');
+
+test.beforeEach(async ({ page }) => {
+  await navigateTo(page, '/clients');
+  await expect(rows(page)).toHaveCount(12);
+});
+
+test('search filters by name, IP and MAC and can be cleared', async ({ page }) => {
+  const search = page.getByRole('searchbox', { name: /Search by IP/ });
+  for (const term of ['Gaming', '192.168.1.110', 'DE:AD:BE:EF:00:0C']) {
+    await search.fill(term);
+    await expect(rows(page)).toHaveCount(1);
+  }
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await expect(search).toHaveValue('');
+  await expect(rows(page)).toHaveCount(12);
+});
+
+test('source filter narrows the list', async ({ page }) => {
+  const source = page.locator('main select').first();
+  await source.selectOption('UniFi');
+  await expect(rows(page)).toHaveCount(0);
+  await source.selectOption('Mikrotik');
+  await expect(rows(page)).toHaveCount(12);
+  await source.selectOption('');
+});
+
+test('external-only toggle, time range and refresh', async ({ page }) => {
+  const external = page.getByRole('button', { name: 'External Only' });
+  await external.click();
+  await expect(external).toHaveClass(/active/);
+  await external.click();
+  await expect(external).not.toHaveClass(/active/);
+  await exerciseTimeRange(page);
+  const request = apiRequest(page, '/api/v1/clients');
+  await page.getByRole('button', { name: 'Refresh data' }).click();
+  await request;
+});
+
+test('export menu downloads CSV and JSON', async ({ page }) => {
+  await page.getByRole('button', { name: 'Export' }).click();
+  await expectDownload(page, page.getByRole('link', { name: /CSV/ }), /clients\.csv/);
+  await page.getByRole('button', { name: 'Export' }).click();
+  await expectDownload(page, page.getByRole('link', { name: /JSON/ }), /clients\.json/);
+});
+
+test('table sorts by every column', async ({ page }) => {
+  await expectSortableColumns(page.locator('main table'), [
+    'Name', 'Vendor', 'Connection', 'IP Address', 'Activity', 'Total', 'Download', 'Upload',
+  ]);
+});
+
+test('row opens the detail panel with all tabs; expand, collapse and close', async ({ page }) => {
+  await rows(page).filter({ hasText: 'Gaming PC' }).click();
+  const panel = page.locator('[class*="detail"]').filter({ hasText: 'Gaming PC' }).first();
+  await expect(panel).toBeVisible();
+  for (const tab of ['Traffic', 'Details', 'Sessions', 'Overview']) {
+    const t = page.getByRole('tab', { name: tab, exact: true });
+    await t.click();
+    await expect(t).toHaveAttribute('aria-selected', 'true');
+  }
+  await expect(page.getByText('Display Name')).toBeVisible();
+  await page.getByRole('button', { name: 'Expand panel' }).click();
+  await page.getByRole('button', { name: 'Collapse panel' }).click();
+  await expect(page.getByRole('button', { name: 'Expand panel' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Sessions' })).toHaveCount(0);
+});
+
+test('clicking the selected row again closes the panel', async ({ page }) => {
+  const row = rows(page).filter({ hasText: 'iPad Air' });
+  await row.click();
+  await expect(page.getByRole('tab', { name: 'Overview' })).toBeVisible();
+  await row.click();
+  await expect(page.getByRole('tab', { name: 'Overview' })).toHaveCount(0);
+});
+
+test('sessions tab lists the seeded connection history', async ({ page }) => {
+  await rows(page).filter({ hasText: 'MacBook Pro' }).click();
+  await page.getByRole('tab', { name: 'Sessions', exact: true }).click();
+  await expect(page.locator('main')).toContainText(/Connection History — \d+ active \/ \d+ total/);
+});

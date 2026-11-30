@@ -1,17 +1,6 @@
-import { test, expect, navigateTo } from './fixtures';
+import { PAGES, expect, navigateTo, test } from './fixtures';
 
-const pages: [name: string, path: string][] = [
-  ['Dashboard', '/'],
-  ['Clients', '/clients'],
-  ['Traffic', '/traffic'],
-  ['Map', '/map'],
-  ['Topology', '/topology'],
-  ['DNS', '/dns'],
-  ['Latency', '/latency'],
-  ['Settings', '/settings'],
-];
-
-for (const [name, path] of pages) {
+for (const [name, path] of PAGES) {
   test.describe(name, () => {
     test.beforeEach(async ({ page }) => {
       await navigateTo(page, path);

@@ -13,12 +13,6 @@ test('traffic page shows an export button', async ({ page }) => {
   await expect(exportButton(page).first()).toBeVisible();
 });
 
-test('latency page shows an export button if it has one', async ({ page }) => {
-  await navigateTo(page, '/latency');
-  // The latency page may not have export functionality
-  if ((await exportButton(page).count()) > 0) await expect(exportButton(page).first()).toBeVisible();
-});
-
 test('export button opens a dropdown', async ({ page }) => {
   await navigateTo(page, '/clients');
   await exportButton(page).first().click();

@@ -77,9 +77,18 @@ test('Traffic tab shows the DNS enrichment toggle', async ({ page }) => {
   await expect(page.locator("[class*='switch'], [role='switch'], input[type='checkbox']").first()).toBeVisible();
 });
 
-test('UniFi Integration tab shows the config form', async ({ page }) => {
-  if ((await settingsTab(page, 'UniFi Integration').count()) === 0) return;
-  await clickSettingsTab(page, 'UniFi Integration');
-  await expect(page.locator("form, [class*='config'], [class*='status']").first()).toBeVisible();
+for (const tab of ['General', 'Modules', 'Authentication', 'Alerts', 'Audit Log']) {
+  test(`${tab} tab fits the screen`, async ({ page }) => {
+    await clickSettingsTab(page, tab);
+    await expect(settingsTab(page, tab)).toHaveAttribute('aria-selected', 'true');
+    await expectNoHorizontalOverflow(page);
+  });
+}
+
+test('UniFi controller dialog fits the screen', async ({ page }) => {
+  await clickSettingsTab(page, 'Devices');
+  await page.getByRole('button', { name: 'Add Device' }).click();
+  await page.getByRole('button', { name: 'UniFi Controller' }).click();
+  await expect(page.getByRole('dialog', { name: 'Add UniFi Controller' })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });

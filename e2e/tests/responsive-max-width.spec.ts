@@ -1,22 +1,10 @@
-import { test, expect, waitForContent } from './fixtures';
-
-const pages: [name: string, path: string][] = [
-  ['Dashboard', '/'],
-  ['Clients', '/clients'],
-  ['Devices', '/devices'],
-  ['Traffic', '/traffic'],
-  ['DNS', '/dns'],
-  ['Map', '/map'],
-  ['Logs', '/logs'],
-  ['Topology', '/topology'],
-  ['Settings', '/settings'],
-];
+import { PAGES, expect, test, waitForContent } from './fixtures';
 
 const widths = [768, 1024, 1280, 1440, 1920];
 const elementCheckWidths = new Set([768, 1024, 1440]);
 const gridCheckWidth = 768;
 
-for (const [name, path] of pages) {
+for (const [name, path] of PAGES) {
   // Loads the page fresh at each width (layout must be right on first render, not only after a
   // resize) and runs every layout check against that load.
   test(`${name} layout fits the viewport at all widths`, async ({ page }) => {

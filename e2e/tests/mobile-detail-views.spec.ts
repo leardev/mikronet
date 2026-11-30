@@ -122,12 +122,12 @@ test.describe('settings detail', () => {
     }
   });
 
-  test('UniFi integration inputs use the available width', async ({ page }) => {
+  test('UniFi controller inputs use the available width', async ({ page }) => {
     await navigateTo(page, '/settings');
-    if ((await page.getByRole('tab', { name: 'UniFi Integration', exact: true }).count()) === 0) return;
-
-    await clickSettingsTab(page, 'UniFi Integration');
-    const inputs = page.locator('input, select');
+    await clickSettingsTab(page, 'Devices');
+    await page.getByRole('button', { name: 'Add Device' }).click();
+    await page.getByRole('button', { name: 'UniFi Controller' }).click();
+    const inputs = page.getByRole('dialog', { name: 'Add UniFi Controller' }).locator('input, select');
     const viewport = page.viewportSize()!;
     const count = Math.min(await inputs.count(), 3);
     for (let i = 0; i < count; i++) {

@@ -143,7 +143,7 @@ export async function navigateMobile(page: Page, linkName: string): Promise<void
     }
   }
 
-  await page.getByRole('link', { name: linkName }).click();
+  await page.getByRole('navigation').getByRole('link', { name: linkName, exact: true }).click();
   await waitForLoading(page);
   await page.waitForTimeout(300);
 }
@@ -180,3 +180,91 @@ export async function expectAllFitViewport(page: Page, locator: Locator, label: 
     if (box && box.width > 0) await expectFitsViewport(page, locator.nth(i), `${label} ${i}`);
   }
 }
+
+// ── Interaction helpers shared by the page specs ──
+
+/** Clicks every time-range preset and the custom range, checking that each becomes the active one. */
+export async function exerciseTimeRange(page: Page, scope: Locator = page.locator('main')): Promise<void> {
+  for (const label of ['10m', '1h', '3h', '6h', '1w', '1d']) {
+    const button = scope.getByRole('button', { name: label, exact: true }).first();
+    await button.click();
+    await expect(button).toHaveClass(/active/);
+  }
+  const custom = scope.getByRole('button', { name: 'Custom range' }).first();
+  await custom.click();
+  await expect(page.getByText('From', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(custom).toHaveClass(/active/);
+  // Back to the default so later steps see the usual data
+  await scope.getByRole('button', { name: '1d', exact: true }).first().click();
+}
+
+/** The `d` of the sort chevron in a column header, or null while the column is not sorted. */
+async function sortIcon(header: Locator): Promise<string | null> {
+  const path = header.locator('svg path').first();
+  return (await path.count()) ? path.getAttribute('d') : null;
+}
+
+/** Clicks each sortable header twice: the column becomes sorted and the direction flips. */
+export async function expectSortableColumns(table: Locator, headers: string[]): Promise<void> {
+  for (const name of headers) {
+    const header = table.getByRole('columnheader', { name, exact: true });
+    await header.click();
+    await expect.poll(() => sortIcon(header), { message: `${name} shows a sort direction` }).not.toBeNull();
+    const first = await sortIcon(header);
+    await header.click();
+    await expect.poll(() => sortIcon(header), { message: `${name} flips its sort direction` }).not.toBe(first);
+  }
+}
+
+/** Text of the given column (0-based) in every body row. */
+export async function columnTexts(table: Locator, index: number): Promise<string[]> {
+  return table.locator('tbody tr').evaluateAll(
+    (rows, i) => rows.map(r => (r.children[i] as HTMLElement | undefined)?.innerText.trim() ?? ''),
+    index,
+  );
+}
+
+/** Opens a filter dropdown (FilterCombobox / ColumnPicker) by its button label. */
+export async function openDropdown(page: Page, label: string): Promise<Locator> {
+  await page.getByRole('button', { name: label, exact: true }).first().click();
+  const panel = page.locator('[class*="_panel_"]').filter({ has: page.locator('[class*="_panelTitle_"]') }).last();
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+export function dialog(page: Page, name: string): Locator {
+  return page.getByRole('dialog', { name });
+}
+
+/** Resolves when the app requests the API path (prefix match, ignoring the query string). */
+export function apiRequest(page: Page, path: string, method = 'GET') {
+  return page.waitForRequest(r => r.method() === method && new URL(r.url()).pathname.startsWith(path), { timeout: 10_000 });
+}
+
+/** Clicks and waits for the file download it starts. */
+export async function expectDownload(page: Page, trigger: Locator, filename: RegExp): Promise<void> {
+  const [download] = await Promise.all([page.waitForEvent('download'), trigger.click()]);
+  expect(download.suggestedFilename()).toMatch(filename);
+}
+
+/** A name that differs per run, for rows tests create on the shared backend. */
+export function unique(prefix: string): string {
+  return `${prefix} ${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+}
+
+/** Every page in the sidebar, in sidebar order. */
+export const PAGES: [name: string, path: string][] = [
+  ['Dashboard', '/'],
+  ['Clients', '/clients'],
+  ['Traffic', '/traffic'],
+  ['Connections', '/connections'],
+  ['Security', '/security'],
+  ['Map', '/map'],
+  ['Topology', '/topology'],
+  ['DNS', '/dns'],
+  ['Watchdog', '/watchdog'],
+  ['Logs', '/logs'],
+  ['Reports', '/reports'],
+  ['Settings', '/settings'],
+];

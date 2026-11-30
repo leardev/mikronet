@@ -1,17 +1,6 @@
-import { test, expect, expectFitsViewport, expectNoHorizontalOverflow, expectPageRendered, navigateTo } from './fixtures';
+import { PAGES, expect, expectFitsViewport, expectNoHorizontalOverflow, expectPageRendered, navigateTo, test } from './fixtures';
 
-const pages: [name: string, path: string][] = [
-  ['Dashboard', '/'],
-  ['Clients', '/clients'],
-  ['Traffic', '/traffic'],
-  ['Map', '/map'],
-  ['Settings', '/settings'],
-];
-
-// Pages whose tables intentionally scroll horizontally
-const scrollingTables = new Set(['Settings', 'Clients']);
-
-for (const [name, path] of pages) {
+for (const [name, path] of PAGES) {
   test.describe(name, () => {
     test.beforeEach(async ({ page }) => {
       await navigateTo(page, path);
@@ -29,11 +18,28 @@ for (const [name, path] of pages) {
       await expectFitsViewport(page, page.locator('main'), `${name}: main`);
     });
 
-    test('tables do not overflow', async ({ page }) => {
-      test.skip(scrollingTables.has(name), 'tables scroll horizontally on this page');
-      const tables = page.locator('table');
-      const count = await tables.count();
-      for (let i = 0; i < count; i++) await expectFitsViewport(page, tables.nth(i), `${name}: table ${i}`);
+    test('wide tables scroll inside the viewport', async ({ page }) => {
+      // A table may be wider than the screen only inside a horizontal scroll container that fits it
+      const offenders = await page.evaluate(() => {
+        const vw = document.documentElement.clientWidth;
+        const out: string[] = [];
+        document.querySelectorAll('table').forEach((table, i) => {
+          const rect = table.getBoundingClientRect();
+          if (rect.width === 0 || (rect.left >= -1 && rect.right <= vw + 1)) return;
+          for (let el = table.parentElement; el && el !== document.body; el = el.parentElement) {
+            const overflowX = getComputedStyle(el).overflowX;
+            if (overflowX === 'auto' || overflowX === 'scroll') {
+              const box = el.getBoundingClientRect();
+              if (box.left >= -1 && box.right <= vw + 1) return;
+              out.push(`table ${i}: scroll container is ${Math.round(box.width)}px wide (viewport ${vw})`);
+              return;
+            }
+          }
+          out.push(`table ${i}: ${Math.round(rect.width)}px wide without a scroll container (viewport ${vw})`);
+        });
+        return out;
+      });
+      expect(offenders, `${name}: ${offenders.join('; ')}`).toEqual([]);
     });
 
     test('touch targets are at least 24px', async ({ page }) => {
@@ -64,6 +70,8 @@ for (const [name, path] of pages) {
       const tiny = await page.evaluate(() => {
         let count = 0;
         for (const el of document.querySelectorAll('*')) {
+          // Labels on the zoomable topology canvas scale with the zoom level
+          if (el.closest('.react-flow__viewport')) continue;
           const style = getComputedStyle(el);
           if (el.textContent?.trim() && parseFloat(style.fontSize) < 10 && style.display !== 'none') count++;
         }
