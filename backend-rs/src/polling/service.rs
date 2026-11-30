@@ -102,6 +102,11 @@ impl PollingService {
         self.active_geo.load_full()
     }
 
+    /// Replaces a device's live connection snapshot (demo mode feeds this instead of a router).
+    pub fn publish_connections(&self, device: Uuid, rows: Vec<ActiveConnectionDto>) {
+        self.active_connections.insert(device, (Utc::now(), Arc::new(rows)));
+    }
+
     pub fn active_connections(&self) -> Vec<ActiveConnectionDto> {
         let cutoff = Utc::now() - connection_snapshot_max_age();
         let mut all: Vec<ActiveConnectionDto> = self

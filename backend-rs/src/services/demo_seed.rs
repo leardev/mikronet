@@ -378,6 +378,126 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
         .execute(&mut *tx)
         .await?;
     }
+    // ── DNS queries (the router's syslog feed) and Cloudflare categories for some domains ──
+    #[rustfmt::skip]
+    let domains: [(&str, &[&str]); 12] = [
+        ("www.netflix.com", &["A", "AAAA", "HTTPS"]),
+        ("api.spotify.com", &["A", "AAAA"]),
+        ("www.google.com", &["A", "AAAA", "HTTPS"]),
+        ("github.com", &["A"]),
+        ("steamcommunity.com", &["A"]),
+        ("cdn.discordapp.com", &["A", "AAAA"]),
+        ("graph.facebook.com", &["A", "AAAA"]),
+        ("time.apple.com", &["A"]),
+        ("updates.example-iot.com", &["A", "TXT"]),
+        ("nas.lan", &["A"]),
+        ("xkqzvbnmtrwp.com", &["A"]),
+        ("ocsp.digicert.com", &["A"]),
+    ];
+    for (i, c) in clients.iter().enumerate() {
+        for (j, (domain, types)) in domains.iter().enumerate() {
+            if (i + j) % 3 == 0 {
+                continue;
+            }
+            for k in 0..(1 + (i + j) % 4) {
+                let qtype = types[(i + k) % types.len()];
+                let at = now - Duration::minutes(((i * 37 + j * 11 + k * 5) % 1400) as i64 + 1);
+                sqlx::query(r#"INSERT INTO "DnsQueries" ("Timestamp","ClientIp","Domain","QueryType") VALUES ($1,$2,$3,$4)"#)
+                    .bind(at)
+                    .bind(c.ip)
+                    .bind(domain)
+                    .bind(qtype)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+    }
+    #[rustfmt::skip]
+    let categories: [(&str, &str, Option<&str>); 6] = [
+        ("www.netflix.com", r#"[{"id":96,"name":"Video Streaming","super_category_id":89},{"id":89,"name":"Entertainment"}]"#, Some("Netflix")),
+        ("api.spotify.com", r#"[{"id":90,"name":"Music","super_category_id":89},{"id":89,"name":"Entertainment"}]"#, Some("Spotify")),
+        ("github.com", r#"[{"id":81,"name":"Technology"}]"#, Some("GitHub")),
+        ("steamcommunity.com", r#"[{"id":5,"name":"Gaming"}]"#, Some("Steam")),
+        ("graph.facebook.com", r#"[{"id":122,"name":"Social Networks"}]"#, Some("Facebook")),
+        ("cdn.discordapp.com", r#"[{"id":122,"name":"Social Networks"}]"#, Some("Discord")),
+    ];
+    for (domain, cats, app) in categories {
+        sqlx::query(
+            r#"INSERT INTO "DomainCategoryCache" ("Domain","CategoriesJson","Application","FetchedAt","ExpiresAt")
+               VALUES ($1,$2,$3,$4,$5)"#,
+        )
+        .bind(domain)
+        .bind(cats)
+        .bind(app)
+        .bind(now)
+        .bind(now + Duration::days(7))
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    // ── Security incidents: open, acknowledged and resolved, across severities ──
+    let gaming = &clients[0];
+    let laptop = &clients[5];
+    let nas = &clients[10];
+    #[rustfmt::skip]
+    let incidents: [(&str, &str, i32, &str, String, &C, Option<&str>, Option<i32>, i64, i64, Option<i64>, bool); 5] = [
+        ("scan|demo-gaming|45.9.148.50", "port-scan", 3, "Possible port scan",
+            format!("{} touched 24 ports on 45.9.148.50 without answers", gaming.hostname), gaming, Some("45.9.148.50"), None, 2, 0, None, false),
+        ("doh|demo-laptop", "dns-doh", 1, "DNS over HTTPS resolver",
+            format!("{} talks to the DoH resolver 1.1.1.1", laptop.hostname), laptop, Some("1.1.1.1"), Some(443), 30, 1, None, true),
+        ("smtp|demo-nas", "smtp-outbound", 2, "Outbound SMTP",
+            format!("{} sends mail directly to 203.0.113.25:25", nas.hostname), nas, Some("203.0.113.25"), Some(25), 600, 180, Some(170), false),
+        ("risky|demo-nas|3389", "risky-port", 3, "Risky service exposed: RDP",
+            format!("RDP on {} is reachable from 198.51.100.7", nas.hostname), nas, Some("198.51.100.7"), Some(3389), 1500, 1440, Some(1430), false),
+        ("lateral|demo-laptop", "lateral-movement", 2, "Admin ports on many LAN hosts",
+            format!("{} connected to SSH on 12 LAN hosts", laptop.hostname), laptop, Some("192.168.1.110"), Some(22), 90, 5, None, false),
+    ];
+    for (key, rule, severity, title, detail, c, peer, port, first_min, last_min, resolved_min, acked) in incidents {
+        let evidence = serde_json::json!([{
+            "time": now - Duration::minutes(last_min),
+            "clientIp": c.ip,
+            "peerIp": peer,
+            "port": port,
+            "protocol": "TCP",
+            "note": format!("{title} (demo)"),
+        }]);
+        sqlx::query(
+            r#"INSERT INTO "IdsIncidents" ("Key","RuleId","Severity","Title","Detail","ClientKey","ClientIp","ClientMac","PeerIp","Port","Protocol",
+                   "FirstSeenAt","LastSeenAt","ResolvedAt","HitCount","PeakMetric","EvidenceJson","AcknowledgedAt","AcknowledgedBy","Inbound")
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'TCP',$11,$12,$13,$14,$15,$16,$17,$18,false)"#,
+        )
+        .bind(key)
+        .bind(rule)
+        .bind(severity)
+        .bind(title)
+        .bind(&detail)
+        .bind(c.mac)
+        .bind(c.ip)
+        .bind(c.mac)
+        .bind(peer)
+        .bind(port)
+        .bind(now - Duration::minutes(first_min))
+        .bind(now - Duration::minutes(last_min))
+        .bind(resolved_min.map(|m| now - Duration::minutes(m)))
+        .bind(((first_min - last_min) / 5 + 1) as i32)
+        .bind(Some(24.0))
+        .bind(evidence.to_string())
+        .bind(acked.then_some(now - Duration::minutes(1)))
+        .bind(acked.then_some("demo-admin"))
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    // ── Firmware feed: the Office Switch (7.15.3) is behind stable ──
+    for (channel, version, hours_ago) in [("stable", "7.16.2", 2), ("long-term", "7.16.1", 2), ("stable", "7.16.1", 200)] {
+        sqlx::query(r#"INSERT INTO "FirmwareReleases" ("Channel","Version","CheckedAt") VALUES ($1,$2,$3)"#)
+            .bind(channel)
+            .bind(version)
+            .bind(now - Duration::hours(hours_ago))
+            .execute(&mut *tx)
+            .await?;
+    }
+
     tx.commit().await?;
 
     let (d, c, t, g): (i64, i64, i64, i64) = sqlx::query_as(
@@ -387,6 +507,130 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
     .await?;
     tracing::info!("[DemoSeed] Inserted {d} devices, {c} clients, {t} traffic entries, {g} geo summaries");
     Ok(())
+}
+
+/// Demo mode only: the Connections and Logs pages show live router state, which the demo devices
+/// cannot provide. This keeps a connection snapshot for the seeded router fresh (and runs it through the
+/// IDS like a poll would) and appends router log lines.
+pub async fn run_live(ctx: crate::state::AppCtx) {
+    let router: Option<Uuid> = sqlx::query_scalar(r#"SELECT "Id" FROM "Devices" WHERE "Name" = 'Main Router'"#)
+        .fetch_optional(&ctx.db)
+        .await
+        .ok()
+        .flatten();
+    let Some(router) = router else { return };
+    let clients: Vec<(String, String, String)> =
+        sqlx::query_as(r#"SELECT "IpAddress", "MacAddress", COALESCE("DisplayName", "Hostname", "MacAddress") FROM "Clients" ORDER BY "Id""#)
+            .fetch_all(&ctx.db)
+            .await
+            .unwrap_or_default();
+    if clients.is_empty() {
+        return;
+    }
+    let mut tick: u64 = 0;
+    loop {
+        let now = Utc::now();
+        let rows = demo_connections(router, &clients, tick);
+        let modules = ctx.modules.get().await;
+        if modules.security() {
+            ctx.ext.ids.evaluate_connections(&ctx, router, &rows, now);
+        }
+        if modules.connections() {
+            ctx.ext.polling.publish_connections(router, rows);
+        }
+        if modules.logs() {
+            for entry in demo_log_lines(&clients, tick, now) {
+                ctx.ext.router_logs.push(&ctx, entry);
+            }
+        }
+        tick += 1;
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
+}
+
+/// (application, protocol, port, peer, domain, AS name, country code, country name)
+#[rustfmt::skip]
+const DEMO_FLOWS: [(&str, &str, Option<i32>, &str, Option<&str>, Option<&str>, Option<&str>, Option<&str>); 10] = [
+    ("Netflix", "TCP", Some(443), "45.57.40.1", Some("ipv4-c001.fra001.ix.nflxvideo.net"), Some("NETFLIX-ASN"), Some("US"), Some("United States")),
+    ("YouTube", "UDP", Some(443), "142.250.185.78", Some("rr1---sn-4g5e6nez.googlevideo.com"), Some("GOOGLE"), Some("US"), Some("United States")),
+    ("DNS", "UDP", Some(53), "9.9.9.9", Some("dns9.quad9.net"), Some("QUAD9-AS-1"), Some("CH"), Some("Switzerland")),
+    ("Spotify", "TCP", Some(443), "35.186.224.25", Some("api.spotify.com"), Some("GOOGLE-CLOUD-PLATFORM"), Some("DE"), Some("Germany")),
+    ("SSH", "TCP", Some(22), "192.168.1.110", None, None, None, None),
+    ("Steam", "UDP", Some(27015), "155.133.248.38", None, Some("Valve Corporation"), Some("NL"), Some("Netherlands")),
+    ("WireGuard", "UDP", Some(51820), "185.65.135.10", None, Some("M247 Europe SRL"), Some("SE"), Some("Sweden")),
+    ("HTTPS", "TCP", Some(443), "1.1.1.1", Some("cloudflare-dns.com"), Some("CLOUDFLARENET"), Some("AU"), Some("Australia")),
+    ("NTP", "UDP", Some(123), "162.159.200.1", Some("time.cloudflare.com"), Some("CLOUDFLARENET"), Some("US"), Some("United States")),
+    ("TCP/8443", "TCP", Some(8443), "203.0.113.80", None, None, Some("FR"), Some("France")),
+];
+
+fn demo_connections(router: Uuid, clients: &[(String, String, String)], tick: u64) -> Vec<crate::polling::dto::ActiveConnectionDto> {
+    let mut rows = vec![];
+    for (ci, (ip, mac, name)) in clients.iter().enumerate() {
+        for (fi, (app, proto, port, peer, domain, as_name, cc, country)) in DEMO_FLOWS.iter().enumerate() {
+            if (ci + fi) % 3 != 0 {
+                continue;
+            }
+            let base = ((ci * 31 + fi * 17) as i64 + 1) * 40_000;
+            let grow = tick as i64 * (fi as i64 + 1) * 3_000;
+            let idle = (ci + fi + tick as usize) % 4 == 0;
+            let closed = (ci + fi) % 11 == 5;
+            rows.push(crate::polling::dto::ActiveConnectionDto {
+                id: format!("{router}|{ip}|{peer}|{}|{proto}", port.map(|p| p.to_string()).unwrap_or_default()),
+                device_id: router,
+                device_name: "Main Router".into(),
+                protocol: proto.to_string(),
+                client_ip: ip.clone(),
+                client_mac: Some(mac.clone()),
+                client_name: Some(name.clone()),
+                client_icon: None,
+                client_id: None,
+                peer_ip: peer.to_string(),
+                port: *port,
+                source_port: Some(40000 + ((ci * 97 + fi * 13) % 20000) as i32),
+                domain: domain.map(str::to_string),
+                application: app.to_string(),
+                as_name: as_name.map(str::to_string),
+                as_domain: None,
+                country_code: cc.map(str::to_string),
+                country_name: country.map(str::to_string),
+                tx_bytes: base / 8 + grow / 4,
+                rx_bytes: base + grow,
+                total_bytes: base + base / 8 + grow + grow / 4,
+                tx_rate: if idle { 0 } else { 2_000 + (fi as i64) * 500 },
+                rx_rate: if idle { 0 } else { 40_000 + (ci as i64) * 1_000 },
+                connection_count: 1 + (fi % 3) as i32,
+                tcp_state: (*proto == "TCP").then(|| if closed { "time-wait".to_string() } else { "established".to_string() }),
+                is_router_originated: false,
+                is_active: !idle,
+                idle_seconds: Some(if idle { 45.0 } else { 0.0 }),
+                is_open: !closed,
+                closed_seconds: closed.then_some(5.0),
+                timeout_seconds: Some(3600.0),
+                is_inbound: false,
+            });
+        }
+    }
+    rows.sort_by(|a, b| b.total_bytes.cmp(&a.total_bytes));
+    rows
+}
+
+fn demo_log_lines(clients: &[(String, String, String)], tick: u64, now: DateTime<Utc>) -> Vec<crate::services::router_logs::RouterLogEntry> {
+    let c = &clients[tick as usize % clients.len()];
+    #[rustfmt::skip]
+    let lines: [(&str, String); 4] = [
+        ("dhcp,info", format!("defconf assigned {} for {} {}", c.0, c.1, c.2)),
+        ("firewall,info", format!("WAN-DROP input: in:ether1 out:(unknown 0), proto TCP (SYN), 45.9.148.{}:51234->93.184.216.34:22, len 60", tick % 250 + 1)),
+        ("system,info,account", "user admin logged in from 192.168.1.105 via winbox".to_string()),
+        ("wireless,info", format!("{}@wlan1: connected, signal strength -{}", c.1, 40 + tick % 30)),
+    ];
+    let entry = |(topics, message): &(&str, String)| crate::services::router_logs::RouterLogEntry {
+        timestamp: now,
+        time: now.format("%H:%M:%S").to_string(),
+        topics: topics.to_string(),
+        message: message.clone(),
+    };
+    // A backlog of every topic first, then one line per tick
+    if tick == 0 { lines.iter().map(entry).collect() } else { vec![entry(&lines[tick as usize % lines.len()])] }
 }
 
 /// Background reclassification of traffic rows still labelled "PROTO/port" (Program.cs startup task).

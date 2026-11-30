@@ -306,6 +306,22 @@ impl ThreatIntel {
         self.auth_key.load().is_some()
     }
 
+    /// Applies a feed toggle right away, so the response reflects it before the background refresh runs.
+    pub fn set_enabled(&self, id: &str, on: bool) {
+        let mut next = (**self.enabled.load()).clone();
+        if on {
+            next.insert(id.to_string());
+        } else {
+            next.remove(id);
+        }
+        self.enabled.store(Arc::new(next));
+    }
+
+    /// Applies a new or removed abuse.ch Auth-Key right away (empty removes it).
+    pub fn set_auth_key(&self, key: &str) {
+        self.auth_key.store(Arc::new((!key.is_empty()).then(|| key.to_string())));
+    }
+
     pub fn request_refresh(&self, force: bool) {
         if force {
             self.force.store(true, Ordering::Release);

@@ -82,6 +82,11 @@ async fn update_name_and_icon() {
     assert_eq!(updated["displayName"], "My PC");
     assert_eq!(updated["icon"], "laptop");
 
+    let kept = app.put(&format!("/api/v1/clients/{id}"), json!({ "icon": "phone" })).await.ok();
+    assert_eq!(kept["displayName"], "My PC");
+    let cleared = app.put(&format!("/api/v1/clients/{id}"), json!({ "displayName": "  " })).await.ok();
+    assert_eq!(cleared["displayName"], serde_json::Value::Null);
+
     let bad = app.put(&format!("/api/v1/clients/{id}"), json!({ "icon": "invalid-icon" })).await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     assert_eq!(app.put("/api/v1/clients/999", json!({ "displayName": "Name", "icon": "laptop" })).await.status, StatusCode::NOT_FOUND);

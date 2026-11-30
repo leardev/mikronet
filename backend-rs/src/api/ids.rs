@@ -617,7 +617,8 @@ async fn set_feed(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<
         return Err(ApiError::NotFound);
     }
     upsert_setting(&ctx.db, &setting_key(&id), if q.enabled { "true" } else { "false" }).await?;
-    audit(&ctx, &user, "Update", "ThreatIntelFeed", Some(id), Some(if q.enabled { "Enabled" } else { "Disabled" }.into())).await?;
+    audit(&ctx, &user, "Update", "ThreatIntelFeed", Some(id.clone()), Some(if q.enabled { "Enabled" } else { "Disabled" }.into())).await?;
+    ctx.ext.ids.intel.set_enabled(&id, q.enabled);
     ctx.ext.ids.intel.request_refresh(false);
     ok(feed_dtos(&ctx))
 }
@@ -639,6 +640,7 @@ async fn set_auth_key(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Bo
         upsert_setting(&ctx.db, ABUSECH_AUTH_KEY_SETTING, &ctx.creds.protect(&v)).await?;
     }
     audit(&ctx, &user, "Update", "ThreatIntelFeed", Some("abuse.ch".into()), Some(if v.is_empty() { "Auth-Key removed" } else { "Auth-Key set" }.into())).await?;
+    ctx.ext.ids.intel.set_auth_key(&v);
     ctx.ext.ids.intel.request_refresh(true);
     ok(feed_dtos(&ctx))
 }

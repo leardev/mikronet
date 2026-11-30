@@ -21,7 +21,7 @@ async fn device(app: &TestApp, name: &str, device_type: &str, firmware: Option<&
     )
     .bind(id)
     .bind(name)
-    .bind(format!("127.0.0.{}", id.as_bytes()[0].max(1)))
+    .bind(format!("{}.firmware.test", id.simple()))
     .bind(device_type)
     .bind(firmware)
     .execute(&app.db)

@@ -48,6 +48,9 @@ pub async fn run() -> anyhow::Result<()> {
 
     crate::state_ext::startup(&state).await?;
     crate::state_ext::spawn_background(&state);
+    if state.config.seed_demo_data {
+        tokio::spawn(services::demo_seed::run_live(state.clone()));
+    }
     {
         let state = state.clone();
         tokio::spawn(async move {

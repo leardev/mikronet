@@ -140,8 +140,10 @@ struct ClientUpdateDto {
 
 async fn update(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i64>, Body(d): Body<ClientUpdateDto>) -> ApiResult<Response> {
     let Some(mut c) = load(&ctx, id).await? else { return Err(ApiError::NotFound) };
+    // Absent leaves the name alone; an empty name clears it, so the hostname shows again
     if let Some(n) = d.display_name {
-        c.display_name = Some(n);
+        let n = n.trim();
+        c.display_name = (!n.is_empty()).then(|| n.to_string());
     }
     if let Some(i) = d.icon {
         if !AVAILABLE_ICONS.contains(&i.as_str()) {

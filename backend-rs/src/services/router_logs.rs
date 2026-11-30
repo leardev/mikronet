@@ -30,6 +30,18 @@ pub struct RouterLogStream {
 }
 
 impl RouterLogStream {
+    /// Buffers a log line and broadcasts it to the open Logs pages.
+    pub fn push(&self, ctx: &AppCtx, entry: RouterLogEntry) {
+        {
+            let mut b = self.buffer.lock();
+            b.push_back(entry.clone());
+            while b.len() > BUFFER_SIZE {
+                b.pop_front();
+            }
+        }
+        ctx.hub.send("RouterLog", serde_json::to_value(&entry).unwrap_or_default());
+    }
+
     pub fn is_connected(&self) -> bool {
         self.connected.load(Ordering::Relaxed)
     }
@@ -98,14 +110,7 @@ impl RouterLogStream {
                 me.buffer.lock().clear();
                 continue;
             }
-            {
-                let mut b = me.buffer.lock();
-                b.push_back(entry.clone());
-                while b.len() > BUFFER_SIZE {
-                    b.pop_front();
-                }
-            }
-            ctx.hub.send("RouterLog", serde_json::to_value(&entry).unwrap_or_default());
+            me.push(ctx, entry);
         }
         me.connected.store(false, Ordering::Relaxed);
         Ok(())
