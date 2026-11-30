@@ -309,4 +309,105 @@ mod tests {
         assert_eq!(a.len(), 2);
         assert_eq!(decode_mac(a[0].get("adr")).as_deref(), Some("74:4D:28:20:00:5F"));
     }
+
+    fn int(o: &JsObject, k: &str) -> i64 {
+        match o.get(k) {
+            Some(JsValue::Int(i)) => *i,
+            other => panic!("{k}: expected int, got {other:?}"),
+        }
+    }
+
+    fn string(o: &JsObject, k: &str) -> String {
+        match o.get(k) {
+            Some(JsValue::Str(v)) => v.clone(),
+            other => panic!("{k}: expected string, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_js_object_parses_system_response() {
+        let o = parse_js_object(
+            "{upt:0x4181ce91,mac:'744d2820005f',brd:'4353533332362d3234472d32532b',ver:'322e3138',temp:0x00000037,ip:0x0564080a}",
+        );
+        assert_eq!(int(&o, "upt"), 0x4181ce91);
+        assert_eq!(string(&o, "mac"), "744d2820005f");
+        assert_eq!(string(&o, "brd"), "4353533332362d3234472d32532b");
+        assert_eq!(int(&o, "temp"), 0x37);
+        assert_eq!(int(&o, "ip"), 0x0564080a);
+    }
+
+    #[test]
+    fn parse_js_object_parses_array_values() {
+        let o = parse_js_object("{prt:0x1a,sfp:0x02,nm:['537769746368203033','506f72742032']}");
+        assert_eq!(int(&o, "prt"), 0x1a);
+        assert_eq!(int(&o, "sfp"), 0x02);
+        let names: Vec<String> = get_list(&o, "nm")
+            .iter()
+            .map(|v| if let JsValue::Str(s) = v { s.clone() } else { panic!("{v:?}") })
+            .collect();
+        assert_eq!(names, ["537769746368203033", "506f72742032"]);
+    }
+
+    #[test]
+    fn parse_js_array_parses_dynamic_hosts() {
+        let a = parse_js_array("[{adr:'789a18d571a6',vid:0x0001,prt:0x18},{adr:'fc671f8c8043',vid:0x0096,prt:0x00}]");
+        assert_eq!(a.len(), 2);
+        assert_eq!(string(&a[0], "adr"), "789a18d571a6");
+        assert_eq!(int(&a[0], "vid"), 1);
+        assert_eq!(int(&a[0], "prt"), 0x18);
+        assert_eq!(string(&a[1], "adr"), "fc671f8c8043");
+        assert_eq!(int(&a[1], "vid"), 0x96);
+    }
+
+    #[test]
+    fn parse_js_array_empty() {
+        assert!(parse_js_array("[]").is_empty());
+    }
+
+    #[test]
+    fn decode_hex_string_decodes_utf8() {
+        let s = |v: &str| decode_hex_string(Some(&JsValue::Str(v.into())));
+        assert_eq!(s("4353533332362d3234472d32532b"), "CSS326-24G-2S+");
+        assert_eq!(s("737730312e6578616d706c652e636f6d"), "sw01.example.com");
+        assert_eq!(s("322e3138"), "2.18");
+        assert_eq!(decode_hex_string(None), "");
+        assert_eq!(s(""), "");
+    }
+
+    #[test]
+    fn decode_mac_formats_correctly() {
+        assert_eq!(decode_mac(Some(&JsValue::Str("744d2820005f".into()))).as_deref(), Some("74:4D:28:20:00:5F"));
+        assert_eq!(decode_mac(Some(&JsValue::Str("short".into()))), None);
+        assert_eq!(decode_mac(None), None);
+    }
+
+    #[test]
+    fn decode_ip_is_little_endian() {
+        assert_eq!(decode_ip(Some(&JsValue::Int(0x0564080a))).as_deref(), Some("10.8.100.5"));
+        assert_eq!(decode_ip(Some(&JsValue::Int(0))), None);
+        assert_eq!(decode_ip(None), None);
+    }
+
+    #[test]
+    fn get_long_returns_value_or_default() {
+        let o = JsObject::from([("upt".to_string(), JsValue::Int(100)), ("str".to_string(), JsValue::Str("text".into()))]);
+        assert_eq!(get_long(&o, "upt", 0), 100);
+        assert_eq!(get_long(&o, "missing", 0), 0);
+        assert_eq!(get_long(&o, "missing", 42), 42);
+        assert_eq!(get_long(&o, "str", 0), 0); // a non-number returns the default
+    }
+
+    #[test]
+    fn get_long_list_returns_values() {
+        let o = parse_js_object("{spd:[0x02,0x07,0x03]}");
+        assert_eq!(get_long_list(&o, "spd"), [2, 7, 3]);
+    }
+
+    #[test]
+    fn parse_js_object_keeps_bitmask_values() {
+        let o = parse_js_object("{en:0x030002c1,lnk:0x030002c1}");
+        let en = int(&o, "en");
+        assert_ne!(en & 1, 0); // port 1 (bit 0)
+        assert_ne!(en & (1 << 6), 0); // port 7 (bit 6)
+    }
 }

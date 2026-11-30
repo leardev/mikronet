@@ -70,4 +70,65 @@ mod tests {
         assert!(!is_outdated("7.16.2", Some("7.18"), Some("7.16.2")));
         assert!(is_outdated("7.15", Some("7.18"), Some("7.16.2")));
     }
+
+    const STABLE: i64 = i32::MAX as i64;
+
+    #[test]
+    fn parse_extracts_components() {
+        let cases = [
+            ("7.22.3", (7, 22, 3, STABLE)),
+            ("7.23rc2", (7, 23, 0, 2)),
+            ("7.23beta1", (7, 23, 0, 1)),
+            ("7.23alpha3", (7, 23, 0, 3)),
+            ("7.16", (7, 16, 0, STABLE)),
+            ("6.49.10", (6, 49, 10, STABLE)),
+        ];
+        for (v, expected) in cases {
+            assert_eq!(parse(v), Some(expected), "{v}");
+        }
+    }
+
+    #[test]
+    fn parse_invalid_returns_none() {
+        assert_eq!(parse("not-a-version"), None);
+        assert_eq!(parse(""), None);
+    }
+
+    #[test]
+    fn compare_orders_correctly() {
+        let cases = [
+            ("7.23rc2", "7.22.3", Ordering::Greater),
+            ("7.22.3", "7.22.3", Ordering::Equal),
+            ("7.22.3", "7.23rc2", Ordering::Less),
+            ("7.23", "7.23rc2", Ordering::Greater), // stable beats rc of the same version
+            ("7.23rc2", "7.23", Ordering::Less),
+            ("7.21.4", "7.22.3", Ordering::Less),
+            ("7.22.3", "7.21.4", Ordering::Greater),
+        ];
+        for (a, b, expected) in cases {
+            assert_eq!(compare(a, b), expected, "{a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn is_outdated_detects_correctly() {
+        let cases = [
+            ("7.23rc2", "7.22.3", "7.21.4", false),   // rc ahead of stable
+            ("7.22.3", "7.22.3", "7.21.4", false),    // matches stable
+            ("7.21.4", "7.22.3", "7.21.4", false),    // matches LTS
+            ("7.20", "7.22.3", "7.21.4", true),       // older than both, not on LTS branch
+            ("7.22", "7.22.3", "7.21.4", true),       // below stable, not on LTS branch
+            ("7.15.3", "7.22.3", "7.21.4", true),     // very old
+            ("7.23beta1", "7.22.3", "7.21.4", false), // beta ahead of stable
+            ("7.23rc2", "7.23", "7.15.3", true),      // testing track behind stable
+            ("7.22.1", "7.23", "7.15.3", true),       // stable track but behind
+            ("7.23", "7.23", "7.15.3", false),
+            ("7.15.3", "7.23", "7.15.3", false),      // matches LTS branch
+            ("7.15.2", "7.23", "7.15.3", true),       // on LTS branch but behind
+            ("7.24rc1", "7.23", "7.15.3", false),     // testing ahead of stable
+        ];
+        for (installed, stable, lts, expected) in cases {
+            assert_eq!(is_outdated(installed, Some(stable), Some(lts)), expected, "{installed} (stable {stable}, lts {lts})");
+        }
+    }
 }

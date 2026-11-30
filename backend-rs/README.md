@@ -11,15 +11,29 @@ No local Rust toolchain is needed. Everything runs in `rust:1.100-slim-bookworm`
 
 ```bash
 ./build.sh check        # cargo check
-./build.sh test         # unit tests
+./build.sh test         # all tests (starts a throwaway TimescaleDB for tests/api)
+./build.sh test --lib   # unit tests only; extra arguments go to cargo test
+./build.sh test --test api api_traffic   # one area of the API tests
 ./build.sh clippy
 ./build.sh bench        # criterion micro-benchmarks (classifier)
 ./build.sh build        # release binary in the cached target volume
-./build.sh cargo test --lib -- json   # any raw cargo command
+./build.sh cargo fmt    # any raw cargo command
 ```
 
 The cargo registry and `target/` live in Docker volumes (`mnrs-cargo-registry`, `mnrs-target`), so
 rebuilds are incremental.
+
+## Tests
+
+- **Unit tests** sit next to the code (`#[cfg(test)]` modules; the larger suites in
+  `src/services/classifier_tests.rs` and `src/ids/tests.rs`). They need no database.
+- **API and database tests** in `tests/api` drive the real router (auth, JSON, status codes) and the
+  services against TimescaleDB. `tests/api/common` migrates a template database once per run and gives
+  every test its own copy, so tests run in parallel and never see each other's rows. They need
+  `TEST_DATABASE_URL` (a connection string without a database, e.g.
+  `Host=localhost;Username=postgres;Password=postgres`); `./build.sh test` and the CI job provide one.
+- The classifier timing budgets are `#[ignore]`d because shared runners measure noise; run them on an
+  idle machine with `./build.sh test --release --lib -- --ignored`.
 
 The runtime image:
 
@@ -63,6 +77,7 @@ src/
 migrations/            SQL migrations (embedded via migrations_list.rs, applied on startup)
 data/                  embedded app-signatures.json and ids-rules.json
 benches/               criterion benchmarks
+tests/api/             API and database tests (see Tests)
 ```
 
 ## Adding a migration

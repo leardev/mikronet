@@ -28,8 +28,34 @@ pub mod read_age {
 pub struct RouterOsClient {
     reader: BufReader<OwnedReadHalf>,
     writer: OwnedWriteHalf,
-    cache: HashMap<String, (Instant, Rows)>,
+    cache: ReadCache,
     pub last_activity: Instant,
+}
+
+/// Per-connection memory of recent reads, keyed by command and query words.
+#[derive(Default)]
+pub struct ReadCache {
+    entries: HashMap<String, (Instant, Rows)>,
+}
+
+impl ReadCache {
+    pub fn key(command: &str, words: &[&str]) -> String {
+        if words.is_empty() { command.to_string() } else { format!("{command}\n{}", words.join("\n")) }
+    }
+
+    /// The stored rows while they are younger than `max_age` at `now`.
+    pub fn get(&self, key: &str, max_age: Duration, now: Instant) -> Option<Rows> {
+        let (at, rows) = self.entries.get(key)?;
+        (now.saturating_duration_since(*at) < max_age).then(|| rows.clone())
+    }
+
+    pub fn put(&mut self, key: String, rows: Rows, now: Instant) {
+        self.entries.insert(key, (now, rows));
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
 }
 
 pub fn encode_length(len: usize) -> Vec<u8> {
@@ -90,7 +116,7 @@ impl RouterOsClient {
         Ok(RouterOsClient {
             reader: BufReader::with_capacity(64 * 1024, r),
             writer: w,
-            cache: HashMap::new(),
+            cache: ReadCache::default(),
             last_activity: Instant::now(),
         })
     }
@@ -139,14 +165,13 @@ impl RouterOsClient {
 
     /// Answered from memory while the last identical read is younger than `max_age`.
     pub async fn execute_cached(&mut self, command: &str, max_age: Duration, words: &[&str]) -> anyhow::Result<Rows> {
-        let key = if words.is_empty() { command.to_string() } else { format!("{command}\n{}", words.join("\n")) };
-        if let Some((at, rows)) = self.cache.get(&key) {
-            if at.elapsed() < max_age {
-                return Ok(rows.clone());
-            }
+        let key = ReadCache::key(command, words);
+        if let Some(rows) = self.cache.get(&key, max_age, Instant::now()) {
+            return Ok(rows);
         }
+        // A failed read returns here and is not remembered
         let rows = Arc::new(self.execute_words(command, words).await?);
-        self.cache.insert(key, (Instant::now(), rows.clone()));
+        self.cache.put(key, rows.clone(), Instant::now());
         Ok(rows)
     }
 
@@ -297,5 +322,180 @@ mod tests {
         assert_eq!(encode_length(0x80), vec![0x80, 0x80]);
         assert_eq!(encode_length(0x4000), vec![0xC0, 0x40, 0x00]);
         assert_eq!(encode_sentence(&["/login"]), [&[6u8][..], b"/login", &[0]].concat());
+    }
+
+    #[test]
+    fn encode_length_by_size_class() {
+        let cases: [(usize, &[u8]); 11] = [
+            (0, &[0x00]),
+            (1, &[0x01]),
+            (0x7F, &[0x7F]),
+            (0x80, &[0x80, 0x80]),
+            (0xFF, &[0x80, 0xFF]),
+            (0x3FFF, &[0xBF, 0xFF]),
+            (0x4000, &[0xC0, 0x40, 0x00]),
+            (0x1F_FFFF, &[0xDF, 0xFF, 0xFF]),
+            (0x20_0000, &[0xE0, 0x20, 0x00, 0x00]),
+            (0x0FFF_FFFF, &[0xEF, 0xFF, 0xFF, 0xFF]),
+            (0x1000_0000, &[0xF0, 0x10, 0x00, 0x00, 0x00]),
+        ];
+        for (len, expected) in cases {
+            assert_eq!(encode_length(len), expected, "{len:#x}");
+        }
+    }
+
+    #[test]
+    fn md5_challenge_produces_prefixed_hex() {
+        let hash = md5_challenge("password", "0123456789abcdef").unwrap();
+        assert_eq!(hash.len(), 34);
+        assert!(hash.starts_with("00"));
+        assert!(hash[2..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()), "{hash}");
+        // RouterOS: md5(0x00 + password + challenge bytes)
+        assert_eq!(hash, "00ac05521193a4f444ab2cf628616b35c6");
+    }
+
+    #[test]
+    fn md5_challenge_depends_on_password_and_challenge() {
+        let base = md5_challenge("password", "0123456789abcdef").unwrap();
+        assert_ne!(base, md5_challenge("pass2", "0123456789abcdef").unwrap());
+        assert_ne!(base, md5_challenge("password", "fedcba9876543210").unwrap());
+        assert_eq!(md5_challenge("", "0123456789abcdef").unwrap().len(), 34);
+    }
+
+    #[test]
+    fn encode_sentence_length_prefixed_words_and_terminator() {
+        let bytes = encode_sentence(&["/ip/address/print", "?dynamic=true"]);
+        let expected = [&[17u8][..], b"/ip/address/print", &[13], b"?dynamic=true", &[0]].concat();
+        assert_eq!(bytes, expected);
+    }
+
+    /// Minimal fake router: answers every sentence with two !re rows and !done in a single write
+    /// (the first `traps` sentences get `!trap` + `!done` instead).
+    async fn fake_router_with(mut traps: usize) -> (u16, std::sync::Arc<parking_lot::Mutex<Vec<Vec<String>>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let received = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let log = received.clone();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            loop {
+                let mut sentence = Vec::new();
+                loop {
+                    let mut len = [0u8; 1];
+                    if socket.read_exact(&mut len).await.is_err() || len[0] == 0 {
+                        break;
+                    }
+                    let mut buf = vec![0u8; len[0] as usize];
+                    socket.read_exact(&mut buf).await.unwrap();
+                    sentence.push(String::from_utf8(buf).unwrap());
+                }
+                if sentence.is_empty() {
+                    return;
+                }
+                log.lock().push(sentence);
+                if traps > 0 {
+                    traps -= 1;
+                    let reply = [encode_sentence(&["!trap", "=message=router went away"]), encode_sentence(&["!done"])].concat();
+                    socket.write_all(&reply).await.unwrap();
+                    continue;
+                }
+                let reply = [
+                    encode_sentence(&["!re", "=address=10.0.0.1/24", "=interface=bridge"]),
+                    encode_sentence(&["!re", "=address=192.168.1.1/24", "=interface=ether2"]),
+                    encode_sentence(&["!done"]),
+                ]
+                .concat();
+                socket.write_all(&reply).await.unwrap();
+            }
+        });
+        (port, received)
+    }
+
+    async fn fake_router() -> (u16, std::sync::Arc<parking_lot::Mutex<Vec<Vec<String>>>>) {
+        fake_router_with(0).await
+    }
+
+    #[tokio::test]
+    async fn execute_cached_parses_rows_and_asks_once_within_max_age() {
+        let (port, received) = fake_router().await;
+        let mut client = RouterOsClient::connect("127.0.0.1", port, Duration::from_secs(5)).await.unwrap();
+
+        let first = client.execute_cached("/ip/address/print", read_age::CONFIG, &[]).await.unwrap();
+        let second = client.execute_cached("/ip/address/print", read_age::CONFIG, &[]).await.unwrap();
+        let route = client
+            .execute_cached("/ip/route/print", read_age::CONFIG, &["?dst-address=0.0.0.0/0"])
+            .await
+            .unwrap();
+        client.invalidate_cache();
+        let after_invalidate = client.execute_cached("/ip/address/print", read_age::CONFIG, &[]).await.unwrap();
+
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(!Arc::ptr_eq(&first, &after_invalidate));
+        let addresses: Vec<&str> = first.iter().map(|r| r["address"].as_str()).collect();
+        assert_eq!(addresses, ["10.0.0.1/24", "192.168.1.1/24"]);
+        assert_eq!(route.len(), 2);
+        assert_eq!(
+            *received.lock(),
+            vec![
+                vec!["/ip/address/print".to_string()],
+                vec!["/ip/route/print".to_string(), "?dst-address=0.0.0.0/0".to_string()],
+                vec!["/ip/address/print".to_string()],
+            ]
+        );
+    }
+
+    fn rows(n: usize) -> Rows {
+        Arc::new(vec![Row::from([("n".to_string(), n.to_string())])])
+    }
+
+    #[test]
+    fn read_cache_answers_from_memory_until_max_age_has_passed() {
+        let start = Instant::now();
+        let mut cache = ReadCache::default();
+        let key = ReadCache::key("/ip/address/print", &[]);
+        cache.put(key.clone(), rows(1), start);
+        assert!(cache.get(&key, read_age::DYNAMIC, start + read_age::DYNAMIC - Duration::from_secs(1)).is_some());
+        assert!(cache.get(&key, read_age::DYNAMIC, start + read_age::DYNAMIC).is_none());
+    }
+
+    #[test]
+    fn read_cache_keeps_different_commands_and_queries_apart() {
+        let now = Instant::now();
+        let mut cache = ReadCache::default();
+        cache.put(ReadCache::key("/interface/print", &[]), rows(1), now);
+        assert!(cache.get(&ReadCache::key("/interface/vlan/print", &[]), read_age::CONFIG, now).is_none());
+        assert!(cache.get(&ReadCache::key("/interface/print", &["?type=vlan"]), read_age::CONFIG, now).is_none());
+        assert_eq!(cache.get(&ReadCache::key("/interface/print", &[]), read_age::CONFIG, now).unwrap()[0]["n"], "1");
+    }
+
+    #[test]
+    fn read_cache_connection_age_never_expires() {
+        let start = Instant::now();
+        let mut cache = ReadCache::default();
+        cache.put("/system/routerboard/print".into(), rows(1), start);
+        let month_later = start + Duration::from_secs(30 * 86400);
+        assert!(cache.get("/system/routerboard/print", read_age::CONNECTION, month_later).is_some());
+    }
+
+    #[test]
+    fn read_cache_clear_forces_a_fresh_read() {
+        let now = Instant::now();
+        let mut cache = ReadCache::default();
+        cache.put("/interface/print".into(), rows(1), now);
+        cache.clear();
+        assert!(cache.get("/interface/print", read_age::CONFIG, now).is_none());
+    }
+
+    #[tokio::test]
+    async fn execute_cached_does_not_remember_a_failed_read() {
+        let (port, received) = fake_router_with(1).await;
+        let mut client = RouterOsClient::connect("127.0.0.1", port, Duration::from_secs(5)).await.unwrap();
+
+        let err = client.execute_cached("/ip/route/print", read_age::DYNAMIC, &[]).await.unwrap_err();
+        assert!(err.to_string().contains("router went away"), "{err}");
+        let rows = client.execute_cached("/ip/route/print", read_age::DYNAMIC, &[]).await.unwrap();
+
+        assert_eq!(rows.len(), 2);
+        assert_eq!(received.lock().len(), 2);
     }
 }

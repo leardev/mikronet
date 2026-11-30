@@ -977,4 +977,264 @@ mod tests {
         let d = parse_dhcp_leases(&leases);
         assert_eq!(d.hostnames.get("AA:BB:CC:DD:EE:FF").map(String::as_str), Some("laptop"));
     }
+
+    fn set(s: &CiSet) -> Vec<String> {
+        let mut v: Vec<String> = s.iter().cloned().collect();
+        v.sort();
+        v
+    }
+
+    fn types(kv: &[(&str, &str)]) -> CiMap<String> {
+        let mut m = CiMap::new();
+        for (k, v) in kv {
+            m.insert(k, v.to_string());
+        }
+        m
+    }
+
+    // ── DHCP leases ──
+
+    #[test]
+    fn dhcp_host_name_and_vendor_class_keyed_by_uppercase_mac() {
+        let d = parse_dhcp_leases(&[row(&[
+            ("mac-address", "aa:bb:cc:dd:ee:ff"),
+            ("host-name", "pixel-8"),
+            ("class-id", "android-dhcp-14"),
+            ("status", "bound"),
+        ])]);
+        assert_eq!(d.hostnames.get("AA:BB:CC:DD:EE:FF").map(String::as_str), Some("pixel-8"));
+        assert_eq!(d.vendor_classes.get("AA:BB:CC:DD:EE:FF").map(String::as_str), Some("android-dhcp-14"));
+        assert_eq!(d.hostnames.iter().next().map(|(k, _)| k.as_str()), Some("AA:BB:CC:DD:EE:FF"));
+    }
+
+    #[test]
+    fn dhcp_missing_host_name_falls_back_to_lease_comment() {
+        // Phones on a private Wi-Fi address often send no host-name; the admin's comment names them
+        let d = parse_dhcp_leases(&[row(&[("mac-address", "02:2A:00:60:20:4E"), ("comment", "Kitchen tablet"), ("status", "bound")])]);
+        assert_eq!(d.hostnames.get("02:2A:00:60:20:4E").map(String::as_str), Some("Kitchen tablet"));
+    }
+
+    #[test]
+    fn dhcp_vendor_class_alone_is_captured() {
+        let d = parse_dhcp_leases(&[row(&[("mac-address", "02:2A:00:60:20:4E"), ("class-id", "android-dhcp-15"), ("status", "bound")])]);
+        assert!(d.hostnames.is_empty());
+        assert_eq!(d.vendor_classes.get("02:2A:00:60:20:4E").map(String::as_str), Some("android-dhcp-15"));
+    }
+
+    #[test]
+    fn dhcp_bound_lease_wins_over_static_reservation() {
+        let d = parse_dhcp_leases(&[
+            row(&[("mac-address", "AA:BB:CC:00:00:01"), ("host-name", "bound-host"), ("class-id", "MSFT 5.0"), ("status", "bound")]),
+            row(&[("mac-address", "AA:BB:CC:00:00:01"), ("host-name", "old-host"), ("class-id", "udhcp 1.36"), ("status", "waiting")]),
+        ]);
+        assert_eq!(d.hostnames.get("AA:BB:CC:00:00:01").map(String::as_str), Some("bound-host"));
+        assert_eq!(d.vendor_classes.get("AA:BB:CC:00:00:01").map(String::as_str), Some("MSFT 5.0"));
+    }
+
+    #[test]
+    fn dhcp_nameless_bound_lease_is_recorded_as_bound() {
+        // Another laptop on a shared docking station that sends no host-name: the old name must not stick
+        let d = parse_dhcp_leases(&[row(&[("mac-address", "dd:dd:dd:00:00:02"), ("status", "bound")])]);
+        assert!(d.hostnames.is_empty());
+        assert!(d.bound_macs.contains("DD:DD:DD:00:00:02"));
+    }
+
+    #[test]
+    fn dhcp_blank_values_are_ignored() {
+        let d = parse_dhcp_leases(&[row(&[("mac-address", "AA:BB:CC:00:00:02"), ("host-name", "  "), ("class-id", ""), ("comment", "")])]);
+        assert!(d.hostnames.is_empty());
+        assert!(d.vendor_classes.is_empty());
+        assert!(d.bound_macs.is_empty());
+    }
+
+    // ── Layer 2 (rows mirror RouterOS 7.24 output from a CCR gateway and a CRS switch) ──
+
+    fn gateway_types() -> CiMap<String> {
+        types(&[
+            ("sfp-sfpplus1", "ether"),
+            ("sfp-sfpplus11", "ether"),
+            ("sfp-sfpplus12", "ether"),
+            ("bonding-sw01", "bond"),
+            ("bridge-vlan", "bridge"),
+            ("vlan100-management", "vlan"),
+            ("wg-aap", "wg"),
+        ])
+    }
+
+    fn switch_types() -> CiMap<String> {
+        types(&[
+            ("ether3-ap01", "ether"),
+            ("sfp-sfpplus1", "ether"),
+            ("bonding-gw01", "bond"),
+            ("bridge", "bridge"),
+            ("vlan100-management", "vlan"),
+        ])
+    }
+
+    #[test]
+    fn neighbors_merge_lacp_members_and_vlan_rows_into_one_link() {
+        let rows = vec![
+            row(&[
+                ("interface", "sfp-sfpplus11,bonding-sw01,bridge-vlan"),
+                ("address", "fe80::7a9a:18ff:fed5:719e"),
+                ("mac-address", "78:9A:18:D5:71:A6"),
+                ("identity", "sw01.example.com"),
+                ("platform", "MikroTik"),
+                ("interface-name", "bridge/bonding-gw01/sfp-sfpplus1"),
+            ]),
+            row(&[
+                ("interface", "sfp-sfpplus12,bonding-sw01,bridge-vlan"),
+                ("address", "fe80::7a9a:18ff:fed5:719e"),
+                ("mac-address", "78:9A:18:D5:71:A7"),
+                ("identity", "sw01.example.com"),
+                ("platform", "MikroTik"),
+                ("interface-name", "bridge/bonding-gw01/sfp-sfpplus2"),
+            ]),
+            row(&[
+                ("interface", "vlan100-management"),
+                ("address", "10.8.100.10"),
+                ("address4", "10.8.100.10"),
+                ("mac-address", "78:9A:18:D5:71:9E"),
+                ("identity", "sw01.example.com"),
+                ("platform", "MikroTik"),
+                ("interface-name", "vlan100-management"),
+            ]),
+            row(&[
+                ("interface", "wg-aap"),
+                ("address", "10.5.250.25"),
+                ("address4", "10.5.250.25"),
+                ("identity", "gw01.other.example"),
+                ("platform", "MikroTik"),
+                ("interface-name", "wg-peer"),
+            ]),
+        ];
+        let neighbors = parse_neighbors(&rows, &gateway_types());
+        assert_eq!(neighbors.len(), 2);
+        let sw: Vec<_> = neighbors.iter().filter(|n| n.remote_identity.as_deref() == Some("sw01.example.com")).collect();
+        assert_eq!(sw.len(), 1);
+        assert_eq!(sw[0].local_interface, "bonding-sw01");
+        assert_eq!(sw[0].remote_interface.as_deref(), Some("bonding-gw01"));
+        assert_eq!(sw[0].remote_ip.as_deref(), Some("10.8.100.10"));
+        let vpn: Vec<_> = neighbors.iter().filter(|n| n.remote_identity.as_deref() == Some("gw01.other.example")).collect();
+        assert_eq!(vpn.len(), 1);
+        assert_eq!(vpn[0].local_interface, "wg-aap");
+    }
+
+    #[test]
+    fn neighbors_bridged_port_uses_physical_port_and_cleans_platform() {
+        let rows = vec![row(&[
+            ("interface", "ether3-ap01,bridge"),
+            ("address", "10.8.100.11"),
+            ("address4", "10.8.100.11"),
+            ("mac-address", "a8:9c:6c:d0:57:3c"),
+            ("identity", "FirstFloor"),
+            ("platform", "U7-Lite,"),
+            ("interface-name", "eth0"),
+        ])];
+        let neighbors = parse_neighbors(&rows, &switch_types());
+        assert_eq!(neighbors.len(), 1);
+        let ap = &neighbors[0];
+        assert_eq!(ap.local_interface, "ether3-ap01");
+        assert_eq!(ap.remote_interface.as_deref(), Some("eth0"));
+        assert_eq!(ap.remote_platform.as_deref(), Some("U7-Lite"));
+        assert_eq!(ap.remote_mac.as_deref(), Some("A8:9C:6C:D0:57:3C"));
+    }
+
+    #[test]
+    fn neighbors_without_interface_types_fall_back_to_chain_shape() {
+        let rows = vec![
+            row(&[("interface", "sfp-sfpplus1,bonding-gw01,bridge"), ("identity", "gw01"), ("mac-address", "D0:EA:11:C5:BD:86")]),
+            row(&[("interface", "vlan100-management"), ("identity", "gw01"), ("address4", "10.8.100.1")]),
+        ];
+        let neighbors = parse_neighbors(&rows, &CiMap::new());
+        assert_eq!(neighbors.len(), 1);
+        assert_eq!(neighbors[0].local_interface, "bonding-gw01");
+        assert_eq!(neighbors[0].remote_ip.as_deref(), Some("10.8.100.1"));
+    }
+
+    #[test]
+    fn bridge_hosts_keep_learned_unicast_macs_per_port_and_vlan() {
+        let rows = vec![
+            row(&[("mac-address", "78:9A:18:D5:71:9E"), ("on-interface", "bridge"), ("local", "true")]),
+            row(&[("mac-address", "bc:24:11:11:ed:f8"), ("vid", "10"), ("on-interface", "sfp-sfpplus10-pve01"), ("interface", "sfp-sfpplus10-pve01")]),
+            row(&[("mac-address", "01:00:5E:00:00:FB"), ("vid", "150"), ("on-interface", "ether3-ap01")]),
+            row(&[("mac-address", "98:03:9B:7E:C3:F0"), ("vid", "100"), ("on-interface", "bonding-nas01")]),
+            row(&[("mac-address", "98:03:9B:7E:C3:F0"), ("vid", "100"), ("on-interface", "bonding-nas01")]),
+        ];
+        let hosts: Vec<(String, String, Option<i32>)> =
+            parse_bridge_hosts(&rows).into_iter().map(|h| (h.mac_address, h.interface, h.vlan_id)).collect();
+        assert_eq!(
+            hosts,
+            vec![
+                ("BC:24:11:11:ED:F8".into(), "sfp-sfpplus10-pve01".into(), Some(10)),
+                ("98:03:9B:7E:C3:F0".into(), "bonding-nas01".into(), Some(100)),
+            ]
+        );
+    }
+
+    #[test]
+    fn vlans_merge_bridge_table_with_vlan_interfaces() {
+        let bridge_vlans = vec![
+            row(&[("bridge", "bridge-vlan"), ("vlan-ids", "10"), ("current-tagged", "sfp-sfpplus10-pve01,bonding-sw01,bonding-nas01"), ("current-untagged", "")]),
+            row(&[("bridge", "bridge-vlan"), ("vlan-ids", "150-151"), ("tagged", "bridge-vlan,bonding-sw01"), ("untagged", "ether4")]),
+            row(&[("bridge", "bridge-vlan"), ("vlan-ids", "1"), ("dynamic", "true"), ("current-untagged", "bridge-vlan,bonding-sw01")]),
+        ];
+        let vlan_ifaces = vec![
+            row(&[("name", "vlan7-fiber"), ("vlan-id", "7"), ("interface", "sfp-sfpplus1")]),
+            row(&[("name", "vlan10-kubernetes"), ("vlan-id", "10"), ("interface", "bridge-vlan")]),
+            row(&[("name", "vlan150-iot"), ("vlan-id", "150"), ("interface", "bridge-vlan")]),
+        ];
+        let vlans = parse_vlans(&bridge_vlans, &vlan_ifaces, &types(&[("bridge-vlan", "bridge"), ("sfp-sfpplus1", "ether")]));
+        assert_eq!(vlans.iter().map(|v| v.vlan_id).collect::<Vec<_>>(), [7, 10, 150, 151]);
+        assert_eq!(vlans[0].name.as_deref(), Some("vlan7-fiber"));
+        assert_eq!(vlans[0].tagged_ports, ["sfp-sfpplus1"]);
+        assert_eq!(vlans[1].tagged_ports, ["bonding-nas01", "bonding-sw01", "sfp-sfpplus10-pve01"]);
+        assert_eq!(vlans[2].name.as_deref(), Some("vlan150-iot"));
+        assert_eq!(vlans[2].tagged_ports, ["bonding-sw01"]);
+        assert_eq!(vlans[2].untagged_ports, ["ether4"]);
+        assert_eq!(vlans[3].name, None);
+    }
+
+    // ── WAN detection ──
+
+    #[test]
+    fn wan_routeros7_default_route_uses_interface_from_immediate_gw() {
+        // The production case: fibre uplink with no WAN interface list configured
+        let routes = vec![
+            row(&[("dst-address", "0.0.0.0/0"), ("active", "true"), ("gateway", "100.87.0.1"), ("immediate-gw", "100.87.0.1%ether1-fibre"), ("routing-table", "main")]),
+            row(&[("dst-address", "10.32.0.0/16"), ("active", "true"), ("immediate-gw", "bridge"), ("routing-table", "main")]),
+        ];
+        assert_eq!(set(&detect_wan_interfaces(&routes, &[], &[], &[], &[])), ["ether1-fibre"]);
+    }
+
+    #[test]
+    fn wan_ipv6_default_route_and_dhcp_clients() {
+        let routes6 = vec![row(&[("dst-address", "::/0"), ("active", "true"), ("gateway", "fe80::ff:fe02:702%ether1-fibre")])];
+        let dhcp = vec![row(&[("interface", "ether2-lte"), ("status", "bound")]), row(&[("interface", "ether3"), ("disabled", "true")])];
+        assert_eq!(set(&detect_wan_interfaces(&[], &routes6, &dhcp, &[], &[])), ["ether1-fibre", "ether2-lte"]);
+    }
+
+    #[test]
+    fn wan_pppoe_counts_the_tunnel_and_its_port() {
+        let routes = vec![row(&[("dst-address", "0.0.0.0/0"), ("active", "true"), ("gateway", "pppoe-out1")])];
+        let pppoe = vec![row(&[("name", "pppoe-out1"), ("interface", "ether1")])];
+        assert_eq!(set(&detect_wan_interfaces(&routes, &[], &[], &pppoe, &[])), ["ether1", "pppoe-out1"]);
+    }
+
+    #[test]
+    fn wan_inactive_and_policy_routes_are_ignored() {
+        let routes = vec![
+            row(&[("dst-address", "0.0.0.0/0"), ("active", "false"), ("immediate-gw", "1.2.3.4%ether9")]),
+            row(&[("dst-address", "0.0.0.0/0"), ("active", "true"), ("immediate-gw", "10.9.0.1%wg-vpn"), ("routing-table", "via-vpn")]),
+        ];
+        assert!(detect_wan_interfaces(&routes, &[], &[], &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn wan_interface_serving_dhcp_is_never_wan() {
+        // An access point reaches its gateway over the same bridge it serves clients on
+        let routes = vec![row(&[("dst-address", "0.0.0.0/0"), ("active", "true"), ("immediate-gw", "10.32.0.1%bridge")])];
+        let servers = vec![row(&[("interface", "bridge"), ("name", "lan")])];
+        assert!(detect_wan_interfaces(&routes, &[], &[], &[], &servers).is_empty());
+    }
 }

@@ -874,3 +874,7 @@ mod tests {
         assert!(matches_domain("speedtest.wol.example.de", "*speedtest."));
     }
 }
+
+#[cfg(test)]
+#[path = "classifier_tests.rs"]
+mod signature_tests;

@@ -2553,4 +2553,45 @@ mod tests {
         assert!(is_in_local_subnet("192.168.1.77", &s));
         assert!(!is_in_local_subnet("192.168.2.1", &s));
     }
+
+    #[test]
+    fn routeros_duration_parses_seconds() {
+        let cases = [
+            ("13h41m34s", 49294.0), // idle TCP flow, counting down from tcp-established-timeout
+            ("23h59m58s", 86398.0),
+            ("1d2h", 93600.0),
+            ("9m59s", 599.0),
+            ("10s", 10.0),
+            ("1w", 604800.0),
+            ("0s", 0.0),
+            ("30", 30.0), // some builds report bare seconds
+        ];
+        for (v, expected) in cases {
+            assert_eq!(parse_routeros_duration(Some(v)), Some(expected), "{v}");
+        }
+    }
+
+    #[test]
+    fn routeros_duration_invalid_or_absent_is_none() {
+        assert_eq!(parse_routeros_duration(None), None);
+        for v in ["", "   ", "never", "h30m"] {
+            assert_eq!(parse_routeros_duration(Some(v)), None, "{v:?}");
+        }
+    }
+
+    #[test]
+    fn connection_destination_ips_parse_every_address_format() {
+        let row = |kv: &[(&str, &str)]| -> Row { kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        let rows = vec![
+            row(&[("dst-address", "142.250.185.78:443")]),                  // IPv4 with port
+            row(&[("dst-address", "1.1.1.1"), ("dst-port", "53")]),         // separate port field
+            row(&[("dst-address", "[2a00:1450:4001:80b::200e]:443")]),      // bracketed IPv6
+            row(&[("dst-address", "2606:4700::1111"), ("dst-port", "443")]), // plain IPv6
+            row(&[("src-address", "10.0.0.5:51000")]),                      // no destination
+        ];
+        assert_eq!(
+            connection_destination_ips(&rows),
+            ["142.250.185.78", "1.1.1.1", "2a00:1450:4001:80b::200e", "2606:4700::1111"]
+        );
+    }
 }

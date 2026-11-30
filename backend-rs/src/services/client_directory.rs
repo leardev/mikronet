@@ -193,3 +193,115 @@ impl ClientDirectory {
         self.current.load_full()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{Duration, TimeZone, Utc};
+
+    fn now() -> Ts {
+        Utc.with_ymd_and_hms(2026, 10, 14, 12, 0, 0).unwrap()
+    }
+
+    struct R<'a> {
+        id: i64,
+        mac: &'a str,
+        ip: Option<&'a str>,
+        ip6: Option<&'a str>,
+        link_local: Option<&'a str>,
+        name: Option<&'a str>,
+        display_name: Option<&'a str>,
+        connected: bool,
+        minutes_ago: i64,
+    }
+
+    fn r(id: i64, mac: &str) -> R<'_> {
+        R { id, mac, ip: None, ip6: None, link_local: None, name: None, display_name: None, connected: true, minutes_ago: 0 }
+    }
+
+    impl R<'_> {
+        fn row(self) -> ClientDirectoryRow {
+            ClientDirectoryRow {
+                id: self.id,
+                mac_address: self.mac.to_string(),
+                ip_address: self.ip.map(str::to_string),
+                ipv6_address: self.ip6.map(str::to_string),
+                link_local_ipv6: self.link_local.map(str::to_string),
+                display_name: self.display_name.map(str::to_string),
+                hostname: self.name.map(str::to_string),
+                icon: "laptop".into(),
+                is_connected: self.connected,
+                last_seen_at: now() - Duration::minutes(self.minutes_ago),
+            }
+        }
+    }
+
+    fn name(c: Option<Arc<ClientIdentity>>) -> Option<String> {
+        c.map(|c| c.name.clone())
+    }
+
+    #[test]
+    fn ip_moved_to_docking_station_live_owner_wins() {
+        // The laptop's Wi-Fi record still holds the address it had before docking
+        let snapshot = ClientDirectorySnapshot::build(vec![
+            R { ip: Some("192.168.40.50"), name: Some("laptop-wifi"), connected: false, minutes_ago: 30, ..r(1, "AA:AA:AA:00:00:01") }.row(),
+            R { ip: Some("192.168.40.50"), name: Some("dock-desk-3"), ..r(2, "DD:DD:DD:00:00:02") }.row(),
+        ]);
+        assert_eq!(name(snapshot.find_ip(Some("192.168.40.50"))).as_deref(), Some("dock-desk-3"));
+    }
+
+    #[test]
+    fn both_offline_most_recently_seen_wins() {
+        let snapshot = ClientDirectorySnapshot::build(vec![
+            R { ip: Some("192.168.40.50"), name: Some("old"), connected: false, minutes_ago: 600, ..r(1, "AA:AA:AA:00:00:01") }.row(),
+            R { ip: Some("192.168.40.50"), name: Some("new"), connected: false, minutes_ago: 5, ..r(2, "BB:BB:BB:00:00:02") }.row(),
+        ]);
+        assert_eq!(name(snapshot.find_ip(Some("192.168.40.50"))).as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn real_mac_beats_placeholder_even_when_placeholder_is_newer() {
+        let snapshot = ClientDirectorySnapshot::build(vec![
+            R { ip: Some("192.168.40.50"), name: Some("placeholder"), ..r(1, "02:00:C0:A8:28:32") }.row(),
+            R { ip: Some("192.168.40.50"), name: Some("real"), minutes_ago: 1, ..r(2, "DD:DD:DD:00:00:02") }.row(),
+        ]);
+        assert_eq!(name(snapshot.find_ip(Some("192.168.40.50"))).as_deref(), Some("real"));
+    }
+
+    #[test]
+    fn ipv4_ipv6_and_link_local_share_the_macs_name() {
+        let snapshot = ClientDirectorySnapshot::build(vec![
+            R {
+                ip: Some("192.168.40.50"),
+                ip6: Some("2001:db8::1, 2001:DB8::abcd"),
+                link_local: Some("fe80::1"),
+                name: Some("dhcp-name"),
+                display_name: Some("Desk 3"),
+                ..r(1, "dd:dd:dd:00:00:02")
+            }
+            .row(),
+        ]);
+        for ip in ["192.168.40.50", "2001:db8:0::abcd", "fe80::1"] {
+            assert_eq!(name(snapshot.find_ip(Some(ip))).as_deref(), Some("Desk 3"), "{ip}");
+        }
+        assert_eq!(name(snapshot.find_mac(Some("DD:DD:DD:00:00:02"))).as_deref(), Some("Desk 3"));
+    }
+
+    #[test]
+    fn resolve_prefers_mac_over_address() {
+        let snapshot = ClientDirectorySnapshot::build(vec![
+            R { ip: Some("192.168.40.50"), name: Some("by-ip"), ..r(1, "AA:AA:AA:00:00:01") }.row(),
+            R { ip: Some("192.168.40.60"), name: Some("by-mac"), ..r(2, "BB:BB:BB:00:00:02") }.row(),
+        ]);
+        assert_eq!(name(snapshot.resolve(Some("BB:BB:BB:00:00:02"), Some("192.168.40.50"))).as_deref(), Some("by-mac"));
+        assert_eq!(name(snapshot.resolve(None, Some("192.168.40.50"))).as_deref(), Some("by-ip"));
+    }
+
+    #[test]
+    fn unnamed_client_falls_back_to_mac_and_says_so() {
+        let snapshot = ClientDirectorySnapshot::build(vec![R { ip: Some("192.168.40.50"), ..r(1, "aa:aa:aa:00:00:01") }.row()]);
+        let c = snapshot.find_ip(Some("192.168.40.50")).unwrap();
+        assert_eq!(c.name, "AA:AA:AA:00:00:01");
+        assert!(!c.has_name);
+    }
+}

@@ -249,3 +249,59 @@ pub async fn uncached(ctx: &AppCtx, domains: &[String]) -> anyhow::Result<Vec<St
             .collect();
     Ok(normalized.into_iter().filter(|d| !known.contains(d)).collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_reads_risk_type_verdict_apart_from_content_categories() {
+        // Cloudflare's live answer for its own malware test domain (trimmed); note "risk_type" is singular
+        let json = r#"{
+          "result": {
+            "domain": "malware.testcategory.com",
+            "application": { "id": 1, "name": "Example" },
+            "risk_type": [
+              { "id": 117, "super_category_id": 21, "name": "Malware" },
+              { "id": 21, "name": "Security threats" }
+            ],
+            "content_categories": [
+              { "id": 182, "super_category_id": 34, "name": "CIPA Filter" },
+              { "id": 34, "name": "CIPA" }
+            ],
+            "type": "Subdomain",
+            "popularity_rank": 1000
+          },
+          "success": true,
+          "errors": [],
+          "messages": []
+        }"#;
+        let r = parse("malware.testcategory.com", json).unwrap();
+        let names = |v: &[DomainCategory]| v.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&r.raw_categories), ["CIPA Filter", "CIPA"]);
+        assert_eq!(names(&r.raw_risk_types), ["Malware"]); // the "Security threats" group is dropped
+        assert_eq!(r.risk_types[0]["superCategoryId"], 21);
+        assert_eq!(r.application.as_deref(), Some("Example"));
+        assert_eq!(r.popularity_rank, Some(1000));
+    }
+
+    #[test]
+    fn parse_failed_response_is_none() {
+        assert!(parse("x.com", r#"{ "success": false, "errors": [{ "code": 10000 }] }"#).is_none());
+    }
+
+    #[test]
+    fn is_lookupable_skips_names_cloudflare_cannot_know() {
+        let cases = [
+            ("google.com", true),
+            ("10.3.32.10.in-addr.arpa", false),
+            ("pve01.example.loc", true),
+            ("nas.local", false),
+            ("printer.lan", false),
+            ("localhost", false),
+        ];
+        for (domain, expected) in cases {
+            assert_eq!(is_lookupable(domain), expected, "{domain}");
+        }
+    }
+}

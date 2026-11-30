@@ -346,4 +346,72 @@ mod tests {
         assert_eq!(c.unprotect(&STANDARD.encode("legacy")), "legacy");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    struct TempKeys(std::path::PathBuf);
+    impl Drop for TempKeys {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn service() -> (CredentialProtection, TempKeys) {
+        let dir = std::env::temp_dir().join(format!("dp-test-{}", Uuid::new_v4()));
+        (CredentialProtection::new(&dir), TempKeys(dir))
+    }
+
+    #[test]
+    fn protect_adds_prefix_and_encrypts() {
+        let (c, _keys) = service();
+        let p = c.protect("mypassword");
+        assert!(p.starts_with("DPAPI:"));
+        assert_ne!(p, "DPAPI:mypassword");
+        assert!(!p.contains("mypassword"));
+    }
+
+    #[test]
+    fn unprotect_legacy_base64_and_invalid_data() {
+        let (c, _keys) = service();
+        assert_eq!(c.unprotect(&STANDARD.encode("oldpassword")), "oldpassword");
+        assert_eq!(c.unprotect("!!!not-base64-or-dpapi!!!"), "");
+    }
+
+    #[test]
+    fn unprotect_corrupted_protected_value_is_empty() {
+        // The .NET service threw here; Rust logs the failure and treats the credential as unset
+        let (c, _keys) = service();
+        assert_eq!(c.unprotect("DPAPI:corrupted-data"), "");
+    }
+
+    #[test]
+    fn is_legacy_distinguishes_encodings() {
+        let (c, _keys) = service();
+        assert!(!CredentialProtection::is_legacy(&c.protect("test")));
+        assert!(CredentialProtection::is_legacy(&STANDARD.encode("test")));
+    }
+
+    #[test]
+    fn migrate_legacy_converts_base64_to_protected() {
+        let (c, _keys) = service();
+        let migrated = c.migrate_legacy(&STANDARD.encode("password123"));
+        assert!(migrated.starts_with("DPAPI:"));
+        assert_eq!(c.unprotect(&migrated), "password123");
+    }
+
+    #[test]
+    fn ciphertexts_are_randomized() {
+        let (c, _keys) = service();
+        assert_ne!(c.protect("password1"), c.protect("password2"));
+        let (a, b) = (c.protect("same"), c.protect("same"));
+        assert_ne!(a, b);
+        assert_eq!(c.unprotect(&a), "same");
+        assert_eq!(c.unprotect(&b), "same");
+    }
+
+    #[test]
+    fn round_trips_empty_special_and_unicode_values() {
+        let (c, _keys) = service();
+        for value in ["", "p@$$w0rd!#%^&*()_+={}<>?/\\|~`", "пароль密码パスワード"] {
+            assert_eq!(c.unprotect(&c.protect(value)), value, "{value:?}");
+        }
+    }
 }

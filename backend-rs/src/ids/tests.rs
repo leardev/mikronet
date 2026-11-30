@@ -1,0 +1,1047 @@
+//! Rule set, connection rules, detectors and mutes (ported from the .NET IdsRuleSetTests,
+//! IdsConnectionRulesTests, IdsAnalyzerTests and the pure parts of IdsServiceTests).
+
+use std::collections::{HashMap, HashSet};
+
+use chrono::{Duration, TimeZone, Utc};
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::analyzers::*;
+use super::models::*;
+use super::rules::*;
+use super::threat_intel::{NoThreatIntel, ThreatLookup, contains_domain_or_parent};
+use super::{evaluate_connection_rules, risk_of};
+use crate::models::{IdsSuppression, Ts};
+use crate::polling::dto::ActiveConnectionDto;
+use crate::polling::routeros_client::Row;
+use crate::polling::types::{CiSet, PolledArpEntry};
+use crate::services::router_logs::RouterLogEntry;
+
+fn now() -> Ts {
+    Utc.with_ymd_and_hms(2026, 10, 14, 12, 0, 0).unwrap()
+}
+
+fn defaults() -> IdsRuleSet {
+    IdsRuleSet::parse(&IdsRuleSet::default_json()).unwrap()
+}
+
+fn with_override(json: &str) -> Result<IdsRuleSet, RuleError> {
+    let overlay: Value = serde_json::from_str(&strip_jsonc(json)).unwrap();
+    IdsRuleSet::parse(&IdsRuleSet::merge(&IdsRuleSet::default_json(), &overlay)?)
+}
+
+// ── Connections ──
+
+struct C<'a> {
+    peer: &'a str,
+    port: Option<i32>,
+    proto: &'a str,
+    client: &'a str,
+    mac: Option<&'a str>,
+    client_name: Option<&'a str>,
+    tx: i64,
+    rx: i64,
+    state: Option<&'a str>,
+    app: &'a str,
+    domain: Option<&'a str>,
+    count: i32,
+    inbound: bool,
+    rate: i64,
+}
+
+fn c(peer: &str, port: Option<i32>) -> C<'_> {
+    C {
+        peer,
+        port,
+        proto: "TCP",
+        client: "192.168.1.10",
+        mac: Some("AA:BB:CC:00:00:01"),
+        client_name: None,
+        tx: 100,
+        rx: 100,
+        state: Some("established"),
+        app: "HTTPS",
+        domain: None,
+        count: 1,
+        inbound: false,
+        rate: 0,
+    }
+}
+
+impl C<'_> {
+    fn dto(&self) -> ActiveConnectionDto {
+        ActiveConnectionDto {
+            id: format!("{}|{}|{:?}|{}", self.client, self.peer, self.port, self.proto),
+            device_id: Uuid::nil(),
+            device_name: "router".into(),
+            protocol: self.proto.into(),
+            client_ip: self.client.into(),
+            client_mac: self.mac.map(str::to_string),
+            client_name: self.client_name.map(str::to_string),
+            client_icon: None,
+            client_id: None,
+            peer_ip: self.peer.into(),
+            port: self.port,
+            source_port: None,
+            domain: self.domain.map(str::to_string),
+            application: self.app.into(),
+            as_name: None,
+            as_domain: None,
+            country_code: None,
+            country_name: None,
+            tx_bytes: self.tx,
+            rx_bytes: self.rx,
+            total_bytes: self.tx + self.rx,
+            tx_rate: self.rate,
+            rx_rate: 0,
+            connection_count: self.count,
+            tcp_state: self.state.map(str::to_string),
+            is_router_originated: false,
+            is_active: true,
+            idle_seconds: Some(0.0),
+            is_open: true,
+            closed_seconds: None,
+            timeout_seconds: Some(60.0),
+            is_inbound: self.inbound,
+        }
+    }
+}
+
+#[derive(Default)]
+struct FakeIntel {
+    ips: HashMap<String, Vec<ThreatMatch>>,
+    domains: HashMap<String, Vec<ThreatMatch>>,
+}
+
+impl ThreatLookup for FakeIntel {
+    fn match_ip(&self, ip: &str, _: Option<i32>) -> Vec<ThreatMatch> {
+        self.ips.get(ip).cloned().unwrap_or_default()
+    }
+    fn match_domain(&self, domain: &str) -> Vec<ThreatMatch> {
+        self.domains.get(domain).cloned().unwrap_or_default()
+    }
+}
+
+fn threat(feed_id: &str, name: &str, severity: i32, category: &str) -> ThreatMatch {
+    ThreatMatch { feed_id: feed_id.into(), feed_name: name.into(), severity, category: category.into() }
+}
+
+fn evaluate_full(set: &IdsRuleSet, rows: &[ActiveConnectionDto], intel: &dyn ThreatLookup, first_seen: Option<Ts>) -> Vec<IdsFinding> {
+    let label = |c: &ActiveConnectionDto| c.client_name.clone().unwrap_or_else(|| c.client_ip.clone());
+    evaluate_connection_rules(set, intel, rows, now(), &label, &|_| first_seen)
+}
+
+fn evaluate(rows: &[ActiveConnectionDto]) -> Vec<IdsFinding> {
+    evaluate_full(&defaults(), rows, &NoThreatIntel, None)
+}
+
+fn evaluate_with(set: &IdsRuleSet, rows: &[ActiveConnectionDto]) -> Vec<IdsFinding> {
+    evaluate_full(set, rows, &NoThreatIntel, None)
+}
+
+fn only<'a>(findings: &'a [IdsFinding], rule: &str) -> &'a IdsFinding {
+    let hits: Vec<&IdsFinding> = findings.iter().filter(|f| f.rule_id == rule).collect();
+    assert_eq!(hits.len(), 1, "expected exactly one {rule} finding, got {:?}", findings.iter().map(|f| &f.rule_id).collect::<Vec<_>>());
+    hits[0]
+}
+
+fn fires(findings: &[IdsFinding], rule: &str) -> bool {
+    findings.iter().any(|f| f.rule_id == rule)
+}
+
+// ── Rule set ──
+
+#[test]
+fn default_rules_cover_every_rule_the_code_raises() {
+    use rule_ids::*;
+    let set = defaults();
+    let ids = [
+        PORT_SCAN, HOST_SWEEP, UNANSWERED, CONNECTION_FLOOD, DNS_BYPASS, DNS_OVER_HTTPS, RISKY_PORT, LARGE_UPLOAD, UNCLASSIFIED,
+        THREAT_INTEL, TOR, OUTBOUND_SMTP, MINING, LATERAL_MOVEMENT, LONG_LIVED, DNS_THREAT, DNS_CATEGORY, DNS_TUNNEL, DGA,
+        LOGIN_FAILURE, ROUTER_LOGIN, CONFIG_CHANGE, FIREWALL_LOG, ADDRESS_LIST, ARP_CONFLICT, ARP_MULTI_IP, ROUTER_HARDENING,
+    ];
+    for id in ids.into_iter().chain(["vpn-tunnel", "remote-desktop", "port-forward"]) {
+        assert!(set.find(id).is_some(), "{id} has no default rule");
+    }
+}
+
+#[test]
+fn mining_tells_time_servers_from_pools() {
+    let cases = [
+        ("UDP", 123, "stratum2-1.ntp.techfak.net", false),
+        ("TCP", 4460, "stratum2-1.ntp.techfak.net", false),
+        ("TCP", 123, "stratum1.time.example.org", false),
+        ("TCP", 3333, "stratum.example-pool.com", true),
+        ("TCP", 4444, "xmr-eu1.nanopool.org", true),
+        ("UDP", 4444, "xmr-eu1.nanopool.org", false),
+    ];
+    for (proto, port, domain, expected) in cases {
+        let row = C { proto, domain: Some(domain), ..c("129.70.132.34", Some(port)) }.dto();
+        assert_eq!(fires(&evaluate(&[row]), rule_ids::MINING), expected, "{proto}/{port} {domain}");
+    }
+}
+
+#[test]
+fn override_exclude_by_client_name_silences_dns_bypass_for_that_client_only() {
+    let set = with_override(r#"{ "rules": [ { "id": "dns-bypass", "exclude": [ { "client": ["dc01.example.loc"] } ] } ] }"#).unwrap();
+    let rows = [
+        C { proto: "UDP", client: "192.168.40.11", client_name: Some("dc01.example.loc"), ..c("8.8.8.8", Some(53)) }.dto(),
+        C { proto: "UDP", client: "192.168.40.50", client_name: Some("laptop"), mac: Some("AA:BB:CC:00:00:02"), ..c("8.8.8.8", Some(53)) }.dto(),
+    ];
+    let findings = evaluate_with(&set, &rows);
+    assert_eq!(only(&findings, rule_ids::DNS_BYPASS).client_ip.as_deref(), Some("192.168.40.50"));
+}
+
+#[test]
+fn override_patches_only_the_given_fields() {
+    let set = with_override(r#"{ "rules": [ { "id": "port-scan", "having": { "portCount": { "gte": 5 } } } ] }"#).unwrap();
+    let rows: Vec<_> = (1000..1006).map(|p| C { rx: 0, ..c("8.8.4.4", Some(p)) }.dto()).collect();
+    let findings = evaluate_with(&set, &rows);
+    let f = only(&findings, rule_ids::PORT_SCAN);
+    // The silent-ratio requirement and the title came through from the defaults
+    assert_eq!(f.title, "Possible port scan");
+    assert_eq!(f.metric, Some(6.0));
+}
+
+#[test]
+fn override_disabled_rule_never_fires() {
+    let set = with_override(r#"{ "rules": [ { "id": "dns-doh", "enabled": false } ] }"#).unwrap();
+    assert!(!set.is_enabled(rule_ids::DNS_OVER_HTTPS));
+    assert!(!fires(&evaluate_with(&set, &[c("1.1.1.1", Some(443)).dto()]), rule_ids::DNS_OVER_HTTPS));
+}
+
+#[test]
+fn override_list_append_extends_the_default_list() {
+    let set = with_override(r#"{ "lists": { "miningDomains+": ["pool.example.net"] } }"#).unwrap();
+    let custom = C { domain: Some("eu.pool.example.net"), ..c("51.15.1.1", Some(3333)) }.dto();
+    let builtin = C { domain: Some("xmr.nanopool.org"), ..c("51.15.1.1", Some(3333)) }.dto();
+    assert!(fires(&evaluate_with(&set, &[custom]), rule_ids::MINING));
+    assert!(fires(&evaluate_with(&set, &[builtin]), rule_ids::MINING));
+}
+
+#[test]
+fn override_new_rule_with_aggregate_template_and_escalation() {
+    let set = with_override(
+        r#"{
+          "rules": [{
+            "id": "telnet-lan",
+            "title": "Telnet on the LAN",
+            "severity": "info",
+            "match": { "port": 23, "peer": "private", "clientIp": "192.168.1.0/24" },
+            "groupBy": ["client"],
+            "aggregate": { "hostCount": { "countDistinct": "peer" } },
+            "metric": "hostCount",
+            "escalate": [ { "gte": 3, "severity": "warning" } ],
+            "detail": "{client} uses Telnet with {hostCount|n:host}: {peers|list}"
+          }]
+        }"#,
+    )
+    .unwrap();
+    let peers: Vec<String> = (1..=4).map(|i| format!("192.168.1.{}", 100 + i)).collect();
+    let rows: Vec<_> = peers.iter().map(|p| c(p, Some(23)).dto()).collect();
+    let findings = evaluate_with(&set, &rows);
+    let f = only(&findings, "telnet-lan");
+    assert_eq!(f.severity, WARNING);
+    assert_eq!(f.title, "Telnet on the LAN");
+    assert_eq!(f.detail, "192.168.1.10 uses Telnet with 4 hosts: 192.168.1.101, 192.168.1.102, 192.168.1.103 +1");
+}
+
+#[test]
+fn invalid_override_names_the_problem() {
+    let cases = [
+        (r#"{ "rules": [ { "id": "dns-doh", "match": { "prot": "tcp" } } ] }"#, "match.prot"),
+        (r#"{ "rules": [ { "id": "dns-doh", "detail": "{clinet}" } ] }"#, "{clinet}"),
+        (r#"{ "rules": [ { "id": "dns-doh", "match": { "peerIp": "@nope" } } ] }"#, "@nope"),
+        (r#"{ "rules": [ { "id": "dns-tunnel", "params": { "windowMinute": 5 } } ] }"#, "windowMinute"),
+        (r#"{ "rules": [ { "id": "port-scan", "having": { "nothing": { "gte": 1 } } } ] }"#, "having.nothing"),
+        (r#"{ "rules": [ { "id": "dns-doh", "match": { "txBytes": "lots" } } ] }"#, "txBytes"),
+        (r#"{ "rules": [ { "id": "x", "title": "X", "severity": "loud", "detail": "d" } ] }"#, "severity"),
+        (r#"{ "rules": [ { "id": "unanswered", "suppressedBy": ["ghost"] } ] }"#, "ghost"),
+    ];
+    for (json, expected) in cases {
+        match with_override(json) {
+            Ok(_) => panic!("{json} was accepted"),
+            Err(e) => assert!(e.to_string().contains(expected), "{json}: '{e}' does not name {expected}"),
+        }
+    }
+}
+
+#[test]
+fn store_with_broken_file_keeps_previous_rules_and_reports_the_error() {
+    let dir = std::env::temp_dir().join(format!("ids-rules-{}", Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rules.json");
+    std::fs::write(&path, r#"{ "rules": [ { "id": "dns-doh", "enabled": false } ] }"#).unwrap();
+
+    let store = IdsRuleStore::new(Some(path.to_string_lossy().into_owned()));
+    assert_eq!(store.status().error, None);
+    assert!(!store.current().is_enabled(rule_ids::DNS_OVER_HTTPS));
+    assert_eq!(store.status().customized_rules, ["dns-doh"]);
+
+    std::fs::write(&path, r#"{ "rules": [ { "id": "dns-doh", "enabled": "nope" "#).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+    assert!(store.reload_if_changed());
+    assert!(store.status().error.is_some());
+    assert!(!store.current().is_enabled(rule_ids::DNS_OVER_HTTPS));
+
+    std::fs::remove_file(&path).unwrap();
+    assert!(store.reload_if_changed());
+    assert_eq!(store.status().error, None);
+    assert!(store.current().is_enabled(rule_ids::DNS_OVER_HTTPS));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn findings_explain_why_they_fired() {
+    let risky_rows = [C { inbound: true, ..c("8.8.8.8", Some(3389)) }.dto()];
+    let risky = evaluate(&risky_rows);
+    let risky = only(&risky, rule_ids::RISKY_PORT);
+    let scan_rows: Vec<_> = (1000..1020).map(|p| C { rx: 0, ..c("8.8.4.4", Some(p)) }.dto()).collect();
+    let scan = evaluate(&scan_rows);
+    let scan = only(&scan, rule_ids::PORT_SCAN);
+    let mining_rows = [C { domain: Some("stratum.example-pool.com"), ..c("51.15.1.1", Some(3333)) }.dto()];
+    let mining = evaluate(&mining_rows);
+    let mining = only(&mining, rule_ids::MINING);
+
+    let has = |why: &[String], s: &str| assert!(why.iter().any(|w| w.contains(s)), "{s:?} not in {why:#?}");
+    has(&risky.why, "port 3389 ∈ @riskyPorts");
+    has(&risky.why, "peer 8.8.8.8 (public)");
+    has(&risky.why, "case direction inbound");
+    has(&scan.why, "portCount 20 ≥ 15");
+    has(&scan.why, "20 flows grouped by client, peer");
+    has(&mining.why, "domain stratum.example-pool.com (contains stratum)");
+    assert!(
+        mining.why.iter().any(|w| w.starts_with("not any of (") && w.contains("domain label @timeServerLabels")),
+        "{:#?}",
+        mining.why
+    );
+}
+
+fn arp(mac: &str, ips: &[&str]) -> PolledArpEntry {
+    let mut all = CiSet::new();
+    for ip in ips {
+        all.insert(ip);
+    }
+    PolledArpEntry {
+        mac_address: mac.into(),
+        ip_address: Some(ips[0].into()),
+        ipv6_addresses: None,
+        interface: Some("bridge".into()),
+        hostname: None,
+        is_complete: true,
+        all_ipv4_addresses: all,
+        link_local_ipv6: None,
+    }
+}
+
+fn by_mac(mac: &str) -> ClientRef {
+    ClientRef { key: mac.into(), mac: Some(mac.into()), label: mac.into() }
+}
+
+#[test]
+fn detector_params_reach_the_analyzers() {
+    let set = with_override(r#"{ "rules": [ { "id": "arp-multi-ip", "params": { "threshold": 2 }, "severity": "critical" } ] }"#).unwrap();
+    let findings =
+        ArpAnalyzer::default().observe(&set, Uuid::new_v4(), &[arp("AA:BB:CC:00:00:09", &["192.168.1.5", "192.168.1.6"])], &HashSet::new(), &by_mac, now());
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].severity, CRITICAL);
+}
+
+// ── Connection rules ──
+
+#[test]
+fn port_scan_many_silent_ports_on_one_peer_is_critical() {
+    let rows: Vec<_> = (1000..1020).map(|p| C { rx: 0, state: Some("syn-sent"), ..c("8.8.4.4", Some(p)) }.dto()).collect();
+    let findings = evaluate(&rows);
+    let f = only(&findings, rule_ids::PORT_SCAN);
+    assert_eq!(f.severity, CRITICAL);
+    assert_eq!(f.client_key.as_deref(), Some("AA:BB:CC:00:00:01"));
+    assert_eq!(f.peer_ip.as_deref(), Some("8.8.4.4"));
+    assert_eq!(f.metric, Some(20.0));
+    assert_eq!(f.flow_ids.len(), 20);
+}
+
+#[test]
+fn port_scan_answered_ports_are_not_a_scan() {
+    let rows: Vec<_> = (1000..1020).map(|p| C { rx: 5000, ..c("8.8.4.4", Some(p)) }.dto()).collect();
+    assert!(!fires(&evaluate(&rows), rule_ids::PORT_SCAN));
+}
+
+#[test]
+fn host_sweep_same_port_on_many_hosts_suppresses_unanswered_warning() {
+    let peers: Vec<String> = (1..=30).map(|i| format!("10.0.0.{i}")).collect();
+    let rows: Vec<_> = peers.iter().map(|p| C { rx: 0, state: Some("syn-sent"), ..c(p, Some(445)) }.dto()).collect();
+    let findings = evaluate(&rows);
+    assert!(findings.iter().any(|f| f.rule_id == rule_ids::HOST_SWEEP && f.port == Some(445)));
+    assert!(!fires(&findings, rule_ids::UNANSWERED));
+}
+
+#[test]
+fn risky_port_inbound_is_reported_as_exposure() {
+    let findings = evaluate(&[C { inbound: true, ..c("8.8.8.8", Some(3389)) }.dto()]);
+    assert!(only(&findings, rule_ids::RISKY_PORT).title.contains("exposed"));
+}
+
+#[test]
+fn risky_port_udp_is_ignored_but_inbound_udp_is_still_a_port_forward() {
+    // Steam game traffic on UDP 27017 is not MongoDB (which is TCP only)
+    let findings = evaluate(&[
+        C { proto: "UDP", app: "Steam", tx: 64, rx: 72, ..c("155.133.248.38", Some(27017)) }.dto(),
+        C { proto: "UDP", inbound: true, app: "Unknown", ..c("8.8.8.8", Some(27017)) }.dto(),
+    ]);
+    assert!(!fires(&findings, rule_ids::RISKY_PORT));
+    assert!(findings.iter().any(|f| f.rule_id == "port-forward" && f.port == Some(27017)));
+    assert!(fires(&evaluate(&[c("155.133.248.38", Some(27017)).dto()]), rule_ids::RISKY_PORT));
+}
+
+#[test]
+fn risky_port_lan_peer_is_ignored() {
+    assert!(!fires(&evaluate(&[c("192.168.1.20", Some(445)).dto()]), rule_ids::RISKY_PORT));
+}
+
+#[test]
+fn unclassified_is_live_only() {
+    let findings = evaluate(&[C { app: "TCP/5555", rate: 500_000, ..c("8.8.8.8", Some(5555)) }.dto()]);
+    assert!(!only(&findings, rule_ids::UNCLASSIFIED).persist);
+}
+
+#[test]
+fn threat_intel_outbound_match_is_critical_inbound_is_capped_at_warning() {
+    let intel = FakeIntel {
+        ips: HashMap::from([("45.9.148.50".to_string(), vec![threat("feodo", "Feodo", CRITICAL, "botnet-c2")])]),
+        ..Default::default()
+    };
+    let out = evaluate_full(&defaults(), &[c("45.9.148.50", Some(443)).dto()], &intel, None);
+    let inb = evaluate_full(&defaults(), &[C { inbound: true, ..c("45.9.148.50", Some(22)) }.dto()], &intel, None);
+    assert_eq!(only(&out, rule_ids::THREAT_INTEL).severity, CRITICAL);
+    assert_eq!(only(&inb, rule_ids::THREAT_INTEL).severity, WARNING);
+}
+
+#[test]
+fn tor_relay_match_is_separate_from_threat_intel() {
+    let intel = FakeIntel {
+        ips: HashMap::from([("185.220.101.5".to_string(), vec![threat("tor-relay", "Tor relays", WARNING, "tor-relay")])]),
+        ..Default::default()
+    };
+    let findings = evaluate_full(&defaults(), &[c("185.220.101.5", Some(9001)).dto()], &intel, None);
+    assert!(fires(&findings, rule_ids::TOR));
+    assert!(!fires(&findings, rule_ids::THREAT_INTEL));
+}
+
+#[test]
+fn tor_udp_flows_are_never_tor() {
+    let intel = FakeIntel {
+        ips: HashMap::from([(
+            "185.220.101.5".to_string(),
+            vec![threat("tor-relay", "Tor relays", WARNING, "tor-relay"), threat("tor-exit", "Tor exit nodes", INFO, "tor-exit")],
+        )]),
+        ..Default::default()
+    };
+    let rows = [
+        C { proto: "UDP", app: "NTP", ..c("185.220.101.5", Some(123)) }.dto(),
+        C { proto: "UDP", app: "NTP", inbound: true, ..c("185.220.101.5", Some(123)) }.dto(),
+    ];
+    assert!(!fires(&evaluate_full(&defaults(), &rows, &intel, None), rule_ids::TOR));
+}
+
+#[test]
+fn smtp_and_mining_are_detected() {
+    let findings = evaluate(&[c("8.8.8.8", Some(25)).dto(), C { domain: Some("xmr-eu1.nanopool.org"), ..c("51.15.1.1", Some(4444)) }.dto()]);
+    assert!(fires(&findings, rule_ids::OUTBOUND_SMTP));
+    assert!(fires(&findings, rule_ids::MINING));
+}
+
+#[test]
+fn mining_ntp_stratum_hosts_are_not_mining_pools() {
+    let findings = evaluate(&[
+        C { proto: "UDP", app: "NTP", domain: Some("stratum2-1.ntp.techfak.net"), ..c("129.70.132.34", Some(123)) }.dto(),
+        C { app: "NTS", domain: Some("stratum2-1.ntp.techfak.net"), ..c("129.70.132.34", Some(4460)) }.dto(),
+        C { app: "TCP/3333", domain: Some("stratum.example-pool.com"), ..c("51.15.1.1", Some(3333)) }.dto(),
+    ]);
+    assert_eq!(only(&findings, rule_ids::MINING).peer_ip.as_deref(), Some("51.15.1.1"));
+}
+
+#[test]
+fn lateral_movement_admin_ports_on_many_lan_hosts() {
+    let peers: Vec<String> = (1..=12).map(|i| format!("192.168.1.{}", 100 + i)).collect();
+    let rows: Vec<_> = peers.iter().map(|p| C { rx: 4000, ..c(p, Some(22)) }.dto()).collect();
+    let findings = evaluate(&rows);
+    assert_eq!(only(&findings, rule_ids::LATERAL_MOVEMENT).metric, Some(12.0));
+}
+
+#[test]
+fn long_lived_unnamed_unclassified_after_threshold() {
+    let row = [C { app: "TCP/8443", ..c("8.8.8.8", Some(8443)) }.dto()];
+    assert!(!fires(&evaluate_full(&defaults(), &row, &NoThreatIntel, Some(now() - Duration::hours(1))), rule_ids::LONG_LIVED));
+    assert!(fires(&evaluate_full(&defaults(), &row, &NoThreatIntel, Some(now() - Duration::hours(7))), rule_ids::LONG_LIVED));
+}
+
+#[test]
+fn router_originated_and_closed_flows_are_ignored() {
+    let mut router_own = c("8.8.8.8", Some(445)).dto();
+    router_own.is_router_originated = true;
+    let mut closed = c("8.8.8.8", Some(3389)).dto();
+    closed.is_open = false;
+    assert!(evaluate(&[router_own, closed]).is_empty());
+}
+
+#[test]
+fn doh_resolver_is_info() {
+    let findings = evaluate(&[c("1.1.1.1", Some(443)).dto()]);
+    assert_eq!(only(&findings, rule_ids::DNS_OVER_HTTPS).severity, INFO);
+}
+
+#[test]
+fn vpn_tunnel_wireguard_is_info() {
+    let findings = evaluate(&[C { proto: "UDP", app: "WireGuard", ..c("185.65.135.10", Some(51820)) }.dto()]);
+    let f = only(&findings, "vpn-tunnel");
+    assert_eq!(f.severity, INFO);
+    assert!(f.detail.contains("WireGuard"));
+}
+
+#[test]
+fn vpn_tunnel_pptp_is_warning() {
+    let findings = evaluate(&[C { app: "PPTP VPN", ..c("185.65.135.10", Some(1723)) }.dto()]);
+    let f = only(&findings, "vpn-tunnel");
+    assert_eq!(f.severity, WARNING);
+    assert!(f.title.contains("PPTP"));
+}
+
+#[test]
+fn vpn_tunnel_wifi_calling_is_not_a_vpn() {
+    let row = C { proto: "UDP", app: "IPSec VPN", domain: Some("epdg.epc.mnc001.mcc262.pub.3gppnetwork.org"), ..c("80.187.1.1", Some(4500)) };
+    assert!(!fires(&evaluate(&[row.dto()]), "vpn-tunnel"));
+}
+
+#[test]
+fn remote_desktop_anydesk_is_info() {
+    let findings = evaluate(&[C { app: "AnyDesk", domain: Some("relay-1.net.anydesk.com"), ..c("195.181.174.1", Some(443)) }.dto()]);
+    assert_eq!(only(&findings, "remote-desktop").severity, INFO);
+}
+
+#[test]
+fn remote_desktop_icmp_to_a_hoster_is_not_a_session() {
+    let row = C { proto: "ICMP", app: "TeamViewer", ..c("144.208.192.250", None) };
+    assert!(!fires(&evaluate(&[row.dto()]), "remote-desktop"));
+}
+
+#[test]
+fn port_forward_inbound_service_is_reported_risky_and_vpn_ports_are_left_to_their_rules() {
+    let findings = evaluate(&[
+        C { inbound: true, app: "Unknown", ..c("8.8.8.8", Some(8443)) }.dto(),
+        C { inbound: true, app: "Unknown", ..c("8.8.4.4", Some(8443)) }.dto(),
+        C { inbound: true, ..c("8.8.8.8", Some(3389)) }.dto(),
+        C { proto: "UDP", inbound: true, app: "WireGuard", ..c("8.8.8.8", Some(51820)) }.dto(),
+        C { proto: "ICMPV6", client: "2a00:6020::10", inbound: true, app: "ICMP", ..c("2600:1f18::1", None) }.dto(),
+    ]);
+    let forward = only(&findings, "port-forward");
+    assert_eq!(forward.port, Some(8443));
+    assert_eq!(forward.metric, Some(2.0));
+    assert!(findings.iter().any(|f| f.rule_id == "vpn-tunnel" && f.title.contains("reachable")));
+}
+
+// ── IP ranges and feeds ──
+
+#[test]
+fn ip_range_set_contains() {
+    let cases = [
+        ("45.9.148.0/24", "45.9.148.50", true),
+        ("45.9.148.0/24", "45.9.149.1", false),
+        ("2a0e:1c80::/29", "2a0e:1c80:1::5", true),
+        ("8.8.8.8", "8.8.8.8", true),
+    ];
+    for (range, ip, expected) in cases {
+        let r = parse_public_range(range).unwrap_or_else(|| panic!("{range} rejected"));
+        assert_eq!(IpRangeSet::build(vec![r]).contains_str(ip), expected, "{range} ∋ {ip}");
+    }
+}
+
+#[test]
+fn ip_range_set_rejects_private_and_absurd_ranges() {
+    for range in ["10.0.0.0/8", "192.168.0.0/16", "224.0.0.0/3", "0.0.0.0/8", "1.0.0.0/4"] {
+        assert!(parse_public_range(range).is_none(), "{range}");
+    }
+}
+
+#[test]
+fn contains_domain_or_parent_matches_subdomains_but_not_tld() {
+    let set: HashSet<String> = ["evil.example".to_string()].into();
+    assert!(contains_domain_or_parent(&set, "cdn.evil.example"));
+    assert!(contains_domain_or_parent(&set, "evil.example"));
+    assert!(!contains_domain_or_parent(&set, "notevil.example"));
+    assert!(!contains_domain_or_parent(&["example".to_string()].into(), "foo.example"));
+}
+
+#[test]
+fn is_public_ip() {
+    let cases = [
+        ("8.8.8.8", true),
+        ("192.168.1.1", false),
+        ("100.64.1.1", false),
+        ("172.20.0.1", false),
+        ("2001:4860::1", true),
+        ("fd00::1", false),
+        ("fe80::1", false),
+    ];
+    for (ip, expected) in cases {
+        assert_eq!(crate::services::net::is_public_ip_str(ip), expected, "{ip}");
+    }
+}
+
+// ── DNS ──
+
+fn resolve(ip: &str) -> ClientRef {
+    if ip == "192.168.1.10" {
+        ClientRef { key: "AA:BB:CC:00:00:01".into(), mac: None, label: "laptop".into() }
+    } else {
+        ClientRef { key: ip.into(), mac: None, label: ip.into() }
+    }
+}
+
+#[test]
+fn base_domains() {
+    for (domain, expected) in [("a.b.example.com", "example.com"), ("www.bbc.co.uk", "bbc.co.uk"), ("example.com", "example.com")] {
+        assert_eq!(base_domain(domain), expected, "{domain}");
+    }
+}
+
+#[test]
+fn looks_generated_labels() {
+    let set = defaults();
+    let p = set.params(rule_ids::DGA);
+    let cases = [("stackoverflow", false), ("google", false), ("xkqzvbnmtrwp", true), ("a7k29xq4mz8r", true), ("microsoftonline", false)];
+    for (label, expected) in cases {
+        assert_eq!(looks_generated(label, p), expected, "{label}");
+    }
+}
+
+struct DomainIntel(&'static str);
+
+impl ThreatLookup for DomainIntel {
+    fn match_ip(&self, _: &str, _: Option<i32>) -> Vec<ThreatMatch> {
+        vec![]
+    }
+    fn match_domain(&self, domain: &str) -> Vec<ThreatMatch> {
+        if contains_domain_or_parent(&[self.0.to_string()].into(), domain) {
+            vec![threat("urlhaus", "URLhaus", CRITICAL, "malware")]
+        } else {
+            vec![]
+        }
+    }
+}
+
+#[test]
+fn dns_blocklisted_domain_is_reported() {
+    let findings = DnsAnalyzer::default().observe(&defaults(), &DomainIntel("evil.example"), &resolve, "192.168.1.10", "cdn.evil.example", "A", now());
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].rule_id, rule_ids::DNS_THREAT);
+    assert_eq!(findings[0].client_key.as_deref(), Some("AA:BB:CC:00:00:01"));
+    assert!(findings[0].detail.contains("laptop"));
+}
+
+#[test]
+fn dns_tunnelling_fires_after_many_long_unique_subdomains() {
+    let set = defaults();
+    let analyzer = DnsAnalyzer::default();
+    let mut last = vec![];
+    for i in 0..set.params(rule_ids::DNS_TUNNEL).int("uniqueNames", 0) {
+        let name = format!("{}{i}.t.tunnel.example", Uuid::new_v4().simple());
+        last = analyzer.observe(&set, &NoThreatIntel, &resolve, "192.168.1.10", &name, "TXT", now() + Duration::seconds(i));
+    }
+    assert!(fires(&last, rule_ids::DNS_TUNNEL));
+}
+
+#[test]
+fn dns_tunnelling_ignores_allowlisted_reputation_lookups() {
+    let set = defaults();
+    let analyzer = DnsAnalyzer::default();
+    let mut findings = vec![];
+    for _ in 0..150 {
+        let name = format!("{}.avqs.mcafee.com", Uuid::new_v4().simple());
+        findings.extend(analyzer.observe(&set, &NoThreatIntel, &resolve, "192.168.1.10", &name, "A", now()));
+    }
+    assert!(!fires(&findings, rule_ids::DNS_TUNNEL));
+}
+
+#[test]
+fn dns_dga_fires_on_many_random_domains() {
+    let set = defaults();
+    let analyzer = DnsAnalyzer::default();
+    let labels = [
+        "xkqzvbnmtrwp", "qwrtzpsdfghj", "zxcvbnmlkjhg", "pqwrtzxcvbnm", "mnbvcxzlkjhg", "hjklzxcvbnmq", "tzrwqpsdfgkl", "vbnmzxcwrtpq",
+        "lkjhgfdszxcv", "rtzpqwxcvbnm",
+    ];
+    let findings: Vec<IdsFinding> =
+        labels.iter().flat_map(|l| analyzer.observe(&set, &NoThreatIntel, &resolve, "192.168.1.10", &format!("{l}.com"), "A", now())).collect();
+    assert!(fires(&findings, rule_ids::DGA));
+}
+
+#[test]
+fn dns_single_label_and_local_names_are_ignored() {
+    let set = defaults();
+    let analyzer = DnsAnalyzer::default();
+    let intel = DomainIntel("nas.lan");
+    assert!(analyzer.observe(&set, &intel, &resolve, "192.168.1.10", "xkqzvbnmtrwp", "A", now()).is_empty());
+    assert!(analyzer.observe(&set, &intel, &resolve, "192.168.1.10", "nas.lan", "A", now()).is_empty());
+}
+
+// ── Router log ──
+
+fn log(topics: &str, message: &str, second: i64) -> RouterLogEntry {
+    RouterLogEntry { timestamp: now() + Duration::seconds(second), time: String::new(), topics: topics.into(), message: message.into() }
+}
+
+fn observe_log(analyzer: &RouterLogAnalyzer, set: &IdsRuleSet, entry: RouterLogEntry) -> Vec<IdsFinding> {
+    analyzer.observe(set, &resolve, &|user| user == "mikronet", &entry)
+}
+
+#[test]
+fn log_login_failures_escalate_to_brute_force() {
+    let set = defaults();
+    let analyzer = RouterLogAnalyzer::default();
+    let mut last = vec![];
+    for i in 0..set.params(rule_ids::LOGIN_FAILURE).int("criticalCount", 0) {
+        last = observe_log(&analyzer, &set, log("system,error,critical", "login failure for user admin from 185.220.101.5 via ssh", i));
+    }
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].rule_id, rule_ids::LOGIN_FAILURE);
+    assert_eq!(last[0].severity, CRITICAL);
+    assert_eq!(last[0].peer_ip.as_deref(), Some("185.220.101.5"));
+}
+
+#[test]
+fn log_single_lan_failure_is_info() {
+    let findings =
+        observe_log(&RouterLogAnalyzer::default(), &defaults(), log("system,error,critical", "login failure for user admin from 192.168.1.10 via winbox", 0));
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].severity, INFO);
+    assert_eq!(findings[0].client_key.as_deref(), Some("AA:BB:CC:00:00:01"));
+}
+
+#[test]
+fn log_service_account_api_login_is_ignored_public_login_warns() {
+    let (set, analyzer) = (defaults(), RouterLogAnalyzer::default());
+    assert!(observe_log(&analyzer, &set, log("system,info,account", "user mikronet logged in from 192.168.1.5 via api", 0)).is_empty());
+    let findings = observe_log(&analyzer, &set, log("system,info,account", "user admin logged in from 8.8.8.8 via winbox", 0));
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].severity, WARNING);
+}
+
+#[test]
+fn log_config_changes() {
+    let cases = [
+        ("filter rule changed by admin", "admin", WARNING),
+        (
+            "item added by winbox-3.40/tcp-msg(winbox):admin@192.168.1.10 (/system scheduler add name=x on-event=y)",
+            "admin",
+            WARNING,
+        ),
+        ("interface comment changed by admin", "admin", INFO),
+    ];
+    for (message, user, severity) in cases {
+        let findings = observe_log(&RouterLogAnalyzer::default(), &defaults(), log("system,info", message, 0));
+        assert_eq!(findings.len(), 1, "{message}");
+        assert_eq!(findings[0].rule_id, rule_ids::CONFIG_CHANGE);
+        assert_eq!(findings[0].key, format!("config|{user}"));
+        assert_eq!(findings[0].severity, severity, "{message}");
+    }
+}
+
+#[test]
+fn log_firewall_hits_become_a_scan_after_many_ports() {
+    let set = defaults();
+    let analyzer = RouterLogAnalyzer::default();
+    let mut last = vec![];
+    for port in 20..20 + set.params(rule_ids::FIREWALL_LOG).int("scanPorts", 0) {
+        let msg = format!(
+            "WAN-DROP input: in:ether1 out:(unknown 0), connection-state:new src-mac 00:11:22:33:44:55, proto TCP (SYN), 45.9.148.50:51234->93.184.216.34:{port}, len 60"
+        );
+        last = observe_log(&analyzer, &set, log("firewall,info", &msg, 0));
+    }
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].rule_id, rule_ids::FIREWALL_LOG);
+    assert_eq!(last[0].severity, WARNING);
+    assert_eq!(last[0].key, "fwlog|WAN-DROP|45.9.148.50");
+    assert_eq!(last[0].peer_ip.as_deref(), Some("45.9.148.50"));
+}
+
+#[test]
+fn log_firewall_hits_from_many_internet_sources_roll_up_into_one_incident() {
+    let set = defaults();
+    let analyzer = RouterLogAnalyzer::default();
+    let mut keys: Vec<String> = (1..=50)
+        .flat_map(|i| {
+            let msg = format!("WAN-DROP input: in:ether1 out:(unknown 0), proto TCP (SYN), 45.9.148.{i}:51234->93.184.216.34:22, len 60");
+            observe_log(&analyzer, &set, log("firewall,info", &msg, 0))
+        })
+        .map(|f| f.key)
+        .collect();
+    keys.dedup();
+    assert_eq!(keys, ["fwlog|WAN-DROP|*"]);
+}
+
+#[test]
+fn split_endpoints() {
+    let cases = [
+        ("1.2.3.4:80", "1.2.3.4", Some(80)),
+        ("1.2.3.4", "1.2.3.4", None),
+        ("[2001:db8::1]:443", "2001:db8::1", Some(443)),
+        ("2001:db8::1", "2001:db8::1", None),
+    ];
+    for (text, ip, port) in cases {
+        assert_eq!(split_endpoint(text), (Some(ip.to_string()), port), "{text}");
+    }
+}
+
+// ── ARP, address lists, router hardening ──
+
+#[test]
+fn arp_ip_moving_while_old_mac_stays_present_is_a_conflict() {
+    let (set, analyzer, device) = (defaults(), ArpAnalyzer::default(), Uuid::new_v4());
+    analyzer.observe(&set, device, &[arp("AA:00:00:00:00:01", &["192.168.1.10"]), arp("AA:00:00:00:00:02", &["192.168.1.20"])], &HashSet::new(), &by_mac, now());
+    let findings = analyzer.observe(
+        &set,
+        device,
+        &[arp("AA:00:00:00:00:02", &["192.168.1.10", "192.168.1.20"]), arp("AA:00:00:00:00:01", &["192.168.1.11"])],
+        &HashSet::from(["192.168.1.10".to_string()]),
+        &by_mac,
+        now() + Duration::seconds(5),
+    );
+    assert_eq!(only(&findings, rule_ids::ARP_CONFLICT).severity, CRITICAL);
+}
+
+#[test]
+fn arp_dhcp_reassignment_is_not_a_conflict() {
+    let (set, analyzer, device) = (defaults(), ArpAnalyzer::default(), Uuid::new_v4());
+    analyzer.observe(&set, device, &[arp("AA:00:00:00:00:01", &["192.168.1.10"])], &HashSet::new(), &by_mac, now());
+    let findings = analyzer.observe(&set, device, &[arp("AA:00:00:00:00:02", &["192.168.1.10"])], &HashSet::new(), &by_mac, now() + Duration::minutes(1));
+    assert!(findings.is_empty());
+}
+
+#[test]
+fn arp_one_mac_many_ips() {
+    let entry = arp("AA:00:00:00:00:01", &["192.168.1.10", "192.168.1.11", "192.168.1.12", "192.168.1.13", "192.168.1.14"]);
+    let findings = ArpAnalyzer::default().observe(&defaults(), Uuid::new_v4(), &[entry], &HashSet::new(), &by_mac, now());
+    only(&findings, rule_ids::ARP_MULTI_IP);
+}
+
+#[test]
+fn address_list_pattern_matching() {
+    let cases = [
+        ("port_scanners", "*scan*", true),
+        ("ssh_stage3", "ssh_stage*", true),
+        ("ssh_stage3", "*stage", false),
+        ("allowed", "*scan*", false),
+        ("blacklist", "blacklist", true),
+    ];
+    for (name, pattern, expected) in cases {
+        assert_eq!(matches_pattern(name, pattern), expected, "{name} ~ {pattern}");
+    }
+}
+
+fn row(kv: &[(&str, &str)]) -> Row {
+    kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
+#[test]
+fn address_list_lan_hosts_individually_internet_rolled_up() {
+    let entry = |list: &str, address: &str, dynamic: &str| row(&[("list", list), ("address", address), ("dynamic", dynamic), ("timeout", "1d")]);
+    let rows = [
+        entry("port_scanners", "192.168.1.10", "true"),
+        entry("port_scanners", "45.9.148.50", "true"),
+        entry("port_scanners", "45.9.148.51", "true"),
+        entry("port_scanners", "45.9.148.52", "false"),
+        entry("allowed", "8.8.8.8", "true"),
+    ];
+    let set = defaults();
+    let patterns = set.params(rule_ids::ADDRESS_LIST).strings("patterns").to_vec();
+    let findings = address_lists(Uuid::new_v4(), &rows, &patterns, &resolve, now());
+    assert_eq!(findings.len(), 2);
+    assert!(findings.iter().any(|f| f.key == "addrlist|port_scanners|192.168.1.10" && f.severity == WARNING));
+    assert!(findings.iter().any(|f| f.key == "addrlist|port_scanners" && f.metric == Some(2.0)));
+}
+
+#[test]
+fn router_hardening_flags_clear_text_services_and_proxies() {
+    let tables: HashMap<String, Vec<Row>> = HashMap::from([
+        (
+            "/ip/service/print".to_string(),
+            vec![
+                row(&[("name", "telnet"), ("port", "23"), ("disabled", "false"), ("address", "")]),
+                row(&[("name", "ftp"), ("port", "21"), ("disabled", "true")]),
+                row(&[("name", "www"), ("port", "80"), ("disabled", "false"), ("address", "192.168.88.0/24")]),
+                row(&[("name", "api"), ("port", "8728"), ("disabled", "false")]),
+            ],
+        ),
+        ("/ip/socks/print".to_string(), vec![row(&[("enabled", "true")])]),
+        ("/ip/upnp/print".to_string(), vec![row(&[("enabled", "false")])]),
+        ("/user/print".to_string(), vec![row(&[("name", "admin"), ("disabled", "false")])]),
+    ]);
+    let findings = router_hardening(Uuid::new_v4(), "gw", &tables, &|k| k == "admin-user", Utc::now());
+    let ends = |suffix: &str| findings.iter().filter(|f| f.key.ends_with(suffix)).collect::<Vec<_>>();
+    assert_eq!(ends("service-telnet").len(), 1);
+    assert_eq!(ends("service-telnet")[0].severity, WARNING);
+    assert_eq!(ends("service-www")[0].severity, INFO);
+    assert_eq!(ends("socks")[0].severity, WARNING);
+    for absent in ["service-ftp", "service-api", "upnp", "admin-user"] {
+        assert!(ends(absent).is_empty(), "{absent} was flagged");
+    }
+    assert!(findings.iter().all(|f| f.rule_id == rule_ids::ROUTER_HARDENING));
+}
+
+// ── Mutes (suppressions) ──
+
+fn mute() -> IdsSuppression {
+    IdsSuppression {
+        id: Uuid::new_v4(),
+        name: None,
+        enabled: true,
+        rule_ids: vec![],
+        clients: vec![],
+        peer: None,
+        ports: None,
+        source_ports: None,
+        protocol: None,
+        direction: None,
+        max_severity: None,
+        reason: None,
+        created_by: None,
+        created_at: Utc::now(),
+        expires_at: None,
+    }
+}
+
+fn finding() -> IdsFinding {
+    let mut f = IdsFinding::new("scan|AA|8.8.8.8", rule_ids::PORT_SCAN, WARNING, "Possible port scan", "touched 10 ports");
+    f.client_key = Some("AA:BB:CC:00:00:01".into());
+    f.client_ip = Some("192.168.1.10".into());
+    f.peer_ip = Some("8.8.8.8".into());
+    f.metric = Some(10.0);
+    f
+}
+
+fn matches(s: IdsSuppression, f: &IdsFinding) -> bool {
+    IdsMute::compile(s).matches(&MuteTarget::of_finding(f), Utc::now())
+}
+
+#[test]
+fn mute_matching_by_rule_client_peer_and_port() {
+    // rule, client, peer, ports, expected
+    type Case<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>, Option<&'a str>, bool);
+    let cases: [Case; 7] = [
+        (None, Some("AA:BB:CC:00:00:01"), None, None, true),
+        (Some(rule_ids::PORT_SCAN), None, None, None, true),
+        (Some(rule_ids::HOST_SWEEP), None, None, None, false),
+        (None, None, Some("example.com"), None, true),
+        (None, None, Some("other.com"), None, false),
+        (None, Some("192.168.1.10"), None, Some("443"), true),
+        (None, Some("192.168.1.10"), None, Some("80"), false),
+    ];
+    let mut f = finding();
+    f.peer_domain = Some("cdn.example.com".into());
+    f.port = Some(443);
+    for (rule, client, peer, port, expected) in cases {
+        let s = IdsSuppression {
+            rule_ids: rule.map(|r| vec![r.to_string()]).unwrap_or_default(),
+            clients: client.map(|c| vec![c.to_string()]).unwrap_or_default(),
+            peer: peer.map(str::to_string),
+            ports: port.map(str::to_string),
+            ..mute()
+        };
+        assert_eq!(matches(s, &f), expected, "{rule:?} {client:?} {peer:?} {port:?}");
+    }
+}
+
+#[test]
+fn mute_port_lists_and_ranges() {
+    let mut f = finding();
+    f.port = Some(443);
+    for (ports, expected) in [("22,443", true), ("400-500", true), ("80, 8000-9000", false)] {
+        assert_eq!(matches(IdsSuppression { ports: Some(ports.into()), ..mute() }, &f), expected, "{ports}");
+    }
+}
+
+#[test]
+fn mute_source_port_matches_findings_without_a_single_source_port() {
+    for (source_port, expected) in [(Some(50000), true), (Some(1234), false), (None, true)] {
+        let mut f = finding();
+        f.source_port = source_port;
+        assert_eq!(matches(IdsSuppression { source_ports: Some("49152-65535".into()), ..mute() }, &f), expected, "{source_port:?}");
+    }
+}
+
+#[test]
+fn mute_protocol_and_direction() {
+    let cases = [
+        (Some("TCP"), None, false.into(), true),
+        (Some("UDP"), None, false.into(), false),
+        (None, Some("outbound"), Some(false), true),
+        (None, Some("inbound"), Some(false), false),
+        (None, Some("inbound"), Some(true), true),
+        (None, Some("outbound"), None, false),
+    ];
+    for (protocol, direction, inbound, expected) in cases {
+        let mut f = finding();
+        f.protocol = Some("TCP".into());
+        f.inbound = inbound;
+        let s = IdsSuppression { protocol: protocol.map(str::to_string), direction: direction.map(str::to_string), ..mute() };
+        assert_eq!(matches(s, &f), expected, "{protocol:?} {direction:?} {inbound:?}");
+    }
+}
+
+#[test]
+fn mute_max_severity_lets_worse_findings_through() {
+    for (severity, expected) in [(INFO, true), (WARNING, true), (CRITICAL, false)] {
+        let mut f = finding();
+        f.severity = severity;
+        let s = IdsSuppression { rule_ids: vec![rule_ids::PORT_SCAN.into()], max_severity: Some(WARNING), ..mute() };
+        assert_eq!(matches(s, &f), expected, "{severity}");
+    }
+}
+
+#[test]
+fn mute_multiple_clients_and_rules_match_any() {
+    let s = IdsSuppression {
+        rule_ids: vec![rule_ids::HOST_SWEEP.into(), rule_ids::PORT_SCAN.into()],
+        clients: vec!["192.168.1.99".into(), "aa:bb:cc:00:00:01".into()],
+        ..mute()
+    };
+    assert!(matches(s, &finding()));
+}
+
+#[test]
+fn mute_disabled_expired_or_without_criteria_never_matches() {
+    assert!(!matches(IdsSuppression { rule_ids: vec![rule_ids::PORT_SCAN.into()], enabled: false, ..mute() }, &finding()));
+    assert!(!matches(mute(), &finding()));
+    let expired = IdsSuppression { rule_ids: vec![rule_ids::PORT_SCAN.into()], expires_at: Some(Utc::now() - Duration::minutes(1)), ..mute() };
+    assert!(!matches(expired, &finding()));
+}
+
+#[test]
+fn port_spec_is_normalized() {
+    assert_eq!(normalize_ports(Some(" 443, 22,6000 - 6100,22")), Ok(Some("22,443,6000-6100".into())));
+    assert_eq!(normalize_ports(Some("")), Ok(None));
+    for invalid in ["70000", "100-50", "ssh"] {
+        assert!(normalize_ports(Some(invalid)).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn risk_of_cloudflare_categories_and_risk_types() {
+    let set = defaults();
+    let p = set.params(rule_ids::DNS_CATEGORY);
+    let cases = [
+        (r#"[{"id":80,"name":"Malware"}]"#, Some(CRITICAL)),
+        (r#"[{"id":1,"name":"Technology"},{"id":2,"name":"Cryptomining"}]"#, Some(WARNING)),
+        (r#"[{"id":1,"name":"Technology"}]"#, None),
+        (r#"[{"id":117,"name":"Command and Control & Botnet","super_category_id":21}]"#, Some(CRITICAL)),
+        (r#"[{"id":176,"name":"DNS Tunneling"}]"#, Some(WARNING)),
+        ("", None),
+        ("{}", None),
+    ];
+    for (json, expected) in cases {
+        assert_eq!(risk_of(json, p).0, expected, "{json}");
+    }
+}

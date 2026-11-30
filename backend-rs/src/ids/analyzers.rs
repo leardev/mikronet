@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::models::*;
 use super::rules::{IdsRuleSet, RuleParams, matches_pattern};
-use super::threat_intel::ThreatIntel;
+use super::threat_intel::ThreatLookup;
 use crate::models::Ts;
 use crate::polling::routeros_client::Row;
 use crate::polling::service::parse_routeros_duration;
@@ -91,7 +91,7 @@ impl DnsAnalyzer {
     pub fn observe(
         &self,
         set: &IdsRuleSet,
-        intel: &ThreatIntel,
+        intel: &dyn ThreatLookup,
         resolve: &dyn Fn(&str) -> ClientRef,
         client_ip: &str,
         domain: &str,

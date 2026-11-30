@@ -1,21 +1,41 @@
 #!/usr/bin/env bash
 # Builds/tests inside Docker only (no local Rust toolchain needed).
-#   ./build.sh check | build | test | clippy | bench
+#   ./build.sh check | build | test [cargo test args] | clippy | bench
+# `test` also starts a throwaway TimescaleDB for the API/database tests (tests/api) and removes it afterwards.
 set -euo pipefail
 cd "$(dirname "$0")"
 IMAGE=rust:1.100-slim-bookworm
+DB_IMAGE=timescale/timescaledb:latest-pg18
 cmd=${1:-build}; shift || true
+
+run() {
+  docker run --rm \
+    -v "$PWD":/src:z \
+    -v mnrs-cargo-registry:/usr/local/cargo/registry \
+    -v mnrs-target:/src/target \
+    -w /src -e CARGO_TERM_COLOR=never \
+    "$@"
+}
+
 case "$cmd" in
-  check)  args=(cargo check --all-targets "$@") ;;
-  build)  args=(cargo build --release "$@") ;;
-  test)   args=(cargo test --release "$@") ;;
-  clippy) args=(sh -c "rustup component add clippy >/dev/null 2>&1; cargo clippy --all-targets $*") ;;
-  bench)  args=(cargo bench "$@") ;;
-  *)      args=("$cmd" "$@") ;;
+  check)  run "$IMAGE" cargo check --all-targets "$@" ;;
+  build)  run "$IMAGE" cargo build --release "$@" ;;
+  clippy) run "$IMAGE" sh -c "rustup component add clippy >/dev/null 2>&1; cargo clippy --all-targets $*" ;;
+  bench)  run "$IMAGE" cargo bench "$@" ;;
+  test)
+    net=mnrs-test-$$
+    db=mnrs-test-db-$$
+    cleanup() {
+      docker rm -f "$db" >/dev/null 2>&1 || true
+      docker network rm "$net" >/dev/null 2>&1 || true
+    }
+    trap cleanup EXIT
+    docker network create "$net" >/dev/null
+    docker run -d --name "$db" --network "$net" --tmpfs /var/lib/postgresql \
+      -e POSTGRES_PASSWORD=postgres "$DB_IMAGE" \
+      -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500 >/dev/null
+    until docker exec "$db" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do sleep 0.5; done
+    run --network "$net" -e TEST_DATABASE_URL="Host=$db;Username=postgres;Password=postgres" "$IMAGE" cargo test "$@"
+    ;;
+  *)      run "$IMAGE" "$cmd" "$@" ;;
 esac
-exec docker run --rm \
-  -v "$PWD":/src:z \
-  -v mnrs-cargo-registry:/usr/local/cargo/registry \
-  -v mnrs-target:/src/target \
-  -w /src -e CARGO_TERM_COLOR=never \
-  "$IMAGE" "${args[@]}"

@@ -1,0 +1,169 @@
+use serde_json::Value;
+
+use crate::common::{TestApp, device};
+
+async fn query(app: &TestApp, client: &str, domain: &str, qtype: &str, minutes_ago: i32) {
+    sqlx::query(
+        r#"INSERT INTO "DnsQueries" ("Timestamp","ClientIp","Domain","QueryType") VALUES (now() - make_interval(mins => $4),$1,$2,$3)"#,
+    )
+    .bind(client)
+    .bind(domain)
+    .bind(qtype)
+    .bind(minutes_ago)
+    .execute(&app.db)
+    .await
+    .unwrap();
+}
+
+async fn neighbor(app: &TestApp, interface: &str, identity: &str, ip: &str) {
+    let router = device(app, "test-router").await;
+    sqlx::query(
+        r#"INSERT INTO "TopologyLinks" ("DeviceId","LocalInterface","RemoteIdentity","RemoteIp","LastSeenAt") VALUES ($1,$2,$3,$4,now())"#,
+    )
+    .bind(router)
+    .bind(interface)
+    .bind(identity)
+    .bind(ip)
+    .execute(&app.db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn client_names_include_neighbor_identity_for_link_local_ipv6() {
+    let app = TestApp::new().await;
+    neighbor(&app, "ether5", "Living-Room-TV", "fe80::d5:103c:440e:809d").await;
+    assert_eq!(app.get("/api/v1/dns/client-names").await.ok()["fe80::d5:103c:440e:809d"], "Living-Room-TV");
+}
+
+#[tokio::test]
+async fn client_names_normalize_scoped_ipv6_addresses() {
+    let app = TestApp::new().await;
+    neighbor(&app, "bridge", "Desktop-PC", "fe80::abcd%bridge").await;
+    assert_eq!(app.get("/api/v1/dns/client-names").await.ok()["fe80::abcd"], "Desktop-PC");
+}
+
+#[tokio::test]
+async fn client_names_prefer_the_client_table_over_neighbor_identity() {
+    let app = TestApp::new().await;
+    app.sql(
+        r#"INSERT INTO "Clients" ("MacAddress","LinkLocalIpv6","DisplayName","IsConnected","Icon","Source","TxRate","RxRate","TxBytes","RxBytes","PrevTxBytes","PrevRxBytes","FirstSeenAt","LastSeenAt")
+           VALUES ('AA:BB:CC:DD:EE:FF','fe80::1','Known-Client',true,'device','Mikrotik',0,0,0,0,0,0,now(),now())"#,
+    )
+    .await;
+    neighbor(&app, "ether2", "Neighbor-Name", "fe80::1").await;
+    assert_eq!(app.get("/api/v1/dns/client-names").await.ok()["fe80::1"], "Known-Client");
+}
+
+fn item<'a>(page: &'a Value, key: &str, value: &str) -> &'a Value {
+    page["items"].as_array().unwrap().iter().find(|i| i[key] == value).unwrap_or_else(|| panic!("no {key}={value} in {page}"))
+}
+
+#[tokio::test]
+async fn top_clients_count_distinct_domains_and_totals() {
+    let app = TestApp::new().await;
+    // Client A: 3 queries, 2 distinct domains (one repeated); client B: 1 query
+    query(&app, "10.0.0.1", "a.example.com", "A", 30).await;
+    query(&app, "10.0.0.1", "a.example.com", "A", 20).await;
+    query(&app, "10.0.0.1", "b.example.com", "A", 10).await;
+    query(&app, "10.0.0.2", "c.example.com", "AAAA", 5).await;
+
+    let page = app.get("/api/v1/dns/top-clients?hours=1&page=1&pageSize=20").await.ok();
+    assert_eq!(page["totalCount"], 2);
+    assert_eq!(page["items"].as_array().unwrap().len(), 2);
+    let a = item(&page, "clientIp", "10.0.0.1");
+    assert_eq!((a["queryCount"].as_i64(), a["domainCount"].as_i64()), (Some(3), Some(2)));
+    let b = item(&page, "clientIp", "10.0.0.2");
+    assert_eq!((b["queryCount"].as_i64(), b["domainCount"].as_i64()), (Some(1), Some(1)));
+}
+
+#[tokio::test]
+async fn top_domains_count_distinct_clients_and_totals() {
+    let app = TestApp::new().await;
+    // Domain X: 3 queries from 2 clients (one repeated); domain Y: 1 query
+    query(&app, "10.0.0.1", "x.example.com", "A", 30).await;
+    query(&app, "10.0.0.1", "x.example.com", "A", 20).await;
+    query(&app, "10.0.0.2", "x.example.com", "A", 10).await;
+    query(&app, "10.0.0.3", "y.example.com", "AAAA", 5).await;
+
+    let page = app.get("/api/v1/dns/top-domains?hours=1&page=1&pageSize=50").await.ok();
+    assert_eq!(page["totalCount"], 2);
+    let x = item(&page, "domain", "x.example.com");
+    assert_eq!((x["queryCount"].as_i64(), x["clientCount"].as_i64()), (Some(3), Some(2)));
+    let y = item(&page, "domain", "y.example.com");
+    assert_eq!((y["queryCount"].as_i64(), y["clientCount"].as_i64()), (Some(1), Some(1)));
+}
+
+#[tokio::test]
+async fn client_domains_report_the_top_query_type_and_total_count() {
+    let app = TestApp::new().await;
+    query(&app, "10.0.0.1", "a.example.com", "A", 30).await;
+    query(&app, "10.0.0.1", "a.example.com", "A", 20).await;
+    query(&app, "10.0.0.1", "a.example.com", "AAAA", 10).await;
+    query(&app, "10.0.0.2", "b.example.com", "A", 5).await; // another client: excluded
+
+    let items = app.get("/api/v1/dns/client-domains?client=10.0.0.1&hours=1&pageSize=50").await.ok();
+    let items = items.as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["domain"], "a.example.com");
+    assert_eq!(items[0]["queryCount"], 3);
+    assert_eq!(items[0]["topQueryType"], "A");
+}
+
+#[tokio::test]
+async fn top_clients_merge_every_address_of_a_device_into_one_row() {
+    let app = TestApp::new().await;
+    app.sql(
+        r#"INSERT INTO "Clients" ("MacAddress","IpAddress","Ipv6Address","LinkLocalIpv6","DisplayName","Icon","Source","TxRate","RxRate","TxBytes","RxBytes","PrevTxBytes","PrevRxBytes","FirstSeenAt","LastSeenAt")
+           VALUES ('aa:bb:cc:dd:ee:01','10.32.0.21','2a00:6020::21,2a00:6020::beef','fe80::14c2:ec69:d03:42e7','MacBook','device','Mikrotik',0,0,0,0,0,0,now(),now())"#,
+    )
+    .await;
+    query(&app, "fe80::14c2:ec69:d03:42e7", "a.example.com", "AAAA", 5).await;
+    query(&app, "fe80::14c2:ec69:d03:42e7", "b.example.com", "AAAA", 4).await;
+    query(&app, "fe80::14c2:ec69:d03:42e7", "b.example.com", "A", 3).await;
+    query(&app, "10.32.0.21", "a.example.com", "A", 2).await;
+    query(&app, "2a00:6020::beef", "c.example.com", "A", 1).await;
+    query(&app, "10.5.250.5", "d.example.com", "A", 1).await; // no client owns it: its own row
+
+    let page = app.get("/api/v1/dns/top-clients?hours=1&page=1&pageSize=20").await.ok();
+    assert_eq!(page["totalCount"], 2);
+    let device = &page["items"][0];
+    assert_eq!(device["clientIp"], "10.32.0.21", "the device's IPv4 leads even though fe80:: queried more");
+    assert_eq!(device["queryCount"], 5);
+    assert_eq!(device["domainCount"], 3, "the union a, b, c, not 2 + 1 + 1");
+    assert_eq!(device["addresses"], serde_json::json!(["10.32.0.21", "fe80::14c2:ec69:d03:42e7", "2a00:6020::beef"]));
+    let stranger = &page["items"][1];
+    assert_eq!(stranger["clientIp"], "10.5.250.5");
+    assert_eq!(stranger["addresses"], serde_json::json!(["10.5.250.5"]));
+}
+
+#[tokio::test]
+async fn top_clients_page_after_merging() {
+    let app = TestApp::new().await;
+    for i in 1..=3 {
+        for n in 0..i {
+            query(&app, &format!("10.0.0.{i}"), "x.example.com", "A", n + 1).await;
+        }
+    }
+    let page = app.get("/api/v1/dns/top-clients?hours=1&page=2&pageSize=2").await.ok();
+    assert_eq!(page["totalCount"], 3);
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["clientIp"], "10.0.0.1");
+}
+
+#[tokio::test]
+async fn drill_downs_accept_all_addresses_of_a_merged_device() {
+    let app = TestApp::new().await;
+    query(&app, "10.0.0.1", "a.example.com", "A", 3).await;
+    query(&app, "fe80::1", "a.example.com", "AAAA", 2).await;
+    query(&app, "fe80::1", "b.example.com", "AAAA", 1).await;
+    query(&app, "10.0.0.9", "z.example.com", "A", 1).await;
+
+    let domains = app.get("/api/v1/dns/client-domains?client=10.0.0.1,fe80::1&hours=1&pageSize=50").await.ok();
+    let names: Vec<&str> = domains.as_array().unwrap().iter().map(|d| d["domain"].as_str().unwrap()).collect();
+    assert_eq!(names, ["a.example.com", "b.example.com"]);
+    assert_eq!(domains[0]["queryCount"], 2);
+
+    let queries = app.get("/api/v1/dns/queries?hours=1&page=1&pageSize=50&client=10.0.0.1,%20fe80::1").await.ok();
+    assert_eq!(queries["totalCount"], 3);
+}

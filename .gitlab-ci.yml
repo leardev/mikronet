@@ -79,13 +79,19 @@ build-frontend:
 
 # ─── Test ─────────────────────────────────────────────────────────────────────
 
-unit-tests:
+# Unit tests plus the API/database tests (backend-rs/tests/api), which get a throwaway TimescaleDB
+backend-tests:
   stage: test
   image: rust:1.100-slim-bookworm
   needs: []
+  services:
+    - name: timescale/timescaledb:latest-pg18
+      alias: testdb
+      command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=500"]
   variables:
     CARGO_HOME: $CI_PROJECT_DIR/.cargo
     CARGO_TERM_COLOR: never
+    TEST_DATABASE_URL: "Host=testdb;Username=postgres;Password=${POSTGRES_PASSWORD}"
   cache:
     key:
       prefix: rust-cargo
@@ -93,7 +99,7 @@ unit-tests:
     paths: [.cargo/registry]
   script:
     - cd backend-rs
-    - cargo test --lib --locked
+    - cargo test --locked
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"
@@ -140,7 +146,7 @@ push-backend:
   image: docker
   services:
     - docker:dind
-  needs: [ unit-tests, e2e-tests ]
+  needs: [ backend-tests, e2e-tests ]
   before_script: *docker-login
   script:
     - docker pull $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
@@ -155,7 +161,7 @@ push-frontend:
   image: docker
   services:
     - docker:dind
-  needs: [ unit-tests, e2e-tests ]
+  needs: [ backend-tests, e2e-tests ]
   before_script: *docker-login
   script:
     - docker pull $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA

@@ -52,7 +52,7 @@ The backend is built and tested in Docker only, so no local Rust toolchain is ne
 [`backend-rs/README.md`](backend-rs/README.md):
 
 ```bash
-backend-rs/build.sh test     # unit tests
+backend-rs/build.sh test     # unit + API/database tests (starts a throwaway TimescaleDB)
 backend-rs/build.sh clippy
 docker compose up -d --build backend   # rebuild and restart the backend container
 ```

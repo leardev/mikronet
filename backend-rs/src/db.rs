@@ -194,6 +194,7 @@ pub async fn migrate(conn_str: &str) -> anyhow::Result<()> {
     }
     .await;
     let _ = sqlx::raw_sql("SELECT pg_advisory_unlock(7234001)").execute(&mut conn).await;
+    let _ = conn.close().await;
     result
 }
 

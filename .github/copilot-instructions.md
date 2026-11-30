@@ -109,6 +109,7 @@ This application recreates the **Ubiquiti UniFi Network Server** experience for 
 - DTOs separate from domain models
 - API versioning from the start
 - Routes are registered per area in `backend-rs/src/api/*.rs` (collected in `api/mod.rs`) — check there first to understand existing endpoints
+- Cover new endpoints with a test in `backend-rs/tests/api` (real router against TimescaleDB)
 
 ## IPv4 and IPv6
 

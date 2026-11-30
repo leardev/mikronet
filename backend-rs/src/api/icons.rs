@@ -286,3 +286,32 @@ async fn cache_stats(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response
         sqlx::query_as(r#"SELECT COUNT(*)::bigint, COUNT(*) FILTER (WHERE "ExpiresAt" < now())::bigint FROM "IconCacheEntries""#).fetch_one(&ctx.db).await?;
     ok(json!({ "total": total, "expired": expired, "valid": total - expired }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn might_serve_own_favicon_skips_infrastructure_hostnames() {
+        let cases = [
+            // Real sites keep the direct favicon.ico attempt
+            ("github.com", true),
+            ("telekom.de", true),
+            ("eu.battle.net", true),
+            // Hostnames from network traffic that never serve a site of their own
+            ("gw01.example.loc", false),
+            ("a.root-servers.net", false),
+            ("ec2-18-185-31-196.eu-central-1.compute.amazonaws.com", false),
+            ("172-238-118-237.ip.linodeusercontent.com", false),
+            ("93.243.107.34.bc.googleusercontent.com", false),
+            ("lcfrai-in-f188.1e100.net", false),
+            ("server-13-226-155-100.dus51.r.cloudfront.net", false),
+            ("mdns.mcast.net", false),
+            ("unifi01.example.loc", false),
+            ("localhost", false),
+        ];
+        for (domain, expected) in cases {
+            assert_eq!(might_serve_own_favicon(domain), expected, "{domain}");
+        }
+    }
+}

@@ -37,6 +37,7 @@ pub struct AlertService {
     hub: Hub,
     queue: Mutex<Vec<AlertEvent>>,
     cooldowns: DashMap<String, Ts>,
+    telegram_api: String,
 }
 
 pub async fn alert_settings(db: &PgPool) -> anyhow::Result<HashMap<String, String>> {
@@ -49,7 +50,19 @@ pub async fn alert_settings(db: &PgPool) -> anyhow::Result<HashMap<String, Strin
 
 impl AlertService {
     pub fn new(db: PgPool, http: reqwest::Client, hub: Hub) -> Arc<Self> {
-        Arc::new(AlertService { db, http, hub, queue: Mutex::new(vec![]), cooldowns: DashMap::new() })
+        Self::with_telegram_api(db, http, hub, "https://api.telegram.org")
+    }
+
+    /// Like [`AlertService::new`], sending Telegram messages to another Bot API base URL.
+    pub fn with_telegram_api(db: PgPool, http: reqwest::Client, hub: Hub, telegram_api: impl Into<String>) -> Arc<Self> {
+        Arc::new(AlertService {
+            db,
+            http,
+            hub,
+            queue: Mutex::new(vec![]),
+            cooldowns: DashMap::new(),
+            telegram_api: telegram_api.into(),
+        })
     }
 
     pub fn enqueue(
@@ -99,7 +112,8 @@ impl AlertService {
         }
     }
 
-    async fn process_queue(&self) -> anyhow::Result<()> {
+    /// Evaluates and dispatches everything queued so far (one pass of [`AlertService::run`]).
+    pub async fn process_queue(&self) -> anyhow::Result<()> {
         let events: Vec<AlertEvent> = std::mem::take(&mut *self.queue.lock());
         if events.is_empty() {
             return Ok(());
@@ -192,7 +206,7 @@ impl AlertService {
         }
         let resp = self
             .http
-            .post(format!("https://api.telegram.org/bot{token}/sendMessage"))
+            .post(format!("{}/bot{token}/sendMessage", self.telegram_api))
             .json(&json!({ "chat_id": chat, "text": text, "parse_mode": "HTML" }))
             .send()
             .await?;
@@ -294,5 +308,10 @@ mod tests {
         assert_eq!(super::humanize("WatchdogDnsChanged"), "Watchdog DNS Changed");
         assert_eq!(super::humanize("HighCpu"), "High CPU");
         assert_eq!(super::humanize("IdsIncident"), "IDS Incident");
+    }
+
+    #[test]
+    fn humanize_splits_enum_names() {
+        assert_eq!(super::humanize("DeviceOffline"), "Device Offline");
     }
 }

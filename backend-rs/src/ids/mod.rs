@@ -17,8 +17,8 @@ pub mod threat_intel;
 
 use analyzers::{ArpAnalyzer, ClientRef, DnsAnalyzer, RouterLogAnalyzer};
 use models::*;
-use rules::{EvalCtx, FlowFacts, IdsRuleStore, client_key_of};
-use threat_intel::ThreatIntel;
+use rules::{EvalCtx, FlowFacts, IdsRuleSet, IdsRuleStore, client_key_of};
+use threat_intel::{ThreatIntel, ThreatLookup};
 
 use crate::models::{IdsIncident, IdsSuppression, Ts};
 use crate::polling::dto::ActiveConnectionDto;
@@ -162,40 +162,14 @@ impl IdsService {
         };
         let set = self.rules.current();
         let dir = ctx.clients.current();
-        let ectx = EvalCtx::new(&self.intel);
-        let mut clients: HashMap<(Option<String>, String), (String, String)> = HashMap::new();
-        let mut flows: Vec<FlowFacts> = Vec::with_capacity(rows.len());
-        for c in rows {
-            if !c.is_open || c.is_router_originated {
-                continue;
-            }
-            let (key, label) = clients
-                .entry((c.client_mac.clone(), c.client_ip.clone()))
-                .or_insert_with(|| {
-                    let label = c
-                        .client_name
-                        .clone()
-                        .or_else(|| dir.resolve(c.client_mac.as_deref(), Some(&c.client_ip)).map(|x| x.name.clone()))
-                        .unwrap_or_else(|| c.client_ip.clone());
-                    (client_key_of(c), label)
-                })
-                .clone();
-            let age = first_seen.get(&c.id).map(|t| (now - *t).num_milliseconds() as f64 / 1000.0);
-            flows.push(FlowFacts::new(c, key, label, age, &ectx));
-        }
-        let mut output: Vec<(&rules::ConnectionRule, IdsFinding)> = vec![];
-        for r in set.connection_rules() {
-            for f in r.evaluate(&flows, now, &set.lists) {
-                output.push((r, f));
-            }
-        }
-        let fired: HashSet<(String, Option<String>)> = output.iter().map(|(r, f)| (r.id.clone(), f.client_key.clone())).collect();
-        let findings: Vec<IdsFinding> = output
-            .into_iter()
-            .filter(|(r, f)| !r.suppressed_by.iter().any(|o| fired.contains(&(o.clone(), f.client_key.clone()))))
-            .map(|(_, f)| f)
-            .collect();
-        let findings = Arc::new(findings);
+        let label_of = |c: &ActiveConnectionDto| {
+            c.client_name
+                .clone()
+                .or_else(|| dir.resolve(c.client_mac.as_deref(), Some(&c.client_ip)).map(|x| x.name.clone()))
+                .unwrap_or_else(|| c.client_ip.clone())
+        };
+        let first_seen_of = |id: &str| first_seen.get(id).copied();
+        let findings = Arc::new(evaluate_connection_rules(&set, &self.intel, rows, now, &label_of, &first_seen_of));
         self.inner.lock().live.insert(device, (now, findings.clone()));
         let mut flagged = HashSet::new();
         for f in findings.iter() {
@@ -834,6 +808,45 @@ fn snapshot(i: &OpenIncident, resolve: bool) -> IdsIncident {
 }
 
 /// Worst Cloudflare category by the dns-category rule's keyword lists.
+/// Runs every connection rule over the open, client-originated flows and drops findings that
+/// another rule firing for the same client suppresses (`suppressedBy`). `label_of` names a client,
+/// `first_seen_of` tells when a flow (by id) was first polled.
+pub fn evaluate_connection_rules(
+    set: &IdsRuleSet,
+    intel: &dyn ThreatLookup,
+    rows: &[ActiveConnectionDto],
+    now: Ts,
+    label_of: &dyn Fn(&ActiveConnectionDto) -> String,
+    first_seen_of: &dyn Fn(&str) -> Option<Ts>,
+) -> Vec<IdsFinding> {
+    let ectx = EvalCtx::new(intel);
+    let mut clients: HashMap<(Option<String>, String), (String, String)> = HashMap::new();
+    let mut flows: Vec<FlowFacts> = Vec::with_capacity(rows.len());
+    for c in rows {
+        if !c.is_open || c.is_router_originated {
+            continue;
+        }
+        let (key, label) = clients
+            .entry((c.client_mac.clone(), c.client_ip.clone()))
+            .or_insert_with(|| (client_key_of(c), label_of(c)))
+            .clone();
+        let age = first_seen_of(&c.id).map(|t| (now - t).num_milliseconds() as f64 / 1000.0);
+        flows.push(FlowFacts::new(c, key, label, age, &ectx));
+    }
+    let mut output: Vec<(&rules::ConnectionRule, IdsFinding)> = vec![];
+    for r in set.connection_rules() {
+        for f in r.evaluate(&flows, now, &set.lists) {
+            output.push((r, f));
+        }
+    }
+    let fired: HashSet<(String, Option<String>)> = output.iter().map(|(r, f)| (r.id.clone(), f.client_key.clone())).collect();
+    output
+        .into_iter()
+        .filter(|(r, f)| !r.suppressed_by.iter().any(|o| fired.contains(&(o.clone(), f.client_key.clone()))))
+        .map(|(_, f)| f)
+        .collect()
+}
+
 pub fn risk_of(json: &str, p: &rules::RuleParams) -> (Option<i32>, String) {
     let Ok(serde_json::Value::Array(arr)) = serde_json::from_str::<serde_json::Value>(json) else { return (None, String::new()) };
     let critical: Vec<String> = p.strings("critical").iter().map(|s| s.to_lowercase()).collect();
@@ -857,3 +870,6 @@ pub fn risk_of(json: &str, p: &rules::RuleParams) -> (Option<i32>, String) {
     }
     (worst, label)
 }
+
+#[cfg(test)]
+mod tests;

@@ -523,3 +523,70 @@ impl MacVendorService {
         self.loaded.store(true, Ordering::Release);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lookup_missing_or_short_mac_is_none() {
+        let service = MacVendorService::new();
+        assert_eq!(service.lookup(None), None);
+        assert_eq!(service.lookup(Some("")), None);
+        assert_eq!(service.lookup(Some("00:11")), None);
+    }
+
+    #[test]
+    fn lookup_built_in_vendors() {
+        let service = MacVendorService::new();
+        let cases = [
+            ("00:03:93:AA:BB:CC", "Apple"),
+            ("00:05:02:11:22:33", "Apple"),
+            ("00:0C:42:AB:CD:EF", "Mikrotik"),
+            ("2C:C8:1B:11:22:33", "Mikrotik"),
+            ("00:09:18:11:22:33", "Samsung"),
+            ("00:15:6D:AA:BB:CC", "Ubiquiti"),
+            ("00:23:CD:11:22:33", "TP-Link"),
+            ("00:03:FF:11:22:33", "Microsoft"),
+            ("C8:5B:76:11:22:33", "Xbox"),
+            ("04:5D:4B:11:22:33", "Sony PlayStation"),
+            ("00:09:BF:11:22:33", "Nintendo"),
+            ("08:9E:08:11:22:33", "Google Nest"),
+            ("34:D2:70:11:22:33", "Amazon Echo"),
+            ("00:0E:58:11:22:33", "Sonos"),
+            ("08:05:81:11:22:33", "Roku"),
+        ];
+        for (mac, vendor) in cases {
+            assert_eq!(service.lookup(Some(mac)).as_deref(), Some(vendor), "{mac}");
+        }
+    }
+
+    #[test]
+    fn lookup_is_case_insensitive() {
+        let service = MacVendorService::new();
+        assert_eq!(service.lookup(Some("00:03:93:AA:BB:CC")), service.lookup(Some("00:03:93:aa:bb:cc")));
+    }
+
+    #[test]
+    fn lookup_unknown_mac_is_none() {
+        assert_eq!(MacVendorService::new().lookup(Some("FF:FF:FF:AA:BB:CC")), None);
+    }
+
+    #[test]
+    fn is_locally_administered_detects_randomized_macs() {
+        let cases = [
+            (Some("02:2A:00:60:20:4E"), true), // randomized private Wi-Fi address
+            (Some("DA:A1:19:00:00:01"), true),
+            (Some("3e:22:fb:00:00:01"), true),
+            (Some("00:0C:42:12:34:56"), false), // Mikrotik OUI
+            (Some("B8:27:EB:00:00:01"), false),
+            (Some("03:00:00:00:00:01"), false), // multicast, not a host
+            (Some(""), false),
+            (None, false),
+            (Some("zz:00:00:00:00:00"), false),
+        ];
+        for (mac, expected) in cases {
+            assert_eq!(MacVendorService::is_locally_administered(mac), expected, "{mac:?}");
+        }
+    }
+}

@@ -108,6 +108,33 @@ pub struct FeedStatus {
     pub error: Option<String>,
 }
 
+/// Threat-intel matches for a peer, as connection rules see them.
+pub trait ThreatLookup {
+    fn match_ip(&self, ip: &str, port: Option<i32>) -> Vec<ThreatMatch>;
+    fn match_domain(&self, domain: &str) -> Vec<ThreatMatch>;
+}
+
+/// No feeds loaded.
+pub struct NoThreatIntel;
+
+impl ThreatLookup for NoThreatIntel {
+    fn match_ip(&self, _: &str, _: Option<i32>) -> Vec<ThreatMatch> {
+        vec![]
+    }
+    fn match_domain(&self, _: &str) -> Vec<ThreatMatch> {
+        vec![]
+    }
+}
+
+impl ThreatLookup for ThreatIntel {
+    fn match_ip(&self, ip: &str, port: Option<i32>) -> Vec<ThreatMatch> {
+        ThreatIntel::match_ip(self, ip, port)
+    }
+    fn match_domain(&self, domain: &str) -> Vec<ThreatMatch> {
+        ThreatIntel::match_domain(self, domain)
+    }
+}
+
 pub struct ThreatIntel {
     states: DashMap<&'static str, Arc<FeedState>>,
     enabled: ArcSwap<HashSet<String>>,
@@ -447,5 +474,69 @@ mod tests {
         assert!(contains_domain_or_parent(&set, "a.evil.example.com"));
         assert!(!contains_domain_or_parent(&set, "example.com"));
         assert_eq!(host_of("https://a.b.c:8080/x?y").as_deref(), Some("a.b.c"));
+    }
+
+    #[test]
+    fn parse_entries_handles_every_feed_format() {
+        assert_eq!(
+            parse_entries(Format::SpamhausJson, "{\"cidr\":\"1.10.16.0/20\",\"sblid\":\"SBL256894\",\"rir\":\"apnic\"}\n{\"type\":\"metadata\",\"records\":1}"),
+            ["1.10.16.0/20"]
+        );
+        assert_eq!(parse_entries(Format::Plain, "# Feodo\n#\n162.243.103.246\n"), ["162.243.103.246"]);
+        assert_eq!(parse_entries(Format::Hosts, "# URLhaus\n127.0.0.1\tevil.example\n"), ["evil.example"]);
+        assert_eq!(
+            parse_entries(Format::Onionoo, r#"{"relays":[{"or_addresses":["185.220.101.5:9001","[2001:db8::1]:9001"]}]}"#),
+            ["185.220.101.5", "2001:db8::1"]
+        );
+    }
+
+    #[test]
+    fn parse_urlhaus_csv_keeps_hosts_of_online_urls() {
+        let csv = r#"################################################################
+# abuse.ch URLhaus Database Dump (CSV - recent URLs only)      #
+# id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter
+"3001","2026-10-23 10:00:00","http://evil.example/bin.sh","online","2026-10-23 10:05:00","malware_download","elf","https://urlhaus.abuse.ch/url/3001/","r"
+"3002","2026-10-23 09:00:00","https://gone.example/x.exe","offline","","malware_download","exe","https://urlhaus.abuse.ch/url/3002/","r"
+"3003","2026-10-23 08:00:00","http://203.0.113.9:8080/i","online","","malware_download","mozi","https://urlhaus.abuse.ch/url/3003/","r"
+"#;
+        assert_eq!(parse_entries(Format::UrlhausCsv, csv), ["evil.example", "203.0.113.9"]);
+    }
+
+    #[test]
+    fn parse_threatfox_json_reads_domain_and_url_iocs() {
+        let json = r#"{
+          "1": [{ "ioc_value": "c2.evil.example", "ioc_type": "domain", "threat_type": "botnet_cc" }],
+          "2": [{ "ioc_value": "https://payload.example/a.zip", "ioc_type": "url" }],
+          "3": [{ "ioc_value": "198.51.100.7:443", "ioc_type": "ip:port" }],
+          "4": [{ "ioc_value": "d41d8cd98f00b204e9800998ecf8427e", "ioc_type": "md5_hash" }]
+        }"#;
+        assert_eq!(parse_entries(Format::ThreatFoxJson, json), ["c2.evil.example", "payload.example"]);
+    }
+
+    #[test]
+    fn abuse_ch_feeds_require_auth_key_others_do_not() {
+        let mut keyed: Vec<&str> = FEEDS.iter().filter(|f| f.requires_auth_key()).map(|f| f.id).collect();
+        keyed.sort();
+        assert_eq!(keyed, ["threatfox", "urlhaus"]);
+    }
+
+    #[tokio::test]
+    async fn tor_relay_feed_matches_only_advertised_or_ports() {
+        // A fresh cached feed file is used without downloading: the real parse + match path, offline
+        let dir = std::env::temp_dir().join(format!("ids-feeds-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tor-relay.txt"), r#"{"relays":[{"or_addresses":["185.220.101.5:9001","[2a0b:f4c2::5]:443"]}]}"#).unwrap();
+        let mut intel = ThreatIntel::new(None);
+        intel.cache_dir = dir.clone();
+        let feed = FEEDS.iter().find(|f| f.id == "tor-relay").unwrap();
+        intel.refresh_feed(feed, false).await;
+
+        let tor = |ip: &str, port: Option<i32>| intel.match_ip(ip, port).iter().any(|m| m.category == "tor-relay");
+        assert!(tor("185.220.101.5", Some(9001)));
+        assert!(tor("2a0b:f4c2:0::5", Some(443)));
+        // A Bitcoin node (8333) on the same host is not Tor traffic
+        assert!(!tor("185.220.101.5", Some(8333)));
+        assert!(!tor("185.220.101.5", None));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

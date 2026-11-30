@@ -113,3 +113,42 @@ async fn check(ctx: &AppCtx) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_title_single_channel() {
+        assert_eq!(parse_title("RouterOS 7.21.5 [long-term]"), Some(("7.21.5".into(), vec!["long-term".into()])));
+    }
+
+    #[test]
+    fn parse_title_multiple_channels_keeps_only_tracked_ones() {
+        // The feed started publishing one release across several channels at once
+        assert_eq!(
+            parse_title("RouterOS 7.24.1 [stable, testing, development]"),
+            Some(("7.24.1".into(), vec!["stable".into()]))
+        );
+    }
+
+    #[test]
+    fn parse_title_untracked_channels_only_returns_no_channels() {
+        let (_, channels) = parse_title("RouterOS 7.25beta3 [testing, development]").unwrap();
+        assert!(channels.is_empty());
+    }
+
+    #[test]
+    fn parse_title_unparseable_is_none() {
+        for title in ["MikroTik RouterOS Stable and Long-Term releases", "RouterOS 7.24.1", ""] {
+            assert_eq!(parse_title(title), None, "{title:?}");
+        }
+    }
+
+    #[test]
+    fn latest_picks_highest_version_regardless_of_order() {
+        use crate::services::routeros_version::latest;
+        assert_eq!(latest(["7.23.3", "7.24.1", "7.9.2"]), Some("7.24.1"));
+        assert_eq!(latest([]), None);
+    }
+}

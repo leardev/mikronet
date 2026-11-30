@@ -155,3 +155,40 @@ impl ModuleSettings {
         self.current.load_full()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn enabled_only(modules: &[&str]) -> ModuleState {
+        ModuleState { disabled: ALL.iter().filter(|m| !modules.contains(m)).map(|m| m.to_string()).collect() }
+    }
+
+    #[test]
+    fn security_only_reads_the_connection_table_but_writes_no_history() {
+        let security_only = enabled_only(&[SECURITY]);
+        assert!(security_only.needs_connection_table());
+        assert!(security_only.needs_flow_details());
+        assert!(security_only.needs_router_log_stream());
+        assert!(!security_only.writes_traffic_entries());
+        assert!(!security_only.topology());
+    }
+
+    #[test]
+    fn nothing_needing_flows_skips_the_connection_table() {
+        let state = enabled_only(&[DNS, TOPOLOGY, WATCHDOG, LOGS]);
+        assert!(!state.needs_connection_table());
+        assert!(!state.needs_flow_details());
+        assert!(!state.writes_traffic_entries());
+        assert!(state.dns());
+    }
+
+    #[test]
+    fn settings_disable_only_modules_set_to_false() {
+        let settings = HashMap::from([(setting_key(DNS), "false".to_string()), (setting_key(MAP), "true".to_string())]);
+        let state = ModuleState::from_settings(&settings);
+        assert!(!state.dns());
+        assert!(state.map());
+        assert!(state.security());
+    }
+}

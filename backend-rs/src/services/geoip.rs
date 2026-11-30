@@ -253,3 +253,84 @@ impl IconService {
         self.icon_domains.keys()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn service() -> GeoIpService {
+        GeoIpService::new(Some("/nonexistent/path.mmdb".into()))
+    }
+
+    #[test]
+    fn without_database_is_unavailable_and_returns_nothing() {
+        let geo = service();
+        assert!(!geo.is_available());
+        assert!(geo.lookup("8.8.8.8").is_none());
+        assert!(geo.lookup("not-an-ip").is_none());
+        assert!(geo.lookup("").is_none());
+    }
+
+    #[test]
+    fn reload_without_file_stays_unavailable() {
+        let geo = service();
+        geo.reload();
+        assert!(!geo.is_available());
+    }
+
+    #[test]
+    fn private_and_local_addresses_are_never_looked_up() {
+        let private = [
+            "10.0.0.1", "10.255.255.255", "172.16.0.1", "172.31.255.255", "192.168.0.1", "192.168.1.100", "127.0.0.1",
+            "169.254.1.1", "::1", "fe80::1", "fec0::1",
+        ];
+        for ip in private {
+            assert!(is_private_ip(&ip.parse().unwrap()), "{ip}");
+            assert!(service().lookup(ip).is_none(), "{ip}");
+        }
+        for ip in ["8.8.8.8", "172.32.0.1", "192.169.0.1", "2001:4860:4860::8888"] {
+            assert!(!is_private_ip(&ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    fn icons() -> IconService {
+        IconService::from_json(
+            r#"{
+                "iconDomains": { "HTTPS": "google.com", "Steam": "steampowered.com", "Discord": "discord.com" },
+                "vendorDomains": { "apple": "apple.com", "samsung": "samsung.com", "microsoft": "microsoft.com" }
+            }"#,
+        )
+    }
+
+    #[test]
+    fn icon_domain_is_case_insensitive() {
+        let icons = icons();
+        for name in ["Steam", "steam", "STEAM"] {
+            assert_eq!(icons.icon_domain(name), Some("steampowered.com"), "{name}");
+        }
+        assert_eq!(icons.icon_domain("UnknownApp"), None);
+    }
+
+    #[test]
+    fn vendor_domain_matches_a_case_insensitive_substring() {
+        let icons = icons();
+        assert_eq!(icons.vendor_domain("Apple Inc."), Some("apple.com"));
+        assert_eq!(icons.vendor_domain("Samsung Electronics"), Some("samsung.com"));
+        assert_eq!(icons.vendor_domain("APPLE"), Some("apple.com"));
+        assert_eq!(icons.vendor_domain("MICROSOFT Corporation"), Some("microsoft.com"));
+        assert_eq!(icons.vendor_domain("Unknown Vendor Corp"), None);
+    }
+
+    #[test]
+    fn invalid_or_empty_mappings_resolve_nothing() {
+        assert_eq!(IconService::from_json("not json").icon_domain("Steam"), None);
+        assert_eq!(IconService::default().icon_domain("Steam"), None);
+    }
+
+    #[test]
+    fn embedded_signatures_have_icon_mappings() {
+        let icons = IconService::from_json(crate::services::classifier::EMBEDDED_SIGNATURES);
+        assert!(icons.icon_domain("Netflix").is_some());
+        assert!(icons.vendor_domain("Apple, Inc.").is_some());
+    }
+}

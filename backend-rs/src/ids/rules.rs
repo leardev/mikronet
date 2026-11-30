@@ -16,7 +16,7 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use super::models::*;
-use super::threat_intel::ThreatIntel;
+use super::threat_intel::ThreatLookup;
 use crate::models::Ts;
 use crate::polling::dto::ActiveConnectionDto;
 use crate::services::net::is_public_ip_str;
@@ -511,12 +511,12 @@ fn format_val(v: TVal, format: Option<&str>, arg: Option<&str>, arg2: Option<&st
 // ---------------------------------------------------------------- flows
 
 pub struct EvalCtx<'a> {
-    pub intel: &'a ThreatIntel,
+    pub intel: &'a dyn ThreatLookup,
     cache: RefCell<HashMap<(String, Option<i32>, Option<String>), Arc<Vec<ThreatMatch>>>>,
 }
 
 impl<'a> EvalCtx<'a> {
-    pub fn new(intel: &'a ThreatIntel) -> Self {
+    pub fn new(intel: &'a dyn ThreatLookup) -> Self {
         EvalCtx { intel, cache: RefCell::new(HashMap::new()) }
     }
     fn intel_for(&self, c: &ActiveConnectionDto) -> Arc<Vec<ThreatMatch>> {

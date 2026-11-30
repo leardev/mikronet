@@ -44,29 +44,7 @@ pub async fn run() -> anyhow::Result<()> {
         services::demo_seed::seed(&db).await?;
     }
 
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(100))
-        .user_agent("MikroNet/1.0")
-        .build()?;
-    let hub = Hub::new();
-    let modules = services::modules::ModuleSettings::new(db.clone());
-    modules.set(services::modules::load(&db).await?);
-
-    let state = Arc::new(AppState {
-        db: db.clone(),
-        http: http.clone(),
-        hub: hub.clone(),
-        jwks: Default::default(),
-        creds: services::dataprotection::CredentialProtection::new(&config.dpapi_keys_path),
-        modules,
-        clients: services::client_directory::ClientDirectory::new(db.clone()),
-        geo: Arc::new(services::geoip::GeoIpService::new(config.geoip_mmdb_path.clone())),
-        mac_vendor: Arc::new(services::mac_vendor::MacVendorService::new()),
-        icons,
-        alerts: services::alerts::AlertService::new(db.clone(), http.clone(), hub.clone()),
-        ext: crate::state_ext::Ext::new(&config),
-        config,
-    });
+    let state = build_state(config, db, icons).await?;
 
     crate::state_ext::startup(&state).await?;
     crate::state_ext::spawn_background(&state);
@@ -93,6 +71,33 @@ pub async fn run() -> anyhow::Result<()> {
         })
         .await?;
     Ok(())
+}
+
+/// Wires up the shared services around an open (and migrated) database.
+pub async fn build_state(config: Config, db: sqlx::PgPool, icons: services::geoip::IconService) -> anyhow::Result<AppCtx> {
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(100))
+        .user_agent("MikroNet/1.0")
+        .build()?;
+    let hub = Hub::new();
+    let modules = services::modules::ModuleSettings::new(db.clone());
+    modules.set(services::modules::load(&db).await?);
+
+    Ok(Arc::new(AppState {
+        db: db.clone(),
+        http: http.clone(),
+        hub: hub.clone(),
+        jwks: Default::default(),
+        creds: services::dataprotection::CredentialProtection::new(&config.dpapi_keys_path),
+        modules,
+        clients: services::client_directory::ClientDirectory::new(db.clone()),
+        geo: Arc::new(services::geoip::GeoIpService::new(config.geoip_mmdb_path.clone())),
+        mac_vendor: Arc::new(services::mac_vendor::MacVendorService::new()),
+        icons,
+        alerts: services::alerts::AlertService::new(db.clone(), http.clone(), hub.clone()),
+        ext: crate::state_ext::Ext::new(&config),
+        config,
+    }))
 }
 
 async fn security_headers(req: Request, next: Next) -> Response {

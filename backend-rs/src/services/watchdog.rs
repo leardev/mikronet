@@ -414,4 +414,90 @@ mod tests {
             &FamilyResult { addresses: vec![], conclusive: false, error: Some("timeout".into()) });
         assert_eq!(r.1.as_deref(), Some("A: 9.9.9.9 | AAAA: ::1"));
     }
+
+    fn rec(family: &str, address: &str) -> (String, String) {
+        (family.to_string(), address.to_string())
+    }
+
+    fn records(v: Option<&str>) -> Vec<(String, String)> {
+        parse_dns(v).into_iter().map(|r| (r.family, r.address)).collect()
+    }
+
+    #[test]
+    fn parse_dns_splits_families_and_addresses() {
+        assert_eq!(
+            records(Some("A: 1.2.3.4, 5.6.7.8 | AAAA: 2a00:6020:4ea7:2900::1")),
+            [rec("A", "1.2.3.4"), rec("A", "5.6.7.8"), rec("AAAA", "2a00:6020:4ea7:2900::1")]
+        );
+    }
+
+    #[test]
+    fn parse_dns_none_or_blank_returns_no_records() {
+        assert!(parse_dns(None).is_empty());
+        assert!(parse_dns(Some("  ")).is_empty());
+    }
+
+    #[test]
+    fn render_marks_only_changed_records() {
+        let diff = render_diff("Dns", Some("A: 94.31.109.130 | AAAA: 2a00:6020:4ea7:2900::1"), Some("A: 94.31.109.130"));
+        assert_eq!(diff, "- AAAA  2a00:6020:4ea7:2900::1\n  A     94.31.109.130");
+    }
+
+    #[test]
+    fn render_added_record_is_prefixed_with_plus() {
+        let diff = render_diff("Dns", Some("A: 1.2.3.4"), Some("A: 1.2.3.4, 5.6.7.8"));
+        assert_eq!(diff, "+ A  5.6.7.8\n  A  1.2.3.4");
+    }
+
+    #[test]
+    fn render_non_dns_values_fall_back_to_plain_before_after() {
+        assert_eq!(render_diff("Ping", Some("12.3 ms"), Some("45.6 ms")), "- 12.3 ms\n+ 45.6 ms");
+    }
+
+    #[test]
+    fn render_missing_previous_value_shows_only_current() {
+        assert_eq!(render_diff("Dns", None, Some("A: 1.2.3.4")), "+ A  1.2.3.4");
+    }
+
+    fn answered(addresses: &[&str]) -> FamilyResult {
+        FamilyResult { addresses: addresses.iter().map(|a| a.to_string()).collect(), conclusive: true, error: None }
+    }
+
+    fn lost(error: &str) -> FamilyResult {
+        FamilyResult { addresses: vec![], conclusive: false, error: Some(error.into()) }
+    }
+
+    const BOTH: &str = "A: 94.31.109.130 | AAAA: 2a00:6020:4ea7:2900::1";
+
+    #[test]
+    fn merge_both_answered_renders_canonical_value() {
+        let (ok, value, _) = merge(None, &answered(&["94.31.109.130"]), &answered(&["2a00:6020:4ea7:2900::1"]));
+        assert!(ok);
+        assert_eq!(value.as_deref(), Some(BOTH));
+    }
+
+    #[test]
+    fn merge_lost_lookup_keeps_previous_records_of_that_family() {
+        let (ok, value, _) = merge(Some(BOTH), &answered(&["94.31.109.130"]), &lost("timeout"));
+        assert!(ok);
+        assert_eq!(value.as_deref(), Some(BOTH));
+        let (ok, value, _) = merge(Some(BOTH), &lost("timeout"), &answered(&["2a00:6020:4ea7:2900::1"]));
+        assert!(ok);
+        assert_eq!(value.as_deref(), Some(BOTH));
+    }
+
+    #[test]
+    fn merge_aaaa_answered_empty_drops_the_record() {
+        let (ok, value, _) = merge(Some(BOTH), &answered(&["94.31.109.130"]), &answered(&[]));
+        assert!(ok);
+        assert_eq!(value.as_deref(), Some("A: 94.31.109.130"));
+    }
+
+    #[test]
+    fn merge_failures() {
+        assert_eq!(merge(Some("A: 94.31.109.130"), &lost("SERVFAIL"), &lost("timeout")), (false, None, Some("SERVFAIL".into())));
+        assert_eq!(merge(None, &answered(&[]), &answered(&[])), (false, None, Some("No A or AAAA records".into())));
+        // A lost lookup without a baseline does not invent records
+        assert_eq!(merge(None, &answered(&[]), &lost("timeout")), (false, None, Some("timeout".into())));
+    }
 }
