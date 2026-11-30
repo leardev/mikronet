@@ -183,9 +183,13 @@ export async function expectAllFitViewport(page: Page, locator: Locator, label: 
 
 // ── Interaction helpers shared by the page specs ──
 
-/** Clicks every time-range preset and the custom range, checking that each becomes the active one. */
-export async function exerciseTimeRange(page: Page, scope: Locator = page.locator('main')): Promise<void> {
-  for (const label of ['10m', '1h', '3h', '6h', '1w', '1d']) {
+/** Clicks the time-range presets (all of them by default) and the custom range, checking that each becomes the active one. */
+export async function exerciseTimeRange(
+  page: Page,
+  scope: Locator = page.locator('main'),
+  presets: string[] = ['10m', '1h', '3h', '6h', '1w', '1d'],
+): Promise<void> {
+  for (const label of presets) {
     const button = scope.getByRole('button', { name: label, exact: true }).first();
     await button.click();
     await expect(button).toHaveClass(/active/);
