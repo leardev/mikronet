@@ -378,7 +378,8 @@ fn real_world_samples() {
         ("TCP", 8000, None, None, Some("cmk01.int.leardev.de"), "CheckMK Agent"),
         ("TCP", 443, Some("Cloudflare, Inc."), Some("cloudflare.com"), Some("speed.cloudflare.com"), "Cloudflare Speed Test"),
         ("UDP", 443, Some("Apple Inc."), Some("apple.com"), Some("mask.apple-dns.net"), "iCloud Private Relay"),
-        ("UDP", 61792, Some("EWE TEL GmbH"), None, Some("14wfaz6q0fzha8zt.myfritz.net"), "AVM / FRITZ!Box"),
+        // A router's DynDNS name (MyFRITZ!) is not an application: the port label stays
+        ("UDP", 61792, Some("EWE TEL GmbH"), None, Some("14wfaz6q0fzha8zt.myfritz.net"), "UDP/61792"),
         ("UDP", 5102, Some("EWE TEL GmbH"), None, Some("hg309gq06nz.sn.mynetname.net"), "MikroTik"),
         ("TCP", 8876, Some("Google LLC"), Some("google.com"), Some("push.myteamspeak.com"), "TeamSpeak"),
         ("TCP", 443, Some("Google LLC"), Some("google.com"), Some("us5.datadoghq.com"), "Datadog"),
