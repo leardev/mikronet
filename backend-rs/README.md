@@ -15,7 +15,7 @@ No local Rust toolchain is needed. Everything runs in `rust:1.100-slim-bookworm`
 ./build.sh test --lib   # unit tests only; extra arguments go to cargo test
 ./build.sh test --test api api_traffic   # one area of the API tests
 ./build.sh clippy
-./build.sh bench        # criterion micro-benchmarks (classifier)
+./build.sh bench        # criterion micro-benchmarks (classifier; the `bench` feature keeps criterion out of test builds)
 ./build.sh build        # release binary in the cached target volume
 ./build.sh cargo fmt    # any raw cargo command
 ```
@@ -28,10 +28,11 @@ rebuilds are incremental.
 - **Unit tests** sit next to the code (`#[cfg(test)]` modules; the larger suites in
   `src/services/classifier_tests.rs` and `src/ids/tests.rs`). They need no database.
 - **API and database tests** in `tests/api` drive the real router (auth, JSON, status codes) and the
-  services against TimescaleDB. `tests/api/common` migrates a template database once per run and gives
-  every test its own copy, so tests run in parallel and never see each other's rows. They need
-  `TEST_DATABASE_URL` (a connection string without a database, e.g.
-  `Host=localhost;Username=postgres;Password=postgres`); `./build.sh test` and the CI job provide one.
+  services against TimescaleDB. `tests/api/common` keeps a migrated template database on the server
+  (rebuilt when the migrations change) and gives every test its own copy, so tests run in parallel and
+  never see each other's rows. They need `TEST_DATABASE_URL` (a connection string without a database,
+  e.g. `Host=localhost;Username=postgres;Password=postgres`); `./build.sh test` and the CI job start a
+  throwaway server, but a long-running one works too and saves the start-up.
 - The classifier timing budgets are `#[ignore]`d because shared runners measure noise; run them on an
   idle machine with `./build.sh test --release --lib -- --ignored`.
 

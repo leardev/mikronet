@@ -54,18 +54,27 @@ lettre = { version = "0.11", default-features = false, features = ["tokio1", "to
 urlencoding = "2"
 ipnet = "2"
 flate2 = "1"
-tokio-rustls = "0.26"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-webpki-roots = "0.26"
 libc = "0.2"
 socket2 = { version = "0.5", features = ["all"] }
 
-[dev-dependencies]
-criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+# Only for `cargo bench --features bench` (build.sh bench): keeps criterion out of test builds
+criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"], optional = true }
+
+[features]
+bench = ["dep:criterion"]
 
 [[bench]]
 name = "classifier"
 harness = false
+required-features = ["bench"]
+
+# Line numbers in our own backtraces; no debug info for dependencies (faster builds, a smaller target/)
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 [profile.release]
 lto = "thin"

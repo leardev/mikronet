@@ -91,15 +91,27 @@ backend-tests:
   variables:
     CARGO_HOME: $CI_PROJECT_DIR/.cargo
     CARGO_TERM_COLOR: never
+    # A clean build per job: incremental artifacts would only bloat the cache
+    CARGO_INCREMENTAL: "0"
+    # Throwaway database: skip password hashing on its many short-lived connections
+    POSTGRES_HOST_AUTH_METHOD: trust
     TEST_DATABASE_URL: "Host=testdb;Username=postgres;Password=${POSTGRES_PASSWORD}"
   cache:
-    key:
-      prefix: rust-cargo
-      files: [backend-rs/Cargo.lock]
-    paths: [.cargo/registry]
+    - key:
+        prefix: rust-cargo
+        files: [backend-rs/Cargo.lock]
+      paths: [.cargo/registry]
+    # Compiled dependencies (~220 MB): about two thirds of a cold build on a small runner. The
+    # project's own artifacts are removed in after_script, so the cache only changes with Cargo.lock.
+    - key:
+        prefix: rust-1.100-deps-debug
+        files: [backend-rs/Cargo.lock]
+      paths: [backend-rs/target]
   script:
     - cd backend-rs
     - cargo test --locked
+  after_script:
+    - cd backend-rs && cargo clean -p mikrotik-network || true
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"

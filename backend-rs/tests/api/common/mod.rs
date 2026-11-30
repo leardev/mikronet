@@ -2,8 +2,9 @@
 //!
 //! `TEST_DATABASE_URL` points at a Postgres server with the TimescaleDB extension, as an ADO-style
 //! connection string without a database, e.g. `Host=localhost;Port=5432;Username=postgres;Password=postgres`
-//! (`backend-rs/build.sh test` starts one). The schema is migrated once into a template database; every
-//! test gets its own copy, which is dropped again when the test ends.
+//! (`backend-rs/build.sh test` starts one). The schema is migrated once into a template database (kept
+//! on the server until the migrations change); every test gets its own copy, dropped in the background
+//! after the test. A server can be reused across runs and shared by several runs at once.
 
 #![allow(dead_code)]
 
@@ -22,10 +23,9 @@ use tokio::sync::OnceCell;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-const TEMPLATE: &str = "mn_test_template";
 const TEST_JWT_KEY: &str = "integration-test-signing-key-mikrotik-network";
 
-static TEMPLATE_READY: OnceCell<()> = OnceCell::const_new();
+static TEMPLATE: OnceCell<String> = OnceCell::const_new();
 
 fn server() -> String {
     std::env::var("TEST_DATABASE_URL").expect(
@@ -60,44 +60,121 @@ async fn exec(conn: &mut PgConnection, sql: &str) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(sql).execute(conn).await.map(|_| ())
 }
 
-/// Migrates the template database once per test run.
-async fn ensure_template() {
-    TEMPLATE_READY
+/// The migrated template database. Its name carries a hash of the migrations, so a server that is
+/// reused across runs keeps the template until the schema changes, and stale ones are dropped.
+async fn template() -> &'static str {
+    TEMPLATE
         .get_or_init(|| async {
+            use sha2::{Digest, Sha256};
+            let mut h = Sha256::new();
+            for (id, script) in mikrotik_network::migrations_list::MIGRATIONS {
+                h.update(id.as_bytes());
+                h.update(script.as_bytes());
+            }
+            let name = format!("mn_test_tpl_{}", &hex::encode(h.finalize())[..16]);
             let mut c = admin().await;
-            exec(&mut c, &format!(r#"DROP DATABASE IF EXISTS "{TEMPLATE}" WITH (FORCE)"#)).await.unwrap();
-            exec(&mut c, &format!(r#"CREATE DATABASE "{TEMPLATE}""#)).await.unwrap();
-            mikrotik_network::db::migrate(&conn_str(TEMPLATE)).await.expect("migrate the template database");
-            // TimescaleDB's scheduler keeps a connection to every database with the extension, which
-            // blocks copying it; a template that refuses connections gets none
-            exec(&mut c, &format!(r#"ALTER DATABASE "{TEMPLATE}" WITH ALLOW_CONNECTIONS false IS_TEMPLATE true"#))
+            // Serializes test processes sharing a server
+            exec(&mut c, "SELECT pg_advisory_lock(7234002)").await.unwrap();
+            let existing: Vec<String> =
+                sqlx::query_scalar("SELECT datname::text FROM pg_database WHERE datname LIKE 'mn_test_tpl_%'").fetch_all(&mut c).await.unwrap();
+            for stale in existing.iter().filter(|d| **d != name) {
+                let _ = exec(&mut c, &format!(r#"ALTER DATABASE "{stale}" IS_TEMPLATE false"#)).await;
+                let _ = exec(&mut c, &format!(r#"DROP DATABASE IF EXISTS "{stale}" WITH (FORCE)"#)).await;
+            }
+            sweep_abandoned(&mut c).await;
+            if !existing.contains(&name) {
+                // Built under a temporary name, so an interrupted run never leaves a half-migrated template
+                let building = format!("{name}_building");
+                exec(&mut c, &format!(r#"DROP DATABASE IF EXISTS "{building}" WITH (FORCE)"#)).await.unwrap();
+                exec(&mut c, &format!(r#"CREATE DATABASE "{building}""#)).await.unwrap();
+                mikrotik_network::db::migrate(&conn_str(&building)).await.expect("migrate the template database");
+                // TimescaleDB's scheduler keeps a connection to every database with the extension, which
+                // blocks copying it; a template that refuses connections gets none
+                exec(&mut c, &format!(r#"ALTER DATABASE "{building}" WITH ALLOW_CONNECTIONS false"#)).await.unwrap();
+                exec(
+                    &mut c,
+                    &format!("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{building}' AND pid <> pg_backend_pid()"),
+                )
                 .await
                 .unwrap();
-            exec(
-                &mut c,
-                &format!("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{TEMPLATE}' AND pid <> pg_backend_pid()"),
-            )
-            .await
-            .unwrap();
+                exec(&mut c, &format!(r#"ALTER DATABASE "{building}" RENAME TO "{name}""#)).await.unwrap();
+                exec(&mut c, &format!(r#"ALTER DATABASE "{name}" IS_TEMPLATE true"#)).await.unwrap();
+            }
+            let _ = exec(&mut c, "SELECT pg_advisory_unlock(7234002)").await;
             let _ = c.close().await;
+            name
+        })
+        .await
+}
+
+/// Identifies this test process in database names; see [`hold_run_lock`].
+static RUN_ID: std::sync::LazyLock<u32> = std::sync::LazyLock::new(rand::random);
+static RUN_LOCK: OnceCell<()> = OnceCell::const_new();
+const RUN_LOCK_CLASS: i32 = 7234100;
+
+/// Holds an advisory lock on `RUN_ID` for as long as this process lives (a connection parked on its own
+/// thread), so a later run can tell the databases of crashed or finished runs from live ones.
+async fn hold_run_lock() {
+    RUN_LOCK
+        .get_or_init(|| async {
+            let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                rt.block_on(async {
+                    let mut c = admin().await;
+                    sqlx::query("SELECT pg_advisory_lock($1, $2)")
+                        .bind(RUN_LOCK_CLASS)
+                        .bind(*RUN_ID as i32)
+                        .execute(&mut c)
+                        .await
+                        .unwrap();
+                    let _ = ready_tx.send(());
+                    std::future::pending::<()>().await;
+                });
+            });
+            ready_rx.await.expect("take the test run lock");
         })
         .await;
 }
 
-/// A migrated database of its own, dropped when this value goes out of scope.
+/// Drops the test databases of runs that no longer hold their run lock (killed, or exited before the
+/// background cleanup of their last tests finished).
+async fn sweep_abandoned(c: &mut PgConnection) {
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT datname::text FROM pg_database WHERE datname ~ '^mn_test_[0-9a-f]{8}_'").fetch_all(&mut *c).await.unwrap();
+    for name in names {
+        let Ok(run) = u32::from_str_radix(&name["mn_test_".len().."mn_test_".len() + 8], 16) else { continue };
+        if run == *RUN_ID {
+            continue;
+        }
+        let free: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1, $2)")
+            .bind(RUN_LOCK_CLASS)
+            .bind(run as i32)
+            .fetch_one(&mut *c)
+            .await
+            .unwrap();
+        if free {
+            let _ = sqlx::query("SELECT pg_advisory_unlock($1, $2)").bind(RUN_LOCK_CLASS).bind(run as i32).execute(&mut *c).await;
+            let _ = exec(c, &format!(r#"DROP DATABASE IF EXISTS "{name}" WITH (FORCE)"#)).await;
+        }
+    }
+}
+
+/// A migrated database of its own, dropped in the background when this value goes out of scope.
 pub struct TestDb {
     pub name: String,
-    pub pool: PgPool,
+    pool: Option<PgPool>,
 }
 
 impl TestDb {
     pub async fn new() -> TestDb {
-        ensure_template().await;
-        let name = format!("mn_test_{}", Uuid::new_v4().simple());
+        let template = template().await;
+        hold_run_lock().await;
+        let name = format!("mn_test_{:08x}_{}", *RUN_ID, Uuid::new_v4().simple());
         let mut c = admin().await;
         let mut attempt = 0;
         loop {
-            match exec(&mut c, &format!(r#"CREATE DATABASE "{name}" TEMPLATE "{TEMPLATE}""#)).await {
+            match exec(&mut c, &format!(r#"CREATE DATABASE "{name}" TEMPLATE "{template}""#)).await {
                 Ok(()) => break,
                 // "source database is being accessed by other users": a connection is still closing
                 Err(e) if attempt < 50 && e.as_database_error().and_then(|d| d.code()).as_deref() == Some("55006") => {
@@ -109,23 +186,40 @@ impl TestDb {
         }
         let _ = c.close().await;
         let pool = mikrotik_network::db::connect(&conn_str(&name), 8).await.expect("connect to the test database");
-        TestDb { name, pool }
+        TestDb { name, pool: Some(pool) }
+    }
+
+    pub fn pool(&self) -> &PgPool {
+        self.pool.as_ref().unwrap()
     }
 }
 
 impl Drop for TestDb {
     fn drop(&mut self) {
         let name = std::mem::take(&mut self.name);
-        // Async cleanup from a destructor: a short-lived runtime on its own thread
-        let _ = std::thread::spawn(move || {
+        drop(self.pool.take());
+        // Tasks the test spawned still hold pool connections until its runtime shuts down, which happens
+        // after this destructor returns, so the database is dropped from a detached thread once its
+        // connections are gone. Whatever a process leaves behind, the next run sweeps.
+        std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             rt.block_on(async {
                 let mut c = admin().await;
+                for _ in 0..500 {
+                    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pg_stat_activity WHERE datname = $1")
+                        .bind(&name)
+                        .fetch_one(&mut c)
+                        .await
+                        .unwrap_or(0);
+                    if open == 0 {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
                 let _ = exec(&mut c, &format!(r#"DROP DATABASE IF EXISTS "{name}" WITH (FORCE)"#)).await;
                 let _ = c.close().await;
             });
-        })
-        .join();
+        });
     }
 }
 
@@ -198,10 +292,10 @@ impl TestApp {
         let icons = mikrotik_network::services::geoip::IconService::from_json(
             mikrotik_network::services::classifier::EMBEDDED_SIGNATURES,
         );
-        let ctx = mikrotik_network::server::build_state(config, test_db.pool.clone(), icons).await.expect("build state");
+        let ctx = mikrotik_network::server::build_state(config, test_db.pool().clone(), icons).await.expect("build state");
         let router = mikrotik_network::server::build_router(ctx.clone());
         let mut app = TestApp {
-            db: test_db.pool.clone(),
+            db: test_db.pool().clone(),
             ctx,
             router,
             admin_token: String::new(),
