@@ -75,10 +75,18 @@ src/
   ids/                 IDS rules engine, analyzers, threat-intel feeds, incident store
   services/            classifier, GeoIP, Data Protection, alerts, reports, watchdog, retention, …
 migrations/            SQL migrations (embedded via migrations_list.rs, applied on startup)
-data/                  embedded app-signatures.json and ids-rules.json
+data/                  embedded app-signatures.json, ids-rules.json and openapi.json
 benches/               criterion benchmarks
 tests/api/             API and database tests (see Tests)
 ```
+
+## OpenAPI
+
+`GET /openapi/v1.json` serves `data/openapi.json` without authentication, as the .NET backend did.
+The document was exported from the last .NET release and is maintained by hand: when you add, remove
+or rename an endpoint, update `data/openapi.json` in the same change.
+`api::openapi::tests::every_route_is_documented_and_every_documented_route_exists` compares it with
+the routes registered in `src/api` and fails until both agree.
 
 ## Adding a migration
 

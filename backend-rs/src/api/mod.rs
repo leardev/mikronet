@@ -16,6 +16,7 @@ pub mod clients;
 pub mod dashboard;
 pub mod devices;
 pub mod dto;
+pub mod openapi;
 pub mod settings;
 pub mod traffic;
 pub mod watchdog;
@@ -153,4 +154,5 @@ pub fn router(ctx: AppCtx) -> axum::Router<AppCtx> {
         .merge(topology::routes())
         .merge(unifi::routes())
         .merge(watchdog::routes())
+        .merge(openapi::routes())
 }

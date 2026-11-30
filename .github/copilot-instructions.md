@@ -108,7 +108,8 @@ This application recreates the **Ubiquiti UniFi Network Server** experience for 
 - Pagination for list endpoints
 - DTOs separate from domain models
 - API versioning from the start
-- Routes are registered per area in `backend-rs/src/api/*.rs` (collected in `api/mod.rs`) — check there first to understand existing endpoints
+- **OpenAPI spec** is served at `/openapi/v1.json` (source: `backend-rs/data/openapi.json`) — check it first to understand existing endpoints; routes are registered per area in `backend-rs/src/api/*.rs`
+- When adding, removing or renaming an endpoint, update `backend-rs/data/openapi.json` in the same change — a test fails while the spec and the registered routes disagree
 - Cover new endpoints with a test in `backend-rs/tests/api` (real router against TimescaleDB)
 
 ## IPv4 and IPv6
