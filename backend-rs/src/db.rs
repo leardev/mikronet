@@ -33,19 +33,17 @@ pub fn connect_options(conn: &str) -> anyhow::Result<PgConnectOptions> {
     Ok(o.application_name("mikrotik-network-rs"))
 }
 
-pub async fn connect(conn: &str, max: u32) -> anyhow::Result<PgPool> {
-    let opts = connect_options(conn)?;
+/// Retries `attempt` while the database is starting (30 tries, 2 s apart). A database container that
+/// initialises on first start reports ready on its Unix socket before it accepts TCP connections.
+async fn with_retry<T, F, Fut>(mut attempt: F) -> anyhow::Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, sqlx::Error>>,
+{
     let mut last = None;
-    // The database container may still be starting
     for _ in 0..30 {
-        match PgPoolOptions::new()
-            .max_connections(max)
-            .min_connections(1)
-            .acquire_timeout(Duration::from_secs(30))
-            .connect_with(opts.clone())
-            .await
-        {
-            Ok(p) => return Ok(p),
+        match attempt().await {
+            Ok(v) => return Ok(v),
             Err(e) => {
                 tracing::warn!("Database not reachable yet: {e}");
                 last = Some(e);
@@ -54,6 +52,18 @@ pub async fn connect(conn: &str, max: u32) -> anyhow::Result<PgPool> {
         }
     }
     Err(last.map(anyhow::Error::from).unwrap_or_else(|| anyhow::anyhow!("database unreachable")))
+}
+
+pub async fn connect(conn: &str, max: u32) -> anyhow::Result<PgPool> {
+    let opts = connect_options(conn)?;
+    with_retry(|| {
+        PgPoolOptions::new()
+            .max_connections(max)
+            .min_connections(1)
+            .acquire_timeout(Duration::from_secs(30))
+            .connect_with(opts.clone())
+    })
+    .await
 }
 
 /// Splits a script into statements on `;`, ignoring semicolons inside quotes, dollar-quoted
@@ -161,7 +171,8 @@ const HISTORY_DDL: &str = r#"CREATE TABLE IF NOT EXISTS "__EFMigrationsHistory" 
 /// statements that must run outside a transaction behave exactly like `dotnet ef database update`.
 pub async fn migrate(conn_str: &str) -> anyhow::Result<()> {
     let opts = connect_options(conn_str)?;
-    let mut conn = sqlx::PgConnection::connect_with(&opts).await?;
+    // Startup runs this before connect(), so it needs the same patience with a starting database
+    let mut conn = with_retry(|| sqlx::PgConnection::connect_with(&opts)).await?;
     // Same lock id is not shared with EF, but serializes concurrent Rust instances
     sqlx::raw_sql("SELECT pg_advisory_lock(7234001)").execute(&mut conn).await?;
     let result = async {
