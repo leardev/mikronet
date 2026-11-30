@@ -33,7 +33,7 @@ case "$cmd" in
     docker network create "$net" >/dev/null
     # Throwaway database (trust auth: no password hashing on the tests' many connections)
     docker run -d --name "$db" --network "$net" --tmpfs /var/lib/postgresql \
-      -e POSTGRES_PASSWORD=postgres -e POSTGRES_HOST_AUTH_METHOD=trust "$DB_IMAGE" \
+      -e POSTGRES_PASSWORD=postgres -e POSTGRES_HOST_AUTH_METHOD=trust -e NO_TS_TUNE=true "$DB_IMAGE" \
       -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500 >/dev/null
     # Compile while the database starts (cargo options only: everything before a `--`)
     build_args=()

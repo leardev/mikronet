@@ -95,6 +95,8 @@ backend-tests:
     CARGO_INCREMENTAL: "0"
     # Throwaway database: skip password hashing on its many short-lived connections
     POSTGRES_HOST_AUTH_METHOD: trust
+    # Fixed settings instead of timescaledb-tune sizing the server to the (shared) runner host
+    NO_TS_TUNE: "true"
     TEST_DATABASE_URL: "Host=testdb;Username=postgres;Password=${POSTGRES_PASSWORD}"
   cache:
     - key:

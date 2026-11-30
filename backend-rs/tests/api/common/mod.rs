@@ -37,23 +37,58 @@ fn conn_str(database: &str) -> String {
     format!("{};Database={database}", server().trim_end_matches(';'))
 }
 
-async fn admin() -> PgConnection {
-    let opts = mikrotik_network::db::connect_options(&conn_str("postgres")).unwrap();
-    // The server may still be starting (CI service containers)
-    let mut attempt = 0;
-    loop {
-        match PgConnection::connect_with(&opts).await {
-            Ok(c) => return c,
-            Err(e) if attempt < 60 => {
-                attempt += 1;
-                if attempt == 1 {
-                    eprintln!("waiting for the test database server: {e}");
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            }
-            Err(e) => panic!("connect to the test database server: {e}"),
-        }
+/// Outcome of the one-time reachability check, shared by all tests of this run.
+static SERVER: OnceCell<Result<(), String>> = OnceCell::const_new();
+
+/// The server address without credentials, for error messages.
+fn server_for_display() -> String {
+    server().split(';').filter(|p| !p.trim().to_ascii_lowercase().starts_with("password")).collect::<Vec<_>>().join(";")
+}
+
+async fn try_admin() -> Result<PgConnection, String> {
+    let opts = mikrotik_network::db::connect_options(&conn_str("postgres")).map_err(|e| e.to_string())?;
+    // A dropped packet would otherwise hang until the OS gives up on the TCP connect
+    match tokio::time::timeout(std::time::Duration::from_secs(5), PgConnection::connect_with(&opts)).await {
+        Ok(Ok(c)) => Ok(c),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err("connect timed out after 5 s".into()),
     }
+}
+
+async fn admin() -> PgConnection {
+    // Waits once per run for a server that is still starting (CI service containers); when it never
+    // comes up, every test fails at once with the reason instead of each waiting a minute
+    let ready = SERVER
+        .get_or_init(|| async {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+            loop {
+                match try_admin().await {
+                    Ok(c) => {
+                        let _ = c.close().await;
+                        return Ok(());
+                    }
+                    Err(e) if std::time::Instant::now() < deadline => {
+                        eprintln!("waiting for the test database server ({}): {e}", server_for_display());
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    }
+                    Err(e) => return Err(format!("test database server {} unreachable for 90 s: {e}", server_for_display())),
+                }
+            }
+        })
+        .await;
+    if let Err(e) = ready {
+        panic!("{e}");
+    }
+    // Reachable: a failure now is transient (server busy), so retry briefly
+    let mut last = String::new();
+    for _ in 0..10 {
+        match try_admin().await {
+            Ok(c) => return c,
+            Err(e) => last = e,
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    panic!("connect to the test database server {}: {last}", server_for_display());
 }
 
 async fn exec(conn: &mut PgConnection, sql: &str) -> Result<(), sqlx::Error> {
