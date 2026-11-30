@@ -450,6 +450,27 @@ tr:hover .debugBtn,
   color: var(--color-info);
 }
 
+/* Touch: no hover to reveal the classification button, and fingers need bigger targets */
+@media (hover: none) {
+  .debugBtn {
+    opacity: 0.7;
+  }
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  .clientBtn {
+    min-height: 24px;
+  }
+
+  .debugBtn,
+  .rowFlag {
+    min-width: 24px;
+    min-height: 24px;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
 @media (max-width: 767px) {
   .page {
     gap: 16px;

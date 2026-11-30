@@ -455,6 +455,7 @@ export function DnsPage() {
               <SkeletonTable cols={5} rows={8} />
             ) : (
               <>
+                <div className={styles.tableWrap}>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -507,6 +508,7 @@ export function DnsPage() {
                     })}
                   </tbody>
                 </table>
+                </div>
 
                 {/* Pagination */}
                 {queries && queries.totalCount > PAGE_SIZE && (

@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { mdiChevronUp, mdiChevronDown, mdiChevronLeft, mdiChevronRight, mdiMagnify, mdiClose } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import styles from './ui.module.css';
@@ -322,10 +322,12 @@ export function SearchInput({
 
 /* ---- Input ---- */
 export function Input({ label, error, ...props }: { label?: string; error?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
+  const generatedId = useId();
+  const id = props.id ?? generatedId;
   return (
     <div className={styles.formGroup}>
-      {label && <label className={styles.formLabel}>{label}</label>}
-      <input className={`${styles.input} ${error ? styles.inputError : ''}`} {...props} />
+      {label && <label className={styles.formLabel} htmlFor={id}>{label}</label>}
+      <input id={id} className={`${styles.input} ${error ? styles.inputError : ''}`} {...props} />
       {error && <span className={styles.formError}>{error}</span>}
     </div>
   );
@@ -333,13 +335,15 @@ export function Input({ label, error, ...props }: { label?: string; error?: stri
 
 /* ---- Select ---- */
 export function Select({ label, size = 'default', className, children, ...props }: { label?: string; size?: 'small' | 'default' } & Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'size'>) {
+  const generatedId = useId();
+  const id = props.id ?? generatedId;
   const select = (
-    <select className={`${styles.input} ${size === 'small' ? styles.inputSmall : ''} ${className ?? ''}`} {...props}>{children}</select>
+    <select id={id} className={`${styles.input} ${size === 'small' ? styles.inputSmall : ''} ${className ?? ''}`} {...props}>{children}</select>
   );
   if (!label) return select;
   return (
     <div className={styles.formGroup}>
-      <label className={styles.formLabel}>{label}</label>
+      <label className={styles.formLabel} htmlFor={id}>{label}</label>
       {select}
     </div>
   );
@@ -408,7 +412,7 @@ export function Modal({ open, onClose, title, children, footer, className }: { o
   if (!open) return null;
   return (
     <div className={styles.overlay} onClick={onClose}>
-      <div className={`${styles.modal} ${className ?? ''}`} onClick={(e) => e.stopPropagation()}>
+      <div className={`${styles.modal} ${className ?? ''}`} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div className={styles.modalHeader}>{title}</div>
         <div className={styles.modalBody}>{children}</div>
         {footer && <div className={styles.modalFooter}>{footer}</div>}

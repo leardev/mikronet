@@ -685,7 +685,7 @@ function DevicesTab() {
         title="Add UniFi Controller"
         footer={null}
       >
-        <ConfigSetup onSuccess={() => setAddMode(null)} />
+        <ConfigSetup onSuccess={() => setAddMode(null)} onCancel={() => setAddMode(null)} />
       </Modal>
 
       {/* UniFi Controller Edit Modal */}
@@ -1399,7 +1399,7 @@ function AuthenticationTab() {
   );
 }
 
-function ConfigSetup({ onSuccess }: { onSuccess?: () => void } = {}) {
+function ConfigSetup({ onSuccess, onCancel }: { onSuccess?: () => void; onCancel?: () => void } = {}) {
   const queryClient = useQueryClient();
   const [form, setForm] = useState<UnifiConfigCreateDto>({ apiHost: '', apiKey: '' });
   const [sites, setSites] = useState<{ id: string; name: string }[]>([]);
@@ -1445,6 +1445,7 @@ function ConfigSetup({ onSuccess }: { onSuccess?: () => void } = {}) {
       </div>
       {createMut.isError && <div className={styles.error}>Failed to save configuration.</div>}
       <div className={styles.formActions}>
+        {onCancel && <Button variant="secondary" onClick={onCancel}>Cancel</Button>}
         <Button onClick={() => createMut.mutate(form)} disabled={!form.apiHost || !form.apiKey || createMut.isPending}>
           {createMut.isPending ? 'Saving...' : 'Save & Connect'}
         </Button>

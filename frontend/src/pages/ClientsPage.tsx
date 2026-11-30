@@ -677,6 +677,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
               <label className={styles.editLabel}>Display Name</label>
               <input
                 className={styles.editInput}
+                aria-label="Display Name"
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
                 placeholder={client.hostname ?? client.macAddress}
@@ -692,6 +693,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                     className={`${styles.iconOption} ${editIcon === ic ? styles.iconSelected : ''}`}
                     onClick={() => setEditIcon(ic)}
                     title={ic}
+                    aria-pressed={editIcon === ic}
                   >
                     <DeviceIcon icon={ic} size={18} />
                   </button>
@@ -699,7 +701,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
               </div>
             </div>
             <Button
-              onClick={() => updateMut.mutate({ displayName: editName || undefined, icon: editIcon })}
+              onClick={() => updateMut.mutate({ displayName: editName.trim(), icon: editIcon })}
               disabled={updateMut.isPending}
             >
               {updateMut.isPending ? 'Saving...' : 'Save'}
