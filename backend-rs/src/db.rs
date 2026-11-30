@@ -209,4 +209,21 @@ mod tests {
         assert!(parts[0].starts_with("DO $EF$"));
         assert_eq!(parts[2], "INSERT INTO x VALUES ('a;b')");
     }
+
+    /// Every statement of every embedded migration must reach Postgres on its own: a command glued
+    /// to the next one (missing `;` in the script) only fails on a fresh database. EF separates
+    /// commands with a blank line, so a command keyword after a blank line starts a new one.
+    #[test]
+    fn migrations_split_into_single_commands() {
+        const KEYWORDS: [&str; 9] = ["ALTER ", "CREATE ", "DELETE ", "DO ", "DROP ", "INSERT ", "SELECT ", "UPDATE ", "WITH "];
+        for (id, script) in crate::migrations_list::MIGRATIONS {
+            for stmt in split_sql(script) {
+                let lines: Vec<&str> = stmt.lines().collect();
+                let glued = lines
+                    .windows(2)
+                    .any(|w| w[0].trim().is_empty() && KEYWORDS.iter().any(|k| w[1].starts_with(k)));
+                assert!(!glued, "{id}: statement continues with another command: {stmt}");
+            }
+        }
+    }
 }
