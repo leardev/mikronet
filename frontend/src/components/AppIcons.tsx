@@ -5,7 +5,7 @@
  * Protocol-level entries (SSH, DNS, ICMP, etc.) use lucide-react icons.
  *
  * All app name → domain and vendor keyword → domain mappings live in
- * backend/Data/app-signatures.json and are resolved via the unified
+ * backend-rs/data/app-signatures.json and are resolved via the unified
  * GET /api/v1/icons/resolve/{name} endpoint.
  */
 import { useState, useEffect, useMemo } from 'react';

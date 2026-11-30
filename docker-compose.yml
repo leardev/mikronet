@@ -17,18 +17,17 @@ services:
       timeout: 3s
       retries: 5
 
-  # --- .NET Backend ---
+  # --- Rust Backend ---
   backend:
     #image: registry.leardev.de/leardev/mikrotik-network-server/backend:latest
     build:
-      context: ./backend
+      context: ./backend-rs
       dockerfile: Dockerfile
     ports:
       - "5130:8080"
       - "5354:5353/udp"
     restart: unless-stopped
     environment:
-      ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-mikrotik_network};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD}"
       GeoIp__Token: "${IPINFO_TOKEN}"
       DPAPI_KEYS_PATH: /data/dpkeys

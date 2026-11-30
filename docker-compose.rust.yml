@@ -1,9 +1,0 @@
-# Run the Rust backend instead of the .NET one (same DB, env, volumes and ports).
-# Usage: docker compose -f docker-compose.yml -f docker-compose.rust.yml up --build
-services:
-  backend:
-    build:
-      context: ./backend-rs
-      dockerfile: Dockerfile
-    environment:
-      RUST_LOG: info

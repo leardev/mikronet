@@ -1,5 +1,5 @@
-//! EF Core migrations, scripted per migration with `dotnet ef migrations script <prev> <id>`.
-//! Generated list — keep in sync with backend/MikrotikNetwork.Api/Migrations.
+//! Database migrations in apply order. The scripts up to 20261023132825 were generated from the former
+//! .NET backend's EF Core migrations; add new ones at the end (see "Adding a migration" in README.md).
 
 pub const MIGRATIONS: &[(&str, &str)] = &[
     ("20260421220146_InitialCreate", include_str!("../migrations/20260421220146_InitialCreate.sql")),

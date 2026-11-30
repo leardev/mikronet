@@ -31,8 +31,8 @@ This starts three containers:
 | Service      | Port  | Description             |
 |--------------|-------|-------------------------|
 | **frontend** | 8080  | React UI (nginx)        |
-| **backend**  | 5130  | .NET 11 API             |
-| **postgres** | 5432  | PostgreSQL 17           |
+| **backend**  | 5130  | Rust API                |
+| **postgres** | 5432  | TimescaleDB (PG 18)     |
 
 Open **http://localhost:8080** in your browser.
 
@@ -42,23 +42,42 @@ Go to **Devices → Add Device** and enter your router's IP, API port (default `
 
 ## Development
 
-For hot-reload development:
+For frontend hot-reload development (Vite on http://localhost:5173, proxying to the backend container):
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 ```
 
+The backend is built and tested in Docker only, so no local Rust toolchain is needed — see
+[`backend-rs/README.md`](backend-rs/README.md):
+
+```bash
+backend-rs/build.sh test     # unit tests
+backend-rs/build.sh clippy
+docker compose up -d --build backend   # rebuild and restart the backend container
+```
+
+The e2e suite ([`e2e/`](e2e), Playwright) also runs entirely in Docker. `e2e/run.sh` builds the backend
+and frontend images, starts them with a fresh database seeded with demo data, and runs the tests;
+extra arguments go to `playwright test`. The HTML report lands in `e2e/playwright-report/`.
+
+```bash
+e2e/run.sh
+e2e/run.sh tests/mobile-responsive.spec.ts --project=mobile
+```
+
 ## Architecture
 
 - **Frontend:** React + TypeScript + Vite
-- **Backend:** .NET 11 Web API (C#) + Entity Framework Core
-- **Database:** PostgreSQL 17 (auto-migrated on startup)
+- **Backend:** Rust (axum + sqlx), REST API under `/api/v1` and a SignalR hub for live updates
+- **Database:** TimescaleDB / PostgreSQL 18 (auto-migrated on startup)
 
 ## Traffic Classification
 
 Every connection is labelled with an application ("Netflix", "Apple Push Notifications", "SSH", …).
-The signatures live in a single file — [`backend/MikrotikNetwork.Api/Data/app-signatures.json`](backend/MikrotikNetwork.Api/Data/app-signatures.json) —
-and are compiled at startup into one scored rule list. No code changes are needed to add or fix a service.
+The signatures live in a single file — [`backend-rs/data/app-signatures.json`](backend-rs/data/app-signatures.json) —
+which is embedded in the backend binary and compiled at startup into one scored rule list. No code changes are
+needed to add or fix a service.
 
 ### How a label is chosen
 
@@ -121,36 +140,30 @@ Notes:
 - Mark ports that everything uses (`80`, `443`, `8080`) with `"generic": true` so ASN/hostname
   evidence can override them, and never claim a shared port for a single product.
 - Add an `iconDomains` entry for every new application name so the UI can show its favicon.
-- Restart the backend (or the dev container) — the file is read once at startup.
+- Rebuild the backend (`docker compose up -d --build backend`) — the file is embedded at compile time.
 
 ### 3. Add a regression test
 
-Add the real connection to the `Classify_RealWorldSamples` theory in
-[`ApplicationClassifierTests`](backend/MikrotikNetwork.Tests/Services/ApplicationClassifierTests.cs):
+Add the real connection as a test in the `tests` module of
+[`backend-rs/src/services/classifier.rs`](backend-rs/src/services/classifier.rs):
 
-```csharp
-[InlineData("TCP", 443, "AKAMAI-AS", "akamai.com", "audio-ak-spotify-com.akamaized.net", "Spotify")]
+```rust
+#[test]
+fn spotify_cdn() {
+    let r = c().classify("TCP", Some(443), Some("AKAMAI-AS"), Some("akamai.com"),
+        Some("audio-ak-spotify-com.akamaized.net"), false, None);
+    assert_eq!(r, "Spotify");
+}
 ```
 
-`AppSignaturesFileTests` additionally validates the file itself (no duplicate port claims, no
-malformed domain fragments, no application without an icon), and
-`ApplicationClassifierPerformanceTests` keeps classification under 25 µs per uncached connection.
-
 ```bash
-cd backend && dotnet test MikrotikNetwork.Tests/MikrotikNetwork.Tests.csproj
-```
-
-The e2e suite (Aspire + Playwright) can run in a container that mirrors the CI job, so no local
-Node.js or Chromium libraries are needed — only Docker. Extra arguments go to `dotnet test`:
-
-```bash
-backend/run-e2e.sh --filter "FullyQualifiedName~MobileResponsiveTests"
+backend-rs/build.sh test
 ```
 
 ## Intrusion Detection Rules
 
 Every IDS rule — connection heuristics, DNS, router-log and ARP detectors — is defined in
-[`backend/MikrotikNetwork.Api/Data/ids-rules.json`](backend/MikrotikNetwork.Api/Data/ids-rules.json),
+[`backend-rs/data/ids-rules.json`](backend-rs/data/ids-rules.json),
 which is built into the backend. To change them without rebuilding, write an **override file** at the path in
 `Ids__RulesFile` (Docker Compose: `/data/ids/rules.json` on the `ids_rules` volume). It is merged onto the
 built-in rules and picked up within ~10 seconds of saving; **Security → Rules** shows what is active and
@@ -188,7 +201,7 @@ documented in its `_rules` comment.
 
 ### Credential Encryption
 
-Device passwords and API keys are encrypted at rest using the **.NET Data Protection API** (AES-256-CBC + HMAC). Encryption keys are stored on disk and must be persisted across container restarts — otherwise all saved credentials become unreadable.
+Device passwords and API keys are encrypted at rest in the **ASP.NET Core Data Protection** format (AES-256-CBC + HMAC), so key rings and credentials from earlier .NET-based releases keep working. Encryption keys are stored on disk and must be persisted across container restarts — otherwise all saved credentials become unreadable.
 
 ### Docker Volumes
 

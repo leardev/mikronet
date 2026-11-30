@@ -1,11 +1,9 @@
-# MikroNet backend — Rust port
+# MikroNet backend
 
-A drop-in replacement for the .NET backend in [`../backend`](../backend). It talks to the same
-TimescaleDB database, applies the same EF Core migrations, serves the same REST API and SignalR hub,
-and reads credentials encrypted by ASP.NET Data Protection with the same key ring. The frontend works
-against it unchanged.
-
-The .NET backend stays in the repo for comparison.
+The Rust backend (axum + sqlx). It replaced the original .NET backend and stays compatible with
+existing installations: it runs on the same TimescaleDB database and migration history, serves the
+same REST API and SignalR hub, and reads credentials encrypted with the same ASP.NET Data Protection
+key ring.
 
 ## Build (Docker only)
 
@@ -31,13 +29,13 @@ docker build -t mikrotik-network-rs:dev .
 
 ## Run
 
-It uses the same environment variables as the .NET backend, so it can replace the `backend` service
-in `docker-compose.yml` by pointing `build.context` at `./backend-rs`:
+`docker-compose.yml` in the repo root builds and runs it as the `backend` service. The environment
+variable names are the ones the .NET backend used, so existing `.env` files and volumes keep working:
 
 | Variable | Purpose |
 |---|---|
 | `ConnectionStrings__DefaultConnection` | ADO.NET-style connection string (`DATABASE_URL` also accepted) |
-| `DPAPI_KEYS_PATH` | ASP.NET Data Protection key ring directory (XML keys), shared with .NET |
+| `DPAPI_KEYS_PATH` | ASP.NET Data Protection key ring directory (XML keys) |
 | `GeoIp__MmdbPath`, `GeoIp__Token` | ipinfo lite MMDB path / download token |
 | `Ids__RulesFile` | optional IDS rule overrides (JSONC), hot-reloaded |
 | `TEST_JWT_KEY` / `TestJwtKey` | enables HS256 test tokens (`POST /api/v1/auth/test-token`) and turns off the rate limiter |
@@ -45,8 +43,8 @@ in `docker-compose.yml` by pointing `build.context` at `./backend-rs`:
 | `SEED_DEMO_DATA=true` | seed demo data into an empty DB (E2E tests) |
 | `DNS_SYSLOG_PORT` | UDP port for RouterOS DNS syslog (default 5353) |
 | `LISTEN_ADDR` / `ASPNETCORE_URLS` | listen address (default `0.0.0.0:8080`) |
-| `DISABLE_BACKGROUND_SERVICES=true` | Rust only: serve the API without polling or background jobs |
-| `APP_SIGNATURES_PATH` | Rust only: override the embedded application signature file |
+| `DISABLE_BACKGROUND_SERVICES=true` | serve the API without polling or background jobs |
+| `APP_SIGNATURES_PATH` | override the embedded application signature file |
 | `RUST_LOG` | log filter, e.g. `info,mikrotik_network=debug` |
 
 ## Layout
@@ -58,26 +56,46 @@ src/
   error.rs, json.rs    ASP.NET-compatible responses (problem+json, text/plain strings, .NET timestamps)
   auth.rs              bootstrap / test-JWT / OIDC (JWKS) auth, role extractors
   hub.rs               SignalR JSON protocol over WebSocket (/hubs/network)
-  api/                 one module per .NET controller
+  api/                 one module per API area (former .NET controller)
   polling/             RouterOS API client + poller, SwOS, TP-Link, DevicePollingService
   ids/                 IDS rules engine, analyzers, threat-intel feeds, incident store
   services/            classifier, GeoIP, Data Protection, alerts, reports, watchdog, retention, …
-migrations/            the EF Core migration scripts (embedded, applied like `Database.Migrate()`)
-data/                  embedded app-signatures.json and ids-rules.json (copied from the .NET project)
+migrations/            SQL migrations (embedded via migrations_list.rs, applied on startup)
+data/                  embedded app-signatures.json and ids-rules.json
 benches/               criterion benchmarks
 ```
 
+## Adding a migration
+
+Add `migrations/<yyyyMMddHHmmss>_<Name>.sql` and list it at the end of `src/migrations_list.rs`. The
+runner applies every script whose id is missing from `__EFMigrationsHistory`, statement by statement
+on one connection under an advisory lock. It does not record the id itself, so follow the existing
+scripts: wrap the changes in `START TRANSACTION;` … `COMMIT;` (leave it out for statements that cannot
+run in a transaction, such as TimescaleDB continuous aggregates), end **every** statement with `;`,
+and finish with
+
+```sql
+INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+VALUES ('<yyyyMMddHHmmss>_<Name>', '11.0.0');
+```
+
+`db::tests::migrations_split_into_single_commands` catches a missing `;`, which would otherwise only
+fail on a fresh database.
+
 ## Compatibility notes
 
-- **Database**: migrations are the EF-generated SQL scripts, replayed statement by statement under an
-  advisory lock. Rows are written to `__EFMigrationsHistory`, so the .NET backend accepts a database
-  migrated by Rust and vice versa.
+These describe how the backend matches the .NET implementation it replaced, which matters for
+databases, key rings and API clients carried over from it.
+
+- **Database**: the scripts up to `20261023132825_AddDomainIntelRiskTypes` are the EF-generated ones,
+  and the history table is EF's `__EFMigrationsHistory`, so databases created by the .NET backend are
+  picked up as they are.
 - **JSON**: camelCase like System.Text.Json. Timestamps use .NET's trimmed format
   (`2026-11-23T05:20:36.01784Z`). String results are sent as `text/plain`. `NotFound()` and automatic
   validation errors are sent as `application/problem+json`.
 - **Data Protection**: AES-256-CBC + HMAC-SHA256 with the SP800-108 KDF and the purpose chain
-  `MikrotikNetwork` → `MikrotikNetwork.Credentials.v1`. Device and integration passwords encrypted by
-  .NET decrypt in Rust and the other way round.
+  `MikrotikNetwork` → `MikrotikNetwork.Credentials.v1`, so passwords encrypted by the .NET backend
+  still decrypt.
 - **Behaviour kept as-is**: the Cloudflare endpoints are unauthenticated, as in .NET. Some LINQ
   queries are now hand-written SQL with the same semantics. Where .NET's result depended on an
   unspecified tie order ("latest source IP"), Rust breaks ties by newest row id.

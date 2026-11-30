@@ -1,17 +1,17 @@
 ---
-applyTo: "backend/MikrotikNetwork.Api/Data/app-signatures.json,backend/MikrotikNetwork.Api/Services/ApplicationClassifier.cs,backend/MikrotikNetwork.Tests/Services/ApplicationClassifier*.cs,backend/MikrotikNetwork.Tests/Services/AppSignaturesFileTests.cs"
+applyTo: "backend-rs/data/app-signatures.json,backend-rs/src/services/classifier.rs,backend-rs/benches/classifier.rs"
 description: "How traffic is classified into applications and how to fix or extend the signatures"
 ---
 
 # Traffic classification
 
-All signatures live in `backend/MikrotikNetwork.Api/Data/app-signatures.json` and are compiled at
-startup into one flat, scored rule list by `ApplicationClassifier`. Never add classification logic to
-C# — add a rule to the JSON file instead.
+All signatures live in `backend-rs/data/app-signatures.json` (embedded in the binary) and are compiled
+at startup into one flat, scored rule list by the classifier in `backend-rs/src/services/classifier.rs`.
+Never add classification logic to the code — add a rule to the JSON file instead.
 
 ## How a connection is classified
 
-`ApplicationClassifier.Classify(protocol, port, asName, asDomain, hostname, hostnameFromReverseDns)`
+`Classifier::classify(protocol, port, as_name, as_domain, hostname, host_from_ptr, source_port)`
 is a **pure function**. It is re-run whenever new evidence (a resolved hostname) arrives, so there is
 no "refinement" chain and no ordering between stages.
 
@@ -85,8 +85,8 @@ violated.
   by `asDomains` or `domains` in the same rule.
 - Protocol/infrastructure ports (SSH, DNS, NTP, RDP) must keep winning over brand ASNs — that is why
   their weight is above `asDomains`. Don't mark them `generic`.
-- Add a row to the `Classify_RealWorldSamples` theory in `ApplicationClassifierTests` for every
-  misclassification you fix, using the real protocol/port/ASN/hostname from the connection.
+- Add a test to the `tests` module in `classifier.rs` for every misclassification you fix, using the
+  real protocol/port/ASN/hostname from the connection (`backend-rs/build.sh test`).
 
 ## Performance
 
@@ -94,6 +94,7 @@ The classifier runs for every connection of every poll cycle. Rules are bucketed
 selective condition (domain suffix → AS domain → port → AS-name → rest) and results are cached, so
 adding signatures does **not** slow classification down linearly. Keep it that way:
 
-- No regex, no per-connection allocations, no `ConcurrentDictionary.Count` on the hot path.
-- `ApplicationClassifierPerformanceTests` pins the budget: < 25 µs per uncached connection and
-  < 2 µs when cached. Run it after touching `ApplicationClassifier`.
+- No regex and no per-connection allocations on the hot path (a cache hit allocates nothing).
+- The criterion benchmarks in `backend-rs/benches/classifier.rs` measure uncached and cached
+  classification; run `backend-rs/build.sh bench` before and after touching the classifier
+  (budget: < 25 µs per uncached connection, < 2 µs cached).

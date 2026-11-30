@@ -1,21 +1,10 @@
-# Dev mode: hot-reload for backend & frontend with source mounts.
+# Dev mode: hot-reload frontend with a source mount; the backend runs from its normal image
+# (rebuild it with `up --build backend` after changes, or iterate with backend-rs/build.sh).
 # Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
 services:
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile.dev
-    volumes:
-      - ./backend:/src
-      # Isolate build artifacts so the container (root) doesn't re-own host obj/bin
-      - /src/MikrotikNetwork.Api/obj
-      - /src/MikrotikNetwork.Api/bin
-      - /src/MikrotikNetwork.Tests/obj
-      - /src/MikrotikNetwork.Tests/bin
     environment:
-      ASPNETCORE_ENVIRONMENT: Development
-      DOTNET_USE_POLLING_FILE_WATCHER: "true"
-      DPAPI_KEYS_PATH: /data/dpkeys
+      RUST_LOG: info,sqlx=warn,hyper=warn,hickory=warn,mikrotik_network=debug
 
   frontend:
     build:

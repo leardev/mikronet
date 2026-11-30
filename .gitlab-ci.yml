@@ -9,9 +9,6 @@ variables:
   POSTGRES_PASSWORD: e2e_test_password
   POSTGRES_DB: mikrotik_network
   POSTGRES_USER: postgres
-  # Build and test the Rust backend (backend-rs/) instead of the .NET one (backend/). On by default on
-  # this branch; set RUST_BACKEND=false when running a pipeline to build the .NET backend again.
-  RUST_BACKEND: "true"
 
 # Docker 29 pushes an image index and its child manifests almost at once; the registry (metadata
 # database on) rejects the index when it arrives a few ms before a child ("blob unknown to
@@ -57,21 +54,12 @@ build-backend:
     - docker:dind
   before_script: *docker-login
   script:
-    - |
-      if [ "$RUST_BACKEND" = "true" ]; then BACKEND_DIR=backend-rs; else BACKEND_DIR=backend; fi
-      echo "Building the backend image from $BACKEND_DIR/"
-      docker build -t $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA -f $BACKEND_DIR/Dockerfile $BACKEND_DIR/
+    - docker build -t $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA -f
+      backend-rs/Dockerfile backend-rs/
     - push $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
-    # Rust builds also get a branch tag (e.g. backend:feat-rust-rewrite) for easy testing
-    - |
-      if [ "$RUST_BACKEND" = "true" ]; then
-        docker tag $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_REF_SLUG
-        push $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_REF_SLUG
-      fi
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"
-    - if: $RUST_BACKEND == "true" && $CI_COMMIT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
 
 build-frontend:
   stage: build
@@ -84,34 +72,14 @@ build-frontend:
       -t $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA -f
       frontend/Dockerfile frontend/
     - push $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
-    # Matching frontend tag for the Rust test builds (e.g. frontend:feat-rust-rewrite)
-    - |
-      if [ "$RUST_BACKEND" = "true" ]; then
-        docker tag $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_REF_SLUG
-        push $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_REF_SLUG
-      fi
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"
-    - if: $RUST_BACKEND == "true" && $CI_COMMIT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
 
 
 # ─── Test ─────────────────────────────────────────────────────────────────────
 
 unit-tests:
-  stage: test
-  image: docker
-  services:
-    - docker:dind
-  needs: []
-  script:
-    - docker build -f backend/Dockerfile.test -t mikrotik-unit-tests backend/
-    - docker run --rm mikrotik-unit-tests
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == "main"
-
-rust-tests:
   stage: test
   image: rust:1.100-slim-bookworm
   needs: []
@@ -127,14 +95,17 @@ rust-tests:
     - cd backend-rs
     - cargo test --lib --locked
   rules:
-    - if: $RUST_BACKEND == "true" && $CI_PIPELINE_SOURCE != "schedule"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
 
+# Runs the Playwright suite (e2e/) against the images built above: e2e/run.sh starts TimescaleDB, the
+# backend with demo data, the frontend and the test runner with Docker Compose.
 e2e-tests:
   stage: test
-  image: mcr.microsoft.com/dotnet/sdk:11.0
+  image: docker
   services:
     - docker:dind
-  needs: []
+  needs: [build-backend, build-frontend]
   retry:
     max: 2
     when:
@@ -143,44 +114,20 @@ e2e-tests:
       - scheduler_failure
       - api_failure
   variables:
-    DOCKER_HOST: tcp://docker:2375
-    DOCKER_TLS_CERTDIR: ""
-    NUGET_PACKAGES: $CI_PROJECT_DIR/.cache/nuget
-    npm_config_cache: $CI_PROJECT_DIR/.cache/npm
-    PLAYWRIGHT_BROWSERS_PATH: $CI_PROJECT_DIR/.cache/ms-playwright
-  cache:
-    - key:
-        prefix: e2e-nuget
-        files:
-          - backend/MikrotikNetwork.E2eTests/MikrotikNetwork.E2eTests.csproj
-          - backend/MikrotikNetwork.Api/MikrotikNetwork.Api.csproj
-      paths: [.cache/nuget]
-    - key:
-        prefix: e2e-npm-playwright
-        files:
-          - frontend/package-lock.json
-          - backend/MikrotikNetwork.E2eTests/MikrotikNetwork.E2eTests.csproj
-      paths: [.cache/npm, .cache/ms-playwright]
-  before_script:
-    # Docker CLI for Aspire's container orchestration (postgres) and Node.js for the frontend, in one apt run
-    - curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-    - apt-get install -y --no-install-recommends docker.io nodejs
-    # Pull the database image while everything else is being set up
-    - (docker pull -q timescale/timescaledb:latest-pg18 > /tmp/db-pull.log 2>&1 &)
-    - (cd frontend && npm ci --prefer-offline --no-audit --no-fund)
-    - dotnet build backend/MikrotikNetwork.E2eTests/MikrotikNetwork.E2eTests.csproj
-    # Headless tests only need the headless shell, not the full Chrome build
-    - pwsh backend/MikrotikNetwork.E2eTests/bin/Debug/net11.0/playwright.ps1 install --with-deps --only-shell chromium
+    E2E_PULL: "1"
+    E2E_BACKEND_IMAGE: $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
+    E2E_FRONTEND_IMAGE: $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
+  before_script: *docker-login
   script:
-    - dotnet test backend/MikrotikNetwork.E2eTests/MikrotikNetwork.E2eTests.csproj
-      --logger "trx;LogFileName=e2e-results.trx"
-      --logger "console;verbosity=normal"
-      --results-directory backend/MikrotikNetwork.E2eTests/TestResults
-      --blame-hang-timeout 4m
+    - apk add --no-cache bash
+    - e2e/run.sh
   artifacts:
     when: always
     paths:
-      - backend/MikrotikNetwork.E2eTests/TestResults/
+      - e2e/playwright-report/
+      - e2e/test-results/
+    reports:
+      junit: e2e/test-results/junit.xml
     expire_in: 14 days
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
