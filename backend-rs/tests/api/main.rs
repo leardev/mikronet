@@ -1,0 +1,25 @@
+//! API and database tests: the real router and services against a migrated TimescaleDB database.
+
+mod common;
+
+mod api_alerts;
+mod api_auth;
+mod api_audit;
+mod api_clients;
+mod api_cloudflare;
+mod api_dashboard;
+mod api_dns;
+mod api_export;
+mod api_firmware;
+mod api_latency;
+mod api_modules;
+mod api_reports;
+mod api_settings;
+mod api_topology;
+mod api_traffic;
+mod api_watchdog;
+
+mod service_alerts;
+mod service_demo_seed;
+mod service_ids;
+mod service_reports;

@@ -7,8 +7,8 @@ This application recreates the **Ubiquiti UniFi Network Server** experience for 
 ## Architecture
 
 - **Frontend:** React (TypeScript) with Vite, styled-components or CSS modules following the UniFi design system
-- **Backend:** .NET 11 Web API (C#)
-- **Database:** PostgreSQL via Entity Framework Core (code-first migrations)
+- **Backend:** Rust (axum + sqlx) in `backend-rs/` — built and tested in Docker only (`backend-rs/build.sh`)
+- **Database:** TimescaleDB (PostgreSQL) with SQL migrations in `backend-rs/migrations/`
 - **Communication:** REST API (JSON), with potential for SignalR for real-time updates
 - **Device Communication:** Mikrotik RouterOS API (port 8728/8729) and SwitchOS API
 
@@ -85,7 +85,7 @@ This application recreates the **Ubiquiti UniFi Network Server** experience for 
 
 ## Database Schema Guidelines
 
-- Use EF Core Code-First with migrations from day one
+- Every schema change is a SQL migration in `backend-rs/migrations/` (see "Adding a migration" in `backend-rs/README.md`)
 - Key entities:
   - `Device` — Mikrotik device (type, IP, credentials, firmware, model)
   - `DeviceMetric` — Time-series device metrics (CPU, memory, uptime, throughput)
@@ -108,21 +108,22 @@ This application recreates the **Ubiquiti UniFi Network Server** experience for 
 - Pagination for list endpoints
 - DTOs separate from domain models
 - API versioning from the start
-- **OpenAPI spec** is served at `/openapi/v1.json` — always check this first to understand existing endpoints
-- When adding new API endpoints, ensure they appear in the OpenAPI spec (controllers with `[ApiController]` are auto-documented)
+- **OpenAPI spec** is served at `/openapi/v1.json` (source: `backend-rs/data/openapi.json`) — check it first to understand existing endpoints; routes are registered per area in `backend-rs/src/api/*.rs`
+- When adding, removing or renaming an endpoint, update `backend-rs/data/openapi.json` in the same change — a test fails while the spec and the registered routes disagree
+- Cover new endpoints with a test in `backend-rs/tests/api` (real router against TimescaleDB)
 
 ## IPv4 and IPv6
 
 - **All network features must support both IPv4 and IPv6** from day one
 - RouterOS API queries: always fetch both `/ip/...` and `/ipv6/...` variants (with graceful fallback if IPv6 is disabled)
-- IP parsing: use `IPAddress.TryParse()` which handles both families
-- Database columns for IPs: use `MaxLength(45)` to accommodate IPv6
+- IP parsing: use `str::parse::<std::net::IpAddr>()`, which handles both families
+- Database columns for IPs: use `character varying(45)` to accommodate IPv6
 - GeoIP lookups: the MMDB database supports both IPv4 and IPv6
 - Client pages: display both IPv4 and IPv6 addresses when available
 
 ## Traffic Classification Debugging
 
-- All signatures live in `backend/MikrotikNetwork.Api/Data/app-signatures.json` and are compiled into one scored rule list by `ApplicationClassifier` — add rules there, never in C#
+- All signatures live in `backend-rs/data/app-signatures.json` and are compiled into one scored rule list by the classifier (`backend-rs/src/services/classifier.rs`) — add rules there, never in code
 - **Before modifying traffic classification rules**, always query the API first to understand the current state:
   - `GET /api/v1/traffic/classify?protocol=TCP&port=5223&ip=<ip>` — the winning application plus **every** rule that matched, with its score and evidence
   - `GET /api/v1/traffic/applications?hours=N` — see all classified applications
@@ -143,6 +144,6 @@ This application recreates the **Ubiquiti UniFi Network Server** experience for 
 
 - Follow the UniFi Design System (see DESIGN.md skill) for all frontend work
 - Use TypeScript strict mode
-- Backend follows clean architecture: Controllers → Services → Repositories
-- All database changes via EF Core migrations (never manual SQL)
-- Use environment variables / user-secrets for connection strings and secrets
+- Backend layout: HTTP handlers in `src/api/`, logic in `src/services/`, device polling in `src/polling/`
+- All database changes via migrations in `backend-rs/migrations/` (never ad-hoc schema changes)
+- Use environment variables for connection strings and secrets

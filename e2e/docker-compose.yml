@@ -1,0 +1,74 @@
+# Stack for the e2e suite: TimescaleDB, the backend with demo data and the test-token issuer, the
+# production frontend (nginx), and the Playwright runner. Started by run.sh; not meant for normal use.
+#
+# The database and backend sit on an internal network without outbound access, so the backend's
+# pollers can never reach a real device behind the seeded demo addresses (192.168.1.x). The frontend
+# bridges that network and the runner's, whose browser still loads the map data and flags from CDNs.
+#
+# E2E_BACKEND_IMAGE / E2E_FRONTEND_IMAGE select prebuilt images (CI); without them both are built here.
+name: mikrotik-network-e2e
+
+services:
+  postgres:
+    image: timescale/timescaledb:latest-pg18
+    environment:
+      POSTGRES_DB: mikrotik_network
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: e2e_test_password
+    networks: [internal]
+    healthcheck:
+      # Over TCP: during first-time initialisation the server listens on its Unix socket only
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  backend:
+    image: ${E2E_BACKEND_IMAGE:-mikrotik-network-backend:e2e}
+    build:
+      context: ../backend-rs
+    environment:
+      ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=mikrotik_network;Username=postgres;Password=e2e_test_password"
+      SEED_DEMO_DATA: "true"
+      TEST_JWT_KEY: e2e-test-signing-key-mikrotik-network-2025
+      DPAPI_KEYS_PATH: /tmp/dpkeys
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/api/v1/auth/status"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    image: ${E2E_FRONTEND_IMAGE:-mikrotik-network-frontend:e2e}
+    build:
+      context: ../frontend
+    networks: [internal, web]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  tests:
+    image: mikrotik-network-e2e-runner
+    build:
+      context: .
+    environment:
+      BASE_URL: http://frontend
+      CI: ${CI:-}
+    networks: [web]
+    depends_on:
+      frontend:
+        condition: service_healthy
+
+networks:
+  internal:
+    internal: true
+  web: {}

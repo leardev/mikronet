@@ -55,7 +55,7 @@ build-backend:
   before_script: *docker-login
   script:
     - docker build -t $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA -f
-      backend/Dockerfile backend/
+      backend-rs/Dockerfile backend-rs/
     - push $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -79,25 +79,53 @@ build-frontend:
 
 # ─── Test ─────────────────────────────────────────────────────────────────────
 
-unit-tests:
+# Unit tests plus the API/database tests (backend-rs/tests/api), which get a throwaway TimescaleDB
+backend-tests:
   stage: test
-  image: docker
-  services:
-    - docker:dind
+  image: rust:1.100-slim-bookworm
   needs: []
+  services:
+    - name: timescale/timescaledb:latest-pg18
+      alias: testdb
+      command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=500"]
+  variables:
+    CARGO_HOME: $CI_PROJECT_DIR/.cargo
+    CARGO_TERM_COLOR: never
+    # A clean build per job: incremental artifacts would only bloat the cache
+    CARGO_INCREMENTAL: "0"
+    # Throwaway database: skip password hashing on its many short-lived connections
+    POSTGRES_HOST_AUTH_METHOD: trust
+    # Fixed settings instead of timescaledb-tune sizing the server to the (shared) runner host
+    NO_TS_TUNE: "true"
+    TEST_DATABASE_URL: "Host=testdb;Username=postgres;Password=${POSTGRES_PASSWORD}"
+  cache:
+    - key:
+        prefix: rust-cargo
+        files: [backend-rs/Cargo.lock]
+      paths: [.cargo/registry]
+    # Compiled dependencies (~220 MB): about two thirds of a cold build on a small runner. The
+    # project's own artifacts are removed in after_script, so the cache only changes with Cargo.lock.
+    - key:
+        prefix: rust-1.100-deps-debug
+        files: [backend-rs/Cargo.lock]
+      paths: [backend-rs/target]
   script:
-    - docker build -f backend/Dockerfile.test -t mikrotik-unit-tests backend/
-    - docker run --rm mikrotik-unit-tests
+    - cd backend-rs
+    - cargo test --locked
+  after_script:
+    - cd backend-rs && cargo clean -p mikrotik-network || true
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"
 
+# Runs the Playwright suite (e2e/) against the images built above: e2e/run.sh starts TimescaleDB, the
+# backend with demo data, the frontend and the test runner with Docker Compose.
 e2e-tests:
   stage: test
-  image: mcr.microsoft.com/dotnet/sdk:11.0
+  image: docker
   services:
     - docker:dind
-  needs: []
+  needs: [build-backend, build-frontend]
   retry:
     max: 2
     when:
@@ -106,44 +134,20 @@ e2e-tests:
       - scheduler_failure
       - api_failure
   variables:
-    DOCKER_HOST: tcp://docker:2375
-    DOCKER_TLS_CERTDIR: ""
-    NUGET_PACKAGES: $CI_PROJECT_DIR/.cache/nuget
-    npm_config_cache: $CI_PROJECT_DIR/.cache/npm
-    PLAYWRIGHT_BROWSERS_PATH: $CI_PROJECT_DIR/.cache/ms-playwright
-  cache:
-    - key:
-        prefix: e2e-nuget
-        files:
-          - backend/MikrotikNetwork.E2eTests/MikrotikNetwork.E2eTests.csproj
-          - backend/MikrotikNetwork.Api/MikrotikNetwork.Api.csproj
-      paths: [.cache/nuget]
-    - key:
-        prefix: e2e-npm-playwright
-        files:
-          - frontend/package-lock.json
-          - backend/MikrotikNetwork.E2eTests/MikrotikNetwork.E2eTests.csproj
-      paths: [.cache/npm, .cache/ms-playwright]
-  before_script:
-    # Docker CLI for Aspire's container orchestration (postgres) and Node.js for the frontend, in one apt run
-    - curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-    - apt-get install -y --no-install-recommends docker.io nodejs
-    # Pull the database image while everything else is being set up
-    - (docker pull -q timescale/timescaledb:latest-pg18 > /tmp/db-pull.log 2>&1 &)
-    - (cd frontend && npm ci --prefer-offline --no-audit --no-fund)
-    - dotnet build backend/MikrotikNetwork.E2eTests/MikrotikNetwork.E2eTests.csproj
-    # Headless tests only need the headless shell, not the full Chrome build
-    - pwsh backend/MikrotikNetwork.E2eTests/bin/Debug/net11.0/playwright.ps1 install --with-deps --only-shell chromium
+    E2E_PULL: "1"
+    E2E_BACKEND_IMAGE: $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
+    E2E_FRONTEND_IMAGE: $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
+  before_script: *docker-login
   script:
-    - dotnet test backend/MikrotikNetwork.E2eTests/MikrotikNetwork.E2eTests.csproj
-      --logger "trx;LogFileName=e2e-results.trx"
-      --logger "console;verbosity=normal"
-      --results-directory backend/MikrotikNetwork.E2eTests/TestResults
-      --blame-hang-timeout 4m
+    - apk add --no-cache bash
+    - e2e/run.sh
   artifacts:
     when: always
     paths:
-      - backend/MikrotikNetwork.E2eTests/TestResults/
+      - e2e/playwright-report/
+      - e2e/test-results/
+    reports:
+      junit: e2e/test-results/junit.xml
     expire_in: 14 days
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
@@ -156,7 +160,7 @@ push-backend:
   image: docker
   services:
     - docker:dind
-  needs: [ unit-tests, e2e-tests ]
+  needs: [ backend-tests, e2e-tests ]
   before_script: *docker-login
   script:
     - docker pull $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
@@ -171,7 +175,7 @@ push-frontend:
   image: docker
   services:
     - docker:dind
-  needs: [ unit-tests, e2e-tests ]
+  needs: [ backend-tests, e2e-tests ]
   before_script: *docker-login
   script:
     - docker pull $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA

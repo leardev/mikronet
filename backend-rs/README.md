@@ -1,0 +1,125 @@
+# MikroNet backend
+
+The Rust backend (axum + sqlx). It replaced the original .NET backend and stays compatible with
+existing installations: it runs on the same TimescaleDB database and migration history, serves the
+same REST API and SignalR hub, and reads credentials encrypted with the same ASP.NET Data Protection
+key ring.
+
+## Build (Docker only)
+
+No local Rust toolchain is needed. Everything runs in `rust:1.100-slim-bookworm`:
+
+```bash
+./build.sh check        # cargo check
+./build.sh test         # all tests (starts a throwaway TimescaleDB for tests/api)
+./build.sh test --lib   # unit tests only; extra arguments go to cargo test
+./build.sh test --test api api_traffic   # one area of the API tests
+./build.sh clippy
+./build.sh bench        # criterion micro-benchmarks (classifier; the `bench` feature keeps criterion out of test builds)
+./build.sh build        # release binary in the cached target volume
+./build.sh cargo fmt    # any raw cargo command
+```
+
+The cargo registry and `target/` live in Docker volumes (`mnrs-cargo-registry`, `mnrs-target`), so
+rebuilds are incremental.
+
+## Tests
+
+- **Unit tests** sit next to the code (`#[cfg(test)]` modules; the larger suites in
+  `src/services/classifier_tests.rs` and `src/ids/tests.rs`). They need no database.
+- **API and database tests** in `tests/api` drive the real router (auth, JSON, status codes) and the
+  services against TimescaleDB. `tests/api/common` keeps a migrated template database on the server
+  (rebuilt when the migrations change) and gives every test its own copy, so tests run in parallel and
+  never see each other's rows. They need `TEST_DATABASE_URL` (a connection string without a database,
+  e.g. `Host=localhost;Username=postgres;Password=postgres`); `./build.sh test` and the CI job start a
+  throwaway server, but a long-running one works too and saves the start-up.
+- The classifier timing budgets are `#[ignore]`d because shared runners measure noise; run them on an
+  idle machine with `./build.sh test --release --lib -- --ignored`.
+
+The runtime image:
+
+```bash
+docker build -t mikrotik-network-rs:dev .
+```
+
+## Run
+
+`docker-compose.yml` in the repo root builds and runs it as the `backend` service. The environment
+variable names are the ones the .NET backend used, so existing `.env` files and volumes keep working:
+
+| Variable | Purpose |
+|---|---|
+| `ConnectionStrings__DefaultConnection` | ADO.NET-style connection string (`DATABASE_URL` also accepted) |
+| `DPAPI_KEYS_PATH` | ASP.NET Data Protection key ring directory (XML keys) |
+| `GeoIp__MmdbPath`, `GeoIp__Token` | ipinfo lite MMDB path / download token |
+| `Ids__RulesFile` | optional IDS rule overrides (JSONC), hot-reloaded |
+| `TEST_JWT_KEY` / `TestJwtKey` | enables HS256 test tokens (`POST /api/v1/auth/test-token`) and turns off the rate limiter |
+| `CORS_ORIGIN`, `Cors__Origins__N` | allowed CORS origins |
+| `SEED_DEMO_DATA=true` | seed demo data into an empty DB (E2E tests) |
+| `DNS_SYSLOG_PORT` | UDP port for RouterOS DNS syslog (default 5353) |
+| `LISTEN_ADDR` / `ASPNETCORE_URLS` | listen address (default `0.0.0.0:8080`) |
+| `DISABLE_BACKGROUND_SERVICES=true` | serve the API without polling or background jobs |
+| `APP_SIGNATURES_PATH` | override the embedded application signature file |
+| `RUST_LOG` | log filter, e.g. `info,mikrotik_network=debug` |
+
+## Layout
+
+```
+src/
+  server.rs            startup: migrations → pool → state → background services → axum
+  config.rs, db.rs     env config, connection-string parser, EF migration runner
+  error.rs, json.rs    ASP.NET-compatible responses (problem+json, text/plain strings, .NET timestamps)
+  auth.rs              bootstrap / test-JWT / OIDC (JWKS) auth, role extractors
+  hub.rs               SignalR JSON protocol over WebSocket (/hubs/network)
+  api/                 one module per API area (former .NET controller)
+  polling/             RouterOS API client + poller, SwOS, TP-Link, DevicePollingService
+  ids/                 IDS rules engine, analyzers, threat-intel feeds, incident store
+  services/            classifier, GeoIP, Data Protection, alerts, reports, watchdog, retention, …
+migrations/            SQL migrations (embedded via migrations_list.rs, applied on startup)
+data/                  embedded app-signatures.json, ids-rules.json and openapi.json
+benches/               criterion benchmarks
+tests/api/             API and database tests (see Tests)
+```
+
+## OpenAPI
+
+`GET /openapi/v1.json` serves `data/openapi.json` without authentication, as the .NET backend did.
+The document was exported from the last .NET release and is maintained by hand: when you add, remove
+or rename an endpoint, update `data/openapi.json` in the same change.
+`api::openapi::tests::every_route_is_documented_and_every_documented_route_exists` compares it with
+the routes registered in `src/api` and fails until both agree.
+
+## Adding a migration
+
+Add `migrations/<yyyyMMddHHmmss>_<Name>.sql` and list it at the end of `src/migrations_list.rs`. The
+runner applies every script whose id is missing from `__EFMigrationsHistory`, statement by statement
+on one connection under an advisory lock. It does not record the id itself, so follow the existing
+scripts: wrap the changes in `START TRANSACTION;` … `COMMIT;` (leave it out for statements that cannot
+run in a transaction, such as TimescaleDB continuous aggregates), end **every** statement with `;`,
+and finish with
+
+```sql
+INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+VALUES ('<yyyyMMddHHmmss>_<Name>', '11.0.0');
+```
+
+`db::tests::migrations_split_into_single_commands` catches a missing `;`, which would otherwise only
+fail on a fresh database.
+
+## Compatibility notes
+
+These describe how the backend matches the .NET implementation it replaced, which matters for
+databases, key rings and API clients carried over from it.
+
+- **Database**: the scripts up to `20261023132825_AddDomainIntelRiskTypes` are the EF-generated ones,
+  and the history table is EF's `__EFMigrationsHistory`, so databases created by the .NET backend are
+  picked up as they are.
+- **JSON**: camelCase like System.Text.Json. Timestamps use .NET's trimmed format
+  (`2026-11-23T05:20:36.01784Z`). String results are sent as `text/plain`. `NotFound()` and automatic
+  validation errors are sent as `application/problem+json`.
+- **Data Protection**: AES-256-CBC + HMAC-SHA256 with the SP800-108 KDF and the purpose chain
+  `MikrotikNetwork` → `MikrotikNetwork.Credentials.v1`, so passwords encrypted by the .NET backend
+  still decrypt.
+- **Behaviour kept as-is**: the Cloudflare endpoints are unauthenticated, as in .NET. Some LINQ
+  queries are now hand-written SQL with the same semantics. Where .NET's result depended on an
+  unspecified tie order ("latest source IP"), Rust breaks ties by newest row id.
