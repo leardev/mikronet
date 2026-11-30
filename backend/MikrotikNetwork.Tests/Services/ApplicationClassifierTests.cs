@@ -374,7 +374,8 @@ public class ApplicationClassifierTests : IClassFixture<ApplicationClassifierTes
     [InlineData("TCP", 8000, null, null, "cmk01.int.leardev.de", "CheckMK Agent")]
     [InlineData("TCP", 443, "Cloudflare, Inc.", "cloudflare.com", "speed.cloudflare.com", "Cloudflare Speed Test")]
     [InlineData("UDP", 443, "Apple Inc.", "apple.com", "mask.apple-dns.net", "iCloud Private Relay")]
-    [InlineData("UDP", 61792, "EWE TEL GmbH", null, "14wfaz6q0fzha8zt.myfritz.net", "AVM / FRITZ!Box")]
+    // A router's DynDNS name (MyFRITZ!) is not an application: the port label stays
+    [InlineData("UDP", 61792, "EWE TEL GmbH", null, "14wfaz6q0fzha8zt.myfritz.net", "UDP/61792")]
     [InlineData("UDP", 5102, "EWE TEL GmbH", null, "hg309gq06nz.sn.mynetname.net", "MikroTik")]
     [InlineData("TCP", 8876, "Google LLC", "google.com", "push.myteamspeak.com", "TeamSpeak")]
     [InlineData("TCP", 443, "Google LLC", "google.com", "us5.datadoghq.com", "Datadog")]
