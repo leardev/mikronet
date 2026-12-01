@@ -3,6 +3,7 @@
 # needed. Extra arguments go to `playwright test`, e.g.:
 #   e2e/run.sh tests/mobile-responsive.spec.ts
 #   e2e/run.sh --grep "theme"
+#   E2E_WORKERS=6 e2e/run.sh          # more browsers at once (default: half the CPU cores)
 # The HTML report and failure traces are copied to e2e/playwright-report and e2e/test-results.
 #
 # E2E_PULL=1 pulls E2E_BACKEND_IMAGE / E2E_FRONTEND_IMAGE instead of building them (CI).

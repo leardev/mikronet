@@ -121,8 +121,9 @@ backend-tests:
     - if: $CI_COMMIT_BRANCH == "main"
 
 # Runs the Playwright suite (e2e/) against the images built above: e2e/run.sh starts TimescaleDB, the
-# backend with demo data, the frontend and the test runner with Docker Compose.
-e2e-tests:
+# backend with demo data, the frontend and the test runner with Docker Compose. Each job has its own
+# stack, so the jobs run side by side.
+.e2e:
   stage: test
   image: docker
   services:
@@ -139,10 +140,9 @@ e2e-tests:
     E2E_PULL: "1"
     E2E_BACKEND_IMAGE: $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
     E2E_FRONTEND_IMAGE: $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
-  before_script: *docker-login
-  script:
+  before_script:
+    - *docker-login
     - apk add --no-cache bash
-    - e2e/run.sh
   artifacts:
     when: always
     paths:
@@ -155,6 +155,20 @@ e2e-tests:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"
 
+# The suite split test by test across `parallel` jobs (raise it if runners are free). "destructive" is left out: it depends on
+# every other project, so a shard holding one of its tests would run the whole suite first.
+e2e-tests:
+  extends: .e2e
+  parallel: 3
+  script:
+    - e2e/run.sh --project=api --project=desktop --project=mobile --shard=$CI_NODE_INDEX/$CI_NODE_TOTAL
+
+# Settings changes and purges, on a stack of its own, so nothing else is running against it
+e2e-destructive:
+  extends: .e2e
+  script:
+    - e2e/run.sh --project=destructive --no-deps
+
 # ─── Push ─────────────────────────────────────────────────────────────────────
 
 push-backend:
@@ -162,7 +176,7 @@ push-backend:
   image: docker
   services:
     - docker:dind
-  needs: [ backend-tests, e2e-tests ]
+  needs: [ backend-tests, e2e-tests, e2e-destructive ]
   before_script: *docker-login
   script:
     - docker pull $CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA
@@ -177,7 +191,7 @@ push-frontend:
   image: docker
   services:
     - docker:dind
-  needs: [ backend-tests, e2e-tests ]
+  needs: [ backend-tests, e2e-tests, e2e-destructive ]
   before_script: *docker-login
   script:
     - docker pull $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA
