@@ -30,7 +30,7 @@ import { MdiIcon } from '../components/MdiIcon';
 import { useUrlState, useUrlArrayState, useUrlNumberState, useSetUrlState } from '../hooks/useUrlState';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../components/Toast';
-import { formatBytes } from '../utils';
+import { formatBytes, formatDurationBetween } from '../utils';
 import styles from './SecurityPage.module.css';
 
 type Tab = 'incidents' | 'mutes' | 'rules' | 'feeds';
@@ -59,14 +59,6 @@ const MUTE_DURATIONS: { label: string; hours: number | null }[] = [
 
 function formatDateTime(ts: string): string {
   return new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
-}
-
-function formatDuration(fromIso: string, toIso: string): string {
-  const s = Math.max(0, (new Date(toIso).getTime() - new Date(fromIso).getTime()) / 1000);
-  if (s < 60) return `${Math.round(s)}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
-  return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
 }
 
 function SeverityIcon({ severity, size = 14 }: { severity: IdsSeverity; size?: number }) {
@@ -342,7 +334,7 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
                         <td>{clientText(i) ?? '—'}</td>
                         <td className="mono">{peerText(i) ?? '—'}</td>
                         <td title={i.firstSeenAt}>{formatDateTime(i.firstSeenAt)}</td>
-                        <td>{i.isOpen ? `${formatDuration(i.firstSeenAt, new Date(dataUpdatedAt).toISOString())}+` : formatDuration(i.firstSeenAt, i.lastSeenAt)}</td>
+                        <td>{i.isOpen ? `${formatDurationBetween(i.firstSeenAt, new Date(dataUpdatedAt).toISOString())}+` : formatDurationBetween(i.firstSeenAt, i.lastSeenAt)}</td>
                         <td className={styles.right}>{i.hitCount.toLocaleString()}</td>
                       </tr>
                     ))}
@@ -443,7 +435,7 @@ function IncidentPanel({ id, rules, isAdmin, expanded, onToggleExpand, onClose }
             <dt>First seen</dt>
             <dd>{formatDateTime(incident.firstSeenAt)}</dd>
             <dt>Last seen</dt>
-            <dd>{formatDateTime(incident.lastSeenAt)} <span className={styles.muted}>({formatDuration(incident.firstSeenAt, incident.lastSeenAt)})</span></dd>
+            <dd>{formatDateTime(incident.lastSeenAt)} <span className={styles.muted}>({formatDurationBetween(incident.firstSeenAt, incident.lastSeenAt)})</span></dd>
             <dt>Observed</dt>
             <dd>{incident.hitCount.toLocaleString()}×{incident.peakMetric !== null && <span className={styles.muted}> · peak {incident.peakMetric.toLocaleString(undefined, { maximumFractionDigits: 1 })}</span>}</dd>
             {clientText(incident) && (

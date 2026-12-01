@@ -9,7 +9,8 @@ use jsonwebtoken::{EncodingKey, Header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::api::{Body, upsert_setting};
+use crate::api::Body;
+use crate::services::settings;
 use crate::auth::{ADMIN_ROLE, Admin, AnyUser, VIEWER_ROLE, oidc_settings, padded_test_key};
 use crate::error::{ApiError, ApiResult, ok};
 use crate::state::AppCtx;
@@ -94,7 +95,7 @@ struct OidcConfigUpdateDto {
 async fn update_oidc_config(State(ctx): State<AppCtx>, _a: Admin, Body(dto): Body<OidcConfigUpdateDto>) -> ApiResult<Response> {
     let mut tx = ctx.db.begin().await?;
     if let Some(e) = dto.enabled {
-        upsert_setting(&mut *tx, "oidc.enabled", if e { "true" } else { "false" }).await?;
+        settings::upsert_bool(&mut *tx, "oidc.enabled", e).await?;
     }
     for (k, v) in [
         ("oidc.authority", dto.authority),
@@ -104,7 +105,7 @@ async fn update_oidc_config(State(ctx): State<AppCtx>, _a: Admin, Body(dto): Bod
         ("oidc.groupsClaim", dto.groups_claim),
     ] {
         if let Some(v) = v {
-            upsert_setting(&mut *tx, k, &v).await?;
+            settings::upsert(&mut *tx, k, &v).await?;
         }
     }
     tx.commit().await?;

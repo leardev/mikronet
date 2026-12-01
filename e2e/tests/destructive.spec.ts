@@ -1,17 +1,11 @@
-import type { Page } from '@playwright/test';
-import { test, expect, apiRequest, dialog, navigateTo, unique } from './fixtures';
+import { test, expect, apiRequest, dialog, navigateTo, unique, openSettingsTab, tableRows } from './fixtures';
 
 // Changes that other spec files would notice: the instance name, modules, the device and client lists,
 // stored configuration, and purges. The `destructive` project runs after all other projects.
 test.describe.configure({ mode: 'serial' });
 
-async function openSettings(page: Page, tab: string) {
-  await navigateTo(page, '/settings');
-  await page.getByRole('tab', { name: tab, exact: true }).click();
-}
-
 test('general: the instance name shows in the sidebar and resets to the default', async ({ page }) => {
-  await openSettings(page, 'General');
+  await openSettingsTab(page, 'General');
   const name = page.getByLabel('Instance name');
   const custom = unique('E2E Net');
   await name.fill(custom);
@@ -26,7 +20,7 @@ test('general: the instance name shows in the sidebar and resets to the default'
 });
 
 test('modules: switching one off hides its page, switching it on brings it back', async ({ page }) => {
-  await openSettings(page, 'Modules');
+  await openSettingsTab(page, 'Modules');
   const toggle = page.getByRole('switch', { name: 'Logs module' });
   const link = page.getByRole('link', { name: 'Logs', exact: true });
   await expect(link).toBeVisible();
@@ -39,7 +33,7 @@ test('modules: switching one off hides its page, switching it on brings it back'
 });
 
 test('traffic: DNS enrichment switches off and on', async ({ page }) => {
-  await openSettings(page, 'Traffic');
+  await openSettingsTab(page, 'Traffic');
   const toggle = page.getByRole('switch', { name: 'DNS enrichment' });
   const initial = await toggle.isChecked();
   await toggle.click();
@@ -49,7 +43,7 @@ test('traffic: DNS enrichment switches off and on', async ({ page }) => {
 });
 
 test('traffic: Cloudflare configuration saves, edits, clears its cache and is removed', async ({ page }) => {
-  await openSettings(page, 'Traffic');
+  await openSettingsTab(page, 'Traffic');
   await page.getByLabel('Account ID').fill('e2e-account');
   await page.getByLabel('API Token').fill('e2e-token');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -69,7 +63,7 @@ test('traffic: Cloudflare configuration saves, edits, clears its cache and is re
 });
 
 test('devices: add, edit and delete a RouterOS device', async ({ page }) => {
-  await openSettings(page, 'Devices');
+  await openSettingsTab(page, 'Devices');
   const name = unique('e2e router');
   await page.getByRole('button', { name: 'Add Device' }).click();
   await page.getByRole('button', { name: 'RouterOS', exact: true }).click();
@@ -83,7 +77,7 @@ test('devices: add, edit and delete a RouterOS device', async ({ page }) => {
   await add.getByRole('button', { name: /^Add/ }).click();
   await expect(add).toHaveCount(0);
 
-  const row = page.locator('main table tbody tr').filter({ hasText: name });
+  const row = tableRows(page).filter({ hasText: name });
   await expect(row).toContainText('127.0.0.1:1');
   await row.getByRole('button', { name: 'Edit' }).click();
   const edit = dialog(page, `Edit RouterOS Device — ${name}`);
@@ -91,14 +85,14 @@ test('devices: add, edit and delete a RouterOS device', async ({ page }) => {
   await edit.getByRole('button', { name: 'Save' }).click();
   await expect(edit).toHaveCount(0);
 
-  const edited = page.locator('main table tbody tr').filter({ hasText: `${name} edited` });
+  const edited = tableRows(page).filter({ hasText: `${name} edited` });
   await expect(edited).toBeVisible();
   await edited.getByRole('button', { name: 'Delete' }).click();
   await expect(edited).toHaveCount(0);
 });
 
 test('devices: add and delete a SwitchOS and a TP-Link switch', async ({ page }) => {
-  await openSettings(page, 'Devices');
+  await openSettingsTab(page, 'Devices');
   for (const [item, title] of [['SwitchOS', 'Add SwitchOS Device'], ['TP-Link Switch', 'Add TP-Link Switch']]) {
     const name = unique(`e2e ${item}`);
     await page.getByRole('button', { name: 'Add Device' }).click();
@@ -108,7 +102,7 @@ test('devices: add and delete a SwitchOS and a TP-Link switch', async ({ page })
     await add.getByLabel('Host / IP').fill('127.0.0.1');
     await add.getByLabel('Web Port').fill('1');
     await add.getByRole('button', { name: /^Add/ }).click();
-    const row = page.locator('main table tbody tr').filter({ hasText: name });
+    const row = tableRows(page).filter({ hasText: name });
     await expect(row).toBeVisible();
     await row.getByRole('button', { name: 'Delete' }).click();
     await expect(row).toHaveCount(0);
@@ -118,7 +112,7 @@ test('devices: add and delete a SwitchOS and a TP-Link switch', async ({ page })
 test('clients: rename, change the icon, clear the name again', async ({ page }) => {
   await navigateTo(page, '/clients');
   // Found by IP: the name changes. Saving closes the detail panel.
-  const row = page.locator('main table tbody tr').filter({ hasText: '192.168.1.103' });
+  const row = tableRows(page).filter({ hasText: '192.168.1.103' });
   const nameInput = page.getByRole('textbox', { name: 'Display Name' });
   const save = async (name: string) => {
     await row.click();
@@ -150,7 +144,7 @@ test('clients: rename, change the icon, clear the name again', async ({ page }) 
 });
 
 test('authentication: the OIDC configuration saves while disabled', async ({ page }) => {
-  await openSettings(page, 'Authentication');
+  await openSettingsTab(page, 'Authentication');
   await expect(page.getByRole('checkbox', { name: /^Enabled/ })).not.toBeChecked();
   const clientId = page.getByPlaceholder('my-app-client-id');
   await clientId.fill('e2e-client');
@@ -164,7 +158,7 @@ test('authentication: the OIDC configuration saves while disabled', async ({ pag
 });
 
 test('retention: purge, clear and reset everything', async ({ page }) => {
-  await openSettings(page, 'Data Retention');
+  await openSettingsTab(page, 'Data Retention');
   const purge = apiRequest(page, '/api/v1/settings/purge', 'POST');
   await page.getByRole('button', { name: 'Purge Now' }).click();
   await purge;
@@ -187,5 +181,5 @@ test('retention: purge, clear and reset everything', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Reset All Stats', exact: true })).toBeVisible();
 
   await navigateTo(page, '/security');
-  await expect(page.locator('main table tbody tr').filter({ hasText: 'Outbound SMTP' })).toHaveCount(0);
+  await expect(tableRows(page).filter({ hasText: 'Outbound SMTP' })).toHaveCount(0);
 });

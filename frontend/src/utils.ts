@@ -20,14 +20,45 @@ export function formatBitsPerSec(bytesPerSec: number): string {
   return `${parseFloat((bits / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
 
+/** Elapsed time in its two largest units: "45s", "5m 3s", "2h 5m", "3d 4h". Unknown or negative → "—". */
+export function formatDuration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return '—';
+  const s = Math.floor(seconds);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
+}
+
+/** Duration between two ISO timestamps (see {@link formatDuration}). */
+export function formatDurationBetween(fromIso: string, toIso: string): string {
+  return formatDuration((Date.parse(toIso) - Date.parse(fromIso)) / 1000);
+}
+
+/** Device uptime; 0 means "not reported". */
 export function formatUptime(seconds: number | null | undefined): string {
-  if (!seconds) return '—';
-  const d = Math.floor(seconds / 86400);
-  const h = Math.floor((seconds % 86400) / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  if (d > 0) return `${d}d ${h}h`;
-  if (h > 0) return `${h}h ${m}m`;
-  return `${m}m`;
+  return seconds ? formatDuration(seconds) : '—';
+}
+
+/** "45s ago", "5m ago", "2h 5m ago", "3d 4h ago"; timestamps in the future (clock skew) read "just now". */
+export function formatRelative(iso: string): string {
+  const seconds = (Date.now() - Date.parse(iso)) / 1000;
+  if (!Number.isFinite(seconds)) return '—';
+  if (seconds < 0) return 'just now';
+  const duration = formatDuration(seconds);
+  // Minutes alone are precise enough under an hour
+  return `${seconds >= 60 && seconds < 3600 ? `${Math.floor(seconds / 60)}m` : duration} ago`;
+}
+
+/**
+ * Chart axis/tooltip time for a range: seconds up to 1 h, minutes up to 24 h, date + time beyond.
+ * Without a range it always shows seconds.
+ */
+export function formatClock(t: number | string, rangeHours = 0): string {
+  const d = new Date(t);
+  if (rangeHours <= 1) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  if (rangeHours <= 24) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 export function formatLatency(ms: number | null | undefined): string {

@@ -1,4 +1,3 @@
-import type { Page } from '@playwright/test';
 import {
   test,
   expect,
@@ -7,32 +6,31 @@ import {
   expectDownload,
   expectSortableColumns,
   navigateTo,
+  tableRows,
 } from './fixtures';
-
-const rows = (page: Page) => page.locator('main table tbody tr');
 
 test.beforeEach(async ({ page }) => {
   await navigateTo(page, '/clients');
-  await expect(rows(page)).toHaveCount(12);
+  await expect(tableRows(page)).toHaveCount(12);
 });
 
 test('search filters by name, IP and MAC and can be cleared', async ({ page }) => {
   const search = page.getByRole('searchbox', { name: /Search by IP/ });
   for (const term of ['Gaming', '192.168.1.110', 'DE:AD:BE:EF:00:0C']) {
     await search.fill(term);
-    await expect(rows(page)).toHaveCount(1);
+    await expect(tableRows(page)).toHaveCount(1);
   }
   await page.getByRole('button', { name: 'Clear search' }).click();
   await expect(search).toHaveValue('');
-  await expect(rows(page)).toHaveCount(12);
+  await expect(tableRows(page)).toHaveCount(12);
 });
 
 test('source filter narrows the list', async ({ page }) => {
   const source = page.locator('main select').first();
   await source.selectOption('UniFi');
-  await expect(rows(page)).toHaveCount(0);
+  await expect(tableRows(page)).toHaveCount(0);
   await source.selectOption('Mikrotik');
-  await expect(rows(page)).toHaveCount(12);
+  await expect(tableRows(page)).toHaveCount(12);
   await source.selectOption('');
 });
 
@@ -62,7 +60,7 @@ test('table sorts by every column', async ({ page }) => {
 });
 
 test('row opens the detail panel with all tabs; expand, collapse and close', async ({ page }) => {
-  await rows(page).filter({ hasText: 'Gaming PC' }).click();
+  await tableRows(page).filter({ hasText: 'Gaming PC' }).click();
   const panel = page.locator('[class*="detail"]').filter({ hasText: 'Gaming PC' }).first();
   await expect(panel).toBeVisible();
   for (const tab of ['Traffic', 'Details', 'Sessions', 'Overview']) {
@@ -79,7 +77,7 @@ test('row opens the detail panel with all tabs; expand, collapse and close', asy
 });
 
 test('clicking the selected row again closes the panel', async ({ page }) => {
-  const row = rows(page).filter({ hasText: 'iPad Air' });
+  const row = tableRows(page).filter({ hasText: 'iPad Air' });
   await row.click();
   await expect(page.getByRole('tab', { name: 'Overview' })).toBeVisible();
   await row.click();
@@ -87,7 +85,7 @@ test('clicking the selected row again closes the panel', async ({ page }) => {
 });
 
 test('sessions tab lists the seeded connection history', async ({ page }) => {
-  await rows(page).filter({ hasText: 'MacBook Pro' }).click();
+  await tableRows(page).filter({ hasText: 'MacBook Pro' }).click();
   await page.getByRole('tab', { name: 'Sessions', exact: true }).click();
   await expect(page.locator('main')).toContainText(/Connection History — \d+ active \/ \d+ total/);
 });

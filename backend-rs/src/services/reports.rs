@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::models::{DEVICE_COLUMNS, Device, Ts};
+use crate::format::format_bytes;
 use crate::state::AppCtx;
 
 /// Stored in NetworkReports.DataJson with .NET's default (PascalCase) property names.
@@ -406,19 +407,8 @@ async fn device_uptime(ctx: &AppCtx, device: Uuid, start: Ts, end: Ts, interval:
     Ok((Some(pct.clamp(0.0, 100.0)), outages))
 }
 
-fn fmt_bytes(b: i64) -> String {
-    let units = ["B", "KB", "MB", "GB", "TB"];
-    let mut v = b as f64;
-    let mut i = 0;
-    while v >= 1024.0 && i < units.len() - 1 {
-        v /= 1024.0;
-        i += 1;
-    }
-    format!("{v:.1} {}", units[i])
-}
-
 async fn maybe_email(ctx: &AppCtx, net: &ReportData, per: &[(Device, ReportData)], start: Ts, end: Ts) -> anyhow::Result<()> {
-    let all = crate::api::all_settings(&ctx.db).await?;
+    let all = crate::services::settings::all(&ctx.db).await?;
     if all.get("reports.enabled").map(String::as_str) != Some("true") {
         return Ok(());
     }
@@ -435,7 +425,7 @@ async fn maybe_email(ctx: &AppCtx, net: &ReportData, per: &[(Device, ReportData)
     h.push_str("<h2 style=\"margin-bottom:0\">Weekly Network Report</h2>");
     h.push_str(&format!("<p style=\"color:#666;margin-top:4px\">{} &ndash; {}</p>", start.format("%b %-d, %Y"), end.format("%b %-d, %Y")));
     h.push_str("<h3>Network summary</h3><table style=\"border-collapse:collapse;width:100%\">");
-    h.push_str(&row("Total data transferred", &format!("{} up / {} down", fmt_bytes(net.total_tx_bytes), fmt_bytes(net.total_rx_bytes))));
+    h.push_str(&row("Total data transferred", &format!("{} up / {} down", format_bytes(net.total_tx_bytes), format_bytes(net.total_rx_bytes))));
     if let Some(u) = net.uptime_percent {
         h.push_str(&row(
             "Internet uptime",
@@ -448,8 +438,8 @@ async fn maybe_email(ctx: &AppCtx, net: &ReportData, per: &[(Device, ReportData)
         h.push_str(&format!(
             "<tr><td style=\"padding:4px 8px\">{}</td><td style=\"text-align:right;padding:4px 8px\">{}</td><td style=\"text-align:right;padding:4px 8px\">{}</td></tr>",
             d.date.format("%a %b %-d"),
-            fmt_bytes(d.tx_bytes),
-            fmt_bytes(d.rx_bytes)
+            format_bytes(d.tx_bytes),
+            format_bytes(d.rx_bytes)
         ));
     }
     h.push_str("</table>");
@@ -459,7 +449,7 @@ async fn maybe_email(ctx: &AppCtx, net: &ReportData, per: &[(Device, ReportData)
             h.push_str(&format!(
                 "<tr><td style=\"padding:4px 8px\">{}</td><td style=\"text-align:right;padding:4px 8px\">{}</td></tr>",
                 a.application,
-                fmt_bytes(a.tx_bytes + a.rx_bytes)
+                format_bytes(a.tx_bytes + a.rx_bytes)
             ));
         }
         h.push_str("</table>");
@@ -485,7 +475,7 @@ async fn maybe_email(ctx: &AppCtx, net: &ReportData, per: &[(Device, ReportData)
             h.push_str(&format!(
                 "<tr><td style=\"padding:4px 8px\">{}</td><td style=\"text-align:right;padding:4px 8px\">{}</td><td style=\"text-align:right;padding:4px 8px\">{up}</td><td style=\"text-align:right;padding:4px 8px\">{cpu}</td></tr>",
                 d.name,
-                fmt_bytes(data.total_tx_bytes + data.total_rx_bytes)
+                format_bytes(data.total_tx_bytes + data.total_rx_bytes)
             ));
         }
         h.push_str("</table>");

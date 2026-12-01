@@ -6,12 +6,13 @@ use axum::Router;
 use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::routing::get;
-use chrono::{DateTime, Duration, NaiveDateTime, Utc};
-use serde::{Deserialize, Deserializer, Serialize};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
 use crate::api::Q;
+use crate::api::query::Window;
 use crate::api::dto::TrafficDestinationDto;
 use crate::auth::Viewer;
 use crate::error::{ApiError, ApiResult, ok};
@@ -37,38 +38,12 @@ pub fn routes() -> Router<AppCtx> {
 }
 
 /// Math.Round(x, 1) (banker's rounding)
-pub fn round1(x: f64) -> f64 {
+fn round1(x: f64) -> f64 {
     (x * 10.0).round_ties_even() / 10.0
 }
 
-pub fn pct(part: i64, total: i64) -> f64 {
+fn pct(part: i64, total: i64) -> f64 {
     if total > 0 { round1(part as f64 / total as f64 * 100.0) } else { 0.0 }
-}
-
-fn d24() -> f64 {
-    24.0
-}
-fn d1() -> f64 {
-    1.0
-}
-
-/// ASP.NET DateTime binding: ISO-8601 with or without offset (no offset = UTC in the container).
-pub fn de_opt_datetime<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Ts>, D::Error> {
-    let s: Option<String> = Option::deserialize(d)?;
-    let Some(s) = s.filter(|s| !s.is_empty()) else { return Ok(None) };
-    parse_datetime(&s).map(Some).ok_or_else(|| serde::de::Error::custom(format!("The value '{s}' is not valid.")))
-}
-
-pub fn parse_datetime(s: &str) -> Option<Ts> {
-    if let Ok(d) = DateTime::parse_from_rfc3339(s) {
-        return Some(d.with_timezone(&Utc));
-    }
-    for f in ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S"] {
-        if let Ok(n) = NaiveDateTime::parse_from_str(s, f) {
-            return Some(n.and_utc());
-        }
-    }
-    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok().map(|d| d.and_hms_opt(0, 0, 0).unwrap().and_utc())
 }
 
 pub fn merge_protocol_strings<'a>(protocols: impl IntoIterator<Item = Option<&'a str>>) -> String {
@@ -144,8 +119,6 @@ async fn classify(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<ClassifyQ>) -> 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AppQ {
-    #[serde(default = "d24")]
-    hours: f64,
     device_id: Option<Uuid>,
     #[serde(default)]
     external_only: bool,
@@ -211,8 +184,8 @@ fn sort_take(mut v: Vec<TrafficDestinationDto>, n: usize) -> Vec<TrafficDestinat
     v
 }
 
-async fn by_application(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<AppQ>) -> ApiResult<Response> {
-    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+async fn by_application(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<AppQ>) -> ApiResult<Response> {
+    let since = w.since;
     let mut tx = ctx.db.begin().await?;
     sqlx::query("SET LOCAL jit = off").execute(&mut *tx).await?;
     let rows = sqlx::query_as::<_, CombinedRow>(
@@ -383,8 +356,6 @@ fn merge_unclassified(apps: Vec<TrafficByApplicationDto>, dest_by_app: &HashMap<
 #[serde(rename_all = "camelCase")]
 struct SearchQ {
     q: Option<String>,
-    #[serde(default = "d24")]
-    hours: f64,
     #[serde(default)]
     external_only: bool,
 }
@@ -394,13 +365,13 @@ const SEARCH_FILTER: &str = r#""Timestamp" >= $1 AND NOT "IsRouterOriginated" AN
     strpos(lower("DestinationAsn"), $2) > 0 OR strpos(lower("SourceIp"), $2) > 0)
     AND ($3 = false OR "DestinationCountry" IS NOT NULL)"#;
 
-async fn search(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<SearchQ>) -> ApiResult<Response> {
+async fn search(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<SearchQ>) -> ApiResult<Response> {
     let Some(term) = q.q else { return Err(ApiError::required("q")) };
     let Some(term) = Some(term).filter(|s| !s.trim().is_empty() && s.chars().count() >= 2) else {
         return ok(json!({ "applications": [] }));
     };
     let term = term.trim().to_lowercase();
-    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+    let since = w.since;
     let by_app: Vec<(String, i64, i64)> = sqlx::query_as(&format!(
         r#"SELECT "Application", COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
            WHERE {SEARCH_FILTER} GROUP BY "Application" ORDER BY COALESCE(SUM("TxBytes"),0) + COALESCE(SUM("RxBytes"),0) DESC LIMIT 20"#
@@ -510,14 +481,12 @@ fn merged_app_filter(app: &str) -> (&'static str, String) {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HoursExtQ {
-    #[serde(default = "d24")]
-    hours: f64,
     #[serde(default)]
     external_only: bool,
 }
 
-async fn destinations_by_app(State(ctx): State<AppCtx>, _v: Viewer, Path(app): Path<String>, Q(q): Q<HoursExtQ>) -> ApiResult<Response> {
-    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+async fn destinations_by_app(State(ctx): State<AppCtx>, _v: Viewer, Path(app): Path<String>, w: Window, Q(q): Q<HoursExtQ>) -> ApiResult<Response> {
+    let since = w.since;
     let (filter, bind) = merged_app_filter(&app);
     let rows: Vec<(Option<String>, Option<String>, Option<String>, Option<i32>, String, Option<String>, i64, i64)> = sqlx::query_as(&format!(
         r#"SELECT "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry",
@@ -537,8 +506,8 @@ async fn destinations_by_app(State(ctx): State<AppCtx>, _v: Viewer, Path(app): P
     ok(merge_dests_with_country(&rows, 50))
 }
 
-async fn clients_by_app(State(ctx): State<AppCtx>, _v: Viewer, Path(app): Path<String>, Q(q): Q<HoursExtQ>) -> ApiResult<Response> {
-    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+async fn clients_by_app(State(ctx): State<AppCtx>, _v: Viewer, Path(app): Path<String>, w: Window, Q(q): Q<HoursExtQ>) -> ApiResult<Response> {
+    let since = w.since;
     let (filter, bind) = merged_app_filter(&app);
     let rows: Vec<(String, Option<String>, i64, i64)> = sqlx::query_as(&format!(
         r#"SELECT COALESCE("SourceMac", "SourceIp") AS k, (array_agg("SourceIp" ORDER BY "Timestamp" DESC, "Id" DESC))[1],
@@ -586,28 +555,13 @@ async fn load_client(ctx: &AppCtx, id: i64) -> anyhow::Result<Option<Client>> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ClientAppsQ {
-    #[serde(default = "d24")]
-    hours: f64,
     #[serde(default)]
     external_only: bool,
-    #[serde(default, deserialize_with = "de_opt_datetime")]
-    from: Option<Ts>,
-    #[serde(default, deserialize_with = "de_opt_datetime")]
-    to: Option<Ts>,
 }
 
-fn problem400(title: &str) -> ApiError {
-    ApiError::bad_request_json(json!({ "type": "https://tools.ietf.org/html/rfc9110#section-15.5.1", "title": title, "status": 400 }))
-}
-
-async fn client_applications(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i64>, Q(q): Q<ClientAppsQ>) -> ApiResult<Response> {
-    if let (Some(f), Some(t)) = (q.from, q.to) {
-        if f >= t {
-            return Err(problem400("'from' must be before 'to'"));
-        }
-    }
+async fn client_applications(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i64>, w: Window, Q(q): Q<ClientAppsQ>) -> ApiResult<Response> {
     let Some(client) = load_client(&ctx, id).await? else { return Err(ApiError::NotFound) };
-    let since = q.from.unwrap_or_else(|| Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64));
+    let since = w.since;
     let mac = client.mac_address.to_uppercase();
     let ips = client_ips(&client);
     let base = format!(
@@ -620,7 +574,7 @@ async fn client_applications(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Pa
     .bind(since)
     .bind(&mac)
     .bind(&ips)
-    .bind(q.to)
+    .bind(w.until)
     .bind(q.external_only)
     .fetch_all(&ctx.db)
     .await?;
@@ -637,7 +591,7 @@ async fn client_applications(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Pa
     .bind(since)
     .bind(&mac)
     .bind(&ips)
-    .bind(q.to)
+    .bind(w.until)
     .bind(q.external_only)
     .bind(&app_names)
     .fetch_all(&ctx.db)
@@ -680,16 +634,10 @@ async fn client_applications(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Pa
     ok(json!({ "totalTxBytes": total_tx, "totalRxBytes": total_rx, "applications": apps, "topDestinations": sort_take(top, 15) }))
 }
 
-#[derive(Deserialize)]
-struct HoursQ1 {
-    #[serde(default = "d1")]
-    hours: f64,
-}
-
-async fn client_timeseries(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i64>, Q(q): Q<HoursQ1>) -> ApiResult<Response> {
+async fn client_timeseries(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i64>, w: Window<1>) -> ApiResult<Response> {
     let Some(client) = load_client(&ctx, id).await? else { return Err(ApiError::NotFound) };
-    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
-    let bucket: i64 = match q.hours {
+    let since = w.since;
+    let bucket: i64 = match w.hours {
         h if h <= 0.25 => 5,
         h if h <= 1.0 => 10,
         h if h <= 6.0 => 60,
@@ -731,8 +679,8 @@ async fn client_timeseries(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ActivityQ {
-    #[serde(default = "d24")]
-    hours: f64,
+    /// Validated rather than clamped: this endpoint rejects out-of-range values.
+    hours: Option<f64>,
     slots: Option<i64>,
     #[serde(default)]
     external_only: bool,
@@ -740,14 +688,15 @@ struct ActivityQ {
 
 async fn client_activity(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i64>, Q(q): Q<ActivityQ>) -> ApiResult<Response> {
     let slots = q.slots.unwrap_or(60);
-    if q.hours <= 0.0 || q.hours > 24.0 * 31.0 {
-        return Err(problem400("'hours' must be between 0 and 744"));
+    let hours = q.hours.unwrap_or(24.0);
+    if !(hours > 0.0 && hours <= 24.0 * 31.0) {
+        return Err(ApiError::problem("'hours' must be between 0 and 744"));
     }
     if !(1..=500).contains(&slots) {
-        return Err(problem400("'slots' must be between 1 and 500"));
+        return Err(ApiError::problem("'slots' must be between 1 and 500"));
     }
     let Some(client) = load_client(&ctx, id).await? else { return Err(ApiError::NotFound) };
-    let slot_ms = (q.hours * 3_600_000.0 / slots as f64).round_ties_even() as i64;
+    let slot_ms = (hours * 3_600_000.0 / slots as f64).round_ties_even() as i64;
     let now_ms = Utc::now().timestamp_millis();
     let first = now_ms / slot_ms * slot_ms - (slots - 1) * slot_ms;
     let since = DateTime::from_timestamp_millis(first).unwrap();
@@ -800,12 +749,6 @@ async fn client_activity(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i
 
 // ---------------------------------------------------------------- geo
 
-#[derive(Deserialize)]
-struct HoursQ24 {
-    #[serde(default = "d24")]
-    hours: f64,
-}
-
 #[derive(sqlx::FromRow)]
 #[sqlx(rename_all = "PascalCase")]
 struct GeoRow {
@@ -821,12 +764,12 @@ struct GeoRow {
     cnt: Option<i64>,
 }
 
-async fn geo_country(State(ctx): State<AppCtx>, _v: Viewer, Path(cc): Path<String>, Q(q): Q<HoursQ24>) -> ApiResult<Response> {
+async fn geo_country(State(ctx): State<AppCtx>, _v: Viewer, Path(cc): Path<String>, w: Window) -> ApiResult<Response> {
     if cc.chars().count() != 2 {
         return Err(ApiError::NotFound);
     }
     let cc = cc.to_uppercase();
-    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+    let since = w.since;
     let name: Option<String> = sqlx::query_scalar(
         r#"SELECT "CountryName" FROM "GeoTrafficSummaries" WHERE "CountryCode" = $1 AND "CountryName" IS NOT NULL LIMIT 1"#,
     )
@@ -925,8 +868,8 @@ async fn geo_country(State(ctx): State<AppCtx>, _v: Viewer, Path(cc): Path<Strin
     }))
 }
 
-async fn geo(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<HoursQ24>) -> ApiResult<Response> {
-    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+async fn geo(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiResult<Response> {
+    let since = w.since;
     let raw: Vec<(String, Option<String>, i64, i64, i64)> = sqlx::query_as(
         r#"SELECT "CountryCode","CountryName","TxBytes","RxBytes","ConnectionCount" FROM "GeoTrafficSummaries" WHERE "BucketTime" >= $1"#,
     )
@@ -964,14 +907,13 @@ async fn geo_active(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TimelineQ {
-    #[serde(default = "d24")]
-    hours: f64,
     top_n: Option<i64>,
     device_id: Option<Uuid>,
     #[serde(default)]
     external_only: bool,
 }
 
+/// Bucket width in seconds of /traffic/timeseries and /timeseries/talkers (returned as `bucketSeconds`).
 fn timeline_bucket(hours: f64) -> i64 {
     match hours {
         h if h <= 0.25 => 10,
@@ -1009,9 +951,9 @@ const TIMELINE_TAIL: &str = r#"
             FROM bucket_agg ba
             GROUP BY ba.bucket_num, CASE WHEN ba."Application" IN (SELECT "Application" FROM app_totals) THEN ba."Application" ELSE 'Other' END"#;
 
-async fn timeline(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<TimelineQ>) -> ApiResult<Response> {
-    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
-    let bucket = timeline_bucket(q.hours);
+async fn timeline(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<TimelineQ>) -> ApiResult<Response> {
+    let since = w.since;
+    let bucket = timeline_bucket(w.hours);
     let top_n = q.top_n.unwrap_or(10);
     let device_ids: Vec<Uuid> = q.device_id.into_iter().collect();
     let head = if bucket % 60 == 0 {
@@ -1070,13 +1012,14 @@ async fn timeline(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<TimelineQ>) -> 
         "seriesNames": series_names,
         "peakBytesPerSec": peak,
         "peakTime": peak_time,
+        "bucketSeconds": bucket,
     }))
 }
 
-async fn talkers(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<TimelineQ>) -> ApiResult<Response> {
-    let since = Utc::now() - Duration::milliseconds((q.hours * 3_600_000.0) as i64);
+async fn talkers(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<TimelineQ>) -> ApiResult<Response> {
+    let since = w.since;
     let top_n = q.top_n.unwrap_or(10);
-    let bucket = timeline_bucket(q.hours);
+    let bucket = timeline_bucket(w.hours);
     let filter = r#""Timestamp" >= $1 AND NOT "IsRouterOriginated" AND ("SourceMac" IS NOT NULL OR "SourceIp" IS NOT NULL)
         AND ($2::uuid IS NULL OR "DeviceId" = $2) AND ($3 = false OR "DestinationCountry" IS NOT NULL)"#;
     let candidates: Vec<(String, Option<String>, i64)> = sqlx::query_as(&format!(
@@ -1198,5 +1141,6 @@ async fn talkers(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<TimelineQ>) -> A
         "talkers": talkers,
         "peakBytesPerSec": peak,
         "peakTime": peak_time,
+        "bucketSeconds": bucket,
     }))
 }

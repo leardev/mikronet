@@ -6,11 +6,11 @@ use axum::Router;
 use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::routing::{get, post};
-use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::api::query::Window;
 use crate::api::{Body, Q, audit};
 use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, created, no_content, ok};
@@ -86,13 +86,11 @@ async fn load(ctx: &AppCtx, id: Uuid) -> anyhow::Result<Option<WatchdogTarget>> 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct EventsQ {
-    hours: Option<f64>,
     target_id: Option<Uuid>,
     limit: Option<i64>,
 }
 
-async fn query_events(ctx: &AppCtx, hours: f64, target: Option<Uuid>, limit: i64) -> anyhow::Result<Vec<serde_json::Value>> {
-    let since = Utc::now() - Duration::milliseconds((hours.clamp(0.01, 24.0 * 365.0) * 3_600_000.0) as i64);
+async fn query_events(ctx: &AppCtx, since: Ts, target: Option<Uuid>, limit: i64) -> anyhow::Result<Vec<serde_json::Value>> {
     let rows: Vec<(i64, Uuid, String, String, String, String, Option<String>, Option<String>, String, Ts)> = sqlx::query_as(
         r#"SELECT e."Id", e."WatchdogTargetId", t."Label", t."Hostname", e."CheckType", e."Kind", e."PreviousValue", e."CurrentValue", e."Message", e."Timestamp"
            FROM "WatchdogEvents" e JOIN "WatchdogTargets" t ON t."Id" = e."WatchdogTargetId"
@@ -113,9 +111,9 @@ async fn query_events(ctx: &AppCtx, hours: f64, target: Option<Uuid>, limit: i64
         .collect())
 }
 
-async fn overview(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<EventsQ>) -> ApiResult<Response> {
+async fn overview(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<EventsQ>) -> ApiResult<Response> {
     let targets = all_targets(&ctx).await?;
-    let events = query_events(&ctx, q.hours.unwrap_or(24.0), None, q.limit.unwrap_or(200)).await?;
+    let events = query_events(&ctx, w.since, None, q.limit.unwrap_or(200)).await?;
     let summary = json!({
         "totalTargets": targets.len(),
         "enabledTargets": targets.iter().filter(|t| t.enabled).count(),
@@ -136,11 +134,11 @@ async fn target(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<Uuid>) -> 
     }
 }
 
-async fn checks(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<Uuid>, Q(q): Q<EventsQ>) -> ApiResult<Response> {
+async fn checks(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<Uuid>, w: Window) -> ApiResult<Response> {
     if load(&ctx, id).await?.is_none() {
         return Err(ApiError::NotFound);
     }
-    let since = Utc::now() - Duration::milliseconds((q.hours.unwrap_or(24.0).clamp(0.01, 24.0 * 90.0) * 3_600_000.0) as i64);
+    let since = w.since;
     let rows: Vec<(Ts, bool, Option<f64>, Option<String>, Option<String>)> = sqlx::query_as(
         r#"SELECT "Timestamp","Success","LatencyMs","Value","Error" FROM "WatchdogChecks" WHERE "WatchdogTargetId" = $1 AND "Timestamp" >= $2 ORDER BY "Timestamp""#,
     )
@@ -154,8 +152,8 @@ async fn checks(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<Uuid>, Q(q
         .collect::<Vec<_>>())
 }
 
-async fn events(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<EventsQ>) -> ApiResult<Response> {
-    ok(query_events(&ctx, q.hours.unwrap_or(24.0), q.target_id, q.limit.unwrap_or(200)).await?)
+async fn events(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<EventsQ>) -> ApiResult<Response> {
+    ok(query_events(&ctx, w.since, q.target_id, q.limit.unwrap_or(200)).await?)
 }
 
 fn normalize_dns_server(v: Option<&str>) -> Result<Option<String>, ()> {

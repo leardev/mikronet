@@ -251,15 +251,8 @@ async fn upsert_db(ctx: &AppCtx, key: &str, data: &[u8], ct: &str, missing: bool
     let expires = if missing {
         Utc::now() + Duration::days(1)
     } else {
-        let days: i64 = sqlx::query_scalar::<_, String>(r#"SELECT "Value" FROM "AppSettings" WHERE "Key" = 'retention.iconCache.days'"#)
-            .fetch_optional(&ctx.db)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|v| v.trim().parse().ok())
-            .filter(|d| *d > 0)
-            .unwrap_or(30);
-        Utc::now() + Duration::days(days)
+        let days = crate::services::retention::ICON_CACHE.load_days(&ctx.db).await;
+        Utc::now() + Duration::days(days as i64)
     };
     let _ = sqlx::query(
         r#"INSERT INTO "IconCacheEntries" ("CacheKey","Data","ContentType","FetchedAt","ExpiresAt") VALUES ($1,$2,$3,$4,$5)

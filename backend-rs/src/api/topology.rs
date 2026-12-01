@@ -140,10 +140,6 @@ fn is_vm_mac(m: &str) -> bool {
     VM_PREFIXES.iter().any(|p| u.starts_with(p))
 }
 
-fn is_local_admin(m: &str) -> bool {
-    m.len() >= 2 && u8::from_str_radix(&m[..2], 16).map(|b| b & 2 != 0).unwrap_or(false)
-}
-
 static PORT_DESC_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^.*?\d+-(?P<name>[A-Za-z].*)$").unwrap());
 
 fn port_description(p: &str) -> Option<String> {
@@ -499,7 +495,7 @@ async fn topology(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> 
         if !members.iter().any(|m| is_vm_mac(&m.1)) {
             continue;
         }
-        let hosts: Vec<&(Uuid, String, usize)> = members.iter().filter(|m| !is_vm_mac(&m.1) && !is_local_admin(&m.1)).collect();
+        let hosts: Vec<&(Uuid, String, usize)> = members.iter().filter(|m| !is_vm_mac(&m.1) && !crate::services::net::is_locally_administered_mac(&m.1)).collect();
         if hosts.len() > 1 {
             continue;
         }

@@ -15,6 +15,7 @@ import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector
 import { MdiIcon } from '../components/MdiIcon';
 import { useUrlState } from '../hooks/useUrlState';
 import { useToast } from '../components/Toast';
+import { formatRelative } from '../utils';
 import {
     mdiRadar, mdiPlus, mdiPencil, mdiDelete, mdiPlay, mdiDns, mdiSpeedometer,
     mdiAlertCircleOutline, mdiCheckCircleOutline, mdiFlagOutline,
@@ -45,14 +46,6 @@ const EMPTY_FORM: WatchdogTargetCreateDto = {
     latencyWindowMinutes: 15,
     latencyChangePercent: 50,
 };
-
-function formatRelative(ts: string): string {
-    const diff = (Date.now() - new Date(ts).getTime()) / 1000;
-    if (diff < 60) return `${Math.round(diff)}s ago`;
-    if (diff < 3600) return `${Math.round(diff / 60)}m ago`;
-    if (diff < 86400) return `${Math.round(diff / 3600)}h ago`;
-    return `${Math.round(diff / 86400)}d ago`;
-}
 
 function formatInterval(seconds: number): string {
     if (seconds % 3600 === 0) return `${seconds / 3600}h`;

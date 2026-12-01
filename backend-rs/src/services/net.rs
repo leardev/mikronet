@@ -20,17 +20,70 @@ pub fn is_link_local_ip(ip: &str) -> bool {
     }
 }
 
+/// First octet of a MAC in any common notation ("aa:bb:…", "aa-bb-…", "aabb.cc…", "aabbcc…").
+fn mac_first_octet(mac: &str) -> Option<u8> {
+    u8::from_str_radix(mac.trim().get(..2)?, 16).ok()
+}
+
+/// Locally administered bit (0x02) of the first octet set: VMs, containers, randomized addresses.
 pub fn is_locally_administered_mac(mac: &str) -> bool {
-    if mac.len() < 2 {
-        return false;
+    mac_first_octet(mac).is_some_and(|b| b & 0x02 != 0)
+}
+
+/// Locally administered unicast MAC: the randomized private Wi-Fi addresses phones and laptops use.
+pub fn is_randomized_mac(mac: &str) -> bool {
+    mac_first_octet(mac).is_some_and(|b| b & 0x02 != 0 && b & 0x01 == 0)
+}
+
+/// Canonical text form of an IP address for use as a lookup key: trims, drops a `/prefix`, `[brackets]`
+/// and a `%zone`, and maps IPv4-mapped IPv6 (`::ffff:a.b.c.d`) to plain IPv4. `None` if not an IP.
+pub fn normalize_ip(raw: &str) -> Option<String> {
+    let mut t = raw.trim();
+    if let Some(i) = t.find('/') {
+        t = &t[..i];
     }
-    let sep = if mac.contains(':') { ':' } else { '-' };
-    let Some(idx) = mac.find(sep) else { return false };
-    let first = &mac[..idx];
-    if first.len() != 2 {
-        return false;
+    if let Some(inner) = t.strip_prefix('[').and_then(|x| x.strip_suffix(']')) {
+        t = inner;
     }
-    u8::from_str_radix(first, 16).map(|b| b & 0x02 != 0).unwrap_or(false)
+    if let Some(i) = t.find('%') {
+        t = &t[..i];
+    }
+    let addr: IpAddr = t.parse().ok()?;
+    Some(match addr {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => v6.to_string(),
+        },
+        v4 => v4.to_string(),
+    })
+}
+
+/// LAN-side address: loopback, RFC 1918, CGNAT (100.64/10), link-local, IPv6 ULA (fc00::/7) or site-local.
+pub fn is_private_ip(ip: &IpAddr) -> bool {
+    let ip = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(*ip, IpAddr::V4),
+        a => *a,
+    };
+    if ip.is_loopback() {
+        return true;
+    }
+    match ip {
+        IpAddr::V6(v6) => {
+            let s = v6.segments()[0];
+            (s & 0xffc0) == 0xfe80 || (s & 0xffc0) == 0xfec0 || (s & 0xfe00) == 0xfc00
+        }
+        IpAddr::V4(v4) => {
+            let b = v4.octets();
+            match b[0] {
+                10 => true,
+                172 => (16..=31).contains(&b[1]),
+                192 => b[1] == 168,
+                169 => b[1] == 254,
+                100 => (64..=127).contains(&b[1]),
+                _ => false,
+            }
+        }
+    }
 }
 
 pub fn is_public_ip_str(ip: &str) -> bool {
@@ -147,9 +200,59 @@ mod tests {
             ("00-11-22-33-44-55", false),
             ("", false),
             ("X", false),
+            ("03:00:00:00:00:01", true), // multicast, but the bit is set
+            ("02aa.bbcc.ddee", true),    // Cisco notation
+            ("é2:00:00:00:00:01", false), // not a char boundary at 2
         ];
         for (mac, expected) in cases {
             assert_eq!(is_locally_administered_mac(mac), expected, "{mac}");
+        }
+    }
+
+    #[test]
+    fn randomized_mac() {
+        let cases = [
+            ("02:2A:00:60:20:4E", true), // randomized private Wi-Fi address
+            ("DA:A1:19:00:00:01", true),
+            ("3e:22:fb:00:00:01", true),
+            ("00:0C:42:12:34:56", false), // Mikrotik OUI
+            ("B8:27:EB:00:00:01", false),
+            ("03:00:00:00:00:01", false), // multicast, not a host
+            ("", false),
+            ("zz:00:00:00:00:00", false),
+        ];
+        for (mac, expected) in cases {
+            assert_eq!(is_randomized_mac(mac), expected, "{mac}");
+        }
+    }
+
+    #[test]
+    fn normalize_ip_canonicalizes_keys() {
+        let cases = [
+            (" 10.0.0.1 ", Some("10.0.0.1")),
+            ("10.0.0.1/24", Some("10.0.0.1")),
+            ("FE80::1%bridge", Some("fe80::1")),
+            ("[2001:DB8::1]", Some("2001:db8::1")),
+            ("2001:db8::1/64", Some("2001:db8::1")),
+            ("::ffff:192.168.1.5", Some("192.168.1.5")),
+            ("", None),
+            ("host.example", None),
+        ];
+        for (raw, expected) in cases {
+            assert_eq!(normalize_ip(raw).as_deref(), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn private_ip() {
+        for ip in [
+            "10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.1.100", "127.0.0.1", "169.254.1.1", "100.64.0.1", "100.127.255.255",
+            "::1", "fe80::1", "fec0::1", "fd12:3456::1", "fc00::1", "::ffff:10.0.0.1",
+        ] {
+            assert!(is_private_ip(&ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["8.8.8.8", "172.32.0.1", "192.169.0.1", "100.128.0.1", "2001:4860:4860::8888", "::ffff:8.8.8.8"] {
+            assert!(!is_private_ip(&ip.parse().unwrap()), "{ip}");
         }
     }
 

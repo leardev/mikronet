@@ -17,6 +17,7 @@ pub mod dashboard;
 pub mod devices;
 pub mod dto;
 pub mod openapi;
+pub mod query;
 pub mod settings;
 pub mod traffic;
 pub mod watchdog;
@@ -105,33 +106,6 @@ pub async fn audit(
     .await?;
     ctx.hub.audit_event(action, entity_type, user.name.as_deref());
     Ok(())
-}
-
-/// Upserts an AppSettings row.
-pub async fn upsert_setting<'e, E: sqlx::PgExecutor<'e>>(db: E, key: &str, value: &str) -> anyhow::Result<()> {
-    sqlx::query(r#"INSERT INTO "AppSettings" ("Key","Value") VALUES ($1,$2) ON CONFLICT ("Key") DO UPDATE SET "Value" = EXCLUDED."Value""#)
-        .bind(key)
-        .bind(value)
-        .execute(db)
-        .await?;
-    Ok(())
-}
-
-pub async fn settings_with_prefix(db: &sqlx::PgPool, prefix: &str) -> anyhow::Result<std::collections::HashMap<String, String>> {
-    Ok(sqlx::query_as::<_, (String, String)>(r#"SELECT "Key","Value" FROM "AppSettings" WHERE "Key" LIKE $1"#)
-        .bind(format!("{prefix}%"))
-        .fetch_all(db)
-        .await?
-        .into_iter()
-        .collect())
-}
-
-pub async fn all_settings(db: &sqlx::PgPool) -> anyhow::Result<std::collections::HashMap<String, String>> {
-    Ok(sqlx::query_as::<_, (String, String)>(r#"SELECT "Key","Value" FROM "AppSettings""#)
-        .fetch_all(db)
-        .await?
-        .into_iter()
-        .collect())
 }
 
 pub fn router(ctx: AppCtx) -> axum::Router<AppCtx> {

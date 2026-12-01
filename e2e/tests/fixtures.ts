@@ -113,14 +113,30 @@ export async function waitForContent(page: Page): Promise<void> {
   await waitForLoading(page, 5000);
 }
 
+/** A tab by its exact accessible name. */
+export function getTab(page: Page, name: string): Locator {
+  return page.getByRole('tab', { name, exact: true });
+}
+
 /**
- * Clicks a Settings tab and waits until it is active. The tab lives in the URL query string, so the
- * router update is applied asynchronously and the new panel is not in the DOM right after the click.
+ * Clicks a tab and waits until it is active. Tabs live in the URL query string, so the router update
+ * is applied asynchronously and the new panel is not in the DOM right after the click.
  */
-export async function clickSettingsTab(page: Page, name: string): Promise<void> {
-  const tab = page.getByRole('tab', { name, exact: true });
+export async function selectTab(page: Page, name: string): Promise<void> {
+  const tab = getTab(page, name);
   await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
+}
+
+/** Opens the Settings page on a tab. */
+export async function openSettingsTab(page: Page, name: string): Promise<void> {
+  await navigateTo(page, '/settings');
+  await selectTab(page, name);
+}
+
+/** Body rows of the tables in the page content. */
+export function tableRows(page: Page): Locator {
+  return page.locator('main table tbody tr');
 }
 
 /** Opens the mobile menu (if closed) and follows a navigation link. */

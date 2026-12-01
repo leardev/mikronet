@@ -820,38 +820,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.portBadge,
-.protocolBadge {
-  display: inline-flex;
-  align-items: center;
-  font-size: 10px;
-  font-weight: 500;
-  padding: 2px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--border-default);
-  font-family: var(--font-mono);
-  white-space: nowrap;
-}
-
-.portBadgeTcp {
-  border-color: rgba(43, 140, 255, 0.35);
-  color: var(--color-primary);
-}
-
-.portBadgeUdp {
-  border-color: rgba(155, 110, 255, 0.35);
-  color: #a78bfa;
-}
-
-.portBadgeMixed {
-  border-color: rgba(245, 166, 35, 0.35);
-  color: var(--color-warning);
-}
-
-.portBadgeNeutral {
-  color: var(--text-secondary);
-}
-
 /* Compact client bars (overview tab) */
 .clientBars {
   display: flex;

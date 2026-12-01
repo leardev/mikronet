@@ -395,7 +395,7 @@ impl ThreatIntel {
 
     pub async fn refresh(&self, ctx: &AppCtx, force: bool) -> anyhow::Result<()> {
         let _g = self.gate.lock().await;
-        let s = crate::api::settings_with_prefix(&ctx.db, "ids.feed.").await?;
+        let s = crate::services::settings::with_prefix(&ctx.db, "ids.feed.").await?;
         let enabled: HashSet<String> =
             FEEDS.iter().filter(|f| s.get(&setting_key(f.id)).map(String::as_str).unwrap_or("true") == "true").map(|f| f.id.to_string()).collect();
         self.enabled.store(Arc::new(enabled.clone()));

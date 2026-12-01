@@ -12,7 +12,6 @@ use crate::auth::Viewer;
 use crate::error::{ApiError, ApiResult, ok};
 use crate::models::{Client, ClientSession, Ts};
 use crate::services::client_directory::is_placeholder_mac;
-use crate::services::mac_vendor::MacVendorService;
 use crate::state::AppCtx;
 
 pub const AVAILABLE_ICONS: &[&str] = &[
@@ -60,7 +59,7 @@ pub struct ClientDto {
 }
 
 pub fn is_randomized_mac(mac: &str) -> bool {
-    MacVendorService::is_locally_administered(Some(mac)) && !is_placeholder_mac(mac)
+    crate::services::net::is_randomized_mac(mac) && !is_placeholder_mac(mac)
 }
 
 pub fn to_dto(c: Client) -> ClientDto {

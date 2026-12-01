@@ -93,7 +93,7 @@ impl GeoIpService {
 
     fn lookup_uncached(&self, ip: &str) -> Option<GeoIpResult> {
         let addr: IpAddr = ip.parse().ok()?;
-        if is_private_ip(&addr) {
+        if crate::services::net::is_private_ip(&addr) {
             return None;
         }
         let guard = self.reader.read();
@@ -112,25 +112,6 @@ impl GeoIpService {
             as_name: rec.as_name,
             as_domain: rec.as_domain,
         })
-    }
-}
-
-fn is_private_ip(ip: &IpAddr) -> bool {
-    match ip {
-        IpAddr::V6(v6) => {
-            let s = v6.segments();
-            (s[0] & 0xffc0) == 0xfe80 || (s[0] & 0xffc0) == 0xfec0 || v6.is_loopback()
-        }
-        IpAddr::V4(v4) => {
-            let b = v4.octets();
-            match b[0] {
-                10 | 127 => true,
-                172 => (16..=31).contains(&b[1]),
-                192 => b[1] == 168,
-                169 => b[1] == 254,
-                _ => false,
-            }
-        }
     }
 }
 
@@ -282,14 +263,10 @@ mod tests {
     fn private_and_local_addresses_are_never_looked_up() {
         let private = [
             "10.0.0.1", "10.255.255.255", "172.16.0.1", "172.31.255.255", "192.168.0.1", "192.168.1.100", "127.0.0.1",
-            "169.254.1.1", "::1", "fe80::1", "fec0::1",
+            "169.254.1.1", "::1", "fe80::1", "fec0::1", "fd00::1", "100.64.0.1",
         ];
         for ip in private {
-            assert!(is_private_ip(&ip.parse().unwrap()), "{ip}");
             assert!(service().lookup(ip).is_none(), "{ip}");
-        }
-        for ip in ["8.8.8.8", "172.32.0.1", "192.169.0.1", "2001:4860:4860::8888"] {
-            assert!(!is_private_ip(&ip.parse().unwrap()), "{ip}");
         }
     }
 

@@ -5,12 +5,14 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use chrono::{Duration, SecondsFormat, Utc};
+use chrono::SecondsFormat;
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::api::{Body, Q, audit, settings_with_prefix, upsert_setting};
+use crate::api::query::Window;
+use crate::api::{Body, Q, audit};
+use crate::services::settings;
 use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, no_content, ok};
 use crate::models::{AuditLogEntry, Client, NetworkReport, Ts};
@@ -140,7 +142,7 @@ async fn delete_one(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Pat
 }
 
 async fn settings_dto(ctx: &AppCtx) -> anyhow::Result<serde_json::Value> {
-    let s = settings_with_prefix(&ctx.db, "reports.").await?;
+    let s = settings::with_prefix(&ctx.db, "reports.").await?;
     Ok(json!({ "enabled": s.get("reports.enabled").map(String::as_str) == Some("true"), "emailTo": s.get("reports.email.to") }))
 }
 
@@ -157,10 +159,10 @@ struct SettingsUpdate {
 
 async fn update_settings(State(ctx): State<AppCtx>, _a: Admin, Body(d): Body<SettingsUpdate>) -> ApiResult<Response> {
     if let Some(e) = d.enabled {
-        upsert_setting(&ctx.db, "reports.enabled", if e { "true" } else { "false" }).await?;
+        settings::upsert_bool(&ctx.db, "reports.enabled", e).await?;
     }
     if let Some(t) = d.email_to {
-        upsert_setting(&ctx.db, "reports.email.to", &t).await?;
+        settings::upsert(&ctx.db, "reports.email.to", &t).await?;
     }
     ok(settings_dto(&ctx).await?)
 }
@@ -243,25 +245,24 @@ async fn clients_json(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Respon
 }
 
 #[derive(Deserialize)]
-struct HoursQ {
-    hours: Option<i64>,
-    days: Option<i64>,
+struct DaysQ {
+    days: Option<f64>,
 }
 
 type TrafficRow = (Ts, String, String, Option<i32>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, i64, i64);
 
-async fn traffic_rows(ctx: &AppCtx, hours: i64) -> anyhow::Result<Vec<TrafficRow>> {
+async fn traffic_rows(ctx: &AppCtx, since: Ts) -> anyhow::Result<Vec<TrafficRow>> {
     Ok(sqlx::query_as(
         r#"SELECT "Timestamp","Application","Protocol","Port","SourceIp","DestinationIp","DestinationDomain","DestinationAsn","DestinationCountry","TxBytes","RxBytes"
            FROM "TrafficEntries" WHERE "Timestamp" >= $1 ORDER BY "Timestamp" DESC LIMIT 100000"#,
     )
-    .bind(Utc::now() - Duration::hours(hours))
+    .bind(since)
     .fetch_all(&ctx.db)
     .await?)
 }
 
-async fn traffic_csv(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<HoursQ>) -> ApiResult<Response> {
-    let rows = traffic_rows(&ctx, q.hours.unwrap_or(24)).await?;
+async fn traffic_csv(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiResult<Response> {
+    let rows = traffic_rows(&ctx, w.since).await?;
     let mut s = String::from("Timestamp,Application,Protocol,Port,SourceIp,DestinationIp,DestinationDomain,DestinationAsn,DestinationCountry,TxBytes,RxBytes\n");
     for (t, app, proto, port, src, dst, dom, asn, cc, tx, rx) in rows {
         s.push_str(
@@ -285,8 +286,8 @@ async fn traffic_csv(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<HoursQ>) -> 
     file(s, "traffic.csv")
 }
 
-async fn traffic_json(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<HoursQ>) -> ApiResult<Response> {
-    let rows = traffic_rows(&ctx, q.hours.unwrap_or(24)).await?;
+async fn traffic_json(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiResult<Response> {
+    let rows = traffic_rows(&ctx, w.since).await?;
     ok(rows
         .into_iter()
         .map(|(t, app, proto, port, src, dst, dom, asn, cc, tx, rx)| {
@@ -298,12 +299,12 @@ async fn traffic_json(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<HoursQ>) ->
         .collect::<Vec<_>>())
 }
 
-async fn latency_csv(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<HoursQ>) -> ApiResult<Response> {
+async fn latency_csv(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiResult<Response> {
     let rows: Vec<(Ts, String, String, Option<f64>, bool)> = sqlx::query_as(
         r#"SELECT l."Timestamp", h."Host", h."Label", l."LatencyMs", l."IsTimeout" FROM "LatencyMeasurements" l
            JOIN "MonitoredHosts" h ON h."Id" = l."MonitoredHostId" WHERE l."Timestamp" >= $1 ORDER BY l."Timestamp" DESC LIMIT 100000"#,
     )
-    .bind(Utc::now() - Duration::hours(q.hours.unwrap_or(24)))
+    .bind(w.since)
     .fetch_all(&ctx.db)
     .await?;
     let mut s = String::from("Timestamp,Host,Label,LatencyMs,IsTimeout\n");
@@ -313,9 +314,9 @@ async fn latency_csv(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<HoursQ>) -> 
     file(s, "latency.csv")
 }
 
-async fn audit_csv(State(ctx): State<AppCtx>, _a: Admin, Q(q): Q<HoursQ>) -> ApiResult<Response> {
+async fn audit_csv(State(ctx): State<AppCtx>, _a: Admin, Q(q): Q<DaysQ>) -> ApiResult<Response> {
     let rows = sqlx::query_as::<_, AuditLogEntry>(r#"SELECT * FROM "AuditLogEntries" WHERE "Timestamp" >= $1 ORDER BY "Timestamp" DESC LIMIT 10000"#)
-        .bind(Utc::now() - Duration::days(q.days.unwrap_or(30)))
+        .bind(Window::<24>::last(q.days.unwrap_or(30.0) * 24.0).since)
         .fetch_all(&ctx.db)
         .await?;
     let mut s = String::from("Timestamp,Username,Action,EntityType,EntityId,IpAddress,Details\n");

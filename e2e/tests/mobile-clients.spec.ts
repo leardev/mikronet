@@ -1,7 +1,4 @@
-import type { Page } from '@playwright/test';
-import { test, expect, expectFitsViewport, expectNoHorizontalOverflow, expectPageRendered, navigateTo } from './fixtures';
-
-const tableRows = (page: Page) => page.locator('table tbody tr');
+import { test, expect, expectFitsViewport, expectNoHorizontalOverflow, expectPageRendered, navigateTo, tableRows } from './fixtures';
 
 test.beforeEach(async ({ page }) => {
   await navigateTo(page, '/clients');

@@ -1,11 +1,8 @@
-import type { Page } from '@playwright/test';
-import { test, expect, exerciseTimeRange, expectSortableColumns, navigateTo } from './fixtures';
-
-const rows = (page: Page) => page.locator('main table tbody tr');
+import { test, expect, exerciseTimeRange, expectSortableColumns, navigateTo, tableRows } from './fixtures';
 
 test.beforeEach(async ({ page }) => {
   await navigateTo(page, '/map');
-  await expect(rows(page).first()).toBeVisible();
+  await expect(tableRows(page).first()).toBeVisible();
 });
 
 test('country table sorts by every column', async ({ page }) => {
@@ -13,7 +10,7 @@ test('country table sorts by every column', async ({ page }) => {
 });
 
 test('a country row expands into its detail and collapses again', async ({ page }) => {
-  const us = rows(page).filter({ hasText: 'United States' }).first();
+  const us = tableRows(page).filter({ hasText: 'United States' }).first();
   await us.click();
   await expect(us).toHaveClass(/rowSelected/);
   await us.click();

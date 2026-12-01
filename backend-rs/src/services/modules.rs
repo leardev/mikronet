@@ -89,13 +89,7 @@ impl ModuleState {
 }
 
 pub async fn load(db: &PgPool) -> anyhow::Result<ModuleState> {
-    let rows: HashMap<String, String> =
-        sqlx::query_as::<_, (String, String)>(r#"SELECT "Key","Value" FROM "AppSettings" WHERE "Key" LIKE 'module.%'"#)
-            .fetch_all(db)
-            .await?
-            .into_iter()
-            .collect();
-    Ok(ModuleState::from_settings(&rows))
+    Ok(ModuleState::from_settings(&crate::services::settings::with_prefix(db, "module.").await?))
 }
 
 pub struct ModuleSettings {

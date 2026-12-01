@@ -1,16 +1,8 @@
-import type { Page } from '@playwright/test';
-import { test, expect, apiRequest, dialog, expectSortableColumns, navigateTo, unique } from './fixtures';
+import { test, expect, apiRequest, dialog, expectSortableColumns, navigateTo, unique, openSettingsTab, tableRows } from './fixtures';
 
 // Settings that change what other pages show (modules, device list, instance name, purges) are covered
 // by destructive.spec.ts, which runs after everything else.
 test.describe.configure({ mode: 'serial' });
-
-async function openSettings(page: Page, tab: string) {
-  await navigateTo(page, '/settings');
-  const t = page.getByRole('tab', { name: tab, exact: true });
-  await t.click();
-  await expect(t).toHaveAttribute('aria-selected', 'true');
-}
 
 test('every tab opens and is kept in the URL', async ({ page }) => {
   await navigateTo(page, '/settings');
@@ -35,7 +27,7 @@ test('every tab opens and is kept in the URL', async ({ page }) => {
 });
 
 test('general: save is only enabled for a changed name', async ({ page }) => {
-  await openSettings(page, 'General');
+  await openSettingsTab(page, 'General');
   const name = page.getByLabel('Instance name');
   const save = page.getByRole('button', { name: 'Save', exact: true });
   await expect(save).toBeDisabled();
@@ -47,13 +39,13 @@ test('general: save is only enabled for a changed name', async ({ page }) => {
 });
 
 test('devices: sort every column', async ({ page }) => {
-  await openSettings(page, 'Devices');
+  await openSettingsTab(page, 'Devices');
   await expectSortableColumns(page.locator('main table').first(),
     ['Status', 'Name', 'Source', 'Type', 'IP Address', 'MAC Address', 'Model', 'Firmware', 'CPU', 'Uptime']);
 });
 
 test('devices: every add dialog opens and cancels', async ({ page }) => {
-  await openSettings(page, 'Devices');
+  await openSettingsTab(page, 'Devices');
   for (const [item, title, placeholder] of [
     ['RouterOS', 'Add RouterOS Device', 'Core Router'],
     ['TP-Link Switch', 'Add TP-Link Switch', 'Office Switch'],
@@ -85,7 +77,7 @@ test('devices: every add dialog opens and cancels', async ({ page }) => {
 });
 
 test('devices: RouterOS interface lists can only be fetched with credentials', async ({ page }) => {
-  await openSettings(page, 'Devices');
+  await openSettingsTab(page, 'Devices');
   await page.getByRole('button', { name: 'Add Device' }).click();
   await page.getByRole('button', { name: 'RouterOS', exact: true }).click();
   const d = dialog(page, 'Add RouterOS Device');
@@ -101,8 +93,8 @@ test('devices: RouterOS interface lists can only be fetched with credentials', a
 });
 
 test('devices: the edit dialog shows the device and cancels', async ({ page }) => {
-  await openSettings(page, 'Devices');
-  const row = page.locator('main table tbody tr').filter({ hasText: 'Office Switch' });
+  await openSettingsTab(page, 'Devices');
+  const row = tableRows(page).filter({ hasText: 'Office Switch' });
   await row.getByRole('button', { name: 'Edit' }).click();
   const d = page.getByRole('dialog', { name: /^Edit .* — Office Switch$/ });
   await expect(d.getByLabel('Name', { exact: true })).toHaveValue('Office Switch');
@@ -112,7 +104,7 @@ test('devices: the edit dialog shows the device and cancels', async ({ page }) =
 });
 
 test('modules and traffic: every module and DNS enrichment has a switch', async ({ page }) => {
-  await openSettings(page, 'Modules');
+  await openSettingsTab(page, 'Modules');
   for (const m of ['Clients', 'Traffic', 'Connections', 'Security', 'Map', 'Topology', 'DNS', 'Watchdog', 'Logs', 'Reports']) {
     await expect(page.getByRole('switch', { name: `${m} module` })).toBeChecked();
   }
@@ -121,7 +113,7 @@ test('modules and traffic: every module and DNS enrichment has a switch', async 
 });
 
 test('traffic: Cloudflare form validates and tests the connection', async ({ page }) => {
-  await openSettings(page, 'Traffic');
+  await openSettingsTab(page, 'Traffic');
   const test_ = page.getByRole('button', { name: 'Test Connection' });
   const save = page.getByRole('button', { name: 'Save', exact: true });
   await expect(test_).toBeDisabled();
@@ -135,7 +127,7 @@ test('traffic: Cloudflare form validates and tests the connection', async ({ pag
 });
 
 test('retention: steppers save, confirmations cancel', async ({ page }) => {
-  await openSettings(page, 'Data Retention');
+  await openSettingsTab(page, 'Data Retention');
   const input = page.getByRole('spinbutton', { name: 'Router Logs' });
   const before = Number(await input.inputValue());
   const stepper = input.locator('xpath=..');
@@ -157,7 +149,7 @@ test('retention: steppers save, confirmations cancel', async ({ page }) => {
 });
 
 test('authentication: editing enables saving', async ({ page }) => {
-  await openSettings(page, 'Authentication');
+  await openSettingsTab(page, 'Authentication');
   const save = page.getByRole('button', { name: 'Save Configuration' });
   await expect(save).toBeDisabled();
   const enabled = page.getByRole('checkbox', { name: /^Enabled/ });
@@ -173,7 +165,7 @@ test('authentication: editing enables saving', async ({ page }) => {
 });
 
 test('alerts: add, toggle, edit and delete a rule', async ({ page }) => {
-  await openSettings(page, 'Alerts');
+  await openSettingsTab(page, 'Alerts');
   await page.getByRole('button', { name: 'Add Rule' }).click();
   const add = dialog(page, 'Add Alert Rule');
   await expect(add.getByRole('button', { name: 'Create' }).or(add.getByRole('button', { name: 'Save' }))).toBeDisabled();
@@ -188,7 +180,7 @@ test('alerts: add, toggle, edit and delete a rule', async ({ page }) => {
   await add.getByRole('button', { name: 'Create' }).or(add.getByRole('button', { name: 'Save' })).click();
   await expect(add).toHaveCount(0);
 
-  const row = page.locator('main table tbody tr').filter({ hasText: name });
+  const row = tableRows(page).filter({ hasText: name });
   await expect(row).toContainText('HighCpu');
   await expect(row).toContainText('Webhook');
   await row.getByRole('switch', { name: 'Disable' }).click();
@@ -199,21 +191,21 @@ test('alerts: add, toggle, edit and delete a rule', async ({ page }) => {
   await expect(edit.getByLabel('Name', { exact: true })).toHaveValue(name);
   await edit.getByLabel('Name', { exact: true }).fill(`${name} edited`);
   await edit.getByRole('button', { name: 'Save' }).or(edit.getByRole('button', { name: 'Update' })).click();
-  const edited = page.locator('main table tbody tr').filter({ hasText: `${name} edited` });
+  const edited = tableRows(page).filter({ hasText: `${name} edited` });
   await expect(edited).toBeVisible();
   await edited.getByRole('button', { name: 'Delete' }).click();
   await expect(edited).toHaveCount(0);
 });
 
 test('alerts: the add dialog cancels', async ({ page }) => {
-  await openSettings(page, 'Alerts');
+  await openSettingsTab(page, 'Alerts');
   await page.getByRole('button', { name: 'Add Rule' }).click();
   await dialog(page, 'Add Alert Rule').getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog(page, 'Add Alert Rule')).toHaveCount(0);
 });
 
 test('alerts: channel sections expand, save and test', async ({ page }) => {
-  await openSettings(page, 'Alerts');
+  await openSettingsTab(page, 'Alerts');
   for (const [title, field] of [['Email (SMTP)', 'SMTP Host'], ['Webhook', 'Webhook URL'], ['Telegram', 'Bot Token']]) {
     await page.getByText(title, { exact: true }).click();
     await expect(page.getByLabel(field)).toBeVisible();
@@ -239,8 +231,8 @@ test('alerts: channel sections expand, save and test', async ({ page }) => {
 });
 
 test('audit log lists recent changes and pages through them', async ({ page }) => {
-  await openSettings(page, 'Audit Log');
-  const rows = page.locator('main table tbody tr');
+  await openSettingsTab(page, 'Audit Log');
+  const rows = tableRows(page);
   await expect(rows.first()).toBeVisible();
   const next = page.getByRole('button', { name: 'Next page' });
   if (await next.count() && await next.isEnabled()) {

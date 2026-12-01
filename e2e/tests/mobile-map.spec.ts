@@ -1,4 +1,3 @@
-import type { Page } from '@playwright/test';
 import {
   test,
   expect,
@@ -7,9 +6,8 @@ import {
   expectNoHorizontalOverflow,
   expectPageRendered,
   navigateTo,
+  tableRows,
 } from './fixtures';
-
-const tableRows = (page: Page) => page.locator('table tbody tr');
 
 test.beforeEach(async ({ page }) => {
   await navigateTo(page, '/map');

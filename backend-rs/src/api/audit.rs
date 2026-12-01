@@ -7,6 +7,7 @@ use axum::routing::get;
 use serde::{Deserialize, Serialize};
 
 use crate::api::Q;
+use crate::api::query::Paging;
 use crate::auth::Admin;
 use crate::error::{ApiResult, ok};
 use crate::models::Ts;
@@ -19,8 +20,6 @@ pub fn routes() -> Router<AppCtx> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AuditQuery {
-    page: Option<i64>,
-    page_size: Option<i64>,
     action: Option<String>,
     entity_type: Option<String>,
 }
@@ -39,18 +38,7 @@ struct AuditEntryDto {
     timestamp: Ts,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AuditPageDto {
-    entries: Vec<AuditEntryDto>,
-    total: i64,
-    page: i64,
-    page_size: i64,
-}
-
-async fn get_audit(State(ctx): State<AppCtx>, _a: Admin, Q(q): Q<AuditQuery>) -> ApiResult<Response> {
-    let page = q.page.unwrap_or(1);
-    let page_size = q.page_size.unwrap_or(50);
+async fn get_audit(State(ctx): State<AppCtx>, _a: Admin, p: Paging<50>, Q(q): Q<AuditQuery>) -> ApiResult<Response> {
     let action = q.action.filter(|a| !a.is_empty());
     let entity = q.entity_type.filter(|a| !a.is_empty());
     let filter = r#" WHERE ($1::text IS NULL OR "Action" = $1) AND ($2::text IS NULL OR "EntityType" = $2)"#;
@@ -65,9 +53,9 @@ async fn get_audit(State(ctx): State<AppCtx>, _a: Admin, Q(q): Q<AuditQuery>) ->
     ))
     .bind(&action)
     .bind(&entity)
-    .bind(((page - 1) * page_size).max(0))
-    .bind(page_size.min(100).max(0))
+    .bind(p.offset())
+    .bind(p.size)
     .fetch_all(&ctx.db)
     .await?;
-    ok(AuditPageDto { entries, total, page, page_size })
+    ok(p.wrap(entries, total))
 }

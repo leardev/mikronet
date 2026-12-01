@@ -433,9 +433,8 @@ impl PollingService {
         let mut ros_client: Option<super::routeros::SharedClient> = None;
         if routeros_can_poll(&device.device_type) {
             let shared = me.routeros.connection(device, &password).await?;
-            let dns_setting: Option<String> =
-                sqlx::query_scalar(r#"SELECT "Value" FROM "AppSettings" WHERE "Key" = 'traffic.dnsEnrichment'"#).fetch_optional(&ctx.db).await?;
-            let read_dns = dns_setting.as_deref().is_none_or(|v| v == "true") && (modules.needs_flow_details() || modules.clients());
+            let dns_enrichment = crate::services::settings::get_bool(&ctx.db, crate::api::settings::DNS_ENRICHMENT_KEY, true).await?;
+            let read_dns = dns_enrichment && (modules.needs_flow_details() || modules.clients());
             {
                 let mut c = shared.lock().await;
                 (per_client, subnets, router_own) =

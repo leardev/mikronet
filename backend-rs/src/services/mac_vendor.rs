@@ -466,18 +466,6 @@ impl MacVendorService {
         self.db.get(&normalize_prefix(&mac[..8])).map(|v| v.value().clone())
     }
 
-    /// Locally-administered unicast MAC (randomized private Wi-Fi addresses, VMs, containers).
-    pub fn is_locally_administered(mac: Option<&str>) -> bool {
-        let Some(mac) = mac else { return false };
-        if mac.trim().is_empty() || mac.len() < 2 || !mac.is_char_boundary(2) {
-            return false;
-        }
-        match u8::from_str_radix(&mac[..2], 16) {
-            Ok(first) => (first & 0x02) != 0 && (first & 0x01) == 0,
-            Err(_) => false,
-        }
-    }
-
     pub async fn try_load_full_database(&self) {
         if self.loaded.load(Ordering::Acquire) {
             return;
@@ -570,23 +558,5 @@ mod tests {
     #[test]
     fn lookup_unknown_mac_is_none() {
         assert_eq!(MacVendorService::new().lookup(Some("FF:FF:FF:AA:BB:CC")), None);
-    }
-
-    #[test]
-    fn is_locally_administered_detects_randomized_macs() {
-        let cases = [
-            (Some("02:2A:00:60:20:4E"), true), // randomized private Wi-Fi address
-            (Some("DA:A1:19:00:00:01"), true),
-            (Some("3e:22:fb:00:00:01"), true),
-            (Some("00:0C:42:12:34:56"), false), // Mikrotik OUI
-            (Some("B8:27:EB:00:00:01"), false),
-            (Some("03:00:00:00:00:01"), false), // multicast, not a host
-            (Some(""), false),
-            (None, false),
-            (Some("zz:00:00:00:00:00"), false),
-        ];
-        for (mac, expected) in cases {
-            assert_eq!(MacVendorService::is_locally_administered(mac), expected, "{mac:?}");
-        }
     }
 }

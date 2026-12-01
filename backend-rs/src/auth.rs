@@ -38,11 +38,7 @@ impl Principal {
 
 /// Settings with keys starting with "oidc.".
 pub async fn oidc_settings(db: &sqlx::PgPool) -> anyhow::Result<HashMap<String, String>> {
-    Ok(sqlx::query_as::<_, (String, String)>(r#"SELECT "Key","Value" FROM "AppSettings" WHERE "Key" LIKE 'oidc.%'"#)
-        .fetch_all(db)
-        .await?
-        .into_iter()
-        .collect())
+    crate::services::settings::with_prefix(db, "oidc.").await
 }
 
 pub fn padded_test_key(k: &str) -> Vec<u8> {
@@ -228,11 +224,7 @@ pub async fn authenticate(State(ctx): State<AppCtx>, mut req: Request, next: Nex
     if !principal.authenticated && ctx.config.test_jwt_key.as_deref().unwrap_or("").is_empty() {
         let enabled = match &settings {
             Some(s) => s.get("oidc.enabled").cloned(),
-            None => sqlx::query_scalar::<_, String>(r#"SELECT "Value" FROM "AppSettings" WHERE "Key" = 'oidc.enabled'"#)
-                .fetch_optional(&ctx.db)
-                .await
-                .ok()
-                .flatten(),
+            None => crate::services::settings::get(&ctx.db, "oidc.enabled").await.ok().flatten(),
         };
         if enabled.as_deref() != Some("true") {
             principal = Principal {

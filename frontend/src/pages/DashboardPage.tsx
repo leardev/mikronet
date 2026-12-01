@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type DashboardLatencyDto, type DeviceDto } from '../api';
 import { StatCard, Card, StatusBadge, EmptyState, SourceBadge, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonTable, SkeletonChart, LiveNumber } from '../components/ui';
-import { formatBitsPerSec, formatUptime, formatLatency } from '../utils';
+import { formatBitsPerSec, formatClock, formatUptime, formatLatency } from '../utils';
 import { mdiServer, mdiArrowDown, mdiArrowUp, mdiViewDashboard } from '@mdi/js';
 import { MdiIcon } from '../components/MdiIcon';
 import { PageHeader } from '../components/PageHeader';
@@ -134,10 +134,6 @@ export function DashboardPage() {
 }
 
 /* ---- Latency ---- */
-
-function formatClock(t: number): string {
-  return new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-}
 
 const LATENCY_COLORS: Record<string, string> = {
   google: '#4285f4',

@@ -1,17 +1,8 @@
-import type { Page } from '@playwright/test';
-import { test, expect, apiRequest, dialog, expectDownload, exerciseTimeRange, navigateTo, openDropdown, unique } from './fixtures';
+import { test, expect, apiRequest, dialog, expectDownload, exerciseTimeRange, navigateTo, openDropdown, unique, tableRows, selectTab } from './fixtures';
 
 // Incidents come from the demo seed (open, acknowledged and resolved) and from the live demo feed.
 // The tests change shared incident state, so they run in order.
 test.describe.configure({ mode: 'serial' });
-
-const incidentRows = (page: Page) => page.locator('main table tbody tr');
-
-async function openTab(page: Page, name: string) {
-  const tab = page.getByRole('tab', { name, exact: true });
-  await tab.click();
-  await expect(tab).toHaveAttribute('aria-selected', 'true');
-}
 
 test.beforeEach(async ({ page }) => {
   await navigateTo(page, '/security');
@@ -30,7 +21,7 @@ test('summary, charts, time range and refresh', async ({ page }) => {
 test('severity and status filters', async ({ page }) => {
   const severity = page.getByRole('radiogroup', { name: 'Severity' });
   await severity.getByRole('radio', { name: 'Critical' }).click();
-  const sev = (label: string) => incidentRows(page).filter({ has: page.locator(`td:first-child [aria-label="${label}"]`) });
+  const sev = (label: string) => tableRows(page).filter({ has: page.locator(`td:first-child [aria-label="${label}"]`) });
   await expect(sev('Critical').first()).toBeVisible();
   await expect(sev('Warning')).toHaveCount(0);
   await expect(sev('Info')).toHaveCount(0);
@@ -42,9 +33,9 @@ test('severity and status filters', async ({ page }) => {
   const status = page.getByRole('radiogroup', { name: 'Status' });
   await status.getByRole('radio', { name: 'Resolved' }).click();
   await expect(page.locator('main')).toContainText('Outbound SMTP');
-  await expect(incidentRows(page).filter({ hasText: 'Active' })).toHaveCount(0);
+  await expect(tableRows(page).filter({ hasText: 'Active' })).toHaveCount(0);
   await status.getByRole('radio', { name: 'Open' }).click();
-  await expect(incidentRows(page).filter({ hasText: 'Outbound SMTP' })).toHaveCount(0);
+  await expect(tableRows(page).filter({ hasText: 'Outbound SMTP' })).toHaveCount(0);
   await status.getByRole('radio', { name: 'All' }).click();
 });
 
@@ -52,7 +43,7 @@ test('rule filter, search, unacknowledged, top lists and clear filters', async (
   const panel = await openDropdown(page, 'Rules');
   await panel.locator('label').filter({ hasText: 'Port scan' }).first().click();
   await expect(page).toHaveURL(/rule=port-scan/);
-  await expect(incidentRows(page)).toHaveCount(1);
+  await expect(tableRows(page)).toHaveCount(1);
   await panel.getByRole('button', { name: 'Clear all' }).click();
   await page.locator('main h1').click();
 
@@ -60,7 +51,7 @@ test('rule filter, search, unacknowledged, top lists and clear filters', async (
   await search.fill('203.0.113.25');
   await search.press('Enter');
   await expect(page).toHaveURL(/q=203\.0\.113\.25/);
-  await expect(incidentRows(page)).toHaveCount(1);
+  await expect(tableRows(page)).toHaveCount(1);
   await search.fill('');
   await expect(page).not.toHaveURL(/q=/);
 
@@ -81,7 +72,7 @@ test('rule filter, search, unacknowledged, top lists and clear filters', async (
 test('incident detail: evidence, expand, acknowledge and close', async ({ page }) => {
   await page.getByRole('checkbox', { name: 'Unacknowledged' }).click();
   await expect(page).toHaveURL(/unack=1/);
-  await incidentRows(page).first().click();
+  await tableRows(page).first().click();
   await expect(page.locator('main')).toContainText('Evidence');
   await page.getByRole('button', { name: 'Expand panel' }).click();
   await page.getByRole('button', { name: 'Collapse panel' }).click();
@@ -95,7 +86,7 @@ test('incident detail: evidence, expand, acknowledge and close', async ({ page }
 
 test('mute from an incident: cancel, then mute and remove it again', async ({ page }) => {
   await page.getByRole('radiogroup', { name: 'Status' }).getByRole('radio', { name: 'Resolved' }).click();
-  await incidentRows(page).filter({ hasText: 'Outbound SMTP' }).first().click();
+  await tableRows(page).filter({ hasText: 'Outbound SMTP' }).first().click();
   await page.getByRole('button', { name: 'Mute…' }).click();
   const mute = dialog(page, 'Mute detections');
   await mute.getByRole('button', { name: 'Cancel' }).click();
@@ -109,15 +100,15 @@ test('mute from an incident: cancel, then mute and remove it again', async ({ pa
   await mute.getByRole('button', { name: 'Mute', exact: true }).click();
   await expect(mute).toHaveCount(0);
 
-  await openTab(page, 'Mutes');
-  const row = page.locator('main table tbody tr').filter({ hasText: reason });
+  await selectTab(page, 'Mutes');
+  const row = tableRows(page).filter({ hasText: reason });
   await expect(row).toContainText('203.0.113.25');
   await row.getByRole('button', { name: 'Remove mute' }).click();
   await expect(row).toHaveCount(0);
 });
 
 test('mutes: add with every criterion, validate, disable, edit and remove', async ({ page }) => {
-  await openTab(page, 'Mutes');
+  await selectTab(page, 'Mutes');
   await page.getByRole('button', { name: 'Add mute' }).click();
   const editor = dialog(page, 'Add mute');
   const name = unique('e2e mute');
@@ -138,7 +129,7 @@ test('mutes: add with every criterion, validate, disable, edit and remove', asyn
   await editor.getByRole('button', { name: 'Add mute' }).click();
   await expect(editor).toHaveCount(0);
 
-  const row = page.locator('main table tbody tr').filter({ hasText: name });
+  const row = tableRows(page).filter({ hasText: name });
   await expect(row).toContainText(/port scan/i);
   await expect(row).toContainText('Up to warning');
   await row.getByRole('switch', { name: 'Disable mute' }).click();
@@ -149,14 +140,14 @@ test('mutes: add with every criterion, validate, disable, edit and remove', asyn
   const edit = dialog(page, 'Edit mute');
   await edit.getByPlaceholder('e.g. Backup server SSH').fill(`${name} edited`);
   await edit.getByRole('button', { name: 'Save', exact: true }).click();
-  const edited = page.locator('main table tbody tr').filter({ hasText: `${name} edited` });
+  const edited = tableRows(page).filter({ hasText: `${name} edited` });
   await expect(edited).toBeVisible();
   await edited.getByRole('button', { name: 'Remove mute' }).click();
   await expect(edited).toHaveCount(0);
 });
 
 test('rules: download the effective rules, reload, rule list', async ({ page }) => {
-  await openTab(page, 'Rules');
+  await selectTab(page, 'Rules');
   await expect(page.locator('main')).toContainText('Port scan');
   await expectDownload(page, page.getByRole('button', { name: 'Effective rules' }), /^rules\.effective/);
   const reload = apiRequest(page, '/api/v1/ids/rules/reload', 'POST');
@@ -165,7 +156,7 @@ test('rules: download the effective rules, reload, rule list', async ({ page }) 
 });
 
 test('threat intel: feed toggle, refresh, auth key and address-list patterns', async ({ page }) => {
-  await openTab(page, 'Threat intel & sources');
+  await selectTab(page, 'Threat intel & sources');
   const disable = page.getByRole('switch', { name: /^Disable / }).first();
   const feedName = (await disable.getAttribute('aria-label'))!.replace('Disable ', '');
   await disable.click();
@@ -190,7 +181,7 @@ test('threat intel: feed toggle, refresh, auth key and address-list patterns', a
   const save = page.getByRole('button', { name: 'Save' }).last();
   await save.click();
   await page.reload();
-  await openTab(page, 'Threat intel & sources');
+  await selectTab(page, 'Threat intel & sources');
   await expect(patterns).toHaveValue(/e2e_list/);
   await patterns.fill(original);
   await page.getByRole('button', { name: 'Save' }).last().click();
@@ -199,5 +190,5 @@ test('threat intel: feed toggle, refresh, auth key and address-list patterns', a
 test('acknowledge all shown clears the unacknowledged count', async ({ page }) => {
   await page.getByRole('button', { name: 'Acknowledge all shown' }).click();
   await page.getByRole('checkbox', { name: 'Unacknowledged' }).click();
-  await expect(incidentRows(page)).toHaveCount(0);
+  await expect(tableRows(page)).toHaveCount(0);
 });

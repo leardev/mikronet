@@ -1,12 +1,11 @@
 import type { Page } from '@playwright/test';
-import { test, expect, apiRequest, exerciseTimeRange, navigateTo } from './fixtures';
+import { test, expect, apiRequest, exerciseTimeRange, navigateTo, tableRows } from './fixtures';
 
-const queryRows = (page: Page) => page.locator('main table tbody tr');
 const rankItem = (page: Page, text: string) => page.locator('[class*="_rankItem_"]').filter({ hasText: text }).first();
 
 test.beforeEach(async ({ page }) => {
   await navigateTo(page, '/dns');
-  await expect(queryRows(page).first()).toBeVisible();
+  await expect(tableRows(page).first()).toBeVisible();
 });
 
 test('category chips filter domains and write the URL', async ({ page }) => {
@@ -38,23 +37,23 @@ test('a top domain shows its clients; picking a client switches to that client',
 test('a top client filters the query log to its domains', async ({ page }) => {
   await rankItem(page, '192.168.1.100').click();
   await expect(page).toHaveURL(/client=192\.168\.1\.100/);
-  await expect(queryRows(page).first()).toContainText('192.168.1.100');
-  await expect(queryRows(page).filter({ hasText: '192.168.1.101' })).toHaveCount(0);
+  await expect(tableRows(page).first()).toContainText('192.168.1.100');
+  await expect(tableRows(page).filter({ hasText: '192.168.1.101' })).toHaveCount(0);
   await page.getByRole('button', { name: /^×/ }).click();
   await expect(page).not.toHaveURL(/client=/);
 });
 
 test('query log: client and domain cells select, filter box narrows', async ({ page }) => {
-  await queryRows(page).first().locator('td').nth(1).locator('[class*="_clickable_"]').click();
+  await tableRows(page).first().locator('td').nth(1).locator('[class*="_clickable_"]').click();
   await expect(page).toHaveURL(/client=/);
   await page.getByRole('button', { name: /^×/ }).click();
-  await queryRows(page).first().locator('td').nth(2).locator('[class*="_clickable_"]').click();
+  await tableRows(page).first().locator('td').nth(2).locator('[class*="_clickable_"]').click();
   await expect(page).toHaveURL(/domain=/);
   await page.goto('/dns');
   const filter = page.getByRole('searchbox', { name: 'Filter by domain…' });
   await filter.fill('github');
-  await expect(queryRows(page).first()).toContainText('github.com');
-  await expect(queryRows(page).filter({ hasText: 'netflix' })).toHaveCount(0);
+  await expect(tableRows(page).first()).toContainText('github.com');
+  await expect(tableRows(page).filter({ hasText: 'netflix' })).toHaveCount(0);
 });
 
 test('query log pages forward and back', async ({ page }) => {

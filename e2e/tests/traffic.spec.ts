@@ -1,11 +1,8 @@
-import type { Page } from '@playwright/test';
-import { test, expect, apiRequest, exerciseTimeRange, expectDownload, expectSortableColumns, navigateTo } from './fixtures';
-
-const rows = (page: Page) => page.locator('main table tbody tr');
+import { test, expect, apiRequest, exerciseTimeRange, expectDownload, expectSortableColumns, navigateTo, tableRows } from './fixtures';
 
 test.beforeEach(async ({ page }) => {
   await navigateTo(page, '/traffic');
-  await expect(rows(page).first()).toBeVisible();
+  await expect(tableRows(page).first()).toBeVisible();
 });
 
 test('bandwidth timeline switches between applications and clients and toggles series', async ({ page }) => {
@@ -48,10 +45,10 @@ test('a top-applications bubble opens the application, a second click closes it'
 test('search filters the application table', async ({ page }) => {
   const search = page.getByRole('searchbox', { name: /Search by app/ });
   await search.fill('Steam');
-  await expect(rows(page).filter({ hasText: 'Steam' }).first()).toBeVisible();
-  await expect(rows(page).filter({ hasText: 'Discord' })).toHaveCount(0);
+  await expect(tableRows(page).filter({ hasText: 'Steam' }).first()).toBeVisible();
+  await expect(tableRows(page).filter({ hasText: 'Discord' })).toHaveCount(0);
   await search.fill('');
-  await expect(rows(page).filter({ hasText: 'Discord' }).first()).toBeVisible();
+  await expect(tableRows(page).filter({ hasText: 'Discord' }).first()).toBeVisible();
 });
 
 test('table sorts by every column', async ({ page }) => {
@@ -59,7 +56,7 @@ test('table sorts by every column', async ({ page }) => {
 });
 
 test('application detail: tabs, more links, expand and close', async ({ page }) => {
-  await rows(page).filter({ hasText: 'HTTPS' }).first().click();
+  await tableRows(page).filter({ hasText: 'HTTPS' }).first().click();
   for (const name of [/^Destinations/, /^Clients/, /^Overview/]) {
     const tab = page.getByRole('tab', { name });
     await tab.click();

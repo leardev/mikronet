@@ -60,36 +60,43 @@ async function parseJsonBody<T>(res: Response): Promise<T> {
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
-async function fetchJson<T>(url: string): Promise<T> {
-  const res = await fetch(`${BASE}${url}`, { headers: authHeaders() });
-  await ensureOk(res);
-  return parseJsonBody<T>(res);
+type QueryValue = string | number | boolean | null | undefined | readonly string[];
+
+/**
+ * `?a=1&b=x` from the given values, or '' when none are left. `undefined`, `null`, `''`, `false` and empty
+ * lists are left out (`true` is sent as "true", lists are comma-joined); numbers are always sent, 0 included.
+ */
+export function qs(params: Record<string, QueryValue>): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === '' || v === false) continue;
+    if (Array.isArray(v)) {
+      if (v.length > 0) p.set(k, v.join(','));
+    } else {
+      p.set(k, String(v));
+    }
+  }
+  const text = p.toString();
+  return text ? `?${text}` : '';
 }
 
-async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const res = await fetch(`${BASE}${url}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify(body),
-  });
+/** Sends a request to the API (JSON body when given) and throws {@link ApiError} for non-2xx responses. */
+async function request(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, body?: unknown): Promise<Response> {
+  const headers = authHeaders();
+  const init: RequestInit = { method, headers };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch(`${BASE}${url}`, init);
   await ensureOk(res);
-  return parseJsonBody<T>(res);
+  return res;
 }
 
-async function putJson<T>(url: string, body: unknown): Promise<T> {
-  const res = await fetch(`${BASE}${url}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify(body),
-  });
-  await ensureOk(res);
-  return parseJsonBody<T>(res);
-}
-
-async function deleteReq(url: string): Promise<void> {
-  const res = await fetch(`${BASE}${url}`, { method: 'DELETE', headers: authHeaders() });
-  await ensureOk(res);
-}
+const fetchJson = async <T>(url: string): Promise<T> => parseJsonBody<T>(await request('GET', url));
+const postJson = async <T>(url: string, body: unknown): Promise<T> => parseJsonBody<T>(await request('POST', url, body));
+const putJson = async <T>(url: string, body: unknown): Promise<T> => parseJsonBody<T>(await request('PUT', url, body));
+const deleteReq = async (url: string): Promise<void> => { await request('DELETE', url); };
 
 /** Strips any directory component so a server-supplied name can't escape the download folder. */
 function sanitizeFilename(name: string): string {
@@ -487,8 +494,9 @@ export interface IdsIncidentDetailDto {
   evidence: IdsEvidenceDto[];
 }
 
-export interface IdsIncidentPageDto {
-  items: IdsIncidentDto[];
+/** Envelope of every paged endpoint. */
+export interface Page<T> {
+  items: T[];
   total: number;
   page: number;
   pageSize: number;
@@ -644,18 +652,17 @@ export interface IdsIncidentFilter {
   search?: string | null;
 }
 
-function idsQuery(filter: IdsIncidentFilter, extra?: Record<string, string>): string {
-  const params = new URLSearchParams();
-  if (filter.hours) params.set('hours', String(filter.hours));
-  if (filter.severity) params.set('severity', filter.severity);
-  if (filter.rule && filter.rule.length > 0) params.set('rule', filter.rule.join(','));
-  if (filter.client) params.set('client', filter.client);
-  if (filter.status && filter.status !== 'all') params.set('status', filter.status);
-  if (filter.unacknowledged) params.set('unacknowledged', 'true');
-  if (filter.search) params.set('search', filter.search);
-  for (const [k, v] of Object.entries(extra ?? {})) params.set(k, v);
-  const qs = params.toString();
-  return qs ? `?${qs}` : '';
+function idsQuery(filter: IdsIncidentFilter, extra?: Record<string, QueryValue>): string {
+  return qs({
+    hours: filter.hours,
+    severity: filter.severity,
+    rule: filter.rule,
+    client: filter.client,
+    status: filter.status === 'all' ? undefined : filter.status,
+    unacknowledged: filter.unacknowledged,
+    search: filter.search,
+    ...extra,
+  });
 }
 
 export interface ArpEntryDto {
@@ -752,6 +759,8 @@ export interface TrafficTimelineDto {
   seriesNames: string[];
   peakBytesPerSec: number;
   peakTime: string | null;
+  /** Width of each point's bucket. */
+  bucketSeconds: number;
 }
 
 export interface TopTalkerInfoDto {
@@ -766,6 +775,8 @@ export interface TopTalkerTimelineDto {
   talkers: TopTalkerInfoDto[];
   peakBytesPerSec: number;
   peakTime: string | null;
+  /** Width of each point's bucket. */
+  bucketSeconds: number;
 }
 
 export interface DeviceCreateDto {
@@ -995,34 +1006,23 @@ export const api = {
   probeInterfaceLists: (dto: { host: string; port: number; username: string; password: string }) =>
     postJson<string[]>('/devices/probe-interface-lists', dto),
   /** The next poll re-reads every device's configuration instead of using its poll cache (up to 5 min old). */
-  refreshDeviceConfig: () => fetch(`${BASE}/devices/refresh-config`, { method: 'POST', headers: authHeaders() }).then(ensureOk),
-  resetDeviceClients: (id: string) => fetch(`${BASE}/devices/${id}/reset-clients`, { method: 'POST', headers: authHeaders() }).then(ensureOk),
+  refreshDeviceConfig: () => request('POST', '/devices/refresh-config').then(() => undefined),
+  resetDeviceClients: (id: string) => request('POST', `/devices/${id}/reset-clients`).then(() => undefined),
 
   getLatencyHosts: () => fetchJson<MonitoredHostDto[]>('/latency/hosts'),
   getLatencyDetail: (id: string, hours?: number) =>
-    fetchJson<LatencyHostDetailDto>(`/latency/hosts/${id}${hours ? `?hours=${hours}` : ''}`),
+    fetchJson<LatencyHostDetailDto>(`/latency/hosts/${id}${qs({ hours })}`),
   createLatencyHost: (dto: { label: string; host: string; sortOrder: number }) =>
     postJson<MonitoredHostDto>('/latency/hosts', dto),
   deleteLatencyHost: (id: string) => deleteReq(`/latency/hosts/${id}`),
 
-  getWatchdogOverview: (hours?: number, limit?: number) => {
-    const params = new URLSearchParams();
-    if (hours) params.set('hours', String(hours));
-    if (limit) params.set('limit', String(limit));
-    const qs = params.toString();
-    return fetchJson<WatchdogOverviewDto>(`/watchdog${qs ? `?${qs}` : ''}`);
-  },
+  getWatchdogOverview: (hours?: number, limit?: number) =>
+    fetchJson<WatchdogOverviewDto>(`/watchdog${qs({ hours, limit })}`),
   getWatchdogTargets: () => fetchJson<WatchdogTargetDto[]>('/watchdog/targets'),
-  getWatchdogEvents: (hours?: number, targetId?: string, limit?: number) => {
-    const params = new URLSearchParams();
-    if (hours) params.set('hours', String(hours));
-    if (targetId) params.set('targetId', targetId);
-    if (limit) params.set('limit', String(limit));
-    const qs = params.toString();
-    return fetchJson<WatchdogEventDto[]>(`/watchdog/events${qs ? `?${qs}` : ''}`);
-  },
+  getWatchdogEvents: (hours?: number, targetId?: string, limit?: number) =>
+    fetchJson<WatchdogEventDto[]>(`/watchdog/events${qs({ hours, targetId, limit })}`),
   getWatchdogChecks: (id: string, hours?: number) =>
-    fetchJson<WatchdogCheckPointDto[]>(`/watchdog/targets/${id}/checks${hours ? `?hours=${hours}` : ''}`),
+    fetchJson<WatchdogCheckPointDto[]>(`/watchdog/targets/${id}/checks${qs({ hours })}`),
   createWatchdogTarget: (dto: WatchdogTargetCreateDto) => postJson<WatchdogTargetDto>('/watchdog/targets', dto),
   updateWatchdogTarget: (id: string, dto: WatchdogTargetUpdateDto) =>
     putJson<WatchdogTargetDto>(`/watchdog/targets/${id}`, dto),
@@ -1030,16 +1030,13 @@ export const api = {
   runWatchdogCheck: (id: string) => postJson<WatchdogTargetDto>(`/watchdog/targets/${id}/check`, {}),
 
   getIdsIncidents: (filter: IdsIncidentFilter, page = 1, pageSize = 50) =>
-    fetchJson<IdsIncidentPageDto>(`/ids/incidents${idsQuery(filter, { page: String(page), pageSize: String(pageSize) })}`),
+    fetchJson<Page<IdsIncidentDto>>(`/ids/incidents${idsQuery(filter, { page, pageSize })}`),
   getIdsIncident: (id: number) => fetchJson<IdsIncidentDetailDto>(`/ids/incidents/${id}`),
   acknowledgeIdsIncident: (id: number) => postJson<IdsIncidentDto>(`/ids/incidents/${id}/acknowledge`, {}),
   acknowledgeIdsIncidents: (filter: IdsIncidentFilter) => postJson<number>(`/ids/incidents/acknowledge${idsQuery(filter)}`, {}),
-  purgeIdsIncidents: async (resolvedOnly: boolean) => {
-    const res = await fetch(`${BASE}/ids/incidents?resolvedOnly=${resolvedOnly}`, { method: 'DELETE', headers: authHeaders() });
-    await ensureOk(res);
-    return parseJsonBody<number>(res);
-  },
-  getIdsSummary: (hours: number) => fetchJson<IdsSummaryDto>(`/ids/summary?hours=${hours}`),
+  purgeIdsIncidents: async (resolvedOnly: boolean) =>
+    parseJsonBody<number>(await request('DELETE', `/ids/incidents${qs({ resolvedOnly })}`)),
+  getIdsSummary: (hours: number) => fetchJson<IdsSummaryDto>(`/ids/summary${qs({ hours })}`),
   getIdsLive: () => fetchJson<IdsLiveFindingDto[]>('/ids/live'),
   getIdsRules: () => fetchJson<IdsRuleDto[]>('/ids/rules'),
   getIdsRuleStatus: () => fetchJson<IdsRuleFileStatusDto>('/ids/rules/status'),
@@ -1057,61 +1054,30 @@ export const api = {
   getIdsSettings: () => fetchJson<IdsSettingsDto>('/ids/settings'),
   updateIdsSettings: (dto: IdsSettingsDto) => putJson<IdsSettingsDto>('/ids/settings', dto),
 
-  getTrafficApplications: (hours?: number, deviceId?: string, externalOnly?: boolean) => {
-    const params = new URLSearchParams();
-    if (hours) params.set('hours', String(hours));
-    if (deviceId) params.set('deviceId', deviceId);
-    if (externalOnly) params.set('externalOnly', 'true');
-    const qs = params.toString();
-    return fetchJson<TrafficSummaryDto>(`/traffic/applications${qs ? `?${qs}` : ''}`);
-  },
-  getTrafficAppClients: (appName: string, hours?: number, externalOnly?: boolean) => {
-    const params = new URLSearchParams();
-    if (hours) params.set('hours', String(hours));
-    if (externalOnly) params.set('externalOnly', 'true');
-    const qs = params.toString();
-    return fetchJson<TrafficByClientDto[]>(`/traffic/applications/clients/${encodeURIComponent(appName).replace(/%2F/gi, '/')}${qs ? `?${qs}` : ''}`);
-  },
-  getTrafficAppDestinations: (appName: string, hours?: number, externalOnly?: boolean) => {
-    const params = new URLSearchParams();
-    if (hours) params.set('hours', String(hours));
-    if (externalOnly) params.set('externalOnly', 'true');
-    const qs = params.toString();
-    return fetchJson<TrafficDestinationDto[]>(`/traffic/applications/destinations/${encodeURIComponent(appName).replace(/%2F/gi, '/')}${qs ? `?${qs}` : ''}`);
-  },
-  searchTraffic: (q: string, hours?: number, externalOnly?: boolean) => {
-    const params = new URLSearchParams({ q });
-    if (hours) params.set('hours', String(hours));
-    if (externalOnly) params.set('externalOnly', 'true');
-    return fetchJson<TrafficSearchResultDto>(`/traffic/search?${params.toString()}`);
-  },
+  getTrafficApplications: (hours?: number, deviceId?: string, externalOnly?: boolean) =>
+    fetchJson<TrafficSummaryDto>(`/traffic/applications${qs({ hours, deviceId, externalOnly })}`),
+  getTrafficAppClients: (appName: string, hours?: number, externalOnly?: boolean) =>
+    fetchJson<TrafficByClientDto[]>(`/traffic/applications/clients/${encodeURIComponent(appName).replace(/%2F/gi, '/')}${qs({ hours, externalOnly })}`),
+  getTrafficAppDestinations: (appName: string, hours?: number, externalOnly?: boolean) =>
+    fetchJson<TrafficDestinationDto[]>(`/traffic/applications/destinations/${encodeURIComponent(appName).replace(/%2F/gi, '/')}${qs({ hours, externalOnly })}`),
+  searchTraffic: (q: string, hours?: number, externalOnly?: boolean) =>
+    fetchJson<TrafficSearchResultDto>(`/traffic/search${qs({ q, hours, externalOnly })}`),
   /** `window` (epoch ms, from the client timeline) overrides the rolling `hours` range. */
-  getClientTraffic: (clientId: number, hours?: number, externalOnly?: boolean, window?: { from: number; to: number } | null) => {
-    const params = new URLSearchParams();
-    if (hours) params.set('hours', String(hours));
-    if (externalOnly) params.set('externalOnly', 'true');
-    if (window) {
-      params.set('from', new Date(window.from).toISOString());
-      params.set('to', new Date(window.to).toISOString());
-    }
-    const qs = params.toString();
-    return fetchJson<ClientTrafficSummaryDto>(`/traffic/clients/${clientId}/applications${qs ? `?${qs}` : ''}`);
-  },
-  getClientTrafficTimeSeries: (clientId: number, hours?: number) => {
-    const params = new URLSearchParams();
-    if (hours) params.set('hours', String(hours));
-    const qs = params.toString();
-    return fetchJson<TrafficTimePointDto[]>(`/traffic/clients/${clientId}/timeseries${qs ? `?${qs}` : ''}`);
-  },
-  getClientActivity: (clientId: number, hours: number, slots: number, externalOnly?: boolean) => {
-    const params = new URLSearchParams({ hours: String(hours), slots: String(slots) });
-    if (externalOnly) params.set('externalOnly', 'true');
-    return fetchJson<ClientActivityDto>(`/traffic/clients/${clientId}/activity?${params.toString()}`);
-  },
+  getClientTraffic: (clientId: number, hours?: number, externalOnly?: boolean, window?: { from: number; to: number } | null) =>
+    fetchJson<ClientTrafficSummaryDto>(`/traffic/clients/${clientId}/applications${qs({
+      hours,
+      externalOnly,
+      from: window ? new Date(window.from).toISOString() : undefined,
+      to: window ? new Date(window.to).toISOString() : undefined,
+    })}`),
+  getClientTrafficTimeSeries: (clientId: number, hours?: number) =>
+    fetchJson<TrafficTimePointDto[]>(`/traffic/clients/${clientId}/timeseries${qs({ hours })}`),
+  getClientActivity: (clientId: number, hours: number, slots: number, externalOnly?: boolean) =>
+    fetchJson<ClientActivityDto>(`/traffic/clients/${clientId}/activity${qs({ hours, slots, externalOnly })}`),
   getGeoTraffic: (hours?: number) =>
-    fetchJson<GeoTrafficCountryDto[]>(`/traffic/geo${hours ? `?hours=${hours}` : ''}`),
+    fetchJson<GeoTrafficCountryDto[]>(`/traffic/geo${qs({ hours })}`),
   getGeoCountryDetail: (countryCode: string, hours?: number) =>
-    fetchJson<GeoCountryDetailDto>(`/traffic/geo/${encodeURIComponent(countryCode)}${hours ? `?hours=${hours}` : ''}`),
+    fetchJson<GeoCountryDetailDto>(`/traffic/geo/${encodeURIComponent(countryCode)}${qs({ hours })}`),
   getActiveGeoTraffic: () =>
     fetchJson<ActiveGeoCountryDto[]>('/traffic/geo/active'),
   classifyTraffic: (params: {
@@ -1122,59 +1088,23 @@ export const api = {
     hostname?: string | null;
     asName?: string | null;
     asDomain?: string | null;
-  }) => {
-    const qs = new URLSearchParams();
-    qs.set('protocol', params.protocol);
-    if (params.port != null) qs.set('port', String(params.port));
-    if (params.srcPort != null) qs.set('srcPort', String(params.srcPort));
-    if (params.ip) qs.set('ip', params.ip);
-    if (params.hostname) qs.set('hostname', params.hostname);
-    if (params.asName) qs.set('asName', params.asName);
-    if (params.asDomain) qs.set('asDomain', params.asDomain);
-    return fetchJson<ClassificationExplainDto>(`/traffic/classify?${qs.toString()}`);
-  },
+  }) => fetchJson<ClassificationExplainDto>(`/traffic/classify${qs(params)}`),
 
-  getActiveConnections: (limit?: number, maxClosedSeconds?: number, activeOnly?: boolean, clients?: string[]) => {
-    const params = new URLSearchParams();
-    if (limit) params.set('limit', String(limit));
-    if (maxClosedSeconds !== undefined) params.set('maxClosedSeconds', String(maxClosedSeconds));
-    if (activeOnly) params.set('activeOnly', 'true');
-    if (clients?.length) params.set('client', clients.join(','));
-    const qs = params.toString();
-    return fetchJson<ActiveConnectionDto[]>(`/connections/active${qs ? `?${qs}` : ''}`);
-  },
+  getActiveConnections: (limit?: number, maxClosedSeconds?: number, activeOnly?: boolean, clients?: string[]) =>
+    fetchJson<ActiveConnectionDto[]>(`/connections/active${qs({ limit, maxClosedSeconds, activeOnly, client: clients })}`),
 
-  getTrafficTimeline: (hours?: number, topN?: number, deviceId?: string, externalOnly?: boolean) => {
-    const params = new URLSearchParams();
-    if (hours) params.set('hours', String(hours));
-    if (topN) params.set('topN', String(topN));
-    if (deviceId) params.set('deviceId', deviceId);
-    if (externalOnly) params.set('externalOnly', 'true');
-    const qs = params.toString();
-    return fetchJson<TrafficTimelineDto>(`/traffic/timeseries${qs ? `?${qs}` : ''}`);
-  },
-  getTopTalkersTimeline: (hours?: number, topN?: number, deviceId?: string, externalOnly?: boolean) => {
-    const params = new URLSearchParams();
-    if (hours) params.set('hours', String(hours));
-    if (topN) params.set('topN', String(topN));
-    if (deviceId) params.set('deviceId', deviceId);
-    if (externalOnly) params.set('externalOnly', 'true');
-    const qs = params.toString();
-    return fetchJson<TopTalkerTimelineDto>(`/traffic/timeseries/talkers${qs ? `?${qs}` : ''}`);
-  },
+  getTrafficTimeline: (hours?: number, topN?: number, deviceId?: string, externalOnly?: boolean) =>
+    fetchJson<TrafficTimelineDto>(`/traffic/timeseries${qs({ hours, topN, deviceId, externalOnly })}`),
+  getTopTalkersTimeline: (hours?: number, topN?: number, deviceId?: string, externalOnly?: boolean) =>
+    fetchJson<TopTalkerTimelineDto>(`/traffic/timeseries/talkers${qs({ hours, topN, deviceId, externalOnly })}`),
 
-  getClients: (search?: string, source?: string) => {
-    const params = new URLSearchParams();
-    if (search) params.set('search', search);
-    if (source) params.set('source', source);
-    const qs = params.toString();
-    return fetchJson<ClientDto[]>(`/clients${qs ? `?${qs}` : ''}`);
-  },
+  getClients: (search?: string, source?: string) =>
+    fetchJson<ClientDto[]>(`/clients${qs({ search, source })}`),
   getClient: (id: number) => fetchJson<ClientDto>(`/clients/${id}`),
   updateClient: (id: number, dto: ClientUpdateDto) => putJson<ClientDto>(`/clients/${id}`, dto),
   getClientIcons: () => fetchJson<string[]>('/clients/icons'),
   getClientSessions: (id: number, limit?: number) =>
-    fetchJson<ClientSessionDto[]>(`/clients/${id}/sessions${limit ? `?limit=${limit}` : ''}`),
+    fetchJson<ClientSessionDto[]>(`/clients/${id}/sessions${qs({ limit })}`),
   resetClients: () => deleteReq('/clients'),
 
   // === App Settings ===
@@ -1185,29 +1115,20 @@ export const api = {
   updateAppSettings: (dto: AppSettingsUpdateDto) => putJson<AppSettingsDto>('/settings', dto),
   purgeExpiredData: () => postJson<DataPurgeResultDto>('/settings/purge', {}),
   purgeAllData: () => postJson<DataPurgeResultDto>('/settings/purge/all', {}),
-  clearIconCache: () => fetch(`${BASE}/icons/cache`, { method: 'DELETE', headers: authHeaders() }),
+  clearIconCache: () => deleteReq('/icons/cache'),
 
   // === Modules ===
   getModules: () => fetchJson<ModuleStateDto[]>('/modules'),
   updateModules: (modules: Partial<Record<ModuleId, boolean>>) => putJson<ModuleStateDto[]>('/modules', { modules }),
 
   // === UniFi Integration ===
-  getUnifiConfig: async (): Promise<UnifiConfigDto | null> => {
-    const res = await fetch(`${BASE}/unifi/config`, { headers: authHeaders() });
-    if (res.status === 204) return null;
-    await ensureOk(res);
-    return res.json();
-  },
+  /** null when no UniFi controller is configured (204). */
+  getUnifiConfig: async (): Promise<UnifiConfigDto | null> => (await fetchJson<UnifiConfigDto | undefined>('/unifi/config')) ?? null,
   createUnifiConfig: (dto: UnifiConfigCreateDto) => postJson<UnifiConfigDto>('/unifi/config', dto),
   updateUnifiConfig: (dto: UnifiConfigUpdateDto) => putJson<UnifiConfigDto>('/unifi/config', dto),
   deleteUnifiConfig: () => deleteReq('/unifi/config'),
-  getUnifiSites: (apiHost?: string, apiKey?: string) => {
-    const params = new URLSearchParams();
-    if (apiHost) params.set('apiHost', apiHost);
-    if (apiKey) params.set('apiKey', apiKey);
-    const qs = params.toString();
-    return fetchJson<UnifiSiteDto[]>(`/unifi/sites${qs ? `?${qs}` : ''}`);
-  },
+  getUnifiSites: (apiHost?: string, apiKey?: string) =>
+    fetchJson<UnifiSiteDto[]>(`/unifi/sites${qs({ apiHost, apiKey })}`),
   syncUnifi: () => postJson<{ devices: number; clients: number; networks: number; wifiBroadcasts: number }>('/unifi/sync', {}),
   getUnifiDevices: () => fetchJson<UnifiDeviceDto[]>('/unifi/devices'),
   getUnifiClients: () => fetchJson<UnifiClientDto[]>('/unifi/clients'),
@@ -1229,17 +1150,12 @@ export const api = {
   getAlertSettings: () => fetchJson<Record<string, string>>('/alerts/settings'),
   updateAlertSettings: (settings: Record<string, string>) => putJson<void>('/alerts/settings', settings),
   getAlertNotifications: (limit?: number) =>
-    fetchJson<AlertNotificationDto[]>(`/alerts/notifications${limit ? `?limit=${limit}` : ''}`),
+    fetchJson<AlertNotificationDto[]>(`/alerts/notifications${qs({ limit })}`),
   testAlert: (channel: string) => postJson<{ message: string }>('/alerts/test', { channel }),
 
   // === Audit ===
-  getAuditLog: (page?: number, pageSize?: number) => {
-    const params = new URLSearchParams();
-    if (page) params.set('page', String(page));
-    if (pageSize) params.set('pageSize', String(pageSize));
-    const qs = params.toString();
-    return fetchJson<AuditPageDto>(`/audit${qs ? `?${qs}` : ''}`);
-  },
+  getAuditLog: (page?: number, pageSize?: number) =>
+    fetchJson<Page<AuditEntryDto>>(`/audit${qs({ page, pageSize })}`),
 
   // === Firmware ===
   getFirmwareStatus: () => fetchJson<FirmwareStatusDto>('/firmware'),
@@ -1250,10 +1166,10 @@ export const api = {
   // === Export ===
   exportClientsCsv: () => `${BASE}/export/clients/csv`,
   exportClientsJson: () => `${BASE}/export/clients/json`,
-  exportTrafficCsv: (hours?: number) => `${BASE}/export/traffic/csv${hours ? `?hours=${hours}` : ''}`,
-  exportTrafficJson: (hours?: number) => `${BASE}/export/traffic/json${hours ? `?hours=${hours}` : ''}`,
-  exportLatencyCsv: (hours?: number) => `${BASE}/export/latency/csv${hours ? `?hours=${hours}` : ''}`,
-  exportAuditCsv: (days?: number) => `${BASE}/export/audit/csv${days ? `?days=${days}` : ''}`,
+  exportTrafficCsv: (hours?: number) => `${BASE}/export/traffic/csv${qs({ hours })}`,
+  exportTrafficJson: (hours?: number) => `${BASE}/export/traffic/json${qs({ hours })}`,
+  exportLatencyCsv: (hours?: number) => `${BASE}/export/latency/csv${qs({ hours })}`,
+  exportAuditCsv: (days?: number) => `${BASE}/export/audit/csv${qs({ days })}`,
 
   // === Dashboard Layout ===
   getDashboardLayout: () => fetchJson<DashboardLayoutDto>('/dashboard/layout'),
@@ -1271,48 +1187,30 @@ export const api = {
 
   // === DNS Analytics ===
   getDnsStats: (hours?: number) =>
-    fetchJson<DnsStatsDto>(`/dns/stats${hours ? `?hours=${hours}` : ''}`),
-  getDnsTopDomains: (hours?: number, page?: number, pageSize?: number) => {
-    const p = new URLSearchParams();
-    if (hours) p.set('hours', String(hours));
-    if (page) p.set('page', String(page));
-    if (pageSize) p.set('pageSize', String(pageSize));
-    return fetchJson<DnsPagedResult<DnsTopDomainDto>>(`/dns/top-domains?${p.toString()}`);
-  },
+    fetchJson<DnsStatsDto>(`/dns/stats${qs({ hours })}`),
+  getDnsTopDomains: (hours?: number, page?: number, pageSize?: number) =>
+    fetchJson<Page<DnsTopDomainDto>>(`/dns/top-domains${qs({ hours, page, pageSize })}`),
   getDnsTopClients: (hours?: number) =>
-    fetchJson<DnsPagedResult<DnsTopClientDto>>(`/dns/top-clients${hours ? `?hours=${hours}` : ''}`),
-  getDnsQueries: (params: { hours?: number; page?: number; pageSize?: number; client?: string; domain?: string; type?: string }) => {
-    const p = new URLSearchParams();
-    if (params.hours) p.set('hours', String(params.hours));
-    if (params.page) p.set('page', String(params.page));
-    if (params.pageSize) p.set('pageSize', String(params.pageSize));
-    if (params.client) p.set('client', params.client);
-    if (params.domain) p.set('domain', params.domain);
-    if (params.type) p.set('type', params.type);
-    return fetchJson<DnsPagedResult<DnsQueryDto>>(`/dns/queries?${p.toString()}`);
-  },
+    fetchJson<Page<DnsTopClientDto>>(`/dns/top-clients${qs({ hours })}`),
+  getDnsQueries: (params: { hours?: number; page?: number; pageSize?: number; client?: string; domain?: string; type?: string }) =>
+    fetchJson<Page<DnsQueryDto>>(`/dns/queries${qs(params)}`),
   getDnsDomainClients: (domain: string, hours?: number) =>
-    fetchJson<DnsDomainClientDto[]>(`/dns/domain-clients?domain=${encodeURIComponent(domain)}${hours ? `&hours=${hours}` : ''}`),
+    fetchJson<DnsDomainClientDto[]>(`/dns/domain-clients${qs({ domain, hours })}`),
   getDnsClientDomains: (client: string, hours?: number) =>
-    fetchJson<DnsClientDomainDto[]>(`/dns/client-domains?client=${encodeURIComponent(client)}${hours ? `&hours=${hours}` : ''}`),
+    fetchJson<DnsClientDomainDto[]>(`/dns/client-domains${qs({ client, hours })}`),
   getDnsQueryTypes: (hours?: number) =>
-    fetchJson<{ type: string; count: number }[]>(`/dns/query-types${hours ? `?hours=${hours}` : ''}`),
+    fetchJson<{ type: string; count: number }[]>(`/dns/query-types${qs({ hours })}`),
   getDnsDomainInfo: (domain: string) =>
-    fetchJson<DnsDomainInfoDto | null>(`/dns/domain-info?domain=${encodeURIComponent(domain)}`),
+    fetchJson<DnsDomainInfoDto | null>(`/dns/domain-info${qs({ domain })}`),
   getDnsClientNames: () =>
     fetchJson<Record<string, string>>('/dns/client-names'),
 
   // === Network Reports ===
-  getReports: (deviceId?: string | null, limit?: number) => {
-    const p = new URLSearchParams();
-    if (deviceId) p.set('deviceId', deviceId);
-    if (limit) p.set('limit', String(limit));
-    const qs = p.toString();
-    return fetchJson<NetworkReportSummaryDto[]>(`/reports${qs ? `?${qs}` : ''}`);
-  },
+  getReports: (deviceId?: string | null, limit?: number) =>
+    fetchJson<NetworkReportSummaryDto[]>(`/reports${qs({ deviceId, limit })}`),
   getReport: (id: string) => fetchJson<NetworkReportDetailDto>(`/reports/${id}`),
   getLatestReport: (deviceId?: string | null) =>
-    fetchJson<NetworkReportDetailDto>(`/reports/latest${deviceId ? `?deviceId=${deviceId}` : ''}`),
+    fetchJson<NetworkReportDetailDto>(`/reports/latest${qs({ deviceId })}`),
   generateReportNow: () => postJson<NetworkReportDetailDto>('/reports/generate', {}),
   deleteReport: (id: string) => deleteReq(`/reports/${id}`),
   getReportSettings: () => fetchJson<ReportSettingsDto>('/reports/settings'),
@@ -1359,12 +1257,6 @@ export interface DnsClientDomainDto {
   queryCount: number;
   topQueryType: string;
   lastSeen: string;
-}
-export interface DnsPagedResult<T> {
-  items: T[];
-  totalCount: number;
-  page: number;
-  pageSize: number;
 }
 
 export interface DnsDomainInfoDto {
@@ -1499,12 +1391,6 @@ export interface AuditEntryDto {
   timestamp: string;
 }
 
-export interface AuditPageDto {
-  entries: AuditEntryDto[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
 
 export interface FirmwareReleaseDto {
   channel: string;

@@ -6,14 +6,16 @@ use axum::Router;
 use axum::extract::State;
 use axum::response::Response;
 use axum::routing::{get, post};
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::api::{Body, all_settings, audit, upsert_setting};
+use crate::api::{Body, audit};
 use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, ok};
 use crate::services::modules::{self, ModuleState};
+use crate::services::retention::{self as ret, Retention};
+use crate::services::settings;
 use crate::state::AppCtx;
 
 pub fn routes() -> Router<AppCtx> {
@@ -23,10 +25,6 @@ pub fn routes() -> Router<AppCtx> {
         .route("/api/v1/settings/purge", post(purge_now))
         .route("/api/v1/settings/purge/all", post(purge_all))
         .route("/api/v1/modules", get(get_modules).put(update_modules))
-}
-
-pub fn parse_days(s: &HashMap<String, String>, key: &str, def: i32) -> i32 {
-    s.get(key).and_then(|v| v.trim().parse().ok()).unwrap_or(def)
 }
 
 #[derive(Serialize)]
@@ -47,22 +45,22 @@ struct AppSettingsDto {
 
 fn build_dto(s: &HashMap<String, String>) -> AppSettingsDto {
     AppSettingsDto {
-        dns_enrichment: s.get("traffic.dnsEnrichment").map(String::as_str).unwrap_or("true") == "true",
-        retention_device_metrics_days: parse_days(s, "retention.deviceMetrics.days", 30),
-        retention_latency_days: parse_days(s, "retention.latency.days", 30),
-        retention_traffic_days: parse_days(s, "retention.traffic.days", 30),
-        retention_geo_traffic_days: parse_days(s, "retention.geoTraffic.days", 90),
-        retention_arp_entries_days: parse_days(s, "retention.arpEntries.days", 7),
-        retention_client_sessions_days: parse_days(s, "retention.clientSessions.days", 30),
-        retention_dns_queries_days: parse_days(s, "retention.dnsQueries.days", 30),
-        retention_logs_days: parse_days(s, "retention.logs.days", 30),
-        retention_icon_cache_days: parse_days(s, "retention.iconCache.days", 30),
-        retention_ids_days: parse_days(s, "retention.ids.days", 90),
+        dns_enrichment: s.get(DNS_ENRICHMENT_KEY).map(String::as_str).unwrap_or("true") == "true",
+        retention_device_metrics_days: ret::DEVICE_METRICS.days(s),
+        retention_latency_days: ret::LATENCY.days(s),
+        retention_traffic_days: ret::TRAFFIC.days(s),
+        retention_geo_traffic_days: ret::GEO_TRAFFIC.days(s),
+        retention_arp_entries_days: ret::ARP_ENTRIES.days(s),
+        retention_client_sessions_days: ret::CLIENT_SESSIONS.days(s),
+        retention_dns_queries_days: ret::DNS_QUERIES.days(s),
+        retention_logs_days: ret::LOGS.days(s),
+        retention_icon_cache_days: ret::ICON_CACHE.days(s),
+        retention_ids_days: ret::IDS.days(s),
     }
 }
 
 async fn get_settings(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
-    ok(build_dto(&all_settings(&ctx.db).await?))
+    ok(build_dto(&settings::all(&ctx.db).await?))
 }
 
 #[derive(Deserialize)]
@@ -84,38 +82,37 @@ struct AppSettingsUpdateDto {
 async fn update_settings(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<AppSettingsUpdateDto>) -> ApiResult<Response> {
     let mut tx = ctx.db.begin().await?;
     if let Some(v) = d.dns_enrichment {
-        upsert_setting(&mut *tx, "traffic.dnsEnrichment", if v { "true" } else { "false" }).await?;
+        settings::upsert_bool(&mut *tx, DNS_ENRICHMENT_KEY, v).await?;
     }
-    for (k, v) in [
-        ("retention.deviceMetrics.days", d.retention_device_metrics_days),
-        ("retention.latency.days", d.retention_latency_days),
-        ("retention.traffic.days", d.retention_traffic_days),
-        ("retention.geoTraffic.days", d.retention_geo_traffic_days),
-        ("retention.arpEntries.days", d.retention_arp_entries_days),
-        ("retention.clientSessions.days", d.retention_client_sessions_days),
-        ("retention.dnsQueries.days", d.retention_dns_queries_days),
-        ("retention.logs.days", d.retention_logs_days),
-        ("retention.iconCache.days", d.retention_icon_cache_days),
-        ("retention.ids.days", d.retention_ids_days),
-    ] {
+    let updates: [(&Retention, Option<i32>); 10] = [
+        (&ret::DEVICE_METRICS, d.retention_device_metrics_days),
+        (&ret::LATENCY, d.retention_latency_days),
+        (&ret::TRAFFIC, d.retention_traffic_days),
+        (&ret::GEO_TRAFFIC, d.retention_geo_traffic_days),
+        (&ret::ARP_ENTRIES, d.retention_arp_entries_days),
+        (&ret::CLIENT_SESSIONS, d.retention_client_sessions_days),
+        (&ret::DNS_QUERIES, d.retention_dns_queries_days),
+        (&ret::LOGS, d.retention_logs_days),
+        (&ret::ICON_CACHE, d.retention_icon_cache_days),
+        (&ret::IDS, d.retention_ids_days),
+    ];
+    for (r, v) in updates {
         if let Some(v) = v {
-            upsert_setting(&mut *tx, k, &v.clamp(1, 3650).to_string()).await?;
+            settings::upsert(&mut *tx, r.key, &v.clamp(1, 3650).to_string()).await?;
         }
     }
     tx.commit().await?;
     audit(&ctx, &user, "Update", "Settings", None, Some("Updated application settings".into())).await?;
-    ok(build_dto(&all_settings(&ctx.db).await?))
+    ok(build_dto(&settings::all(&ctx.db).await?))
 }
 
+pub const DNS_ENRICHMENT_KEY: &str = "traffic.dnsEnrichment";
 pub const INSTANCE_NAME_KEY: &str = "app.instanceName";
 pub const DEFAULT_INSTANCE_NAME: &str = "MikroNet";
 
 async fn get_branding(State(ctx): State<AppCtx>) -> ApiResult<Response> {
-    let name: Option<String> = sqlx::query_scalar(r#"SELECT "Value" FROM "AppSettings" WHERE "Key" = $1"#)
-        .bind(INSTANCE_NAME_KEY)
-        .fetch_optional(&ctx.db)
-        .await?;
-    let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| DEFAULT_INSTANCE_NAME.into());
+    let name = settings::get(&ctx.db, INSTANCE_NAME_KEY)
+        .await?.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| DEFAULT_INSTANCE_NAME.into());
     ok(json!({ "instanceName": name }))
 }
 
@@ -134,9 +131,9 @@ async fn update_branding(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d):
         return Err(ApiError::bad_request_json(json!({ "error": "The name cannot contain control characters" })));
     }
     if name.is_empty() || name == DEFAULT_INSTANCE_NAME {
-        sqlx::query(r#"DELETE FROM "AppSettings" WHERE "Key" = $1"#).bind(INSTANCE_NAME_KEY).execute(&ctx.db).await?;
+        settings::delete(&ctx.db, INSTANCE_NAME_KEY).await?;
     } else {
-        upsert_setting(&ctx.db, INSTANCE_NAME_KEY, &name).await?;
+        settings::upsert(&ctx.db, INSTANCE_NAME_KEY, &name).await?;
     }
     let shown = if name.is_empty() { DEFAULT_INSTANCE_NAME.to_string() } else { name };
     audit(&ctx, &user, "Update", "Settings", None, Some(format!("Renamed instance to '{shown}'"))).await?;
@@ -156,65 +153,50 @@ pub struct DataPurgeResultDto {
     pub ids_incidents_deleted: u64,
 }
 
-async fn del(db: &sqlx::PgPool, sql: &str, cutoff: Option<chrono::DateTime<Utc>>) -> anyhow::Result<u64> {
-    let q = sqlx::query(sql);
-    let q = match cutoff {
-        Some(c) => q.bind(c),
-        None => q,
+impl DataPurgeResultDto {
+    fn total(&self) -> u64 {
+        self.device_metrics_deleted
+            + self.latency_deleted
+            + self.traffic_deleted
+            + self.geo_traffic_deleted
+            + self.arp_entries_deleted
+            + self.client_sessions_deleted
+            + self.dns_queries_deleted
+            + self.ids_incidents_deleted
+    }
+}
+
+/// Deletes by each setting's window, or everything when `settings` is `None` (IDS incidents are kept then).
+async fn purge(db: &sqlx::PgPool, settings: Option<&HashMap<String, String>>) -> anyhow::Result<DataPurgeResultDto> {
+    let now = Utc::now();
+    let p = |r: &'static Retention| async move {
+        match settings {
+            Some(s) => r.purge_expired(db, s, now).await,
+            None => r.purge(db, None).await,
+        }
     };
-    Ok(q.execute(db).await?.rows_affected())
+    Ok(DataPurgeResultDto {
+        device_metrics_deleted: p(&ret::DEVICE_METRICS).await?,
+        latency_deleted: p(&ret::LATENCY).await?,
+        traffic_deleted: p(&ret::TRAFFIC).await?,
+        geo_traffic_deleted: p(&ret::GEO_TRAFFIC).await?,
+        arp_entries_deleted: p(&ret::ARP_ENTRIES).await?,
+        client_sessions_deleted: p(&ret::CLIENT_SESSIONS).await?,
+        dns_queries_deleted: p(&ret::DNS_QUERIES).await?,
+        ids_incidents_deleted: if settings.is_some() { p(&ret::IDS).await? } else { 0 },
+    })
 }
 
 async fn purge_now(State(ctx): State<AppCtx>, Admin(user): Admin) -> ApiResult<Response> {
-    let s = all_settings(&ctx.db).await?;
-    let now = Utc::now();
-    let c = |k: &str, d: i32| Some(now - Duration::days(parse_days(&s, k, d) as i64));
-    let r = DataPurgeResultDto {
-        device_metrics_deleted: del(&ctx.db, r#"DELETE FROM "DeviceMetrics" WHERE "Timestamp" < $1"#, c("retention.deviceMetrics.days", 30)).await?,
-        latency_deleted: del(&ctx.db, r#"DELETE FROM "LatencyMeasurements" WHERE "Timestamp" < $1"#, c("retention.latency.days", 30)).await?,
-        traffic_deleted: del(&ctx.db, r#"DELETE FROM "TrafficEntries" WHERE "Timestamp" < $1"#, c("retention.traffic.days", 30)).await?,
-        geo_traffic_deleted: del(&ctx.db, r#"DELETE FROM "GeoTrafficSummaries" WHERE "BucketTime" < $1"#, c("retention.geoTraffic.days", 90)).await?,
-        arp_entries_deleted: del(&ctx.db, r#"DELETE FROM "ArpEntries" WHERE "LastSeenAt" < $1"#, c("retention.arpEntries.days", 7)).await?,
-        client_sessions_deleted: del(&ctx.db, r#"DELETE FROM "ClientSessions" WHERE "ConnectedAt" < $1"#, c("retention.clientSessions.days", 30)).await?,
-        dns_queries_deleted: del(&ctx.db, r#"DELETE FROM "DnsQueries" WHERE "Timestamp" < $1"#, c("retention.dnsQueries.days", 30)).await?,
-        ids_incidents_deleted: del(
-            &ctx.db,
-            r#"DELETE FROM "IdsIncidents" WHERE "LastSeenAt" < $1 AND "ResolvedAt" IS NOT NULL"#,
-            c("retention.ids.days", 90),
-        )
-        .await?,
-    };
-    let total = r.device_metrics_deleted
-        + r.latency_deleted
-        + r.traffic_deleted
-        + r.geo_traffic_deleted
-        + r.arp_entries_deleted
-        + r.client_sessions_deleted
-        + r.dns_queries_deleted
-        + r.ids_incidents_deleted;
-    audit(&ctx, &user, "Purge", "Data", None, Some(format!("Purged expired data: {total} rows"))).await?;
+    let s = settings::all(&ctx.db).await?;
+    let r = purge(&ctx.db, Some(&s)).await?;
+    audit(&ctx, &user, "Purge", "Data", None, Some(format!("Purged expired data: {} rows", r.total()))).await?;
     ok(r)
 }
 
 async fn purge_all(State(ctx): State<AppCtx>, Admin(user): Admin) -> ApiResult<Response> {
-    let r = DataPurgeResultDto {
-        device_metrics_deleted: del(&ctx.db, r#"DELETE FROM "DeviceMetrics""#, None).await?,
-        latency_deleted: del(&ctx.db, r#"DELETE FROM "LatencyMeasurements""#, None).await?,
-        traffic_deleted: del(&ctx.db, r#"DELETE FROM "TrafficEntries""#, None).await?,
-        geo_traffic_deleted: del(&ctx.db, r#"DELETE FROM "GeoTrafficSummaries""#, None).await?,
-        arp_entries_deleted: del(&ctx.db, r#"DELETE FROM "ArpEntries""#, None).await?,
-        client_sessions_deleted: del(&ctx.db, r#"DELETE FROM "ClientSessions""#, None).await?,
-        dns_queries_deleted: del(&ctx.db, r#"DELETE FROM "DnsQueries""#, None).await?,
-        ids_incidents_deleted: 0,
-    };
-    let total = r.device_metrics_deleted
-        + r.latency_deleted
-        + r.traffic_deleted
-        + r.geo_traffic_deleted
-        + r.arp_entries_deleted
-        + r.client_sessions_deleted
-        + r.dns_queries_deleted;
-    audit(&ctx, &user, "PurgeAll", "Data", None, Some(format!("Purged all data: {total} rows"))).await?;
+    let r = purge(&ctx.db, None).await?;
+    audit(&ctx, &user, "PurgeAll", "Data", None, Some(format!("Purged all data: {} rows", r.total()))).await?;
     ok(r)
 }
 
@@ -246,7 +228,7 @@ async fn update_modules(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): 
     let mut tx = ctx.db.begin().await?;
     for (m, v) in &d.modules {
         let enabled = v.as_bool().unwrap_or(false);
-        upsert_setting(&mut *tx, &modules::setting_key(m), if enabled { "true" } else { "false" }).await?;
+        settings::upsert_bool(&mut *tx, &modules::setting_key(m), enabled).await?;
         changes.push(format!("{m}={}", if enabled { "on" } else { "off" }));
     }
     tx.commit().await?;

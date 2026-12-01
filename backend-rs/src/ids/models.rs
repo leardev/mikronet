@@ -185,23 +185,7 @@ pub fn plural2(n: i64, word: &str, plural_word: &str) -> String {
     format!("{} {}", n0(n), if n == 1 { word } else { plural_word })
 }
 
-/// "{v:0.#}"
-pub fn fmt_0_1(v: f64) -> String {
-    let r = (v * 10.0).round() / 10.0;
-    let s = format!("{r:.1}");
-    s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
-}
-
-pub fn format_bytes(bytes: i64) -> String {
-    let units = ["B", "KB", "MB", "GB", "TB"];
-    let mut v = bytes as f64;
-    let mut i = 0;
-    while v >= 1024.0 && i < units.len() - 1 {
-        v /= 1024.0;
-        i += 1;
-    }
-    if i == 0 { format!("{bytes} B") } else { format!("{} {}", fmt_0_1(v), units[i]) }
-}
+pub use crate::format::{fmt_0_1, format_bytes};
 
 pub fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max { s.to_string() } else { s.chars().take(max - 1).collect::<String>() + "…" }

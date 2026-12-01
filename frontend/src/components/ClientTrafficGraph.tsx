@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
-import { formatBitsPerSec, DOWNLOAD_COLOR, UPLOAD_COLOR } from '../utils';
+import { formatBitsPerSec, formatClock, DOWNLOAD_COLOR, UPLOAD_COLOR } from '../utils';
 import { useLiveWindow, toLiveSeries } from '../hooks/useLive';
 import { LiveNumber } from './ui';
 import { ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid, Area, AreaChart } from 'recharts';
@@ -21,11 +21,6 @@ const POLL_MS = 5_000;
 
 interface Props {
     clientId: number;
-}
-
-function formatTime(t: number): string {
-    const d = new Date(t);
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
 export function ClientTrafficGraph({ clientId }: Props) {
@@ -108,7 +103,7 @@ export function ClientTrafficGraph({ clientId }: Props) {
                             scale="time"
                             domain={[windowStart, windowEnd]}
                             allowDataOverflow
-                            tickFormatter={formatTime}
+                            tickFormatter={(t: number) => formatClock(t)}
                             stroke="none"
                             fontSize={9}
                             tick={{ fill: 'var(--chart-axis-tick)' }}
@@ -139,7 +134,7 @@ export function ClientTrafficGraph({ clientId }: Props) {
                                 padding: '6px 10px',
                             }}
                             labelStyle={{ color: 'var(--chart-axis-tick)', fontSize: 10, marginBottom: 2 }}
-                            labelFormatter={(t) => formatTime(Number(t))}
+                            labelFormatter={(t) => formatClock(Number(t))}
                             formatter={(value, name) => [
                                 formatBitsPerSec(Number(value)),
                                 name === 'download' ? 'Download' : 'Upload',

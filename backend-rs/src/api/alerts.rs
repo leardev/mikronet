@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::api::{Body, Q, audit, settings_with_prefix, upsert_setting};
+use crate::api::{Body, Q, audit};
+use crate::services::settings;
 use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, created, no_content, ok};
 use crate::models::{ALERT_CHANNELS, ALERT_EVENT_TYPES, AlertRule, Ts, parse_enum};
@@ -190,7 +191,7 @@ async fn delete_rule(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Pa
 }
 
 async fn get_settings(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
-    let s = settings_with_prefix(&ctx.db, "alert.").await?;
+    let s = settings::with_prefix(&ctx.db, "alert.").await?;
     let masked: serde_json::Map<String, serde_json::Value> = s
         .into_iter()
         .map(|(k, v)| {
@@ -208,7 +209,7 @@ async fn update_settings(State(ctx): State<AppCtx>, _a: Admin, Body(s): Body<Has
         if !k.starts_with("alert.") || v == "***" {
             continue;
         }
-        upsert_setting(&mut *tx, &k, &v).await?;
+        settings::upsert(&mut *tx, &k, &v).await?;
     }
     tx.commit().await?;
     no_content()

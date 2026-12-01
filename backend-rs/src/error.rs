@@ -39,6 +39,10 @@ impl ApiError {
     pub fn required(field: &str) -> Self {
         ApiError::Validation(json!({ field: [format!("The {field} field is required.")] }))
     }
+    /// 400 RFC 9110 problem details with a `title`.
+    pub fn problem(title: impl Into<String>) -> Self {
+        ApiError::BadRequest(json!({ "type": "https://tools.ietf.org/html/rfc9110#section-15.5.1", "title": title.into(), "status": 400 }))
+    }
     pub fn conflict(msg: impl Into<String>) -> Self {
         ApiError::Conflict(Value::String(msg.into()))
     }

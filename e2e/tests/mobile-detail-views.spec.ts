@@ -2,14 +2,13 @@ import type { Page } from '@playwright/test';
 import {
   test,
   expect,
-  clickSettingsTab,
+  selectTab,
   expectAllFitViewport,
   expectFitsViewport,
   expectNoHorizontalOverflow,
   navigateTo,
+  tableRows,
 } from './fixtures';
-
-const tableRows = (page: Page) => page.locator('table tbody tr');
 
 async function openFirstClient(page: Page) {
   await navigateTo(page, '/clients');
@@ -114,7 +113,7 @@ test.describe('settings detail', () => {
 
   test('data retention purge confirmation fits', async ({ page }) => {
     await navigateTo(page, '/settings');
-    await clickSettingsTab(page, 'Data Retention');
+    await selectTab(page, 'Data Retention');
     const purgeButton = page.locator('button').filter({ hasText: /purge/i });
     if ((await purgeButton.count()) > 0) {
       await purgeButton.first().click();
@@ -124,7 +123,7 @@ test.describe('settings detail', () => {
 
   test('UniFi controller inputs use the available width', async ({ page }) => {
     await navigateTo(page, '/settings');
-    await clickSettingsTab(page, 'Devices');
+    await selectTab(page, 'Devices');
     await page.getByRole('button', { name: 'Add Device' }).click();
     await page.getByRole('button', { name: 'UniFi Controller' }).click();
     const inputs = page.getByRole('dialog', { name: 'Add UniFi Controller' }).locator('input, select');

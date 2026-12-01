@@ -6,11 +6,11 @@ use axum::Router;
 use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::routing::{delete, get};
-use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::api::query::Window;
 use crate::api::{Body, Q};
 use crate::auth::Viewer;
 use crate::error::{ApiError, ApiResult, created, no_content, ok};
@@ -60,17 +60,12 @@ async fn hosts(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> {
     ok(out)
 }
 
-#[derive(Deserialize)]
-struct HoursQ {
-    hours: Option<f64>,
-}
-
-async fn host_detail(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<Uuid>, Q(q): Q<HoursQ>) -> ApiResult<Response> {
+async fn host_detail(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<Uuid>, w: Window) -> ApiResult<Response> {
     let Some(h) = sqlx::query_as::<_, MonitoredHost>(r#"SELECT * FROM "MonitoredHosts" WHERE "Id" = $1"#).bind(id).fetch_optional(&ctx.db).await?
     else {
         return Err(ApiError::NotFound);
     };
-    let since = Utc::now() - Duration::milliseconds((q.hours.unwrap_or(24.0) * 3_600_000.0) as i64);
+    let since = w.since;
     let mut m: Vec<(Ts, Option<f64>, bool)> = sqlx::query_as(
         r#"SELECT "Timestamp","LatencyMs","IsTimeout" FROM "LatencyMeasurements" WHERE "MonitoredHostId" = $1 AND "Timestamp" >= $2 ORDER BY "Timestamp""#,
     )

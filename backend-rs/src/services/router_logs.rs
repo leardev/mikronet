@@ -47,14 +47,8 @@ impl RouterLogStream {
     }
 
     pub async fn recent(&self, ctx: &AppCtx) -> Vec<RouterLogEntry> {
-        let days: i64 = sqlx::query_scalar::<_, String>(r#"SELECT "Value" FROM "AppSettings" WHERE "Key" = 'retention.logs.days'"#)
-            .fetch_optional(&ctx.db)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(30);
-        let cutoff = Utc::now() - chrono::Duration::days(days);
+        let days = crate::services::retention::LOGS.load_days(&ctx.db).await;
+        let cutoff = Utc::now() - chrono::Duration::days(days as i64);
         self.buffer.lock().iter().filter(|e| e.timestamp >= cutoff).cloned().collect()
     }
 

@@ -2172,12 +2172,12 @@
             "name": "hours",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
               "type": [
-                "integer",
+                "number",
                 "string"
               ],
-              "format": "int32",
+              "format": "double",
               "default": 24
             }
           }
@@ -2199,12 +2199,12 @@
             "name": "hours",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
               "type": [
-                "integer",
+                "number",
                 "string"
               ],
-              "format": "int32",
+              "format": "double",
               "default": 24
             }
           }
@@ -2226,12 +2226,12 @@
             "name": "hours",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
               "type": [
-                "integer",
+                "number",
                 "string"
               ],
-              "format": "int32",
+              "format": "double",
               "default": 24
             }
           }
@@ -2253,12 +2253,12 @@
             "name": "days",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
               "type": [
-                "integer",
+                "number",
                 "string"
               ],
-              "format": "int32",
+              "format": "double",
               "default": 30
             }
           }
@@ -2377,12 +2377,12 @@
             "name": "hours",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
               "type": [
-                "integer",
+                "number",
                 "string"
               ],
-              "format": "int32",
+              "format": "double",
               "default": 24
             }
           },
@@ -2625,12 +2625,12 @@
             "name": "hours",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
               "type": [
-                "integer",
+                "number",
                 "string"
               ],
-              "format": "int32",
+              "format": "double",
               "default": 24
             }
           },
@@ -2720,12 +2720,12 @@
             "name": "hours",
             "in": "query",
             "schema": {
-              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
               "type": [
-                "integer",
+                "number",
                 "string"
               ],
-              "format": "int32",
+              "format": "double",
               "default": 24
             }
           }
@@ -6490,14 +6490,14 @@
       },
       "AuditPageDto": {
         "required": [
-          "entries",
+          "items",
           "total",
           "page",
           "pageSize"
         ],
         "type": "object",
         "properties": {
-          "entries": {
+          "items": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AuditEntryDto"
@@ -7764,7 +7764,7 @@
       "DnsPagedResultOfDnsQueryDto": {
         "required": [
           "items",
-          "totalCount",
+          "total",
           "page",
           "pageSize"
         ],
@@ -7776,7 +7776,7 @@
               "$ref": "#/components/schemas/DnsQueryDto"
             }
           },
-          "totalCount": {
+          "total": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
             "type": [
               "integer",
@@ -7805,7 +7805,7 @@
       "DnsPagedResultOfDnsTopClientDto": {
         "required": [
           "items",
-          "totalCount",
+          "total",
           "page",
           "pageSize"
         ],
@@ -7817,7 +7817,7 @@
               "$ref": "#/components/schemas/DnsTopClientDto"
             }
           },
-          "totalCount": {
+          "total": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
             "type": [
               "integer",
@@ -7846,7 +7846,7 @@
       "DnsPagedResultOfDnsTopDomainDto": {
         "required": [
           "items",
-          "totalCount",
+          "total",
           "page",
           "pageSize"
         ],
@@ -7858,7 +7858,7 @@
               "$ref": "#/components/schemas/DnsTopDomainDto"
             }
           },
-          "totalCount": {
+          "total": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
             "type": [
               "integer",
@@ -10295,7 +10295,8 @@
           "points",
           "talkers",
           "peakBytesPerSec",
-          "peakTime"
+          "peakTime",
+          "bucketSeconds"
         ],
         "type": "object",
         "properties": {
@@ -10325,6 +10326,14 @@
               "string"
             ],
             "format": "date-time"
+          },
+          "bucketSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -10663,7 +10672,8 @@
           "points",
           "seriesNames",
           "peakBytesPerSec",
-          "peakTime"
+          "peakTime",
+          "bucketSeconds"
         ],
         "type": "object",
         "properties": {
@@ -10693,6 +10703,14 @@
               "string"
             ],
             "format": "date-time"
+          },
+          "bucketSeconds": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
           }
         }
       },

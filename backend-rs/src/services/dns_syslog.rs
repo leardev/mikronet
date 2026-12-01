@@ -13,29 +13,6 @@ use crate::state::AppCtx;
 static QUERY_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)query from ([\d.a-fA-F:]+):\s+#\d+\s+([\w._-]+?)\.?\s+(\w{1,10})\s*$").unwrap());
 
-pub fn is_private_ip(ip: &IpAddr) -> bool {
-    if ip.is_loopback() {
-        return true;
-    }
-    match ip {
-        IpAddr::V6(v6) => {
-            let s = v6.segments()[0];
-            (s & 0xffc0) == 0xfe80 || (s & 0xffc0) == 0xfec0 || (s & 0xfe00) == 0xfc00
-        }
-        IpAddr::V4(v4) => {
-            let b = v4.octets();
-            match b[0] {
-                10 => true,
-                172 => (16..=31).contains(&b[1]),
-                192 => b[1] == 168,
-                169 => b[1] == 254,
-                100 => (64..=127).contains(&b[1]),
-                _ => false,
-            }
-        }
-    }
-}
-
 /// Parses one syslog payload into (client ip, domain, query type).
 pub fn parse(message: &str) -> Option<(String, String, String)> {
     let c = QUERY_RE.captures(message)?;
@@ -43,7 +20,7 @@ pub fn parse(message: &str) -> Option<(String, String, String)> {
     let domain = c[2].trim_end_matches('.').to_lowercase();
     let qtype = c[3].to_uppercase();
     let parsed: IpAddr = ip.parse().ok()?;
-    if !is_private_ip(&parsed) {
+    if !crate::services::net::is_private_ip(&parsed) {
         return None;
     }
     if domain.ends_with(".in-addr.arpa") || domain.ends_with(".ip6.arpa") {

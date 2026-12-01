@@ -12,7 +12,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::api::{Body, Q, audit, upsert_setting};
+use crate::api::query::{Paging, Window};
+use crate::api::{Body, Q, audit};
+use crate::ids::ADDRESS_LISTS_SETTING;
+use crate::services::settings;
 use crate::auth::{Admin, Principal, Viewer};
 use crate::error::{ApiError, ApiResult, created, no_content, ok};
 use crate::ids::models::*;
@@ -21,8 +24,6 @@ use crate::ids::{IdsService, deserialize_evidence};
 use crate::models::{IdsIncident, IdsSuppression};
 use crate::services::client_directory::ClientDirectorySnapshot;
 use crate::state::AppCtx;
-
-const MAX_HOURS: i64 = 24 * 3650;
 
 pub fn routes() -> Router<AppCtx> {
     Router::new()
@@ -48,7 +49,6 @@ pub fn routes() -> Router<AppCtx> {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct FilterQ {
-    hours: Option<i64>,
     severity: Option<String>,
     rule: Option<String>,
     client: Option<String>,
@@ -56,8 +56,6 @@ struct FilterQ {
     #[serde(default)]
     unacknowledged: bool,
     search: Option<String>,
-    page: Option<i64>,
-    page_size: Option<i64>,
     #[serde(default)]
     resolved_only: bool,
 }
@@ -82,9 +80,9 @@ struct Filter {
     search: Option<String>,
 }
 
-fn filter_of(q: &FilterQ, unack: bool) -> Filter {
+fn filter_of(w: &Window, q: &FilterQ, unack: bool) -> Filter {
     Filter {
-        since: Utc::now() - Duration::hours(q.hours.unwrap_or(24).clamp(1, MAX_HOURS)),
+        since: w.since,
         severity: q.severity.as_deref().and_then(parse_severity),
         rules: q
             .rule
@@ -119,22 +117,20 @@ fn incident_dto(ctx: &AppCtx, i: &IdsIncident, names: &ClientDirectorySnapshot) 
     })
 }
 
-async fn incidents(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<FilterQ>) -> ApiResult<Response> {
-    let page = q.page.unwrap_or(1).max(1);
-    let page_size = q.page_size.unwrap_or(50).clamp(1, 200);
-    let f = filter_of(&q, q.unacknowledged);
+async fn incidents(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>, Q(q): Q<FilterQ>) -> ApiResult<Response> {
+    let f = filter_of(&w, &q, q.unacknowledged);
     let total: i64 =
         bind_filter!(sqlx::query_scalar(&format!(r#"SELECT COUNT(*)::bigint FROM "IdsIncidents" WHERE {FILTER}"#)), f).fetch_one(&ctx.db).await?;
     let rows = bind_filter!(
         sqlx::query_as::<_, IdsIncident>(&format!(r#"SELECT * FROM "IdsIncidents" WHERE {FILTER} ORDER BY "FirstSeenAt" DESC, "Id" DESC OFFSET $8 LIMIT $9"#)),
         f
     )
-    .bind((page - 1) * page_size)
-    .bind(page_size)
+    .bind(p.offset())
+    .bind(p.size)
     .fetch_all(&ctx.db)
     .await?;
     let names = ctx.clients.get().await;
-    ok(json!({ "items": rows.iter().map(|r| incident_dto(&ctx, r, &names)).collect::<Vec<_>>(), "total": total, "page": page, "pageSize": page_size }))
+    ok(p.wrap(rows.iter().map(|r| incident_dto(&ctx, r, &names)).collect(), total))
 }
 
 async fn load(ctx: &AppCtx, id: i64) -> anyhow::Result<Option<IdsIncident>> {
@@ -171,8 +167,8 @@ async fn acknowledge(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Pa
     ok(incident_dto(&ctx, &r, &names))
 }
 
-async fn acknowledge_matching(State(ctx): State<AppCtx>, Admin(user): Admin, Q(q): Q<FilterQ>) -> ApiResult<Response> {
-    let f = filter_of(&q, true);
+async fn acknowledge_matching(State(ctx): State<AppCtx>, Admin(user): Admin, w: Window, Q(q): Q<FilterQ>) -> ApiResult<Response> {
+    let f = filter_of(&w, &q, true);
     let n = bind_filter!(
         sqlx::query(&format!(r#"UPDATE "IdsIncidents" SET "AcknowledgedAt" = $8, "AcknowledgedBy" = $9 WHERE {FILTER}"#)),
         f
@@ -192,10 +188,10 @@ async fn purge(State(ctx): State<AppCtx>, Admin(user): Admin, Q(q): Q<FilterQ>) 
     ok(n)
 }
 
-async fn summary(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<FilterQ>) -> ApiResult<Response> {
-    let hours = q.hours.unwrap_or(24).clamp(1, MAX_HOURS);
+async fn summary(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiResult<Response> {
+    let hours = w.hours;
     let now = Utc::now();
-    let since = now - Duration::hours(hours);
+    let since = w.since;
     let open: Vec<(i32, i64)> =
         sqlx::query_as(r#"SELECT "Severity", COUNT(*)::bigint FROM "IdsIncidents" WHERE "ResolvedAt" IS NULL GROUP BY "Severity""#).fetch_all(&ctx.db).await?;
     let (count, unack): (i64, i64) = sqlx::query_as(
@@ -222,7 +218,7 @@ async fn summary(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<FilterQ>) -> Api
             .bind(since)
             .fetch_all(&ctx.db)
             .await?;
-    let bucket = if hours <= 48 { 3600 } else if hours <= 24 * 14 { 6 * 3600 } else { 86400 };
+    let bucket = if hours <= 48.0 { 3600 } else if hours <= 24.0 * 14.0 { 6 * 3600 } else { 86400 };
     let floor = |t: chrono::DateTime<Utc>| t.timestamp() - t.timestamp().rem_euclid(bucket);
     let mut buckets: HashMap<i64, (i64, i64, i64)> = HashMap::new();
     for (t, s) in starts {
@@ -481,10 +477,6 @@ fn describe(s: &IdsSuppression) -> String {
     parts.join(", ")
 }
 
-fn problem(title: String) -> ApiError {
-    ApiError::bad_request_json(json!({ "type": "https://tools.ietf.org/html/rfc9110#section-15.5.1", "title": title, "status": 400 }))
-}
-
 async fn acknowledge_matching_mute(ctx: &AppCtx, s: &IdsSuppression, user: Option<String>, now: chrono::DateTime<Utc>) -> anyhow::Result<()> {
     let mute = IdsMute::compile(s.clone());
     let open = sqlx::query_as::<_, IdsIncident>(r#"SELECT * FROM "IdsIncidents" WHERE "ResolvedAt" IS NULL AND "AcknowledgedAt" IS NULL"#).fetch_all(&ctx.db).await?;
@@ -548,7 +540,7 @@ async fn create_suppression(State(ctx): State<AppCtx>, Admin(user): Admin, Body(
         created_at: now,
         expires_at: None,
     };
-    apply(&ctx, &mut s, &d, now).map_err(problem)?;
+    apply(&ctx, &mut s, &d, now).map_err(ApiError::problem)?;
     save_suppression(&ctx, &s, true).await?;
     if d.acknowledge_open {
         acknowledge_matching_mute(&ctx, &s, current_user(&user), now).await?;
@@ -564,7 +556,7 @@ async fn update_suppression(State(ctx): State<AppCtx>, Admin(user): Admin, Path(
         return Err(ApiError::NotFound);
     };
     let now = Utc::now();
-    apply(&ctx, &mut s, &d, now).map_err(problem)?;
+    apply(&ctx, &mut s, &d, now).map_err(ApiError::problem)?;
     save_suppression(&ctx, &s, false).await?;
     if d.acknowledge_open {
         acknowledge_matching_mute(&ctx, &s, current_user(&user), now).await?;
@@ -616,7 +608,7 @@ async fn set_feed(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<
     if !FEEDS.iter().any(|f| f.id == id) {
         return Err(ApiError::NotFound);
     }
-    upsert_setting(&ctx.db, &setting_key(&id), if q.enabled { "true" } else { "false" }).await?;
+    settings::upsert_bool(&ctx.db, &setting_key(&id), q.enabled).await?;
     audit(&ctx, &user, "Update", "ThreatIntelFeed", Some(id.clone()), Some(if q.enabled { "Enabled" } else { "Disabled" }.into())).await?;
     ctx.ext.ids.intel.set_enabled(&id, q.enabled);
     ctx.ext.ids.intel.request_refresh(false);
@@ -635,9 +627,9 @@ async fn set_auth_key(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Bo
         return Err(ApiError::bad_request_json(json!({ "error": "An abuse.ch Auth-Key consists of letters and digits only" })));
     }
     if v.is_empty() {
-        sqlx::query(r#"DELETE FROM "AppSettings" WHERE "Key" = $1"#).bind(ABUSECH_AUTH_KEY_SETTING).execute(&ctx.db).await?;
+        settings::delete(&ctx.db, ABUSECH_AUTH_KEY_SETTING).await?;
     } else {
-        upsert_setting(&ctx.db, ABUSECH_AUTH_KEY_SETTING, &ctx.creds.protect(&v)).await?;
+        settings::upsert(&ctx.db, ABUSECH_AUTH_KEY_SETTING, &ctx.creds.protect(&v)).await?;
     }
     audit(&ctx, &user, "Update", "ThreatIntelFeed", Some("abuse.ch".into()), Some(if v.is_empty() { "Auth-Key removed" } else { "Auth-Key set" }.into())).await?;
     ctx.ext.ids.intel.set_auth_key(&v);
@@ -651,9 +643,8 @@ async fn refresh_feeds(State(ctx): State<AppCtx>, _a: Admin) -> Response {
 }
 
 async fn get_settings(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> {
-    let v: Option<String> = sqlx::query_scalar(r#"SELECT "Value" FROM "AppSettings" WHERE "Key" = 'ids.addressLists'"#).fetch_optional(&ctx.db).await?;
-    let patterns: Vec<String> = match v.filter(|v| !v.trim().is_empty()) {
-        Some(v) => v.split(',').map(str::trim).filter(|x| !x.is_empty()).map(str::to_string).collect(),
+    let patterns = match settings::get_list(&ctx.db, ADDRESS_LISTS_SETTING).await? {
+        Some(p) => p,
         None => ctx.ext.ids.rules.current().params(rule_ids::ADDRESS_LIST).strings("patterns").to_vec(),
     };
     ok(json!({ "addressListPatterns": patterns }))
@@ -675,9 +666,9 @@ async fn update_settings(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d):
     }
     let value = patterns.join(",");
     if value.chars().count() > 500 {
-        return Err(problem("Too many address-list patterns".into()));
+        return Err(ApiError::problem("Too many address-list patterns"));
     }
-    upsert_setting(&ctx.db, "ids.addressLists", &value).await?;
+    settings::upsert(&ctx.db, ADDRESS_LISTS_SETTING, &value).await?;
     audit(&ctx, &user, "Update", "IdsSettings", None, Some(format!("Address lists: {value}"))).await?;
     let shown = if patterns.is_empty() { ctx.ext.ids.rules.current().params(rule_ids::ADDRESS_LIST).strings("patterns").to_vec() } else { patterns };
     ok(json!({ "addressListPatterns": shown }))

@@ -1,18 +1,106 @@
-//! Hourly data retention purge + TimescaleDB retention policy sync (DataRetentionService.cs).
+//! Data retention: the registry of retention settings, the hourly purge and the TimescaleDB
+//! retention policy sync (DataRetentionService.cs).
+//!
+//! [`Retention`] is the single source for a setting's key, its default and what it purges; the
+//! settings API, the manual purge and the hourly job all read from it.
 
+use std::collections::HashMap;
 use std::time::Duration as StdDuration;
 
 use chrono::{Duration, Utc};
+use sqlx::PgPool;
 
-use crate::api::settings::parse_days;
+use crate::models::Ts;
+use crate::services::settings;
 use crate::state::AppCtx;
 
-const HYPERTABLES: &[(&str, &str, i32)] = &[
-    ("TrafficEntries", "retention.traffic.days", 14),
-    ("DeviceMetrics", "retention.deviceMetrics.days", 30),
-    ("LatencyMeasurements", "retention.latency.days", 30),
-    ("DnsQueries", "retention.dnsQueries.days", 30),
-];
+/// Rows of `table` older than the retention window by `column` (plus an optional extra condition).
+pub struct PurgeTarget {
+    pub table: &'static str,
+    pub column: &'static str,
+    pub condition: &'static str,
+}
+
+/// A "keep N days" setting.
+pub struct Retention {
+    pub key: &'static str,
+    pub default_days: i32,
+    /// What expires; `None` when the setting governs an in-memory buffer or an expiry date.
+    pub target: Option<PurgeTarget>,
+}
+
+const fn retention(key: &'static str, default_days: i32, table: &'static str, column: &'static str) -> Retention {
+    Retention { key, default_days, target: Some(PurgeTarget { table, column, condition: "" }) }
+}
+
+// Defaults match the rows the migrations seed (20260425000000_AddRetentionSettings and later).
+pub const DEVICE_METRICS: Retention = retention("retention.deviceMetrics.days", 30, "DeviceMetrics", "Timestamp");
+pub const LATENCY: Retention = retention("retention.latency.days", 30, "LatencyMeasurements", "Timestamp");
+pub const TRAFFIC: Retention = retention("retention.traffic.days", 14, "TrafficEntries", "Timestamp");
+pub const GEO_TRAFFIC: Retention = retention("retention.geoTraffic.days", 30, "GeoTrafficSummaries", "BucketTime");
+pub const ARP_ENTRIES: Retention = retention("retention.arpEntries.days", 7, "ArpEntries", "LastSeenAt");
+pub const CLIENT_SESSIONS: Retention = retention("retention.clientSessions.days", 30, "ClientSessions", "ConnectedAt");
+pub const DNS_QUERIES: Retention = retention("retention.dnsQueries.days", 30, "DnsQueries", "Timestamp");
+pub const WATCHDOG_CHECKS: Retention = retention("retention.watchdogChecks.days", 30, "WatchdogChecks", "Timestamp");
+pub const WATCHDOG_EVENTS: Retention = retention("retention.watchdogEvents.days", 365, "WatchdogEvents", "Timestamp");
+pub const IDS: Retention = Retention {
+    key: "retention.ids.days",
+    default_days: 90,
+    target: Some(PurgeTarget { table: "IdsIncidents", column: "LastSeenAt", condition: r#""ResolvedAt" IS NOT NULL"# }),
+};
+/// Router log ring buffer (in memory).
+pub const LOGS: Retention = Retention { key: "retention.logs.days", default_days: 30, target: None };
+/// Lifetime given to a fetched icon (rows expire by their own `ExpiresAt`).
+pub const ICON_CACHE: Retention = Retention { key: "retention.iconCache.days", default_days: 30, target: None };
+
+/// TimescaleDB drops old chunks of these itself; the hourly job only keeps the policy in sync.
+const HYPERTABLES: [&Retention; 4] = [&TRAFFIC, &DEVICE_METRICS, &LATENCY, &DNS_QUERIES];
+/// Purged row by row every hour.
+const HOURLY: [&Retention; 6] = [&GEO_TRAFFIC, &ARP_ENTRIES, &CLIENT_SESSIONS, &WATCHDOG_CHECKS, &WATCHDOG_EVENTS, &IDS];
+
+impl Retention {
+    /// Configured days from a settings map; missing, unparsable or non-positive values fall back to the default.
+    pub fn days(&self, s: &HashMap<String, String>) -> i32 {
+        parse_days(s.get(self.key).map(String::as_str)).unwrap_or(self.default_days)
+    }
+
+    pub async fn load_days(&self, db: &PgPool) -> i32 {
+        settings::get(db, self.key).await.ok().flatten().and_then(|v| parse_days(Some(&v))).unwrap_or(self.default_days)
+    }
+
+    pub fn cutoff(&self, s: &HashMap<String, String>, now: Ts) -> Ts {
+        now - Duration::days(self.days(s) as i64)
+    }
+
+    /// Deletes rows older than `cutoff` (all rows when `None`). Settings without a table delete nothing.
+    pub async fn purge(&self, db: &PgPool, cutoff: Option<Ts>) -> anyhow::Result<u64> {
+        let Some(t) = &self.target else { return Ok(0) };
+        let mut conds: Vec<String> = vec![];
+        if cutoff.is_some() {
+            conds.push(format!(r#""{}" < $1"#, t.column));
+            if !t.condition.is_empty() {
+                conds.push(t.condition.to_string());
+            }
+        }
+        let filter = if conds.is_empty() { String::new() } else { format!(" WHERE {}", conds.join(" AND ")) };
+        let sql = format!(r#"DELETE FROM "{}"{filter}"#, t.table);
+        let q = sqlx::query(&sql);
+        let q = match cutoff {
+            Some(c) => q.bind(c),
+            None => q,
+        };
+        Ok(q.execute(db).await?.rows_affected())
+    }
+
+    /// Purges by the configured window.
+    pub async fn purge_expired(&self, db: &PgPool, s: &HashMap<String, String>, now: Ts) -> anyhow::Result<u64> {
+        self.purge(db, Some(self.cutoff(s, now))).await
+    }
+}
+
+fn parse_days(v: Option<&str>) -> Option<i32> {
+    v.and_then(|v| v.trim().parse().ok()).filter(|d| *d > 0)
+}
 
 pub async fn run(ctx: AppCtx) {
     tokio::time::sleep(StdDuration::from_secs(30)).await;
@@ -24,53 +112,68 @@ pub async fn run(ctx: AppCtx) {
     }
 }
 
+async fn sync_policy(db: &PgPool, table: &str, days: i32) -> anyhow::Result<()> {
+    let current: i32 = sqlx::query_scalar(
+        r#"SELECT COALESCE((
+                SELECT FLOOR(EXTRACT(EPOCH FROM (config->>'drop_after')::interval) / 86400)::int
+                FROM timescaledb_information.jobs
+                WHERE hypertable_name = $1 AND proc_name = 'policy_retention'
+                ORDER BY job_id DESC LIMIT 1
+            ), 0) AS "Value""#,
+    )
+    .bind(table)
+    .fetch_one(db)
+    .await?;
+    if current == days {
+        return Ok(());
+    }
+    sqlx::query(&format!(r#"SELECT remove_retention_policy('"{table}"', if_exists => true);"#)).execute(db).await?;
+    sqlx::query(&format!(r#"SELECT add_retention_policy('"{table}"', INTERVAL '{days} days', if_not_exists => true);"#)).execute(db).await?;
+    tracing::info!("Updated retention policy for {table}: {current}d → {days}d");
+    Ok(())
+}
+
 async fn purge(ctx: &AppCtx) -> anyhow::Result<()> {
-    let s = crate::api::all_settings(&ctx.db).await?;
-    for (table, key, def) in HYPERTABLES {
-        let days = parse_days(&s, key, *def);
-        let r: anyhow::Result<()> = async {
-            let current: i32 = sqlx::query_scalar(
-                r#"SELECT COALESCE((
-                        SELECT FLOOR(EXTRACT(EPOCH FROM (config->>'drop_after')::interval) / 86400)::int
-                        FROM timescaledb_information.jobs
-                        WHERE hypertable_name = $1 AND proc_name = 'policy_retention'
-                        ORDER BY job_id DESC LIMIT 1
-                    ), 0) AS "Value""#,
-            )
-            .bind(table)
-            .fetch_one(&ctx.db)
-            .await?;
-            if current == days {
-                return Ok(());
-            }
-            sqlx::query(&format!(r#"SELECT remove_retention_policy('"{table}"', if_exists => true);"#)).execute(&ctx.db).await?;
-            sqlx::query(&format!(r#"SELECT add_retention_policy('"{table}"', INTERVAL '{days} days', if_not_exists => true);"#)).execute(&ctx.db).await?;
-            tracing::info!("Updated retention policy for {table}: {current}d → {days}d");
-            Ok(())
-        }
-        .await;
-        if let Err(e) = r {
-            tracing::debug!("Could not sync retention policy for {table} — TimescaleDB may not be active: {e}");
+    let s = settings::all(&ctx.db).await?;
+    for r in HYPERTABLES {
+        let Some(t) = &r.target else { continue };
+        if let Err(e) = sync_policy(&ctx.db, t.table, r.days(&s)).await {
+            tracing::debug!("Could not sync retention policy for {} — TimescaleDB may not be active: {e}", t.table);
         }
     }
     let now = Utc::now();
-    let c = |k: &str, d: i32| now - Duration::days(parse_days(&s, k, d) as i64);
-    let del = |sql: &'static str, t: chrono::DateTime<Utc>| {
-        let db = ctx.db.clone();
-        async move { anyhow::Ok(sqlx::query(sql).bind(t).execute(&db).await?.rows_affected()) }
-    };
-    let g = del(r#"DELETE FROM "GeoTrafficSummaries" WHERE "BucketTime" < $1"#, c("retention.geoTraffic.days", 30)).await?;
-    let a = del(r#"DELETE FROM "ArpEntries" WHERE "LastSeenAt" < $1"#, c("retention.arpEntries.days", 7)).await?;
-    let wc = del(r#"DELETE FROM "WatchdogChecks" WHERE "Timestamp" < $1"#, c("retention.watchdogChecks.days", 30)).await?;
-    let we = del(r#"DELETE FROM "WatchdogEvents" WHERE "Timestamp" < $1"#, c("retention.watchdogEvents.days", 365)).await?;
-    let ids = del(r#"DELETE FROM "IdsIncidents" WHERE "LastSeenAt" < $1 AND "ResolvedAt" IS NOT NULL"#, c("retention.ids.days", 90)).await?;
-    del(r#"DELETE FROM "IdsSuppressions" WHERE "ExpiresAt" IS NOT NULL AND "ExpiresAt" < $1"#, now).await?;
-    let i = del(r#"DELETE FROM "IconCacheEntries" WHERE "ExpiresAt" < $1"#, now).await?;
-    let total = g + a + i + wc + we + ids;
-    if total > 0 {
-        tracing::info!(
-            "Data retention purge: deleted {g} geo, {a} ARP, {i} icon cache, {wc} watchdog checks, {we} watchdog events, {ids} IDS incidents ({total} total)"
-        );
+    let mut deleted = vec![];
+    for r in HOURLY {
+        let n = r.purge_expired(&ctx.db, &s, now).await?;
+        if let (Some(t), true) = (&r.target, n > 0) {
+            deleted.push(format!("{n} {}", t.table));
+        }
+    }
+    sqlx::query(r#"DELETE FROM "IdsSuppressions" WHERE "ExpiresAt" IS NOT NULL AND "ExpiresAt" < $1"#).bind(now).execute(&ctx.db).await?;
+    let icons = sqlx::query(r#"DELETE FROM "IconCacheEntries" WHERE "ExpiresAt" < $1"#).bind(now).execute(&ctx.db).await?.rows_affected();
+    if icons > 0 {
+        deleted.push(format!("{icons} IconCacheEntries"));
+    }
+    if !deleted.is_empty() {
+        tracing::info!("Data retention purge: deleted {}", deleted.join(", "));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn days_falls_back_to_default_for_missing_or_invalid_values() {
+        let s = HashMap::from([
+            (TRAFFIC.key.to_string(), " 21 ".to_string()),
+            (LATENCY.key.to_string(), "0".to_string()),
+            (ARP_ENTRIES.key.to_string(), "abc".to_string()),
+        ]);
+        assert_eq!(TRAFFIC.days(&s), 21);
+        assert_eq!(LATENCY.days(&s), 30);
+        assert_eq!(ARP_ENTRIES.days(&s), 7);
+        assert_eq!(GEO_TRAFFIC.days(&s), 30);
+    }
 }

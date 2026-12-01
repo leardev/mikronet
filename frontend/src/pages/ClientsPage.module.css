@@ -1039,66 +1039,6 @@
   min-width: 0;
 }
 
-.portBadge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 20px;
-  min-width: 30px;
-  padding: 0 8px;
-  border-radius: 999px;
-  border: 1px solid rgba(77, 166, 255, 0.35);
-  background: rgba(77, 166, 255, 0.12);
-  color: #8fc6ff;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
-.protocolBadge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border-default);
-  background: var(--bg-base);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  line-height: 1;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.portBadgeTcp {
-  border-color: rgba(77, 166, 255, 0.35);
-  background: rgba(77, 166, 255, 0.12);
-  color: #8fc6ff;
-}
-
-.portBadgeUdp {
-  border-color: rgba(0, 179, 115, 0.35);
-  background: rgba(0, 179, 115, 0.12);
-  color: #57d7a3;
-}
-
-.portBadgeMixed {
-  border-color: rgba(245, 166, 35, 0.35);
-  background: rgba(245, 166, 35, 0.12);
-  color: #f8bf59;
-}
-
-.portBadgeNeutral {
-  border-color: rgba(158, 163, 173, 0.3);
-  background: rgba(158, 163, 173, 0.1);
-  color: var(--text-secondary);
-}
-
 .destCardDomain {
   font-size: 13px;
   font-weight: 500;

@@ -1,7 +1,6 @@
 //! Shared, cached MAC/IP → client index.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -11,6 +10,7 @@ use sqlx::{FromRow, PgPool};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::models::Ts;
+use crate::services::net::normalize_ip;
 
 #[derive(Debug, Clone)]
 pub struct ClientIdentity {
@@ -43,21 +43,6 @@ pub struct ClientDirectorySnapshot {
     by_ip: HashMap<String, Arc<ClientIdentity>>,
     /// Insertion order of addresses (for Addresses enumeration)
     addresses: Vec<(String, Arc<ClientIdentity>)>,
-}
-
-pub fn normalize_ip(ip: &str) -> Option<String> {
-    let mut text = ip.trim();
-    if let Some(z) = text.find('%') {
-        text = &text[..z];
-    }
-    let addr: IpAddr = text.parse().ok()?;
-    Some(match addr {
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => v4.to_string(),
-            None => v6.to_string(),
-        },
-        v4 => v4.to_string(),
-    })
 }
 
 pub fn is_placeholder_mac(mac: &str) -> bool {

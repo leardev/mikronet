@@ -2,9 +2,10 @@ import { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { api, type ClientDto, type ClientUpdateDto } from '../api';
 import { Card, EmptyState, Button, SourceBadge, SkeletonTable, Skeleton, SearchInput, Tabs, Select, LiveNumber } from '../components/ui';
+import { PortProtocolBadge } from '../components/PortProtocolBadge';
 import { DeviceIcon, ALL_ICONS, effectiveIcon } from '../components/DeviceIcon';
 import { ClientIcon } from '../components/ClientIcon';
-import { formatBytes, formatBitsPerSec, formatUptime, formatShare } from '../utils';
+import { formatBytes, formatBitsPerSec, formatDurationBetween, formatRelative, formatUptime, formatShare } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiAccountMultiple, mdiArrowDown, mdiArrowUp, mdiEthernet, mdiWifi, mdiClock, mdiPulse, mdiEarth, mdiHistory } from '@mdi/js';
 import { AppIcon, DestinationIcon, VendorIcon, AsnIcon } from '../components/AppIcons';
@@ -31,7 +32,7 @@ function LiveTimeAgo({ dateStr }: { dateStr: string }) {
     const id = setInterval(() => setTick(t => t + 1), interval);
     return () => clearInterval(id);
   }, [dateStr]);
-  return <>{timeAgo(dateStr)}</>;
+  return <>{formatRelative(dateStr)}</>;
 }
 
 
@@ -59,33 +60,6 @@ function macTail(mac: string, length = 10): string {
 
 type DetailTab = 'overview' | 'traffic' | 'destinations' | 'sessions';
 
-/** Format a duration from firstSeen to lastSeen as a human-readable string */
-function formatConnectionDuration(firstSeen: string, lastSeen: string): string {
-  const ms = new Date(lastSeen).getTime() - new Date(firstSeen).getTime();
-  if (ms < 0) return '—';
-  const seconds = Math.floor(ms / 1000);
-  const d = Math.floor(seconds / 86400);
-  const h = Math.floor((seconds % 86400) / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  if (d > 0) return `${d}d ${h}h ${m}m`;
-  if (h > 0) return `${h}h ${m}m`;
-  return `${m}m`;
-}
-
-/** Format a timestamp as relative time ago */
-function timeAgo(dateStr: string): string {
-  const ms = Date.now() - new Date(dateStr).getTime();
-  if (ms < 0) return 'just now';
-  const seconds = Math.floor(ms / 1000);
-  if (seconds < 60) return `${seconds}s ago`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ${minutes % 60}m ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ${hours % 24}h ago`;
-}
-
 /** Derive WiFi experience label from signal (dBm) */
 function getExperience(signal: number | null): string | null {
   if (signal === null) return null;
@@ -112,29 +86,6 @@ function formatChannel(ch: number | null): string | null {
   if (ch >= 32 && ch <= 177) band = '5 GHz';
   else if (ch > 177) band = '6 GHz';
   return `${ch} (${band})`;
-}
-
-function formatPortLabel(port: number | null, protocol: string | null): string | null {
-  if (port === null || port <= 0) return null;
-  const normalizedProtocol = protocol?.toLowerCase();
-  if (normalizedProtocol === 'icmp' || normalizedProtocol === 'icmpv6') return null;
-  return `${port}`;
-}
-
-function getPortBadgeClass(protocol: string | null): string {
-  const normalizedProtocol = protocol?.toLowerCase();
-  if (normalizedProtocol?.includes('tcp') && normalizedProtocol.includes('udp')) return styles.portBadgeMixed;
-  if (normalizedProtocol === 'tcp') return styles.portBadgeTcp;
-  if (normalizedProtocol === 'udp') return styles.portBadgeUdp;
-  return styles.portBadgeNeutral;
-}
-
-function formatProtocolLabel(protocol: string | null): string | null {
-  if (!protocol) return null;
-  const normalizedProtocol = protocol.trim().toLowerCase();
-  if (!normalizedProtocol) return null;
-  if (normalizedProtocol.includes('tcp') && normalizedProtocol.includes('udp')) return 'TCP/UDP';
-  return normalizedProtocol.toUpperCase();
 }
 
 /** True when any wireless indicator is present; null isWired without WiFi metadata → wired. */
@@ -539,7 +490,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
             </div>
             <div className={styles.summaryCard}>
               <span className={styles.summaryLabel}>Known Duration</span>
-              <span className={styles.summaryValue}>{formatConnectionDuration(client.firstSeenAt, client.lastSeenAt)}</span>
+              <span className={styles.summaryValue}>{formatDurationBetween(client.firstSeenAt, client.lastSeenAt)}</span>
             </div>
           </div>
 
@@ -618,7 +569,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
               </div>
               <div className={styles.detailGridItem}>
                 <span className={styles.detailGridLabel}>Known Duration</span>
-                <span className={styles.detailGridValue}>{formatConnectionDuration(client.firstSeenAt, client.lastSeenAt)}</span>
+                <span className={styles.detailGridValue}>{formatDurationBetween(client.firstSeenAt, client.lastSeenAt)}</span>
               </div>
             </div>
           </div>
@@ -786,8 +737,6 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                         <div className={styles.destListCompact}>
                           {a.topDestinations.slice(0, 4).map((d, i) => {
                             const domain = d.domain;
-                            const portLabel = formatPortLabel(d.port, d.protocol);
-                            const protocolLabel = formatProtocolLabel(d.protocol);
                             return (
                               <div key={i} className={styles.destRowCompact}>
                                 <div className={styles.destRowInfo}>
@@ -796,8 +745,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                                   <span className={styles.destRowTotal}>{formatBytes(d.rxBytes + d.txBytes)}</span>
                                 </div>
                                 <div className={styles.destRowDetail}>
-                                  {protocolLabel && <span className={`${styles.protocolBadge} ${getPortBadgeClass(d.protocol)}`}>{protocolLabel}</span>}
-                                  {portLabel && <span className={`${styles.portBadge} ${getPortBadgeClass(d.protocol)}`}>{portLabel}</span>}
+                                  <PortProtocolBadge protocol={d.protocol} port={d.port} />
                                   {d.ip && domain && <span className={styles.destRowIpInline} title={d.ip}>{d.ip}</span>}
                                   <span className={styles.destRowBytes}>
                                     <span className={styles.download}>↓{formatBytes(d.rxBytes)}</span>
@@ -856,12 +804,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                   <div className={styles.portSummaryList}>
                     {portBreakdown.map((port) => (
                       <div key={`${port.port}:${port.protocol ?? ''}`} className={styles.portSummaryItem}>
-                        {formatProtocolLabel(port.protocol) && (
-                          <span className={`${styles.protocolBadge} ${getPortBadgeClass(port.protocol)}`}>
-                            {formatProtocolLabel(port.protocol)}
-                          </span>
-                        )}
-                        <span className={`${styles.portBadge} ${getPortBadgeClass(port.protocol)}`}>{formatPortLabel(port.port, port.protocol)}</span>
+                        <PortProtocolBadge protocol={port.protocol} port={port.port} />
                         <span className={styles.portSummaryBytes}>{formatBytes(port.totalBytes)}</span>
                       </div>
                     ))}
@@ -876,8 +819,6 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                   const maxTotal = trafficData.topDestinations[0].rxBytes + trafficData.topDestinations[0].txBytes;
                   const pct = maxTotal > 0 ? (total / maxTotal) * 100 : 0;
                   const rxPct = total > 0 ? (d.rxBytes / total) * 100 : 50;
-                  const portLabel = formatPortLabel(d.port, d.protocol);
-                  const protocolLabel = formatProtocolLabel(d.protocol);
                   return (
                     <div key={i} className={styles.destCard}>
                       <div className={styles.destCardHeader}>
@@ -914,8 +855,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                             {category.name}
                           </span>
                         )}
-                        {protocolLabel && <span className={`${styles.protocolBadge} ${getPortBadgeClass(d.protocol)}`}>{protocolLabel}</span>}
-                        {portLabel && <span className={`${styles.portBadge} ${getPortBadgeClass(d.protocol)}`}>Port {portLabel}</span>}
+                        <PortProtocolBadge protocol={d.protocol} port={d.port} portPrefix="Port " />
                         {d.asn && <span className={styles.destMetaChip} title={d.asn}><AsnIcon asName={d.asn} size={11} />{d.asn}</span>}
                       </div>
                       <div className={styles.destCardStats}>
@@ -952,8 +892,8 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
                   const earlierHost = sessions[i + 1]?.hostname;
                   const machineChanged = !!s.hostname && !!earlierHost && s.hostname.toLowerCase() !== earlierHost.toLowerCase();
                   const duration = s.disconnectedAt
-                    ? formatConnectionDuration(s.connectedAt, s.disconnectedAt)
-                    : formatConnectionDuration(s.connectedAt, new Date().toISOString());
+                    ? formatDurationBetween(s.connectedAt, s.disconnectedAt)
+                    : formatDurationBetween(s.connectedAt, new Date().toISOString());
                   const isActive = !s.disconnectedAt;
                   return (
                     <div key={s.id} className={styles.sessionItem}>

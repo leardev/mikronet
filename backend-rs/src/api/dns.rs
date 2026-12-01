@@ -1,22 +1,22 @@
 //! /api/v1/dns
 
 use std::collections::{HashMap, HashSet};
-use std::net::IpAddr;
 use std::time::Duration as StdDuration;
 
 use axum::Router;
 use axum::extract::State;
 use axum::response::Response;
 use axum::routing::get;
-use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::api::Q;
+use crate::api::query::{Paging, Window};
 use crate::auth::Viewer;
 use crate::error::{ApiError, ApiResult, no_content, ok};
 use crate::models::Ts;
 use crate::polling::routeros_client::{Row, RouterOsClient};
+use crate::services::net::normalize_ip;
 use crate::state::AppCtx;
 
 pub fn routes() -> Router<AppCtx> {
@@ -32,23 +32,6 @@ pub fn routes() -> Router<AppCtx> {
         .route("/api/v1/dns/domain-info", get(domain_info))
 }
 
-fn since(hours: f64) -> Ts {
-    Utc::now() - Duration::milliseconds((hours * 3_600_000.0) as i64)
-}
-
-fn d24() -> f64 {
-    24.0
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PageQ {
-    #[serde(default = "d24")]
-    hours: f64,
-    page: Option<i64>,
-    page_size: Option<i64>,
-}
-
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct DnsStatsDto {
@@ -58,12 +41,12 @@ struct DnsStatsDto {
     queries_per_minute: f64,
 }
 
-async fn stats(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<PageQ>) -> ApiResult<Response> {
-    let key = format!("dns:stats:{}h", q.hours as i64);
+async fn stats(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiResult<Response> {
+    let key = format!("dns:stats:{}h", w.hours);
     if let Some(c) = ctx.ext.cache.get::<DnsStatsDto>(&key) {
         return ok(c);
     }
-    let s = since(q.hours);
+    let s = w.since;
     let (total, clients, domains): (i64, i32, i32) = sqlx::query_as(
         r#"SELECT
             (SELECT COUNT(*) FROM "DnsQueries" WHERE "Timestamp" >= $1)::bigint AS "Total",
@@ -73,15 +56,13 @@ async fn stats(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<PageQ>) -> ApiResu
     .bind(s)
     .fetch_one(&ctx.db)
     .await?;
-    let minutes = (q.hours * 60.0).max(1.0);
+    let minutes = (w.hours * 60.0).max(1.0);
     let r = DnsStatsDto { total_queries: total, unique_clients: clients, unique_domains: domains, queries_per_minute: total as f64 / minutes };
     ctx.ext.cache.set(key, r.clone(), StdDuration::from_secs(30));
     ok(r)
 }
 
-async fn top_domains(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<PageQ>) -> ApiResult<Response> {
-    let page = q.page.unwrap_or(1);
-    let page_size = q.page_size.unwrap_or(50);
+async fn top_domains(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>) -> ApiResult<Response> {
     let rows: Vec<(String, i64, i32, Ts, i64)> = sqlx::query_as(
         r#"WITH pairs AS (
                 SELECT "Domain", "ClientIp", COUNT(*) AS cnt, MAX("Timestamp") AS last_seen
@@ -94,9 +75,9 @@ async fn top_domains(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<PageQ>) -> A
             SELECT "Domain", "QueryCount", "ClientCount", "LastSeen", CAST(COUNT(*) OVER () AS BIGINT) AS "TotalCount"
             FROM per_domain ORDER BY "QueryCount" DESC LIMIT $2 OFFSET $3"#,
     )
-    .bind(since(q.hours))
-    .bind(page_size)
-    .bind((page - 1) * page_size)
+    .bind(w.since)
+    .bind(p.size)
+    .bind(p.offset())
     .fetch_all(&ctx.db)
     .await?;
     let total = rows.first().map(|r| r.4).unwrap_or(0);
@@ -104,30 +85,9 @@ async fn top_domains(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<PageQ>) -> A
         .into_iter()
         .map(|(d, c, cc, l, _)| json!({ "domain": d, "queryCount": c, "clientCount": cc, "lastSeen": l }))
         .collect();
-    ok(json!({ "items": items, "totalCount": total, "page": page, "pageSize": page_size }))
+    ok(p.wrap(items, total))
 }
 
-pub fn normalize_ip_key(raw: Option<&str>) -> Option<String> {
-    let mut t = raw?.trim();
-    if t.is_empty() {
-        return None;
-    }
-    if let Some(i) = t.find('/') {
-        if i > 0 {
-            t = &t[..i];
-        }
-    }
-    if let Some(i) = t.find('%') {
-        if i > 0 {
-            t = &t[..i];
-        }
-    }
-    if t.starts_with('[') && t.ends_with(']') && t.len() > 2 {
-        t = &t[1..t.len() - 1];
-    }
-    let ip: IpAddr = t.parse().ok()?;
-    Some(ip.to_string().to_lowercase())
-}
 
 struct DeviceAddresses {
     key: String,
@@ -139,17 +99,17 @@ async fn ip_to_device(ctx: &AppCtx) -> anyhow::Result<HashMap<String, std::sync:
         sqlx::query_as(r#"SELECT "MacAddress","IpAddress","Ipv6Address","LinkLocalIpv6" FROM "Clients""#).fetch_all(&ctx.db).await?;
     let mut map = HashMap::new();
     for (mac, ip4, ip6, ll) in rows {
-        let ipv4 = normalize_ip_key(ip4.as_deref());
+        let ipv4 = ip4.as_deref().and_then(normalize_ip);
         let d = std::sync::Arc::new(DeviceAddresses { key: mac.to_uppercase(), ipv4: ipv4.clone() });
         if let Some(v) = ipv4 {
             map.entry(v).or_insert_with(|| d.clone());
         }
-        if let Some(v) = normalize_ip_key(ll.as_deref()) {
+        if let Some(v) = ll.as_deref().and_then(normalize_ip) {
             map.entry(v).or_insert_with(|| d.clone());
         }
         if let Some(v6) = ip6 {
             for a in v6.split(',').filter(|x| !x.is_empty()) {
-                if let Some(v) = normalize_ip_key(Some(a)) {
+                if let Some(v) = normalize_ip(a) {
                     map.entry(v).or_insert_with(|| d.clone());
                 }
             }
@@ -158,10 +118,8 @@ async fn ip_to_device(ctx: &AppCtx) -> anyhow::Result<HashMap<String, std::sync:
     Ok(map)
 }
 
-async fn top_clients(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<PageQ>) -> ApiResult<Response> {
-    let page = q.page.unwrap_or(1);
-    let page_size = q.page_size.unwrap_or(20);
-    let s = since(q.hours);
+async fn top_clients(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<20>) -> ApiResult<Response> {
+    let s = w.since;
     let per_ip: Vec<(String, i64, i32, Ts)> = sqlx::query_as(
         r#"WITH pairs AS (
                 SELECT "ClientIp", "Domain", COUNT(*) AS cnt, MAX("Timestamp") AS last_seen
@@ -176,7 +134,7 @@ async fn top_clients(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<PageQ>) -> A
     let device_of = ip_to_device(&ctx).await?;
     let mut groups: Vec<(String, Vec<&(String, i64, i32, Ts)>)> = vec![];
     for r in &per_ip {
-        let key = normalize_ip_key(Some(&r.0)).and_then(|ip| device_of.get(&ip).map(|d| d.key.clone())).unwrap_or_else(|| r.0.clone());
+        let key = normalize_ip(&r.0).and_then(|ip| device_of.get(&ip).map(|d| d.key.clone())).unwrap_or_else(|| r.0.clone());
         match groups.iter_mut().find(|(k, _)| *k == key) {
             Some((_, v)) => v.push(r),
             None => groups.push((key, vec![r])),
@@ -198,11 +156,11 @@ async fn top_clients(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<PageQ>) -> A
     let mut merged: Vec<(String, i64, i64, Ts, Vec<String>)> = groups
         .iter()
         .map(|(_, rows)| {
-            let device = normalize_ip_key(Some(&rows[0].0)).and_then(|ip| device_of.get(&ip).cloned());
+            let device = normalize_ip(&rows[0].0).and_then(|ip| device_of.get(&ip).cloned());
             let mut sorted = rows.clone();
             sorted.sort_by(|a, b| {
-                let ia = device.as_ref().is_some_and(|d| normalize_ip_key(Some(&a.0)).is_some_and(|ip| Some(ip) == d.ipv4));
-                let ib = device.as_ref().is_some_and(|d| normalize_ip_key(Some(&b.0)).is_some_and(|ip| Some(ip) == d.ipv4));
+                let ia = device.as_ref().is_some_and(|d| normalize_ip(&a.0).is_some_and(|ip| Some(ip) == d.ipv4));
+                let ib = device.as_ref().is_some_and(|d| normalize_ip(&b.0).is_some_and(|ip| Some(ip) == d.ipv4));
                 ib.cmp(&ia).then(b.1.cmp(&a.1))
             });
             let addresses: Vec<String> = sorted.iter().map(|r| r.0.clone()).collect();
@@ -215,14 +173,11 @@ async fn top_clients(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<PageQ>) -> A
         })
         .collect();
     merged.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let total = merged.len();
-    let items: Vec<_> = merged
+    let rows: Vec<_> = merged
         .into_iter()
-        .skip(((page.max(1) - 1) * page_size).max(0) as usize)
-        .take(page_size.max(0) as usize)
         .map(|(ip, c, d, l, a)| json!({ "clientIp": ip, "queryCount": c, "domainCount": d, "lastSeen": l, "addresses": a }))
         .collect();
-    ok(json!({ "items": items, "totalCount": total, "page": page, "pageSize": page_size }))
+    ok(p.slice(rows))
 }
 
 fn parse_client_list(client: &str) -> Vec<String> {
@@ -240,10 +195,6 @@ fn parse_client_list(client: &str) -> Vec<String> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct QueriesQ {
-    #[serde(default = "d24")]
-    hours: f64,
-    page: Option<i64>,
-    page_size: Option<i64>,
     client: Option<String>,
     domain: Option<String>,
     #[serde(rename = "type")]
@@ -261,16 +212,14 @@ struct DnsQueryDto {
     query_type: String,
 }
 
-async fn queries(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<QueriesQ>) -> ApiResult<Response> {
-    let page = q.page.unwrap_or(1);
-    let page_size = q.page_size.unwrap_or(50);
+async fn queries(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>, Q(q): Q<QueriesQ>) -> ApiResult<Response> {
     let clients: Option<Vec<String>> = q.client.filter(|c| !c.trim().is_empty()).map(|c| parse_client_list(&c));
     let domain = q.domain.filter(|d| !d.trim().is_empty()).map(|d| format!("%{d}%"));
     let qtype = q.type_.filter(|t| !t.trim().is_empty()).map(|t| t.to_uppercase());
     let filter = r#""Timestamp" >= $1 AND ($2::text[] IS NULL OR "ClientIp" = ANY($2)) AND ($3::text IS NULL OR "Domain" ILIKE $3)
         AND ($4::text IS NULL OR "QueryType" = $4)"#;
     let total: i64 = sqlx::query_scalar(&format!(r#"SELECT COUNT(*)::bigint FROM "DnsQueries" WHERE {filter}"#))
-        .bind(since(q.hours))
+        .bind(w.since)
         .bind(&clients)
         .bind(&domain)
         .bind(&qtype)
@@ -279,15 +228,15 @@ async fn queries(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<QueriesQ>) -> Ap
     let items = sqlx::query_as::<_, DnsQueryDto>(&format!(
         r#"SELECT "Id","Timestamp","ClientIp","Domain","QueryType" FROM "DnsQueries" WHERE {filter} ORDER BY "Timestamp" DESC OFFSET $5 LIMIT $6"#
     ))
-    .bind(since(q.hours))
+    .bind(w.since)
     .bind(&clients)
     .bind(&domain)
     .bind(&qtype)
-    .bind(((page - 1) * page_size).max(0))
-    .bind(page_size.max(0))
+    .bind(p.offset())
+    .bind(p.size)
     .fetch_all(&ctx.db)
     .await?;
-    ok(json!({ "items": items, "totalCount": total, "page": page, "pageSize": page_size }))
+    ok(p.wrap(items, total))
 }
 
 #[derive(Deserialize)]
@@ -295,24 +244,21 @@ async fn queries(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<QueriesQ>) -> Ap
 struct DomainQ {
     domain: Option<String>,
     client: Option<String>,
-    #[serde(default = "d24")]
-    hours: f64,
-    page_size: Option<i64>,
 }
 
-async fn domain_clients(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<DomainQ>) -> ApiResult<Response> {
+async fn domain_clients(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<DomainQ>) -> ApiResult<Response> {
     let rows: Vec<(String, i64, Ts)> = sqlx::query_as(
         r#"SELECT "ClientIp", COUNT(*)::bigint, MAX("Timestamp") FROM "DnsQueries" WHERE "Timestamp" >= $1 AND "Domain" = $2
            GROUP BY "ClientIp" ORDER BY COUNT(*) DESC"#,
     )
-    .bind(since(q.hours))
+    .bind(w.since)
     .bind(q.domain.unwrap_or_default())
     .fetch_all(&ctx.db)
     .await?;
     ok(rows.into_iter().map(|(ip, c, l)| json!({ "clientIp": ip, "queryCount": c, "lastSeen": l })).collect::<Vec<_>>())
 }
 
-async fn client_domains(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<DomainQ>) -> ApiResult<Response> {
+async fn client_domains(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>, Q(q): Q<DomainQ>) -> ApiResult<Response> {
     let ips = parse_client_list(&q.client.unwrap_or_default());
     if ips.is_empty() {
         return ok(Vec::<()>::new());
@@ -329,8 +275,8 @@ async fn client_domains(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<DomainQ>)
             FROM domain_totals d JOIN ranked r ON r."Domain" = d."Domain" AND r."Rank" = 1
             ORDER BY d."QueryCount" DESC LIMIT $2"#,
     )
-    .bind(since(q.hours))
-    .bind(q.page_size.unwrap_or(50))
+    .bind(w.since)
+    .bind(p.size)
     .bind(&ips)
     .fetch_all(&ctx.db)
     .await?;
@@ -340,17 +286,11 @@ async fn client_domains(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<DomainQ>)
         .collect::<Vec<_>>())
 }
 
-#[derive(Deserialize)]
-struct HoursQ {
-    #[serde(default = "d24")]
-    hours: f64,
-}
-
-async fn query_types(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<HoursQ>) -> ApiResult<Response> {
+async fn query_types(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiResult<Response> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
         r#"SELECT "QueryType", COUNT(*)::bigint FROM "DnsQueries" WHERE "Timestamp" >= $1 GROUP BY "QueryType" ORDER BY COUNT(*) DESC"#,
     )
-    .bind(since(q.hours))
+    .bind(w.since)
     .fetch_all(&ctx.db)
     .await?;
     ok(rows.into_iter().map(|(t, c)| json!({ "type": t, "count": c })).collect::<Vec<_>>())
@@ -370,7 +310,7 @@ async fn client_names(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Respon
     };
     for (addr, c) in dir.addresses() {
         if c.has_name {
-            if let Some(ip) = normalize_ip_key(Some(addr)) {
+            if let Some(ip) = normalize_ip(addr) {
                 add(ip, c.name.clone(), &mut order, &mut map);
             }
         }
@@ -381,7 +321,7 @@ async fn client_names(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Respon
     .fetch_all(&ctx.db)
     .await?;
     for (ip, id) in neighbors {
-        let (Some(ip), Some(id)) = (normalize_ip_key(ip.as_deref()), id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())) else {
+        let (Some(ip), Some(id)) = (ip.as_deref().and_then(normalize_ip), id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())) else {
             continue;
         };
         add(ip, id, &mut order, &mut map);
@@ -472,7 +412,7 @@ async fn live_neighbor_names(ctx: &AppCtx) -> Vec<(String, String)> {
                     .or_else(|| platform.map(|s| s.trim().to_string()))
                     .or_else(|| mac.as_ref().and_then(|m| known.get(&m.trim().to_uppercase()).cloned()));
                 let Some(name) = name.filter(|n| !n.trim().is_empty()) else { continue };
-                if let Some(k) = normalize_ip_key(ip.as_deref()) {
+                if let Some(k) = ip.as_deref().and_then(normalize_ip) {
                     push(k, name.clone(), &mut out);
                 }
                 if let Some(m) = mac.filter(|m| !m.trim().is_empty()) {
@@ -489,7 +429,7 @@ async fn live_neighbor_names(ctx: &AppCtx) -> Vec<(String, String)> {
                     if matches!(status.as_deref(), Some("failed") | Some("noarp")) {
                         continue;
                     }
-                    let Some(k) = normalize_ip_key(ip.as_deref()) else { continue };
+                    let Some(k) = ip.as_deref().and_then(normalize_ip) else { continue };
                     let mut name = host.map(|s| s.trim().to_string()).or_else(|| identity.map(|s| s.trim().to_string()));
                     if name.as_ref().is_none_or(|n| n.is_empty()) {
                         let Some(m) = mac.filter(|m| !m.trim().is_empty()) else { continue };

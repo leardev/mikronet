@@ -41,11 +41,7 @@ pub struct AlertService {
 }
 
 pub async fn alert_settings(db: &PgPool) -> anyhow::Result<HashMap<String, String>> {
-    Ok(sqlx::query_as::<_, (String, String)>(r#"SELECT "Key","Value" FROM "AppSettings" WHERE "Key" LIKE 'alert.%'"#)
-        .fetch_all(db)
-        .await?
-        .into_iter()
-        .collect())
+    crate::services::settings::with_prefix(db, "alert.").await
 }
 
 impl AlertService {

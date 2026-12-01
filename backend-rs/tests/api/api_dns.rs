@@ -69,7 +69,7 @@ async fn top_clients_count_distinct_domains_and_totals() {
     query(&app, "10.0.0.2", "c.example.com", "AAAA", 5).await;
 
     let page = app.get("/api/v1/dns/top-clients?hours=1&page=1&pageSize=20").await.ok();
-    assert_eq!(page["totalCount"], 2);
+    assert_eq!(page["total"], 2);
     assert_eq!(page["items"].as_array().unwrap().len(), 2);
     let a = item(&page, "clientIp", "10.0.0.1");
     assert_eq!((a["queryCount"].as_i64(), a["domainCount"].as_i64()), (Some(3), Some(2)));
@@ -87,7 +87,7 @@ async fn top_domains_count_distinct_clients_and_totals() {
     query(&app, "10.0.0.3", "y.example.com", "AAAA", 5).await;
 
     let page = app.get("/api/v1/dns/top-domains?hours=1&page=1&pageSize=50").await.ok();
-    assert_eq!(page["totalCount"], 2);
+    assert_eq!(page["total"], 2);
     let x = item(&page, "domain", "x.example.com");
     assert_eq!((x["queryCount"].as_i64(), x["clientCount"].as_i64()), (Some(3), Some(2)));
     let y = item(&page, "domain", "y.example.com");
@@ -126,7 +126,7 @@ async fn top_clients_merge_every_address_of_a_device_into_one_row() {
     query(&app, "10.5.250.5", "d.example.com", "A", 1).await; // no client owns it: its own row
 
     let page = app.get("/api/v1/dns/top-clients?hours=1&page=1&pageSize=20").await.ok();
-    assert_eq!(page["totalCount"], 2);
+    assert_eq!(page["total"], 2);
     let device = &page["items"][0];
     assert_eq!(device["clientIp"], "10.32.0.21", "the device's IPv4 leads even though fe80:: queried more");
     assert_eq!(device["queryCount"], 5);
@@ -146,7 +146,7 @@ async fn top_clients_page_after_merging() {
         }
     }
     let page = app.get("/api/v1/dns/top-clients?hours=1&page=2&pageSize=2").await.ok();
-    assert_eq!(page["totalCount"], 3);
+    assert_eq!(page["total"], 3);
     assert_eq!(page["items"].as_array().unwrap().len(), 1);
     assert_eq!(page["items"][0]["clientIp"], "10.0.0.1");
 }
@@ -165,5 +165,20 @@ async fn drill_downs_accept_all_addresses_of_a_merged_device() {
     assert_eq!(domains[0]["queryCount"], 2);
 
     let queries = app.get("/api/v1/dns/queries?hours=1&page=1&pageSize=50&client=10.0.0.1,%20fe80::1").await.ok();
-    assert_eq!(queries["totalCount"], 3);
+    assert_eq!(queries["total"], 3);
+}
+
+#[tokio::test]
+async fn paging_clamps_out_of_range_page_and_size() {
+    let app = TestApp::new().await;
+    query(&app, "10.0.0.1", "x.example.com", "A", 5).await;
+    query(&app, "10.0.0.2", "y.example.com", "A", 5).await;
+    for path in ["top-domains", "queries", "top-clients"] {
+        let page = app.get(&format!("/api/v1/dns/{path}?hours=1&page=0&pageSize=-5")).await.ok();
+        assert_eq!((page["page"].as_i64(), page["pageSize"].as_i64()), (Some(1), Some(1)), "{path}");
+        assert_eq!(page["items"].as_array().unwrap().len(), 1, "{path}");
+        assert_eq!(page["total"], 2, "{path}");
+    }
+    let page = app.get("/api/v1/dns/queries?hours=1&pageSize=100000").await.ok();
+    assert_eq!(page["pageSize"], 200);
 }

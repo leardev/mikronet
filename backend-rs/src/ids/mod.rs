@@ -21,6 +21,9 @@ use rules::{EvalCtx, FlowFacts, IdsRuleSet, IdsRuleStore, client_key_of};
 use threat_intel::{ThreatIntel, ThreatLookup};
 
 use crate::models::{IdsIncident, IdsSuppression, Ts};
+
+/// Comma-separated RouterOS address-list name patterns the IDS watches (overrides the rule default).
+pub const ADDRESS_LISTS_SETTING: &str = "ids.addressLists";
 use crate::polling::dto::ActiveConnectionDto;
 use crate::polling::routeros_client::Row;
 use crate::polling::types::PolledArpEntry;
@@ -504,14 +507,11 @@ impl IdsService {
 
     async fn refresh_roster(&self, ctx: &AppCtx) -> anyhow::Result<()> {
         let devices: Vec<(String, String)> = sqlx::query_as(r#"SELECT "Username","Host" FROM "Devices""#).fetch_all(&ctx.db).await?;
-        let pat: Option<String> =
-            sqlx::query_scalar(r#"SELECT "Value" FROM "AppSettings" WHERE "Key" = 'ids.addressLists'"#).fetch_optional(&ctx.db).await?;
+        let address_list_patterns = crate::services::settings::get_list(&ctx.db, ADDRESS_LISTS_SETTING).await?;
         self.roster.store(Arc::new(Roster {
             service_accounts: devices.iter().map(|d| d.0.to_lowercase()).filter(|u| !u.is_empty()).collect(),
             infrastructure_ips: devices.iter().map(|d| d.1.to_lowercase()).collect(),
-            address_list_patterns: pat
-                .filter(|p| !p.trim().is_empty())
-                .map(|p| p.split(',').map(str::trim).filter(|x| !x.is_empty()).map(str::to_string).collect()),
+            address_list_patterns,
         }));
         Ok(())
     }

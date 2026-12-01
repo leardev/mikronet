@@ -20,7 +20,7 @@ async fn entry(app: &TestApp, action: &str, entity_type: &str, entity_id: &str, 
 async fn empty_log_is_an_empty_first_page() {
     let app = TestApp::new().await;
     let page = app.get("/api/v1/audit").await.ok();
-    assert!(page["entries"].as_array().unwrap().is_empty());
+    assert!(page["items"].as_array().unwrap().is_empty());
     assert_eq!(page["total"], 0);
     assert_eq!(page["page"], 1);
     assert_eq!(page["pageSize"], 50);
@@ -35,7 +35,7 @@ async fn entries_are_newest_first() {
     entry(&app, "Delete", "AlertRule", "2", 0).await;
     let page = app.get("/api/v1/audit").await.ok();
     assert_eq!(page["total"], 3);
-    let entries = page["entries"].as_array().unwrap();
+    let entries = page["items"].as_array().unwrap();
     assert_eq!(entries.len(), 3);
     assert_eq!(entries[0]["action"], "Delete");
     assert_eq!(entries[2]["action"], "Create");
@@ -49,14 +49,14 @@ async fn pagination() {
     }
     let p1 = app.get("/api/v1/audit?page=1&pageSize=3").await.ok();
     assert_eq!(p1["total"], 10);
-    assert_eq!(p1["entries"].as_array().unwrap().len(), 3);
+    assert_eq!(p1["items"].as_array().unwrap().len(), 3);
     assert_eq!(p1["page"], 1);
     let p2 = app.get("/api/v1/audit?page=2&pageSize=3").await.ok();
-    assert_eq!(p2["entries"].as_array().unwrap().len(), 3);
+    assert_eq!(p2["items"].as_array().unwrap().len(), 3);
     assert_eq!(p2["page"], 2);
-    assert_ne!(p1["entries"][0]["entityId"], p2["entries"][0]["entityId"]);
+    assert_ne!(p1["items"][0]["entityId"], p2["items"][0]["entityId"]);
     let p4 = app.get("/api/v1/audit?page=4&pageSize=3").await.ok();
-    assert_eq!(p4["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(p4["items"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -68,19 +68,20 @@ async fn filter_by_action_and_entity_type() {
 
     let creates = app.get("/api/v1/audit?action=Create").await.ok();
     assert_eq!(creates["total"], 2);
-    assert!(creates["entries"].as_array().unwrap().iter().all(|e| e["action"] == "Create"));
+    assert!(creates["items"].as_array().unwrap().iter().all(|e| e["action"] == "Create"));
 
     let rules = app.get("/api/v1/audit?entityType=AlertRule").await.ok();
-    assert_eq!(rules["entries"].as_array().unwrap().len(), 1);
-    assert_eq!(rules["entries"][0]["entityType"], "AlertRule");
+    assert_eq!(rules["items"].as_array().unwrap().len(), 1);
+    assert_eq!(rules["items"][0]["entityType"], "AlertRule");
 }
 
 #[tokio::test]
-async fn page_size_is_capped_at_100() {
+async fn page_size_is_capped_at_200() {
     let app = TestApp::new().await;
-    app.sql(r#"INSERT INTO "AuditLogEntries" ("Action","EntityType","Timestamp") SELECT 'Test','Device',now() FROM generate_series(1,150)"#)
+    app.sql(r#"INSERT INTO "AuditLogEntries" ("Action","EntityType","Timestamp") SELECT 'Test','Device',now() FROM generate_series(1,250)"#)
         .await;
     let page = app.get("/api/v1/audit?page=1&pageSize=500").await.ok();
-    assert_eq!(page["entries"].as_array().unwrap().len(), 100);
-    assert_eq!(page["total"], 150);
+    assert_eq!(page["items"].as_array().unwrap().len(), 200);
+    assert_eq!(page["total"], 250);
+    assert_eq!(page["pageSize"], 200);
 }

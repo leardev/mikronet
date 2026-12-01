@@ -1,4 +1,4 @@
-import { test, expect, apiRequest, dialog, exerciseTimeRange, navigateTo, unique } from './fixtures';
+import { test, expect, apiRequest, dialog, exerciseTimeRange, navigateTo, unique, tableRows } from './fixtures';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -13,7 +13,7 @@ test('add, edit, check, disable and delete a target', async ({ page }) => {
   await add.getByPlaceholder(/System resolver/).fill('1.1.1.1');
   await add.getByRole('button', { name: /Add|Save|Create/ }).last().click();
   await expect(add).toHaveCount(0);
-  const row = page.locator('main table tbody tr').filter({ hasText: label });
+  const row = tableRows(page).filter({ hasText: label });
   await expect(row).toBeVisible();
   await expect(row).toContainText('via 1.1.1.1');
 
@@ -25,9 +25,9 @@ test('add, edit, check, disable and delete a target', async ({ page }) => {
   const edit = dialog(page, 'Edit Watchdog Target');
   await edit.getByLabel('Label').fill(`${label} edited`);
   await edit.getByRole('button', { name: /Save/ }).click();
-  await expect(page.locator('main table tbody tr').filter({ hasText: `${label} edited` })).toBeVisible();
+  await expect(tableRows(page).filter({ hasText: `${label} edited` })).toBeVisible();
 
-  const edited = page.locator('main table tbody tr').filter({ hasText: `${label} edited` });
+  const edited = tableRows(page).filter({ hasText: `${label} edited` });
   await edited.getByRole('switch').click();
   await expect(edited.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
   await edited.getByRole('switch').click();

@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type TrafficByClientDto, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
 import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable, SearchInput, Tabs } from '../components/ui';
+import { PortProtocolBadge } from '../components/PortProtocolBadge';
 import { formatBytes, formatShare } from '../utils';
 import { getDomainCategory } from '../domainCategories';
 import { MdiIcon } from '../components/MdiIcon';
@@ -455,28 +456,6 @@ export function TrafficPage() {
 /*  Application detail panel                                           */
 /* ------------------------------------------------------------------ */
 
-function formatPortLabel(port: number | null, protocol: string | null): string | null {
-  if (port === null || port <= 0) return null;
-  const p = protocol?.toLowerCase();
-  if (p === 'icmp' || p === 'icmpv6') return null;
-  return String(port);
-}
-
-function formatProtocolLabel(protocol: string | null): string | null {
-  const p = protocol?.trim().toLowerCase();
-  if (!p) return null;
-  if (p.includes('tcp') && p.includes('udp')) return 'TCP/UDP';
-  return p.toUpperCase();
-}
-
-function getPortBadgeClass(protocol: string | null): string {
-  const p = protocol?.toLowerCase();
-  if (p?.includes('tcp') && p.includes('udp')) return styles.portBadgeMixed;
-  if (p === 'tcp') return styles.portBadgeTcp;
-  if (p === 'udp') return styles.portBadgeUdp;
-  return styles.portBadgeNeutral;
-}
-
 function clientLabel(c: TrafficByClientDto): string {
   return c.hostname || c.sourceIp;
 }
@@ -650,9 +629,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
                 <div className={styles.portGrid}>
                   {ports.map(p => (
                     <div key={`${p.port}:${p.protocol ?? ''}`} className={styles.portChip}>
-                      {formatProtocolLabel(p.protocol) && (
-                        <span className={`${styles.protocolBadge} ${getPortBadgeClass(p.protocol)}`}>{formatProtocolLabel(p.protocol)}</span>
-                      )}
+                      <PortProtocolBadge protocol={p.protocol} />
                       <span className={styles.portNum}>:{p.port}</span>
                       <span className={styles.portBytes}>{formatBytes(p.totalBytes)}</span>
                     </div>
@@ -803,8 +780,6 @@ function DestinationCard({ dest, rank, maxBytes }: { dest: TrafficDestinationDto
   const category = dest.domain ? getDomainCategory(dest.domain) : null;
   const pct = maxBytes > 0 ? (dest.totalBytes / maxBytes) * 100 : 0;
   const rxShare = dest.totalBytes > 0 ? (dest.rxBytes / dest.totalBytes) * 100 : 50;
-  const portLabel = formatPortLabel(dest.port, dest.protocol);
-  const protocolLabel = formatProtocolLabel(dest.protocol);
 
   return (
     <div className={styles.destCard}>
@@ -833,8 +808,7 @@ function DestinationCard({ dest, rank, maxBytes }: { dest: TrafficDestinationDto
         {category && (
           <span className={styles.destMetaChip} style={{ borderColor: `${category.color}55`, color: category.color }}>{category.name}</span>
         )}
-        {protocolLabel && <span className={`${styles.protocolBadge} ${getPortBadgeClass(dest.protocol)}`}>{protocolLabel}</span>}
-        {portLabel && <span className={`${styles.portBadge} ${getPortBadgeClass(dest.protocol)}`}>Port {portLabel}</span>}
+        <PortProtocolBadge protocol={dest.protocol} port={dest.port} portPrefix="Port " />
         {dest.asn && <span className={styles.destMetaChip} title={dest.asn}><AsnIcon asName={dest.asn} size={12} />{dest.asn}</span>}
       </div>
 

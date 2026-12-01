@@ -1,16 +1,15 @@
 import type { Page } from '@playwright/test';
-import { test, expect, apiRequest, expectSortableColumns, navigateTo, openDropdown } from './fixtures';
+import { test, expect, apiRequest, expectSortableColumns, navigateTo, openDropdown, tableRows } from './fixtures';
 
 // Live data comes from the demo feed (backend demo mode refreshes the seeded router's snapshot)
-const rows = (page: Page) => page.locator('main table tbody tr');
 
 test.beforeEach(async ({ page }) => {
   await navigateTo(page, '/connections');
-  await expect(rows(page).first()).toBeVisible({ timeout: 20_000 });
+  await expect(tableRows(page).first()).toBeVisible({ timeout: 20_000 });
 });
 
 async function rowCount(page: Page): Promise<number> {
-  return rows(page).count();
+  return tableRows(page).count();
 }
 
 test('each filter dropdown narrows the table and writes the URL; Clear all resets it', async ({ page }) => {
@@ -83,7 +82,7 @@ test('keep-closed limit and the only-transferring / only-new / only-flagged swit
   }
   // The demo feed has flagged flows (DoH, DNS bypass): only-flagged keeps them
   await page.getByRole('checkbox', { name: 'Only flagged' }).click();
-  await expect(rows(page).first()).toBeVisible();
+  await expect(tableRows(page).first()).toBeVisible();
   await expect(page.getByRole('button', { name: /^Why was this flagged\?/ }).first()).toBeVisible();
 });
 
@@ -103,10 +102,10 @@ test('table sorts by every column', async ({ page }) => {
 });
 
 test('clicking a client in a row filters to it and clicking again removes it', async ({ page }) => {
-  const client = rows(page).first().getByRole('button').first();
+  const client = tableRows(page).first().getByRole('button').first();
   await client.click();
   await expect(page).toHaveURL(/client=/);
-  await rows(page).first().getByRole('button').first().click();
+  await tableRows(page).first().getByRole('button').first().click();
   await expect(page).not.toHaveURL(/client=/);
 });
 

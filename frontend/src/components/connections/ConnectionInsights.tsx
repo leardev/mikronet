@@ -29,7 +29,7 @@ import { SegmentedControl, LiveNumber } from '../ui';
 import { useLiveWindow } from '../../hooks/useLive';
 import { AppIcon, AsnIcon } from '../AppIcons';
 import { ClientIcon } from '../ClientIcon';
-import { formatBytes, formatBitsPerSec, DOWNLOAD_COLOR, UPLOAD_COLOR } from '../../utils';
+import { formatBytes, formatBitsPerSec, formatClock, DOWNLOAD_COLOR, UPLOAD_COLOR } from '../../utils';
 import {
   clientKey,
   clientLabel,
@@ -82,10 +82,6 @@ function formatMetric(value: number, metric: InsightMetric): string {
     case 'volume': return formatBytes(value);
     case 'connections': return value.toLocaleString();
   }
-}
-
-function formatClock(t: number): string {
-  return new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
 export interface ConnectionInsightsProps {

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type ClientSessionDto } from '../api';
-import { formatBytes } from '../utils';
+import { formatBytes, formatClock } from '../utils';
 import { pollIntervalFor } from './TimeRangeSelector';
 import { useLiveWindow } from '../hooks/useLive';
 import { AppIcon, getAppColor, useFaviconColors } from './AppIcons';
@@ -20,13 +20,6 @@ const STACKED_APPS = 3;
 /** Minimum distance between two app icons above the bars, in slots (~25 px at panel width). */
 const ICON_GAP_SLOTS = 5;
 const OTHER_COLOR = '#6b7280';
-
-function formatClock(t: number, rangeHours: number): string {
-    const d = new Date(t);
-    if (rangeHours > 24) return d.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-    if (rangeHours <= 1) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
 
 /** "14:05 – 14:10" style label for a selected window. */
 export function formatWindow(w: TimeWindow, rangeHours: number): string {

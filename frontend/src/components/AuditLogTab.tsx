@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api, type AuditPageDto } from '../api';
+import { api, type AuditEntryDto, type Page } from '../api';
 import { Card, EmptyState, SkeletonTable, Pagination } from './ui';
 import { MdiIcon } from './MdiIcon';
 import { mdiHistory } from '@mdi/js';
@@ -11,7 +11,7 @@ const PAGE_SIZE = 25;
 export function AuditLogTab() {
   const [page, setPage] = useState(1);
 
-  const { data, isLoading } = useQuery<AuditPageDto>({
+  const { data, isLoading } = useQuery<Page<AuditEntryDto>>({
     queryKey: ['audit-log', page],
     queryFn: () => api.getAuditLog(page, PAGE_SIZE),
   });
@@ -21,7 +21,7 @@ export function AuditLogTab() {
   return (
     <Card title="Audit Log">
       <div className={styles.container}>
-        {isLoading ? <SkeletonTable cols={7} rows={8} /> : !data?.entries.length ? (
+        {isLoading ? <SkeletonTable cols={7} rows={8} /> : !data?.items.length ? (
           <EmptyState icon={<MdiIcon path={mdiHistory} size={32} />} title="No audit entries" description="Actions performed in the application will be logged here." />
         ) : (
           <div className={styles.tableWrap}>
@@ -38,7 +38,7 @@ export function AuditLogTab() {
                 </tr>
               </thead>
               <tbody>
-                {data.entries.map((entry) => (
+                {data.items.map((entry) => (
                   <tr key={entry.id}>
                     <td>{new Date(entry.timestamp).toLocaleString()}</td>
                     <td>{entry.username ?? '—'}</td>

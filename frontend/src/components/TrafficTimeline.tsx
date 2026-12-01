@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type TrafficTimelineDto, type TopTalkerTimelineDto } from '../api';
-import { formatBytes, formatBitsPerSec } from '../utils';
+import { formatBytes, formatBitsPerSec, formatClock } from '../utils';
 import { getAppColor, useFaviconColors, AppIcon } from './AppIcons';
 import { ClientIcon, type ClientRef } from './ClientIcon';
 import { pollIntervalFor } from './TimeRangeSelector';
@@ -34,22 +34,13 @@ interface Props {
     externalOnly?: boolean;
 }
 
-function formatTime(timestamp: string, hours: number): string {
-    const d = new Date(timestamp);
-    if (hours <= 1) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    if (hours <= 24) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    return d.toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
-
-/** Bucket width of /traffic/timeseries and /timeseries/talkers for a range — mirrors TrafficController. */
-function timelineBucketMs(hours: number): number {
-    const seconds = hours <= 0.25 ? 10 : hours <= 1 ? 30 : hours <= 6 ? 120 : hours <= 24 ? 300 : hours <= 168 ? 1800 : 3600;
-    return seconds * 1000;
+/** Bucket width the API used for a timeline response (0 until data arrives). */
+function bucketMsOf(data: { bucketSeconds: number } | undefined): number {
+    return (data?.bucketSeconds ?? 0) * 1000;
 }
 
 /** Sliding x-domain for a timeline: two buckets plus one poll behind now, so complete data always reaches the edge. */
-function useTimelineWindow(hours: number): [number, number] {
-    const bucketMs = timelineBucketMs(hours);
+function useTimelineWindow(hours: number, bucketMs: number): [number, number] {
     return useLiveWindow(hours * 3_600_000, 2 * bucketMs + pollIntervalFor(hours));
 }
 
@@ -61,12 +52,6 @@ function zeroRow(names: string[]) {
         for (const n of names) row[n] = 0;
         return row;
     };
-}
-
-function formatPeakTime(iso: string | null): string {
-    if (!iso) return '';
-    const d = new Date(iso);
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 /* ── Custom tooltip matching UniFi elevation-2 dropdown style ── */
@@ -88,7 +73,7 @@ function CustomTooltip({ active, payload, label, hours, colorMap, nameMap }: Cus
 
     return (
         <div className={styles.tooltip}>
-            <div className={styles.tooltipTime}>{typeof label === 'number' ? formatTime(new Date(label).toISOString(), hours) : label}</div>
+            <div className={styles.tooltipTime}>{typeof label === 'number' ? formatClock(label, hours) : label}</div>
             <div className={styles.tooltipList}>
                 {sorted.slice(0, 8).map(entry => {
                     const name = entry.dataKey as string;
@@ -163,7 +148,7 @@ export function TrafficTimeline({ hours, deviceId, externalOnly }: Props) {
                         <div className={styles.peakStat}>
                             <MdiIcon path={mdiFlash} size={12} className={styles.peakIcon} />
                             <span className={styles.peakValue}>{formatBitsPerSec(peakData.peakBytesPerSec)}</span>
-                            <span className={styles.peakTime}>peak at {formatPeakTime(peakData.peakTime)}</span>
+                            <span className={styles.peakTime}>peak at {peakData.peakTime ? formatClock(peakData.peakTime, 24) : ''}</span>
                         </div>
                     )}
                 />
@@ -202,7 +187,7 @@ interface AppChartProps {
 
 function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChartProps) {
     const [hoveredSeries, setHoveredSeries] = useState<string | null>(null);
-    const [windowStart, windowEnd] = useTimelineWindow(hours);
+    const [windowStart, windowEnd] = useTimelineWindow(hours, bucketMsOf(data));
     const seriesNamesList = useMemo(() => data?.seriesNames ?? [], [data]);
     const colorVersion = useFaviconColors(seriesNamesList);
 
@@ -236,7 +221,7 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
 
         const style = getComputedStyle(document.documentElement);
         colors['Total'] = style.getPropertyValue('--chart-total-line').trim() || '#ffffff';
-        const series = toLiveSeries(rows, timelineBucketMs(hours), zeroRow(names));
+        const series = toLiveSeries(rows, bucketMsOf(data), zeroRow(names));
         return { chartData: series, seriesNames: names, colorMap: colors, totalByApp: totals };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [data, hours, colorVersion]);
@@ -266,7 +251,7 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
                             scale="time"
                             domain={[windowStart, windowEnd]}
                             allowDataOverflow
-                            tickFormatter={(v: number) => formatTime(new Date(v).toISOString(), hours)}
+                            tickFormatter={(v: number) => formatClock(v, hours)}
                             stroke="none"
                             fontSize={10}
                             tick={{ fill: 'var(--chart-axis-tick)' }}
@@ -362,7 +347,7 @@ interface TalkerChartProps {
 
 function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: TalkerChartProps) {
     const [hoveredSeries, setHoveredSeries] = useState<string | null>(null);
-    const [windowStart, windowEnd] = useTimelineWindow(hours);
+    const [windowStart, windowEnd] = useTimelineWindow(hours, bucketMsOf(data));
     const { chartData, talkerNames, colorMap, nameMap, refMap, totalByKey } = useMemo(() => {
         if (!data || data.points.length === 0)
             return { chartData: [], talkerNames: [] as string[], colorMap: {} as Record<string, string>, nameMap: {} as Record<string, string>, refMap: {} as Record<string, ClientRef>, totalByKey: {} as Record<string, number> };
@@ -412,7 +397,7 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
         const style = getComputedStyle(document.documentElement);
         colors['Total'] = style.getPropertyValue('--chart-total-line').trim() || '#ffffff';
         nm['Total'] = 'Total';
-        const series = toLiveSeries(rows, timelineBucketMs(hours), zeroRow(names));
+        const series = toLiveSeries(rows, bucketMsOf(data), zeroRow(names));
         return { chartData: series, talkerNames: names, colorMap: colors, nameMap: nm, refMap: refs, totalByKey: totals };
     }, [data, hours]);
 
@@ -441,7 +426,7 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
                             scale="time"
                             domain={[windowStart, windowEnd]}
                             allowDataOverflow
-                            tickFormatter={(v: number) => formatTime(new Date(v).toISOString(), hours)}
+                            tickFormatter={(v: number) => formatClock(v, hours)}
                             stroke="none"
                             fontSize={10}
                             tick={{ fill: 'var(--chart-axis-tick)' }}

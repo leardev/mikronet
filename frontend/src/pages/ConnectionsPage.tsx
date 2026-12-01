@@ -9,7 +9,7 @@ import { MdiIcon } from '../components/MdiIcon';
 import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiEarth, mdiFlagOffOutline, mdiBug, mdiAlert, mdiAlertOctagon, mdiInformationOutline } from '@mdi/js';
 import { AppIcon, FaviconImg, AsnIcon, isProtocolIcon } from '../components/AppIcons';
 import { ClientIcon, useClientDirectory, clientDisplayName, type ClientDirectory, type ClientRef } from '../components/ClientIcon';
-import { formatBytes, formatBitsPerSec, buildFaviconDomains, asnToFaviconDomain } from '../utils';
+import { formatBytes, formatBitsPerSec, formatDuration, buildFaviconDomains, asnToFaviconDomain } from '../utils';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { ExternalTrafficToggle, useExternalOnly } from '../components/TimeRangeSelector';
@@ -85,14 +85,6 @@ function loadVisibleColumns(): Set<SortKey> {
     }
   } catch { /* ignore */ }
   return new Set(COLUMNS.map(c => c.id));
-}
-
-function formatSeconds(seconds: number | null): string {
-  if (seconds === null || seconds < 0) return '—';
-  if (seconds < 60) return `${Math.round(seconds)}s`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
-  return `${Math.floor(seconds / 86400)}d ${Math.floor((seconds % 86400) / 3600)}h`;
 }
 
 type ClientLookup = ClientDirectory;
@@ -661,12 +653,12 @@ function ConnectionRow({ conn, columns, isClientFiltered, isNew, flag, onSelectC
   }, [conn.domain, conn.asName, conn.asDomain, dedupeIconDomains]);
   const rate = conn.txRate + conn.rxRate;
   // The router resets this countdown on every packet, so it is the authoritative "still alive?" signal
-  const expiry = conn.timeoutSeconds !== null ? `Router drops it in ${formatSeconds(conn.timeoutSeconds)}` : null;
+  const expiry = conn.timeoutSeconds !== null ? `Router drops it in ${formatDuration(conn.timeoutSeconds)}` : null;
   const status = !conn.isOpen
-    ? { className: styles.statusClosed, label: `Closed ${formatSeconds(conn.closedSeconds)} ago` }
+    ? { className: styles.statusClosed, label: `Closed ${formatDuration(conn.closedSeconds)} ago` }
     : conn.isActive
       ? { className: styles.statusActive, label: `Transferring${expiry ? ` · ${expiry}` : ''}` }
-      : { className: styles.statusIdle, label: `Open · no traffic for ${formatSeconds(conn.idleSeconds)}${expiry ? ` · ${expiry}` : ''}` };
+      : { className: styles.statusIdle, label: `Open · no traffic for ${formatDuration(conn.idleSeconds)}${expiry ? ` · ${expiry}` : ''}` };
 
   return (
     <tr>
@@ -764,7 +756,7 @@ function ConnectionRow({ conn, columns, isClientFiltered, isNew, flag, onSelectC
           );
           case 'idle': return (
             <td key={col.id} className={`${styles.thRight} ${styles.subtleCell}`} title={status.label}>
-              {conn.isOpen && !conn.isActive ? formatSeconds(conn.idleSeconds) : '—'}
+              {conn.isOpen && !conn.isActive ? formatDuration(conn.idleSeconds) : '—'}
             </td>
           );
         }

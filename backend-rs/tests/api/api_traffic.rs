@@ -206,3 +206,14 @@ async fn client_activity_rejects_invalid_slot_counts() {
     let id = client_window(&app).await;
     assert_eq!(app.get(&format!("/api/v1/traffic/clients/{id}/activity?hours=1&slots=0")).await.status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn out_of_range_hours_are_clamped() {
+    let app = TestApp::new().await;
+    for hours in ["1e15", "-5", "0"] {
+        for path in ["applications", "geo", "timeseries", "timeseries/talkers"] {
+            assert_eq!(app.get(&format!("/api/v1/traffic/{path}?hours={hours}")).await.status, StatusCode::OK, "{path}?hours={hours}");
+        }
+    }
+    assert_eq!(app.get("/api/v1/traffic/applications?hours=abc").await.status, StatusCode::BAD_REQUEST);
+}

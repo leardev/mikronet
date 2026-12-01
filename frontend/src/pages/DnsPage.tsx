@@ -14,6 +14,7 @@ import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector
 import { MdiIcon } from '../components/MdiIcon';
 import { DestinationIcon, AsnIcon } from '../components/AppIcons';
 import { ClientIcon } from '../components/ClientIcon';
+import { formatRelative } from '../utils';
 import { getDomainCategory, getActiveCategories, CATEGORIES } from '../domainCategories';
 import { mdiAccount, mdiEarth, mdiTag, mdiDns } from '@mdi/js';
 import styles from './DnsPage.module.css';
@@ -28,14 +29,6 @@ function QueryTypeBadge({ type }: { type: string }) {
         : type === 'TXT' ? styles.badgeTXT
           : '';
   return <span className={`${styles.badge} ${cls}`}>{type}</span>;
-}
-
-function formatRelative(ts: string): string {
-  const diff = (Date.now() - new Date(ts).getTime()) / 1000;
-  if (diff < 60) return `${Math.round(diff)}s ago`;
-  if (diff < 3600) return `${Math.round(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.round(diff / 3600)}h ago`;
-  return `${Math.round(diff / 86400)}d ago`;
 }
 
 /** Domain row in the top-domains list with favicon + country + ASN enrichment. */
@@ -221,8 +214,8 @@ export function DnsPage() {
 
   const maxDomainCount = filteredDomains[0]?.queryCount ?? 1;
   const maxClientCount = topClients?.items[0]?.queryCount ?? 1;
-  const totalQueryPages = queries ? Math.ceil(queries.totalCount / PAGE_SIZE) : 1;
-  const totalDomainPages = topDomains ? Math.ceil(topDomains.totalCount / DOMAINS_PAGE_SIZE) : 1;
+  const totalQueryPages = queries ? Math.ceil(queries.total / PAGE_SIZE) : 1;
+  const totalDomainPages = topDomains ? Math.ceil(topDomains.total / DOMAINS_PAGE_SIZE) : 1;
 
   const noData = !statsLoading && (stats?.totalQueries ?? 0) === 0;
 
@@ -511,8 +504,8 @@ export function DnsPage() {
                 </div>
 
                 {/* Pagination */}
-                {queries && queries.totalCount > PAGE_SIZE && (
-                  <Pagination page={queryPage} totalPages={totalQueryPages} onChange={setQueryPage} summary={`${queries.totalCount.toLocaleString()} total`} />
+                {queries && queries.total > PAGE_SIZE && (
+                  <Pagination page={queryPage} totalPages={totalQueryPages} onChange={setQueryPage} summary={`${queries.total.toLocaleString()} total`} />
                 )}
               </>
             )}
