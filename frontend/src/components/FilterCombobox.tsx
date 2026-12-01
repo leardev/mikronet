@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { mdiMagnify, mdiChevronDown, mdiCheck } from '@mdi/js';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { mdiMagnify, mdiChevronDown, mdiCheck, mdiClose, mdiCancel } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import type { ReactNode } from 'react';
+import { EXCLUDE_PREFIX, filterStateOf, withFilterState, type FilterState } from './filterSet';
 import styles from './FilterCombobox.module.css';
 
 export interface FilterComboboxOption {
@@ -18,10 +19,19 @@ interface FilterComboboxProps {
   onChange: (next: Set<string>) => void;
   placeholder?: string;
   className?: string;
+  /**
+   * Each option also gets an exclude button: excluded values are kept in `selected` with the
+   * filterSet prefix (`!UDP`), so read the set with filterMatcher rather than `has`.
+   */
+  allowExclude?: boolean;
 }
 
-/** Multiselect dropdown with a search field — checked options stay pinned above the search results. */
-export function FilterCombobox({ label, options, selected, onChange, placeholder, className }: FilterComboboxProps) {
+/**
+ * Multiselect dropdown with a search field — checked options stay pinned above the search results.
+ * Clicking an option includes it; with `allowExclude` its ⊘ button excludes it instead, and
+ * clicking a marked option (✓ or ✕) clears it.
+ */
+export function FilterCombobox({ label, options, selected, onChange, placeholder, className, allowExclude }: FilterComboboxProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
@@ -45,21 +55,24 @@ export function FilterCombobox({ label, options, selected, onChange, placeholder
     setSearch('');
   }
 
-  function toggle(value: string) {
-    const next = new Set(selected);
-    if (next.has(value)) next.delete(value);
-    else next.add(value);
-    onChange(next);
+  function setState(value: string, state: FilterState) {
+    onChange(withFilterState(selected, value, state));
   }
 
   const q = search.trim().toLowerCase();
+  const excludeCount = allowExclude ? [...selected].filter(v => v.startsWith(EXCLUDE_PREFIX)).length : 0;
+  const includeCount = selected.size - excludeCount;
   const count = selected.size;
+  const stateOf = useCallback(
+    (value: string): FilterState => (allowExclude ? filterStateOf(selected, value) : selected.has(value) ? 'include' : 'none'),
+    [selected, allowExclude],
+  );
 
-  // Checked options always stay visible; unchecked ones are filtered by the search query.
-  const checkedItems = useMemo(() => options.filter(o => selected.has(o.value)), [options, selected]);
+  // Marked options always stay visible; the others are filtered by the search query.
+  const checkedItems = useMemo(() => options.filter(o => stateOf(o.value) !== 'none'), [options, stateOf]);
   const uncheckedItems = useMemo(
-    () => options.filter(o => !selected.has(o.value) && (!q || o.label.toLowerCase().includes(q) || o.sublabel?.toLowerCase().includes(q))),
-    [options, selected, q],
+    () => options.filter(o => stateOf(o.value) === 'none' && (!q || o.label.toLowerCase().includes(q) || o.sublabel?.toLowerCase().includes(q))),
+    [options, stateOf, q],
   );
   const showDivider = checkedItems.length > 0 && uncheckedItems.length > 0;
 
@@ -71,7 +84,8 @@ export function FilterCombobox({ label, options, selected, onChange, placeholder
         onClick={() => (open ? close() : setOpen(true))}
       >
         <span className={styles.triggerLabel}>{label}</span>
-        {count > 0 && <span className={styles.countBadge}>{count}</span>}
+        {includeCount > 0 && <span className={styles.countBadge} aria-label={`${includeCount} included`}>{includeCount}</span>}
+        {excludeCount > 0 && <span className={`${styles.countBadge} ${styles.countBadgeExclude}`} aria-label={`${excludeCount} excluded`}>−{excludeCount}</span>}
         <MdiIcon path={mdiChevronDown} size={12} className={`${styles.chevron} ${open ? styles.chevronOpen : ''}`} />
       </button>
 
@@ -98,12 +112,15 @@ export function FilterCombobox({ label, options, selected, onChange, placeholder
             <p className={styles.emptyMsg}>No options available</p>
           ) : (
             <ul className={styles.list}>
-              {checkedItems.map(o => (
-                <FilterOption key={o.value} option={o} checked onToggle={() => toggle(o.value)} />
-              ))}
-              {showDivider && <li className={styles.divider} />}
-              {uncheckedItems.map(o => (
-                <FilterOption key={o.value} option={o} checked={false} onToggle={() => toggle(o.value)} />
+              {[...checkedItems, ...uncheckedItems].map((o, i) => (
+                <FilterOption
+                  key={o.value}
+                  option={o}
+                  state={stateOf(o.value)}
+                  allowExclude={!!allowExclude}
+                  divider={showDivider && i === checkedItems.length}
+                  onChange={state => setState(o.value, state)}
+                />
               ))}
               {q && uncheckedItems.length === 0 && checkedItems.length === 0 && (
                 <li className={styles.emptyMsg}>No matches</li>
@@ -116,20 +133,51 @@ export function FilterCombobox({ label, options, selected, onChange, placeholder
   );
 }
 
-function FilterOption({ option, checked, onToggle }: { option: FilterComboboxOption; checked: boolean; onToggle: () => void }) {
+interface FilterOptionProps {
+  option: FilterComboboxOption;
+  state: FilterState;
+  allowExclude: boolean;
+  divider: boolean;
+  onChange: (state: FilterState) => void;
+}
+
+function FilterOption({ option, state, allowExclude, divider, onChange }: FilterOptionProps) {
+  const excludedNow = state === 'exclude';
   return (
-    <li>
-      <label className={styles.option}>
-        <input type="checkbox" checked={checked} onChange={onToggle} className={styles.hiddenCheckbox} />
-        <span className={`${styles.checkbox} ${checked ? styles.checkboxChecked : ''}`}>
-          {checked && <MdiIcon path={mdiCheck} size={11} />}
-        </span>
-        {option.icon && <span className={styles.optionIcon}>{option.icon}</span>}
-        <span className={styles.optionText}>
-          <span className={styles.optionLabel}>{option.label}</span>
-          {option.sublabel && <span className={styles.optionSublabel}>{option.sublabel}</span>}
-        </span>
-      </label>
-    </li>
+    <>
+      {divider && <li className={styles.divider} />}
+      <li className={styles.optionRow}>
+        <label className={`${styles.option} ${excludedNow ? styles.optionExcluded : ''}`}>
+          <input
+            type="checkbox"
+            checked={state !== 'none'}
+            onChange={() => onChange(state === 'none' ? 'include' : 'none')}
+            className={styles.hiddenCheckbox}
+            aria-label={excludedNow ? `${option.label} (excluded)` : undefined}
+          />
+          <span className={`${styles.checkbox} ${state === 'include' ? styles.checkboxChecked : ''} ${excludedNow ? styles.checkboxExcluded : ''}`}>
+            {state === 'include' && <MdiIcon path={mdiCheck} size={11} />}
+            {excludedNow && <MdiIcon path={mdiClose} size={11} />}
+          </span>
+          {option.icon && <span className={styles.optionIcon}>{option.icon}</span>}
+          <span className={styles.optionText}>
+            <span className={styles.optionLabel}>{option.label}</span>
+            {option.sublabel && <span className={styles.optionSublabel}>{option.sublabel}</span>}
+          </span>
+        </label>
+        {allowExclude && (
+          <button
+            type="button"
+            className={`${styles.excludeButton} ${excludedNow ? styles.excludeButtonActive : ''}`}
+            aria-pressed={excludedNow}
+            aria-label={excludedNow ? `Stop excluding ${option.label}` : `Exclude ${option.label}`}
+            title={excludedNow ? 'Stop excluding' : 'Exclude'}
+            onClick={() => onChange(excludedNow ? 'none' : 'exclude')}
+          >
+            <MdiIcon path={mdiCancel} size={13} />
+          </button>
+        )}
+      </li>
+    </>
   );
 }

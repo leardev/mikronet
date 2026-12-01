@@ -15,6 +15,7 @@ import { RefreshButton } from '../components/RefreshButton';
 import { ExternalTrafficToggle, useExternalOnly } from '../components/TimeRangeSelector';
 import { SortableHeader } from '../components/SortableHeader';
 import { FilterCombobox, type FilterComboboxOption } from '../components/FilterCombobox';
+import { filterMatcher, includedValues, mentionedValues, withFilterState } from '../components/filterSet';
 import { ColumnPicker } from '../components/ColumnPicker';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useUrlState, useUrlArrayState, useSetUrlState } from '../hooks/useUrlState';
@@ -178,7 +179,8 @@ export function ConnectionsPage() {
 
   // Sent to the server so the result cap is applied *after* the client filter — otherwise a
   // quiet host's flows can fall outside the cap and the table looks empty until the next poll.
-  const clientFilterParam = useMemo(() => [...clientFilter].sort(), [clientFilter]);
+  // Only included clients narrow the server's query; excluded ones are dropped from what it returns
+  const clientFilterParam = useMemo(() => includedValues(clientFilter).sort(), [clientFilter]);
 
   const { data, isLoading, isFetching, isPlaceholderData, dataUpdatedAt } = useQuery({
     queryKey: ['connections-active', closedLimit, clientFilterParam],
@@ -274,7 +276,7 @@ export function ConnectionsPage() {
       icon,
     }));
     // Keep a filtered-out client selectable even once its last flow expires
-    for (const key of clientFilter) {
+    for (const key of mentionedValues(clientFilter)) {
       if (!map.has(key)) {
         const known = clientLookup.find({ mac: key, ip: key });
         options.push({ value: key, label: known ? clientDisplayName(known) : key, sublabel: known ? key : undefined });
@@ -308,7 +310,7 @@ export function ConnectionsPage() {
     for (const c of connections) {
       if (c.countryCode && !map.has(c.countryCode)) map.set(c.countryCode, c.countryName ?? c.countryCode);
     }
-    for (const code of countryFilter) if (!map.has(code)) map.set(code, code);
+    for (const code of mentionedValues(countryFilter)) if (!map.has(code)) map.set(code, code);
     return [...map]
       .sort(([, a], [, b]) => a.localeCompare(b))
       .map(([code, name]) => ({
@@ -323,16 +325,21 @@ export function ConnectionsPage() {
     const srcPort = srcPortFilter ? Number(srcPortFilter) : null;
     const dstPort = dstPortFilter ? Number(dstPortFilter) : null;
     const destination = destinationFilter?.trim().toLowerCase();
+    const protocolOk = filterMatcher(protocolFilter);
+    const applicationOk = filterMatcher(applicationFilter);
+    const asnOk = filterMatcher(asnFilter);
+    const clientOk = filterMatcher(clientFilter);
+    const countryOk = filterMatcher(countryFilter);
     return connections.filter(c => {
       if (hideIdle && !c.isActive) return false;
-      if (protocolFilter.size > 0 && !protocolFilter.has(c.protocol)) return false;
-      if (applicationFilter.size > 0 && !applicationFilter.has(c.application)) return false;
+      if (!protocolOk(c.protocol)) return false;
+      if (!applicationOk(c.application)) return false;
       if (srcPort !== null && !Number.isNaN(srcPort) && c.sourcePort !== srcPort) return false;
       if (dstPort !== null && !Number.isNaN(dstPort) && c.port !== dstPort) return false;
       if (destination && !`${c.domain ?? ''} ${c.peerIp}`.toLowerCase().includes(destination)) return false;
-      if (asnFilter.size > 0 && (!c.asName || !asnFilter.has(c.asName))) return false;
-      if (clientFilter.size > 0 && !clientFilter.has(clientKey(c))) return false;
-      if (countryFilter.size > 0 && (!c.countryCode || !countryFilter.has(c.countryCode))) return false;
+      if (!asnOk(c.asName)) return false;
+      if (!clientOk(clientKey(c))) return false;
+      if (!countryOk(c.countryCode)) return false;
       if (onlyNew && !isNewFlow(tracking, c.id, now)) return false;
       if (onlyFlagged && !flagsById.has(c.id)) return false;
       return true;
@@ -376,11 +383,9 @@ export function ConnectionsPage() {
     setUrlState(CLEARED_FILTERS);
   }
 
+  // Includes the value, or takes it out again; an excluded value becomes included
   function toggleIn(current: Set<string>, value: string, set: (next: Set<string>) => void) {
-    const next = new Set(current);
-    if (next.has(value)) next.delete(value);
-    else next.add(value);
-    set(next);
+    set(withFilterState(current, value, current.has(value) ? 'none' : 'include'));
   }
 
   const tableRef = useRef<HTMLDivElement>(null);
@@ -444,9 +449,9 @@ export function ConnectionsPage() {
       </PageHeader>
 
       <div className={styles.filters}>
-        <FilterCombobox label="Clients" options={clients} selected={clientFilter} onChange={setClientFilter} />
-        <FilterCombobox label="Protocols" options={protocols} selected={protocolFilter} onChange={setProtocolFilter} />
-        <FilterCombobox label="Applications" options={applications} selected={applicationFilter} onChange={setApplicationFilter} />
+        <FilterCombobox allowExclude label="Clients" options={clients} selected={clientFilter} onChange={setClientFilter} />
+        <FilterCombobox allowExclude label="Protocols" options={protocols} selected={protocolFilter} onChange={setProtocolFilter} />
+        <FilterCombobox allowExclude label="Applications" options={applications} selected={applicationFilter} onChange={setApplicationFilter} />
         <SearchInput
           className={styles.destinationInput}
           placeholder="Destination IP or host"
@@ -473,8 +478,8 @@ export function ConnectionsPage() {
           onChange={v => setDstPortFilter(v === '' ? null : String(v))}
           aria-label="Destination port"
         />
-        <FilterCombobox label="ASN" options={asns} selected={asnFilter} onChange={setAsnFilter} />
-        <FilterCombobox label="Countries" options={countries} selected={countryFilter} onChange={setCountryFilter} />
+        <FilterCombobox allowExclude label="ASN" options={asns} selected={asnFilter} onChange={setAsnFilter} />
+        <FilterCombobox allowExclude label="Countries" options={countries} selected={countryFilter} onChange={setCountryFilter} />
         <label className={styles.idleLabel}>
           Keep closed
           <Select size="small" className={styles.filterSelect} value={closedLimit ?? DEFAULT_CLOSED_LIMIT} onChange={e => setClosedLimit(e.target.value)}>
@@ -596,12 +601,7 @@ export function ConnectionsPage() {
                     isClientFiltered={clientFilter.has(clientKey(c))}
                     isNew={isNewFlow(tracking, c.id, now)}
                     flag={flagsById.get(c.id)}
-                    onSelectClient={key => {
-                      const next = new Set(clientFilter);
-                      if (next.has(key)) next.delete(key);
-                      else next.add(key);
-                      setClientFilter(next);
-                    }}
+                    onSelectClient={key => toggleIn(clientFilter, key, setClientFilter)}
                   />
                 ))}
               </tbody>

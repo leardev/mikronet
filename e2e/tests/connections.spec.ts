@@ -33,6 +33,22 @@ test('each filter dropdown narrows the table and writes the URL; Clear all reset
   }
 });
 
+test('a filter option can be excluded instead of included, and un-excluded again', async ({ page }) => {
+  const total = await rowCount(page);
+  const panel = await openDropdown(page, 'Protocols');
+  await panel.getByRole('button', { name: /^Exclude UDP/ }).click();
+  // `!UDP` in the URL, percent-encoded or not
+  await expect(page).toHaveURL(/[?&]protocol=(!|%21)UDP/);
+  await expect(panel.getByRole('checkbox', { name: /UDP \(excluded\)/ })).toBeChecked();
+  await expect.poll(() => rowCount(page)).toBeLessThan(total);
+  await expect.poll(() => rowCount(page)).toBeGreaterThan(0);
+  const withoutUdp = await rowCount(page);
+
+  await panel.getByRole('button', { name: /^Stop excluding UDP/ }).click();
+  await expect(page).not.toHaveURL(/[?&]protocol=/);
+  await expect.poll(() => rowCount(page)).toBeGreaterThan(withoutUdp);
+});
+
 test('a filter dropdown searches its options', async ({ page }) => {
   const panel = await openDropdown(page, 'Applications');
   await panel.getByRole('searchbox').fill('Spot');
