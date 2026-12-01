@@ -135,18 +135,18 @@ async fn try_download(geo: &GeoIpService, token: Option<&str>) {
         return;
     };
     let interval = Duration::from_secs(7 * 24 * 3600);
-    if let Ok(meta) = std::fs::metadata(&path) {
-        if let Ok(age) = meta.modified().and_then(|m| m.elapsed().map_err(std::io::Error::other)) {
-            if age < interval {
-                tracing::info!(
-                    "MMDB database is {:.1} days old — next update in {:.1} days",
-                    age.as_secs_f64() / 86400.0,
-                    (interval - age).as_secs_f64() / 86400.0
-                );
-                return;
-            }
-            tracing::info!("MMDB database is {:.1} days old — updating", age.as_secs_f64() / 86400.0);
+    if let Ok(meta) = std::fs::metadata(&path)
+        && let Ok(age) = meta.modified().and_then(|m| m.elapsed().map_err(std::io::Error::other))
+    {
+        if age < interval {
+            tracing::info!(
+                "MMDB database is {:.1} days old — next update in {:.1} days",
+                age.as_secs_f64() / 86400.0,
+                (interval - age).as_secs_f64() / 86400.0
+            );
+            return;
         }
+        tracing::info!("MMDB database is {:.1} days old — updating", age.as_secs_f64() / 86400.0);
     }
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);

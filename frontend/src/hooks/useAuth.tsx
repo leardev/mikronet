@@ -255,7 +255,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     init();
     return () => { cancelled = true; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initVersion]);
 
   const signIn = useCallback(() => {

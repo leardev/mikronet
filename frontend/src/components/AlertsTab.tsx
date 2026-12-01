@@ -4,7 +4,7 @@ import { api, type AlertRuleCreateDto, type AlertRuleDto } from '../api';
 import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, Toggle, IconButton } from './ui';
 import { MdiIcon } from './MdiIcon';
 import { mdiPlus, mdiDelete, mdiPencil, mdiChevronDown, mdiChevronRight, mdiEmail, mdiWebhook, mdiSend, mdiBellOutline } from '@mdi/js';
-import { useToast } from './Toast';
+import { useToast } from '../hooks/useToast';
 import styles from './AlertsTab.module.css';
 
 const EVENT_TYPES = [

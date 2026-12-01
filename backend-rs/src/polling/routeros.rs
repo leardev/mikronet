@@ -147,23 +147,23 @@ async fn poll_system_info(c: &mut RouterOsClient, device: &Device, r: &mut Devic
         r.model = res.get("board-name").cloned();
         r.firmware_version = res.get("version").cloned();
     }
-    if let Ok(rb) = c.execute_cached("/system/routerboard/print", read_age::CONNECTION, &[]).await {
-        if let Some(rb) = rb.first() {
-            if let Some(s) = rb.get("serial-number") {
-                r.serial_number = Some(s.clone());
-            }
-            if let Some(m) = rb.get("model") {
-                r.model = Some(m.clone());
-            }
+    if let Ok(rb) = c.execute_cached("/system/routerboard/print", read_age::CONNECTION, &[]).await
+        && let Some(rb) = rb.first()
+    {
+        if let Some(s) = rb.get("serial-number") {
+            r.serial_number = Some(s.clone());
+        }
+        if let Some(m) = rb.get("model") {
+            r.model = Some(m.clone());
         }
     }
-    if device.mac_address.is_none() {
-        if let Ok(ifaces) = c.execute_cached("/interface/print", read_age::CONFIG, &[]).await {
-            r.mac_address = ifaces
-                .iter()
-                .find(|i| i.contains_key("mac-address") && i.get("type").map(String::as_str) == Some("ether"))
-                .and_then(|i| i.get("mac-address").cloned());
-        }
+    if device.mac_address.is_none()
+        && let Ok(ifaces) = c.execute_cached("/interface/print", read_age::CONFIG, &[]).await
+    {
+        r.mac_address = ifaces
+            .iter()
+            .find(|i| i.contains_key("mac-address") && i.get("type").map(String::as_str) == Some("ether"))
+            .and_then(|i| i.get("mac-address").cloned());
     }
     Ok(())
 }
@@ -184,11 +184,11 @@ const LAN_INTERFACE_TYPES: &[&str] = &["ether", "bridge", "vlan", "bonding", "sl
 async fn fetch_lan_interfaces(c: &mut RouterOsClient, device: &Device) -> CiSet {
     let mut lan = CiSet::new();
     let mut wan = CiSet::new();
-    if let Some(wl) = device.wan_interface_list.as_ref().filter(|s| !s.trim().is_empty()) {
-        if let Some(m) = list_members(c, &split_csv(wl)).await {
-            for i in &m {
-                wan.insert(i);
-            }
+    if let Some(wl) = device.wan_interface_list.as_ref().filter(|s| !s.trim().is_empty())
+        && let Some(m) = list_members(c, &split_csv(wl)).await
+    {
+        for i in &m {
+            wan.insert(i);
         }
     }
     let auto_wan = wan.is_empty();
@@ -263,10 +263,10 @@ pub fn detect_wan_interfaces(routes: &[Row], routes6: &[Row], dhcp_clients: &[Ro
                     None => None,
                 },
             };
-            if iface.is_none() {
-                if let Some(gw) = r.get("gateway") {
-                    iface = interface_from_gateway(Some(gw));
-                }
+            if iface.is_none()
+                && let Some(gw) = r.get("gateway")
+            {
+                iface = interface_from_gateway(Some(gw));
             }
             if let Some(i) = iface.filter(|i| !i.trim().is_empty()) {
                 wan.insert(&i);
@@ -274,10 +274,10 @@ pub fn detect_wan_interfaces(routes: &[Row], routes6: &[Row], dhcp_clients: &[Ro
         }
     }
     for c in dhcp_clients {
-        if !is_true(c, "disabled") {
-            if let Some(i) = c.get("interface").filter(|i| !i.trim().is_empty()) {
-                wan.insert(i);
-            }
+        if !is_true(c, "disabled")
+            && let Some(i) = c.get("interface").filter(|i| !i.trim().is_empty())
+        {
+            wan.insert(i);
         }
     }
     for p in pppoe {
@@ -292,10 +292,10 @@ pub fn detect_wan_interfaces(routes: &[Row], routes6: &[Row], dhcp_clients: &[Ro
         }
     }
     for s in dhcp_servers {
-        if !is_true(s, "disabled") {
-            if let Some(i) = s.get("interface") {
-                wan.remove(i);
-            }
+        if !is_true(s, "disabled")
+            && let Some(i) = s.get("interface")
+        {
+            wan.remove(i);
         }
     }
     wan
@@ -383,10 +383,10 @@ async fn poll_arp_entries(
         let Some(ip) = nd.get("address") else { continue };
         let mac = nd.get("mac-address").filter(|m| !m.trim().is_empty());
         if is_link_local_ip(ip) {
-            if let Some(m) = mac {
-                if !link_local.contains_key(m) {
-                    link_local.insert(m, ip.clone());
-                }
+            if let Some(m) = mac
+                && !link_local.contains_key(m)
+            {
+                link_local.insert(m, ip.clone());
             }
             continue;
         }
@@ -419,39 +419,39 @@ async fn poll_arp_entries(
     }
 
     let mut bridge_hostnames: CiMap<String> = CiMap::new();
-    if device.device_type == "RouterOsSwitch" {
-        if let Ok(hosts) = c.execute_cached("/interface/bridge/host/print", read_age::DYNAMIC, &[]).await {
-            for h in hosts.iter() {
-                let Some(mac) = h.get("mac-address") else { continue };
-                if is_true(h, "local") || h.get("dynamic").map(String::as_str) == Some("false") {
-                    continue;
+    if device.device_type == "RouterOsSwitch"
+        && let Ok(hosts) = c.execute_cached("/interface/bridge/host/print", read_age::DYNAMIC, &[]).await
+    {
+        for h in hosts.iter() {
+            let Some(mac) = h.get("mac-address") else { continue };
+            if is_true(h, "local") || h.get("dynamic").map(String::as_str) == Some("false") {
+                continue;
+            }
+            if mac.len() >= 2 && u8::from_str_radix(&mac[..2], 16).map(|b| b & 1 != 0).unwrap_or(false) {
+                continue;
+            }
+            let port = h.get("on-interface").cloned();
+            if let Some(ex) = cands.get_mut(mac).filter(|e| e.ip4.is_some()) {
+                if ex.iface.is_none() && port.is_some() {
+                    ex.iface = port;
                 }
-                if mac.len() >= 2 && u8::from_str_radix(&mac[..2], 16).map(|b| b & 1 != 0).unwrap_or(false) {
-                    continue;
-                }
-                let port = h.get("on-interface").cloned();
-                if let Some(ex) = cands.get_mut(mac).filter(|e| e.ip4.is_some()) {
-                    if ex.iface.is_none() && port.is_some() {
-                        ex.iface = port;
-                    }
-                } else if let Some(k) = known.and_then(|k| k.get(&mac.to_uppercase())) {
-                    let mut ip6s = vec![];
-                    if let Some(v6) = &k.ip6 {
-                        for a in v6.split(',').filter(|x| !x.is_empty()) {
-                            if !ip6s.iter().any(|x: &String| x.eq_ignore_ascii_case(a)) {
-                                ip6s.push(a.to_string());
-                            }
+            } else if let Some(k) = known.and_then(|k| k.get(&mac.to_uppercase())) {
+                let mut ip6s = vec![];
+                if let Some(v6) = &k.ip6 {
+                    for a in v6.split(',').filter(|x| !x.is_empty()) {
+                        if !ip6s.iter().any(|x: &String| x.eq_ignore_ascii_case(a)) {
+                            ip6s.push(a.to_string());
                         }
                     }
-                    let mut all = CiSet::new();
-                    all.insert(&k.ip4);
-                    if !cands.contains_key(mac) {
-                        order.push(mac.clone());
-                    }
-                    cands.insert(mac, Candidate { ip4: Some(k.ip4.clone()), ip4_complete: true, ip6s, iface: port, all_ip4s: all });
-                    if let Some(hn) = &k.hostname {
-                        bridge_hostnames.insert(&mac.to_uppercase(), hn.clone());
-                    }
+                }
+                let mut all = CiSet::new();
+                all.insert(&k.ip4);
+                if !cands.contains_key(mac) {
+                    order.push(mac.clone());
+                }
+                cands.insert(mac, Candidate { ip4: Some(k.ip4.clone()), ip4_complete: true, ip6s, iface: port, all_ip4s: all });
+                if let Some(hn) = &k.hostname {
+                    bridge_hostnames.insert(&mac.to_uppercase(), hn.clone());
                 }
             }
         }
@@ -756,54 +756,52 @@ async fn poll_wan_info(c: &mut RouterOsClient, device: &Device) -> Option<Polled
         if let Some(route) = active.first() {
             gateway = route.get("gateway").cloned();
             wan_iface = route.get("interface").cloned();
-            if wan_iface.as_ref().is_none_or(|w| w.is_empty()) {
-                if let Some(igw) = route.get("immediate-gw") {
-                    wan_iface = interface_from_gateway(Some(igw));
-                }
+            if wan_iface.as_ref().is_none_or(|w| w.is_empty())
+                && let Some(igw) = route.get("immediate-gw")
+            {
+                wan_iface = interface_from_gateway(Some(igw));
             }
-            if wan_iface.as_ref().is_none_or(|w| w.is_empty()) {
-                if let Some(g) = gateway.as_ref().filter(|g| !g.is_empty() && g.parse::<IpAddr>().is_err()) {
-                    wan_iface = interface_from_gateway(Some(g));
-                }
+            if wan_iface.as_ref().is_none_or(|w| w.is_empty())
+                && let Some(g) = gateway.as_ref().filter(|g| !g.is_empty() && g.parse::<IpAddr>().is_err())
+            {
+                wan_iface = interface_from_gateway(Some(g));
             }
             gateway = strip_interface_suffix(gateway);
             if let Some(wi) = wan_iface.clone() {
-                if let Ok(dhcp) = c.execute_cached("/ip/dhcp-client/print", read_age::DYNAMIC, &[]).await {
-                    if let Some(active) = dhcp.iter().find(|d| {
-                        d.get("status").map(String::as_str) == Some("bound")
-                            && d.get("interface").is_some_and(|i| i.eq_ignore_ascii_case(&wi))
-                    }) {
-                        if let Some(a) = active.get("address") {
-                            wan_ip = Some(strip_prefix_len(a));
-                        }
-                        if gateway.is_none() {
-                            gateway = active.get("gateway").cloned();
-                        }
+                if let Ok(dhcp) = c.execute_cached("/ip/dhcp-client/print", read_age::DYNAMIC, &[]).await
+                    && let Some(active) = dhcp.iter().find(|d|
+                {
+                    d.get("status").map(String::as_str) == Some("bound")
+                        && d.get("interface").is_some_and(|i| i.eq_ignore_ascii_case(&wi))
+                }) {
+                    if let Some(a) = active.get("address") {
+                        wan_ip = Some(strip_prefix_len(a));
+                    }
+                    if gateway.is_none() {
+                        gateway = active.get("gateway").cloned();
                     }
                 }
-                if wan_ip.is_none() {
-                    if let Ok(addrs) = c.execute_cached("/ip/address/print", read_age::DYNAMIC, &[]).await {
-                        if let Some(a) = addrs.iter().find(|a| {
-                            a.get("interface").is_some_and(|i| i.eq_ignore_ascii_case(&wi)) && !is_true(a, "disabled")
-                        }) {
-                            wan_ip = a.get("address").map(|x| strip_prefix_len(x));
-                        }
-                    }
+                if wan_ip.is_none()
+                    && let Ok(addrs) = c.execute_cached("/ip/address/print", read_age::DYNAMIC, &[]).await
+                    && let Some(a) = addrs.iter().find(|a|
+                {
+                    a.get("interface").is_some_and(|i| i.eq_ignore_ascii_case(&wi)) && !is_true(a, "disabled")
+                }) {
+                    wan_ip = a.get("address").map(|x| strip_prefix_len(x));
                 }
             }
         }
     }
 
-    if wan_ip.is_none() {
-        if let Some(wl) = device.wan_interface_list.as_ref().filter(|s| !s.trim().is_empty()) {
-            if let Some(first) = list_members(c, &split_csv(wl)).await.and_then(|m| m.into_iter().next()) {
-                wan_iface = Some(first.clone());
-                if let Ok(addrs) = c.execute_cached("/ip/address/print", read_age::DYNAMIC, &[]).await {
-                    if let Some(a) = addrs.iter().find(|a| a.get("interface").is_some_and(|i| i.eq_ignore_ascii_case(&first))) {
-                        wan_ip = a.get("address").map(|x| strip_prefix_len(x));
-                    }
-                }
-            }
+    if wan_ip.is_none()
+        && let Some(wl) = device.wan_interface_list.as_ref().filter(|s| !s.trim().is_empty())
+        && let Some(first) = list_members(c, &split_csv(wl)).await.and_then(|m| m.into_iter().next())
+    {
+        wan_iface = Some(first.clone());
+        if let Ok(addrs) = c.execute_cached("/ip/address/print", read_age::DYNAMIC, &[]).await
+            && let Some(a) = addrs.iter().find(|a| a.get("interface").is_some_and(|i| i.eq_ignore_ascii_case(&first)))
+        {
+            wan_ip = a.get("address").map(|x| strip_prefix_len(x));
         }
     }
 
@@ -822,14 +820,12 @@ async fn poll_wan_info(c: &mut RouterOsClient, device: &Device) -> Option<Polled
         }
     }
 
-    if let Some(wi) = &wan_iface {
-        if let Ok(ifaces) = c.execute_cached("/interface/print", read_age::CONFIG, &[]).await {
-            if let Some(d) = ifaces.iter().find(|i| i.get("name").is_some_and(|n| n.eq_ignore_ascii_case(wi))) {
-                if let Some(up) = d.get("last-link-up-time").and_then(|t| parse_router_time(t)) {
-                    uptime = Some((chrono::Utc::now() - up).num_seconds());
-                }
-            }
-        }
+    if let Some(wi) = &wan_iface
+        && let Ok(ifaces) = c.execute_cached("/interface/print", read_age::CONFIG, &[]).await
+        && let Some(d) = ifaces.iter().find(|i| i.get("name").is_some_and(|n| n.eq_ignore_ascii_case(wi)))
+        && let Some(up) = d.get("last-link-up-time").and_then(|t| parse_router_time(t))
+    {
+        uptime = Some((chrono::Utc::now() - up).num_seconds());
     }
 
     Some(PolledWanInfo {
@@ -873,15 +869,15 @@ async fn poll_wan_ipv6(c: &mut RouterOsClient, wan_iface: Option<&str>) -> (Opti
                 iface6 = interface_from_gateway(Some(gw));
                 gw6 = strip_interface_suffix(Some(gw.clone()));
             }
-            if iface6.is_none() {
-                if let Some(igw) = r.get("immediate-gw") {
-                    iface6 = interface_from_gateway(Some(igw));
-                }
+            if iface6.is_none()
+                && let Some(igw) = r.get("immediate-gw")
+            {
+                iface6 = interface_from_gateway(Some(igw));
             }
-            if let Some(i) = r.get("interface").filter(|i| !i.is_empty()) {
-                if iface6.is_none() {
-                    iface6 = Some(i.clone());
-                }
+            if let Some(i) = r.get("interface").filter(|i| !i.is_empty())
+                && iface6.is_none()
+            {
+                iface6 = Some(i.clone());
             }
         }
     }

@@ -169,7 +169,7 @@ pub fn n0(n: i64) -> String {
     let s = n.unsigned_abs().to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -236,13 +236,13 @@ impl IpRangeSet {
         let mut starts: Vec<u128> = vec![];
         let mut ends: Vec<u128> = vec![];
         for (s, e) in ranges {
-            if let Some(last) = ends.last_mut() {
-                if s <= *last || (*last != u128::MAX && s == *last + 1) {
-                    if e > *last {
-                        *last = e;
-                    }
-                    continue;
+            if let Some(last) = ends.last_mut()
+                && (s <= *last || (*last != u128::MAX && s == *last + 1))
+            {
+                if e > *last {
+                    *last = e;
                 }
+                continue;
             }
             starts.push(s);
             ends.push(e);
@@ -418,30 +418,29 @@ impl IdsMute {
         {
             return false;
         }
-        if let Some(p) = &s.peer {
-            if !(same(p, t.peer_ip.as_ref()) || same_or_sub(t.peer_domain.as_ref(), p)) {
-                return false;
-            }
+        if let Some(p) = &s.peer
+            && !(same(p, t.peer_ip.as_ref()) || same_or_sub(t.peer_domain.as_ref(), p))
+        {
+            return false;
         }
-        if let Some(p) = &s.protocol {
-            if !same(p, t.protocol.as_ref()) {
-                return false;
-            }
+        if let Some(p) = &s.protocol
+            && !same(p, t.protocol.as_ref())
+        {
+            return false;
         }
-        if let Some(d) = &s.direction {
-            if t.inbound != Some(d == "inbound") {
-                return false;
-            }
+        if let Some(d) = &s.direction
+            && t.inbound != Some(d == "inbound")
+        {
+            return false;
         }
         if !self.ports.is_empty() && !t.port.is_some_and(|p| self.ports.iter().any(|(a, b)| p >= *a && p <= *b)) {
             return false;
         }
-        if !self.source_ports.is_empty() {
-            if let Some(sp) = t.source_port {
-                if !self.source_ports.iter().any(|(a, b)| sp >= *a && sp <= *b) {
-                    return false;
-                }
-            }
+        if !self.source_ports.is_empty()
+            && let Some(sp) = t.source_port
+            && !self.source_ports.iter().any(|(a, b)| sp >= *a && sp <= *b)
+        {
+            return false;
         }
         true
     }

@@ -1,20 +1,5 @@
-import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
-
-type Theme = 'dark' | 'light';
-
-interface ThemeContextType {
-  theme: Theme;
-  toggle: () => void;
-  setTheme: (t: Theme) => void;
-}
-
-const ThemeContext = createContext<ThemeContextType>({
-  theme: 'dark',
-  toggle: () => {},
-  setTheme: () => {},
-});
-
-export const useTheme = () => useContext(ThemeContext);
+import { useState, useEffect, type ReactNode } from 'react';
+import { ThemeContext, type Theme } from '../hooks/useTheme';
 
 const STORAGE_KEY = 'theme';
 

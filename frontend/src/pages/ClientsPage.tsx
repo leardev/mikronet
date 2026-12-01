@@ -5,7 +5,7 @@ import { Card, EmptyState, Button, SourceBadge, SkeletonTable, Skeleton, SearchI
 import { PortProtocolBadge } from '../components/PortProtocolBadge';
 import { DeviceIcon, ALL_ICONS, effectiveIcon } from '../components/DeviceIcon';
 import { ClientIcon } from '../components/ClientIcon';
-import { formatBytes, formatBitsPerSec, formatDurationBetween, formatRelative, formatUptime, formatShare } from '../utils';
+import { formatBytes, formatBitsPerSec, formatDurationBetween, formatRelative, formatUptime, formatShare, compareSortValues, formatWindow } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiAccountMultiple, mdiArrowDown, mdiArrowUp, mdiEthernet, mdiWifi, mdiClock, mdiPulse, mdiEarth, mdiHistory } from '@mdi/js';
 import { AppIcon, DestinationIcon, VendorIcon, AsnIcon } from '../components/AppIcons';
@@ -14,7 +14,7 @@ import { DetailPanel } from '../components/DetailPanel';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { SortableHeader } from '../components/SortableHeader';
 import { ClientTrafficGraph } from '../components/ClientTrafficGraph';
-import { ClientTimeline, formatWindow, type TimeWindow } from '../components/ClientTimeline';
+import { ClientTimeline, type TimeWindow } from '../components/ClientTimeline';
 import { ExportButton } from '../components/ExportButton';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
@@ -174,10 +174,7 @@ export function ClientsPage() {
       .sort((a, b) => {
         const av = getSortValue(a, sortKey);
         const bv = getSortValue(b, sortKey);
-        let cmp = 0;
-        if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
-        else cmp = String(av).localeCompare(String(bv));
-        return sortDir === 'asc' ? cmp : -cmp;
+        return compareSortValues(av, bv, sortDir);
       });
   }, [clients, sortKey, sortDir, hours]);
 

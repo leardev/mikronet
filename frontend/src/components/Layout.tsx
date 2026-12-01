@@ -61,14 +61,16 @@ export function Layout() {
   useSignalR();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === '1');
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [gravatarUrl, setGravatarUrl] = useState<string | null>(null);
+  // Avatar URL for the email it was computed from, so a stale one is never shown for another account
+  const [gravatar, setGravatar] = useState<{ email: string; url: string } | null>(null);
+  const gravatarUrl = email && gravatar?.email === email ? gravatar.url : null;
 
   useEffect(() => {
-    if (!email) { setGravatarUrl(null); return; }
+    if (!email) return;
     const trimmed = email.trim().toLowerCase();
     crypto.subtle.digest('SHA-256', new TextEncoder().encode(trimmed)).then(buf => {
       const hex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
-      setGravatarUrl(`https://www.gravatar.com/avatar/${hex}?s=64&d=mp`);
+      setGravatar({ email, url: `https://www.gravatar.com/avatar/${hex}?s=64&d=mp` });
     });
   }, [email]);
 

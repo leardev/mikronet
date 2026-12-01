@@ -244,10 +244,10 @@ async fn probe(t: &WatchdogTarget) -> Probe {
 pub async fn run(ctx: AppCtx) {
     tokio::time::sleep(StdDuration::from_secs(10)).await;
     loop {
-        if ctx.modules.get().await.watchdog() {
-            if let Err(e) = run_due(&ctx).await {
-                tracing::error!("Watchdog cycle failed: {e:#}");
-            }
+        if ctx.modules.get().await.watchdog()
+            && let Err(e) = run_due(&ctx).await
+        {
+            tracing::error!("Watchdog cycle failed: {e:#}");
         }
         tokio::time::sleep(StdDuration::from_secs(5)).await;
     }

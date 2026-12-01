@@ -257,12 +257,12 @@ async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uu
     if let Some(l) = d.label.filter(|l| !l.trim().is_empty()) {
         t.label = l.trim().to_string();
     }
-    if let Some(h) = d.hostname.filter(|h| !h.trim().is_empty()) {
-        if h.trim() != t.hostname {
-            t.hostname = h.trim().to_string();
-            t.last_value = None;
-            t.last_checked_at = None;
-        }
+    if let Some(h) = d.hostname.filter(|h| !h.trim().is_empty())
+        && h.trim() != t.hostname
+    {
+        t.hostname = h.trim().to_string();
+        t.last_value = None;
+        t.last_checked_at = None;
     }
     if let Some(s) = &d.dns_server {
         let Ok(dns) = normalize_dns_server(Some(s)) else { return Err(err(format!("Invalid DNS server: {s}"))) };

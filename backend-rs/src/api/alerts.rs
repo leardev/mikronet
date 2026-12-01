@@ -234,7 +234,7 @@ struct AlertNotificationDto {
 }
 
 async fn notifications(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<LimitQuery>) -> ApiResult<Response> {
-    let limit = q.limit.unwrap_or(50).min(200).max(0);
+    let limit = q.limit.unwrap_or(50).clamp(0, 200);
     let rows = sqlx::query_as::<_, AlertNotificationDto>(
         r#"SELECT "Id","EventType","Channel","Message","Delivered","Error","CreatedAt" FROM "AlertNotifications" ORDER BY "CreatedAt" DESC LIMIT $1"#,
     )

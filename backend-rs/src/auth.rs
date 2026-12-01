@@ -61,12 +61,11 @@ impl JwksCache {
         authority: &str,
         force: bool,
     ) -> anyhow::Result<Arc<Vec<(Option<String>, DecodingKey, Algorithm)>>> {
-        if !force {
-            if let Some((at, k)) = self.entries.read().get(authority) {
-                if at.elapsed() < Duration::from_secs(3600) {
-                    return Ok(k.clone());
-                }
-            }
+        if !force
+            && let Some((at, k)) = self.entries.read().get(authority)
+            && at.elapsed() < Duration::from_secs(3600)
+        {
+            return Ok(k.clone());
         }
         let meta: Value = http
             .get(format!("{}/.well-known/openid-configuration", authority.trim_end_matches('/')))
@@ -114,22 +113,22 @@ async fn validate_token(ctx: &AppCtx, token: &str, settings: &HashMap<String, St
     let authority = settings.get("oidc.authority").filter(|a| !a.is_empty());
     let client_id = settings.get("oidc.clientId").filter(|a| !a.is_empty());
 
-    if let Some(k) = test_key {
-        if matches!(header.alg, Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512) {
-            let mut v = Validation::new(header.alg);
-            if oidc_enabled && authority.is_some() {
-                v.set_issuer(&[authority.unwrap().as_str(), "test-issuer"]);
-                match client_id {
-                    Some(c) => v.set_audience(&[c.as_str(), "test-audience"]),
-                    None => v.validate_aud = false,
-                }
-            } else {
-                v.set_issuer(&["test-issuer"]);
-                v.set_audience(&["test-audience"]);
+    if let Some(k) = test_key
+        && matches!(header.alg, Algorithm::HS256 | Algorithm::HS384 | Algorithm::HS512)
+    {
+        let mut v = Validation::new(header.alg);
+        if let Some(authority) = authority.filter(|_| oidc_enabled) {
+            v.set_issuer(&[authority.as_str(), "test-issuer"]);
+            match client_id {
+                Some(c) => v.set_audience(&[c.as_str(), "test-audience"]),
+                None => v.validate_aud = false,
             }
-            v.leeway = 300;
-            return decode::<Value>(token, &DecodingKey::from_secret(&padded_test_key(k)), &v).ok().map(|d| d.claims);
+        } else {
+            v.set_issuer(&["test-issuer"]);
+            v.set_audience(&["test-audience"]);
         }
+        v.leeway = 300;
+        return decode::<Value>(token, &DecodingKey::from_secret(&padded_test_key(k)), &v).ok().map(|d| d.claims);
     }
     if !(oidc_enabled && authority.is_some()) {
         return None;

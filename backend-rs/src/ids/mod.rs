@@ -530,14 +530,14 @@ impl IdsService {
             let dir = ctx.clients.get().await;
             let mut local: HashSet<String> = p.strings("ignoreSuffixes").iter().map(|s| s.to_lowercase()).collect();
             for (_, c) in dir.addresses() {
-                if let Some(i) = c.name.find('.') {
-                    if i > 0 && i < c.name.len() - 1 {
-                        local.insert(c.name[i..].to_lowercase());
-                    }
+                if let Some(i) = c.name.find('.')
+                    && i > 0 && i < c.name.len() - 1
+                {
+                    local.insert(c.name[i..].to_lowercase());
                 }
             }
             let mut sorted = recent.clone();
-            sorted.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+            sorted.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
             let cands: Vec<String> = sorted.into_iter().map(|r| r.0).filter(|d| !local.iter().any(|s| d.to_lowercase().ends_with(s.as_str()))).collect();
             match crate::services::cloudflare::uncached(ctx, &cands).await {
                 Ok(unknown) if !unknown.is_empty() => {
@@ -558,7 +558,8 @@ impl IdsService {
             for (domain, cats, risks) in cached {
                 let a = risk_of(&risks, &p);
                 let b = risk_of(&cats, &p);
-                let (sev, category) = if a.0.is_none() { b } else if b.0 > a.0 { b } else { a };
+                // Risk wins unless missing or outranked by the category
+                let (sev, category) = if a.0.is_none() || b.0 > a.0 { b } else { a };
                 let Some(sev) = sev else { continue };
                 let Some((_, clients)) = chunk.iter().find(|r| r.0.eq_ignore_ascii_case(&domain)) else { continue };
                 let mut fs = vec![];

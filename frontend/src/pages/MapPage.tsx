@@ -7,7 +7,7 @@ import type { Topology } from 'topojson-specification';
 import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto } from '../api';
 import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
 import { AppIcon, DestinationIcon, AsnIcon } from '../components/AppIcons';
-import { formatBytes } from '../utils';
+import { formatBytes, compareSortValues } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiEarth, mdiChevronRight, mdiArrowBottomRight, mdiArrowTopRight, mdiFlash, mdiMapMarker, mdiPulse, mdiLoading } from '@mdi/js';
 import { TimeRangeSelector, ExternalTrafficToggle, useExternalOnly, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
@@ -442,10 +442,7 @@ export function MapPage() {
     return [...effectiveGeoData].sort((a, b) => {
       const av = getGeoSortValue(a, sortKey);
       const bv = getGeoSortValue(b, sortKey);
-      let cmp = 0;
-      if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
-      else cmp = String(av).localeCompare(String(bv));
-      return sortDir === 'asc' ? cmp : -cmp;
+      return compareSortValues(av, bv, sortDir);
     });
   }, [effectiveGeoData, sortKey, sortDir]);
 

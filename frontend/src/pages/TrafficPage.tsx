@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, type TrafficByClientDto, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
 import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable, SearchInput, Tabs } from '../components/ui';
 import { PortProtocolBadge } from '../components/PortProtocolBadge';
-import { formatBytes, formatShare } from '../utils';
+import { formatBytes, formatShare, compareSortValues } from '../utils';
 import { getDomainCategory } from '../domainCategories';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiPulse, mdiArrowDown, mdiArrowUp, mdiChevronRight, mdiEarth, mdiAccountMultiple, mdiLan, mdiServerNetwork, mdiMapMarker, mdiSwapVertical } from '@mdi/js';
@@ -184,20 +184,14 @@ export function TrafficPage() {
       return [...searchData.applications].sort((a, b) => {
         const av = getSortValue(a, sortKey);
         const bv = getSortValue(b, sortKey);
-        let cmp = 0;
-        if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
-        else cmp = String(av).localeCompare(String(bv));
-        return sortDir === 'asc' ? cmp : -cmp;
+        return compareSortValues(av, bv, sortDir);
       });
     }
     if (!data) return [];
     return [...data.applications].sort((a, b) => {
       const av = getSortValue(a, sortKey);
       const bv = getSortValue(b, sortKey);
-      let cmp = 0;
-      if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
-      else cmp = String(av).localeCompare(String(bv));
-      return sortDir === 'asc' ? cmp : -cmp;
+      return compareSortValues(av, bv, sortDir);
     });
   }, [data, searchData, isSearchMode, sortKey, sortDir]);
 

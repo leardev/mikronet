@@ -14,7 +14,7 @@ import { RefreshButton } from '../components/RefreshButton';
 import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector';
 import { MdiIcon } from '../components/MdiIcon';
 import { useUrlState } from '../hooks/useUrlState';
-import { useToast } from '../components/Toast';
+import { useToast } from '../hooks/useToast';
 import { formatRelative } from '../utils';
 import {
     mdiRadar, mdiPlus, mdiPencil, mdiDelete, mdiPlay, mdiDns, mdiSpeedometer,

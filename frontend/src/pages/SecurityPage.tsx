@@ -29,7 +29,7 @@ import { ClientIcon, useClientDirectory, clientDisplayName } from '../components
 import { MdiIcon } from '../components/MdiIcon';
 import { useUrlState, useUrlArrayState, useUrlNumberState, useSetUrlState } from '../hooks/useUrlState';
 import { useAuth } from '../hooks/useAuth';
-import { useToast } from '../components/Toast';
+import { useToast } from '../hooks/useToast';
 import { formatBytes, formatDurationBetween } from '../utils';
 import styles from './SecurityPage.module.css';
 

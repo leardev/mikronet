@@ -3,7 +3,7 @@ import type { ComponentType, ReactNode } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './hooks/useAuth';
-import { ThemeProvider } from './hooks/useTheme';
+import { ThemeProvider } from './components/ThemeProvider';
 import { ToastProvider } from './components/Toast';
 import { Layout } from './components/Layout';
 import { SkeletonChart, EmptyState } from './components/ui';

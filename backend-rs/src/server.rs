@@ -154,7 +154,7 @@ pub fn build_router(state: AppCtx) -> Router {
     let _ = Method::GET;
 
     let hub_routes: Router<AppCtx> = Router::new()
-        .route("/hubs/network/negotiate", post(|| crate::hub::negotiate()))
+        .route("/hubs/network/negotiate", post(crate::hub::negotiate))
         .route(
             "/hubs/network",
             get(|State(ctx): State<AppCtx>, ws: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>| async move {

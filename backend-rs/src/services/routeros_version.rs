@@ -45,17 +45,16 @@ pub fn is_outdated(installed: &str, latest_stable: Option<&str>, latest_lts: Opt
     if latest_stable.is_none() && latest_lts.is_none() {
         return false;
     }
-    if let Some(s) = latest_stable {
-        if compare(installed, s) != Ordering::Less {
-            return false;
-        }
+    if let Some(s) = latest_stable
+        && compare(installed, s) != Ordering::Less
+    {
+        return false;
     }
-    if let Some(lts) = latest_lts {
-        if let (Some(i), Some(l)) = (parse(installed), parse(lts)) {
-            if i.0 == l.0 && i.1 == l.1 && compare(installed, lts) != Ordering::Less {
-                return false;
-            }
-        }
+    if let Some(lts) = latest_lts
+        && let (Some(i), Some(l)) = (parse(installed), parse(lts))
+        && i.0 == l.0 && i.1 == l.1 && compare(installed, lts) != Ordering::Less
+    {
+        return false;
     }
     true
 }

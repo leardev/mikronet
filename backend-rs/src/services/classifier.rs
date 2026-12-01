@@ -126,11 +126,10 @@ pub struct FxHasher(u64);
 impl std::hash::Hasher for FxHasher {
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        let mut chunks = bytes.chunks_exact(8);
-        for c in &mut chunks {
-            self.add(u64::from_le_bytes(c.try_into().unwrap()));
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        for c in chunks {
+            self.add(u64::from_le_bytes(*c));
         }
-        let rest = chunks.remainder();
         if !rest.is_empty() {
             let mut buf = [0u8; 8];
             buf[..rest.len()].copy_from_slice(rest);
@@ -502,7 +501,7 @@ impl Classifier {
         let mut candidates = Vec::new();
         let best = self.select_best(&ctx, Some(&mut candidates));
         // Stable sort, like LINQ OrderByDescending
-        candidates.sort_by(|a, b| b.score.cmp(&a.score));
+        candidates.sort_by_key(|a| std::cmp::Reverse(a.score));
         candidates.truncate(max_candidates.max(1));
         match best.rule {
             None => ExplainResult { app: self.fallback(&proto, p), source: "fallback".into(), candidates },
@@ -565,58 +564,58 @@ impl Classifier {
         for &i in &self.port_range_rules {
             self.score(i, ctx, &mut best, collect.as_deref_mut());
         }
-        if ctx.port > 0 {
-            if let Some(list) = self.by_port.get(&ctx.port) {
-                for &i in list {
-                    self.score(i, ctx, &mut best, collect.as_deref_mut());
-                }
+        if ctx.port > 0
+            && let Some(list) = self.by_port.get(&ctx.port)
+        {
+            for &i in list {
+                self.score(i, ctx, &mut best, collect.as_deref_mut());
             }
         }
-        if ctx.src_port > 0 {
-            if let Some(list) = self.by_src_port.get(&ctx.src_port) {
-                for &i in list {
-                    self.score(i, ctx, &mut best, collect.as_deref_mut());
-                }
+        if ctx.src_port > 0
+            && let Some(list) = self.by_src_port.get(&ctx.src_port)
+        {
+            for &i in list {
+                self.score(i, ctx, &mut best, collect.as_deref_mut());
             }
         }
-        if let Some(d) = &ctx.as_domain {
-            if let Some(list) = self.by_as_domain.get(d) {
-                for &i in list {
-                    self.score(i, ctx, &mut best, collect.as_deref_mut());
-                }
+        if let Some(d) = &ctx.as_domain
+            && let Some(list) = self.by_as_domain.get(d)
+        {
+            for &i in list {
+                self.score(i, ctx, &mut best, collect.as_deref_mut());
             }
         }
-        if let Some(name) = &ctx.as_name_upper {
-            if !self.as_name_rules.is_empty() {
-                let matches: Arc<[usize]> = match self.as_name_matches.get(name) {
-                    Some(m) => m.value().clone(),
-                    None => {
-                        let m: Arc<[usize]> = self
-                            .as_name_rules
-                            .iter()
-                            .copied()
-                            .filter(|&i| self.rules[i].as_names.iter().any(|n| name.contains(n.as_str())))
-                            .collect();
-                        if self.as_name_cache_size.load(Ordering::Relaxed) >= MAX_CACHE_ENTRIES {
-                            self.as_name_matches.clear();
-                            self.as_name_cache_size.store(0, Ordering::Relaxed);
-                        }
-                        if self.as_name_matches.insert(name.clone(), m.clone()).is_none() {
-                            self.as_name_cache_size.fetch_add(1, Ordering::Relaxed);
-                        }
-                        m
+        if let Some(name) = &ctx.as_name_upper
+            && !self.as_name_rules.is_empty()
+        {
+            let matches: Arc<[usize]> = match self.as_name_matches.get(name) {
+                Some(m) => m.value().clone(),
+                None => {
+                    let m: Arc<[usize]> = self
+                        .as_name_rules
+                        .iter()
+                        .copied()
+                        .filter(|&i| self.rules[i].as_names.iter().any(|n| name.contains(n.as_str())))
+                        .collect();
+                    if self.as_name_cache_size.load(Ordering::Relaxed) >= MAX_CACHE_ENTRIES {
+                        self.as_name_matches.clear();
+                        self.as_name_cache_size.store(0, Ordering::Relaxed);
                     }
-                };
-                for &i in matches.iter() {
-                    self.score(i, ctx, &mut best, collect.as_deref_mut());
+                    if self.as_name_matches.insert(name.clone(), m.clone()).is_none() {
+                        self.as_name_cache_size.fetch_add(1, Ordering::Relaxed);
+                    }
+                    m
                 }
+            };
+            for &i in matches.iter() {
+                self.score(i, ctx, &mut best, collect.as_deref_mut());
             }
         }
         if let Some(host) = &ctx.host {
             let mut scored: Vec<usize> = Vec::with_capacity(4);
             self.evaluate_domain_rules(host, &mut scored, ctx, &mut best, collect.as_deref_mut());
             if let Some(origin) = &ctx.origin {
-                self.evaluate_domain_rules(origin, &mut scored, ctx, &mut best, collect.as_deref_mut());
+                self.evaluate_domain_rules(origin, &mut scored, ctx, &mut best, collect);
             }
         }
         best
@@ -756,7 +755,7 @@ fn try_score(rule: &Rule, ctx: &Ctx, mut evidence: Option<&mut Vec<String>>) -> 
     if !rule.domains.is_empty() {
         let (ds, frag) = try_score_domains(&rule.domains, ctx)?;
         score += ds;
-        if let Some(e) = evidence.as_deref_mut() {
+        if let Some(e) = evidence {
             e.push(format!("domain {frag}{}", if ctx.host_from_ptr { " (PTR)" } else { "" }));
         }
     }

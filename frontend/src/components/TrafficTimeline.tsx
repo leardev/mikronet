@@ -224,7 +224,7 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
         const series = toLiveSeries(rows, bucketMsOf(data), zeroRow(names));
         return { chartData: series, seriesNames: names, colorMap: colors, totalByApp: totals };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [data, hours, colorVersion]);
+    }, [data, colorVersion]);
 
     if (!data || chartData.length < 2) {
         return <div className={styles.noData}>Waiting for traffic data…</div>;
@@ -399,7 +399,7 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
         nm['Total'] = 'Total';
         const series = toLiveSeries(rows, bucketMsOf(data), zeroRow(names));
         return { chartData: series, talkerNames: names, colorMap: colors, nameMap: nm, refMap: refs, totalByKey: totals };
-    }, [data, hours]);
+    }, [data]);
 
     if (!data || chartData.length < 2) {
         return <div className={styles.noData}>Waiting for traffic data…</div>;

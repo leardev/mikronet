@@ -87,12 +87,11 @@ pub fn encode_sentence<S: AsRef<str>>(words: &[S]) -> Vec<u8> {
 fn parse_attrs<'a>(words: impl Iterator<Item = &'a String>) -> Row {
     let mut r = Row::new();
     for w in words {
-        if let Some(rest) = w.strip_prefix('=') {
-            if let Some(eq) = rest.find('=') {
-                if eq > 0 {
-                    r.insert(rest[..eq].to_string(), rest[eq + 1..].to_string());
-                }
-            }
+        if let Some(rest) = w.strip_prefix('=')
+            && let Some(eq) = rest.find('=')
+            && eq > 0
+        {
+            r.insert(rest[..eq].to_string(), rest[eq + 1..].to_string());
         }
     }
     r

@@ -88,6 +88,7 @@ pub struct DnsAnalyzer {
 }
 
 impl DnsAnalyzer {
+    #[allow(clippy::too_many_arguments, reason = "called once per DNS query; a parameter struct would only move the same fields")]
     pub fn observe(
         &self,
         set: &IdsRuleSet,
@@ -194,33 +195,33 @@ impl DnsAnalyzer {
                 }
             }
         }
-        if let Some(dot) = bd.find('.') {
-            if dot as i64 >= dga.int("minLabelLength", 12) && looks_generated(&bd[..dot], dga) {
-                let k = client_ip.to_lowercase();
-                let reset = g.dga.get(&k).is_none_or(|(s, _)| now - *s > dga_window);
-                if reset {
-                    g.dga.insert(k.clone(), (now, HashSet::new()));
-                }
-                let st = g.dga.get_mut(&k).unwrap();
-                st.1.insert(bd.clone());
-                if st.1.len() as i64 >= dga.int("domains", 10) {
-                    let eg: Vec<String> = st.1.iter().take(3).cloned().collect();
-                    let mut f = base(
-                        format!("dga|{}", client.key),
-                        rule_ids::DGA,
-                        set.severity_of(rule_ids::DGA, WARNING),
-                        "Possible DGA lookups",
-                        format!(
-                            "{} resolved {} within {} minutes, e.g. {}",
-                            client.label,
-                            plural(st.1.len() as i64, "random-looking domain"),
-                            dga_window.num_minutes(),
-                            eg.join(", ")
-                        ),
-                    );
-                    f.metric = Some(st.1.len() as f64);
-                    out.push(f);
-                }
+        if let Some(dot) = bd.find('.')
+            && dot as i64 >= dga.int("minLabelLength", 12) && looks_generated(&bd[..dot], dga)
+        {
+            let k = client_ip.to_lowercase();
+            let reset = g.dga.get(&k).is_none_or(|(s, _)| now - *s > dga_window);
+            if reset {
+                g.dga.insert(k.clone(), (now, HashSet::new()));
+            }
+            let st = g.dga.get_mut(&k).unwrap();
+            st.1.insert(bd.clone());
+            if st.1.len() as i64 >= dga.int("domains", 10) {
+                let eg: Vec<String> = st.1.iter().take(3).cloned().collect();
+                let mut f = base(
+                    format!("dga|{}", client.key),
+                    rule_ids::DGA,
+                    set.severity_of(rule_ids::DGA, WARNING),
+                    "Possible DGA lookups",
+                    format!(
+                        "{} resolved {} within {} minutes, e.g. {}",
+                        client.label,
+                        plural(st.1.len() as i64, "random-looking domain"),
+                        dga_window.num_minutes(),
+                        eg.join(", ")
+                    ),
+                );
+                f.metric = Some(st.1.len() as f64);
+                out.push(f);
             }
         }
         out
@@ -290,10 +291,10 @@ pub fn split_endpoint(text: &str) -> (Option<String>, Option<i32>) {
     if t.parse::<IpAddr>().is_ok() {
         return (Some(t.to_string()), None);
     }
-    if let Some(c) = t.rfind(':').filter(|c| *c > 0) {
-        if let (Ok(p), Ok(_)) = (t[c + 1..].parse::<i32>(), t[..c].parse::<IpAddr>()) {
-            return (Some(t[..c].to_string()), Some(p));
-        }
+    if let Some(c) = t.rfind(':').filter(|c| *c > 0)
+        && let (Ok(p), Ok(_)) = (t[c + 1..].parse::<i32>(), t[..c].parse::<IpAddr>())
+    {
+        return (Some(t[..c].to_string()), Some(p));
     }
     (None, None)
 }
@@ -320,20 +321,20 @@ impl RouterLogAnalyzer {
                 None => vec![],
             };
         }
-        if lower.contains("login failure") {
-            if let Some(c) = LOGIN_FAIL_RE.captures(msg) {
-                return vec![self.on_login_failure(set, resolve, &c, now, evidence())];
-            }
+        if lower.contains("login failure")
+            && let Some(c) = LOGIN_FAIL_RE.captures(msg)
+        {
+            return vec![self.on_login_failure(set, resolve, &c, now, evidence())];
         }
-        if lower.contains("logged in") {
-            if let Some(c) = LOGIN_RE.captures(msg) {
-                return self.on_login(set, resolve, is_service_account, &c, evidence()).into_iter().collect();
-            }
+        if lower.contains("logged in")
+            && let Some(c) = LOGIN_RE.captures(msg)
+        {
+            return self.on_login(set, resolve, is_service_account, &c, evidence()).into_iter().collect();
         }
-        if lower.contains(" by ") {
-            if let Some(c) = CONFIG_RE.captures(msg) {
-                return vec![on_config_change(&c, evidence(), set.params(rule_ids::CONFIG_CHANGE).strings("sensitiveAreas"))];
-            }
+        if lower.contains(" by ")
+            && let Some(c) = CONFIG_RE.captures(msg)
+        {
+            return vec![on_config_change(&c, evidence(), set.params(rule_ids::CONFIG_CHANGE).strings("sensitiveAreas"))];
         }
         vec![]
     }
@@ -453,10 +454,10 @@ impl RouterLogAnalyzer {
             }
             let st = g.firewall.get_mut(&key.to_lowercase()).unwrap();
             st.hits += 1;
-            if let Some(p) = dport {
-                if st.ports.len() < 1000 {
-                    st.ports.insert(p);
-                }
+            if let Some(p) = dport
+                && st.ports.len() < 1000
+            {
+                st.ports.insert(p);
             }
             hits = st.hits;
             ports = st.ports.len() as i64;
@@ -676,28 +677,28 @@ impl ArpAnalyzer {
         let last = g.entry(device).or_default();
         for (ip, mac) in &ip_to_mac {
             let k = ip.to_lowercase();
-            if let Some((pm, seen)) = last.get(&k) {
-                if now - *seen <= memory && !pm.eq_ignore_ascii_case(mac) && mac_to_ips.iter().any(|(m, _)| m.eq_ignore_ascii_case(pm)) {
-                    let is_infra = infra.contains(&ip.to_lowercase());
-                    let (oc, nc) = (resolve_mac(pm), resolve_mac(mac));
-                    let mut f = IdsFinding::new(
-                        format!("arpconflict|{ip}"),
-                        rule_ids::ARP_CONFLICT,
-                        if is_infra { CRITICAL } else { WARNING },
-                        if is_infra { "ARP takeover of a network device" } else { "ARP conflict" },
-                        format!("{ip} moved from {} ({pm}) to {} ({mac}) while the old MAC is still on the network", oc.label, nc.label),
-                    );
-                    f.device_id = Some(device);
-                    f.client_key = Some(mac.clone());
-                    f.client_ip = Some(ip.clone());
-                    f.client_mac = Some(mac.clone());
-                    let mut e = IdsEvidence::at(now);
-                    e.client_ip = Some(ip.clone());
-                    e.note = Some(format!("{pm} → {mac}"));
-                    f.evidence = vec![e];
-                    f.append_evidence = true;
-                    out.push(f);
-                }
+            if let Some((pm, seen)) = last.get(&k)
+                && now - *seen <= memory && !pm.eq_ignore_ascii_case(mac) && mac_to_ips.iter().any(|(m, _)| m.eq_ignore_ascii_case(pm))
+            {
+                let is_infra = infra.contains(&ip.to_lowercase());
+                let (oc, nc) = (resolve_mac(pm), resolve_mac(mac));
+                let mut f = IdsFinding::new(
+                    format!("arpconflict|{ip}"),
+                    rule_ids::ARP_CONFLICT,
+                    if is_infra { CRITICAL } else { WARNING },
+                    if is_infra { "ARP takeover of a network device" } else { "ARP conflict" },
+                    format!("{ip} moved from {} ({pm}) to {} ({mac}) while the old MAC is still on the network", oc.label, nc.label),
+                );
+                f.device_id = Some(device);
+                f.client_key = Some(mac.clone());
+                f.client_ip = Some(ip.clone());
+                f.client_mac = Some(mac.clone());
+                let mut e = IdsEvidence::at(now);
+                e.client_ip = Some(ip.clone());
+                e.note = Some(format!("{pm} → {mac}"));
+                f.evidence = vec![e];
+                f.append_evidence = true;
+                out.push(f);
             }
             last.insert(k, (mac.clone(), now));
         }

@@ -49,12 +49,12 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Body<T> {
 /// Model-binding failure as ASP.NET reports it: a missing non-nullable member becomes
 /// `{"Name": ["The Name field is required."]}`, anything else lands under `$`.
 pub fn binding_error(msg: &str) -> ApiError {
-    if let Some(rest) = msg.strip_prefix("missing field `") {
-        if let Some(field) = rest.split('`').next() {
-            let mut c = field.chars();
-            let pascal: String = c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default();
-            return ApiError::required(&pascal);
-        }
+    if let Some(rest) = msg.strip_prefix("missing field `")
+        && let Some(field) = rest.split('`').next()
+    {
+        let mut c = field.chars();
+        let pascal: String = c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default();
+        return ApiError::required(&pascal);
     }
     ApiError::Validation(json!({ "$": [msg] }))
 }

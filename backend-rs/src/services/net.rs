@@ -137,10 +137,10 @@ where
         return Ok(vec![ip]);
     }
     let key = host.to_lowercase();
-    if let Some(e) = CACHE.get(&key) {
-        if e.1 > now {
-            return Ok(e.0.clone());
-        }
+    if let Some(e) = CACHE.get(&key)
+        && e.1 > now
+    {
+        return Ok(e.0.clone());
     }
     let addrs = lookup(host.to_string()).await?;
     if !addrs.is_empty() {

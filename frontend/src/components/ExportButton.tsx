@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { MdiIcon } from './MdiIcon';
 import { mdiDownload } from '@mdi/js';
 import { Button } from './ui';
-import { useToast } from './Toast';
+import { useToast } from '../hooks/useToast';
 import { downloadFile } from '../api';
 import styles from './ExportButton.module.css';
 

@@ -195,10 +195,10 @@ async fn active_connections(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<Activ
         if q.port.is_some() && c.port != q.port {
             continue;
         }
-        if let Some(a) = &q.asn {
-            if c.as_name.as_ref().is_none_or(|n| !n.to_lowercase().contains(&a.to_lowercase())) {
-                continue;
-            }
+        if let Some(a) = &q.asn
+            && c.as_name.as_ref().is_none_or(|n| !n.to_lowercase().contains(&a.to_lowercase()))
+        {
+            continue;
         }
         let m = dir.resolve(c.client_mac.as_deref(), Some(&c.client_ip));
         if !tokens.is_empty() {

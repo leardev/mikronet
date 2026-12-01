@@ -108,10 +108,10 @@ fn next_midnight(t: Ts) -> Ts {
 pub async fn run(ctx: AppCtx) {
     tokio::time::sleep(StdDuration::from_secs(120)).await;
     loop {
-        if ctx.modules.get().await.reports() {
-            if let Err(e) = generate_due(&ctx, Utc::now()).await {
-                tracing::error!("Weekly report generation failed: {e:#}");
-            }
+        if ctx.modules.get().await.reports()
+            && let Err(e) = generate_due(&ctx, Utc::now()).await
+        {
+            tracing::error!("Weekly report generation failed: {e:#}");
         }
         tokio::time::sleep(StdDuration::from_secs(3600)).await;
     }
@@ -218,7 +218,7 @@ async fn build(ctx: &AppCtx, device: Option<&Device>, start: Ts, end: Ts) -> any
     .bind(device_id)
     .fetch_all(db)
     .await?;
-    apps.sort_by(|a, b| (b.1 + b.2).cmp(&(a.1 + a.2)));
+    apps.sort_by_key(|a| std::cmp::Reverse(a.1 + a.2));
     apps.truncate(10);
 
     let mut clients: Vec<(String, i64, i64)> = sqlx::query_as(
@@ -231,7 +231,7 @@ async fn build(ctx: &AppCtx, device: Option<&Device>, start: Ts, end: Ts) -> any
     .bind(device_id)
     .fetch_all(db)
     .await?;
-    clients.sort_by(|a, b| (b.1 + b.2).cmp(&(a.1 + a.2)));
+    clients.sort_by_key(|a| std::cmp::Reverse(a.1 + a.2));
     clients.truncate(10);
     let mut top_clients = vec![];
     if !clients.is_empty() {

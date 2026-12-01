@@ -124,18 +124,18 @@ async fn resolve(State(ctx): State<AppCtx>, Path(name): Path<String>) -> Respons
         return file(&c, MAX_AGE);
     }
     let ttl = StdDuration::from_secs(7 * 86400);
-    if let Some(d) = ctx.icons.icon_domain(&name).map(str::to_string) {
-        if let Some(i) = fetch_favicon(&ctx, &d).await {
-            ctx.ext.cache.set(key, i.clone(), ttl);
-            return file(&i, MAX_AGE);
-        }
+    if let Some(d) = ctx.icons.icon_domain(&name).map(str::to_string)
+        && let Some(i) = fetch_favicon(&ctx, &d).await
+    {
+        ctx.ext.cache.set(key, i.clone(), ttl);
+        return file(&i, MAX_AGE);
     }
     for d in [ctx.icons.vendor_domain(&name).map(str::to_string), guess_vendor_domain(&name)].into_iter().flatten() {
-        if let Some(i) = fetch_favicon(&ctx, &d).await {
-            if !is_default(&i.data) {
-                ctx.ext.cache.set(key, i.clone(), ttl);
-                return file(&i, MAX_AGE);
-            }
+        if let Some(i) = fetch_favicon(&ctx, &d).await
+            && !is_default(&i.data)
+        {
+            ctx.ext.cache.set(key, i.clone(), ttl);
+            return file(&i, MAX_AGE);
         }
     }
     let fallback = default_favicon(&ctx).await;
@@ -200,10 +200,10 @@ async fn fetch_upstream(ctx: &AppCtx, domain: &str, key: &str) -> Option<CachedI
     let loaded = DEFAULT_GLOBE.read().0;
     if !loaded {
         let mut globe = None;
-        if let Ok(r) = HTTP.get("https://www.google.com/s2/favicons?domain=this-domain-does-not-exist.invalid&sz=32").send().await {
-            if r.status().is_success() {
-                globe = r.bytes().await.ok().map(|b| Arc::new(b.to_vec()));
-            }
+        if let Ok(r) = HTTP.get("https://www.google.com/s2/favicons?domain=this-domain-does-not-exist.invalid&sz=32").send().await
+            && r.status().is_success()
+        {
+            globe = r.bytes().await.ok().map(|b| Arc::new(b.to_vec()));
         }
         *DEFAULT_GLOBE.write() = (true, globe);
     }

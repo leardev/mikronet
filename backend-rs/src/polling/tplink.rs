@@ -75,10 +75,10 @@ impl TpLinkPoller {
         if status != 200 {
             bail!("TP-Link login returned HTTP {status}");
         }
-        if let Some(c) = LOGON_RE.captures(&body) {
-            if &c[1] != "0" {
-                bail!("TP-Link login failed (error code {})", &c[1]);
-            }
+        if let Some(c) = LOGON_RE.captures(&body)
+            && &c[1] != "0"
+        {
+            bail!("TP-Link login failed (error code {})", &c[1]);
         }
         let cookie = cookie.unwrap_or_default();
         self.sessions.insert(id, cookie.clone());

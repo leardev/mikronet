@@ -115,7 +115,7 @@ impl PollingService {
             .filter(|e| e.value().0 >= cutoff)
             .flat_map(|e| e.value().1.iter().cloned().collect::<Vec<_>>())
             .collect();
-        all.sort_by(|a, b| b.total_bytes.cmp(&a.total_bytes));
+        all.sort_by_key(|a| std::cmp::Reverse(a.total_bytes));
         all
     }
 
@@ -468,12 +468,12 @@ impl PollingService {
                 Some(device.id.to_string()),
             );
         }
-        if let (Some(u), Some(t)) = (device.memory_used, device.memory_total) {
-            if t > 0 {
-                let pct = 100.0 * u as f64 / t as f64;
-                if pct > 90.0 {
-                    ctx.alerts.enqueue_simple("HighMemory", format!("Device '{}' memory at {pct:.0}%", device.name), Some(device.id.to_string()));
-                }
+        if let (Some(u), Some(t)) = (device.memory_used, device.memory_total)
+            && t > 0
+        {
+            let pct = 100.0 * u as f64 / t as f64;
+            if pct > 90.0 {
+                ctx.alerts.enqueue_simple("HighMemory", format!("Device '{}' memory at {pct:.0}%", device.name), Some(device.id.to_string()));
             }
         }
         Self::save_device(ctx, device).await?;
@@ -527,10 +527,10 @@ impl PollingService {
                     for e in rows {
                         let Some(name) = e.get("name") else { continue };
                         let Some(ip) = e.get("data").or(e.get("address")) else { continue };
-                        if let Some(t) = e.get("type") {
-                            if t != "A" && t != "AAAA" {
-                                continue;
-                            }
+                        if let Some(t) = e.get("type")
+                            && t != "A" && t != "AAAA"
+                        {
+                            continue;
                         }
                         self.dns_reverse_map.insert(ip.to_lowercase(), DnsName { name: name.to_lowercase(), from_ptr: false });
                     }
@@ -672,14 +672,12 @@ impl PollingService {
                 let src_local = is_in_local_subnet(&src_ip, &subnets);
                 let src_router = own.contains(&src_ip);
                 let mut dstnat_local: Option<String> = None;
-                if !src_local && !src_router {
-                    if let Some(r) = conn.get("reply-src-address") {
-                        if let Some(rip) = parse_address(r).0 {
-                            if is_in_local_subnet(&rip, &subnets) {
-                                dstnat_local = Some(rip);
-                            }
-                        }
-                    }
+                if !src_local && !src_router
+                    && let Some(r) = conn.get("reply-src-address")
+                    && let Some(rip) = parse_address(r).0
+                    && is_in_local_subnet(&rip, &subnets)
+                {
+                    dstnat_local = Some(rip);
                 }
                 if !src_local && !src_router && dstnat_local.is_none() {
                     continue;
@@ -845,16 +843,16 @@ impl PollingService {
                         }
                     }
                 }
-                if modules.map() && !is_router_own {
-                    if let Some(g) = geo.as_ref().filter(|g| g.country_code != "??") {
-                        match geo_agg.iter_mut().find(|(cc, _)| *cc == g.country_code) {
-                            Some((_, e)) => {
-                                e.1 += dtx;
-                                e.2 += drx;
-                                e.3 += 1;
-                            }
-                            None => geo_agg.push((g.country_code.clone(), (g.country_name.clone(), dtx, drx, 1))),
+                if modules.map() && !is_router_own
+                    && let Some(g) = geo.as_ref().filter(|g| g.country_code != "??")
+                {
+                    match geo_agg.iter_mut().find(|(cc, _)| *cc == g.country_code) {
+                        Some((_, e)) => {
+                            e.1 += dtx;
+                            e.2 += drx;
+                            e.3 += 1;
                         }
+                        None => geo_agg.push((g.country_code.clone(), (g.country_name.clone(), dtx, drx, 1))),
                     }
                 }
             }
@@ -875,7 +873,7 @@ impl PollingService {
                 peer_bytes.entry(k).or_insert((peer.clone(), 0)).1 += l.tx + l.rx;
             }
             let mut unmapped: Vec<(String, i64)> = peer_bytes.into_values().collect();
-            unmapped.sort_by(|a, b| b.1.cmp(&a.1));
+            unmapped.sort_by_key(|a| std::cmp::Reverse(a.1));
             unmapped.truncate(MAX_PTR_LOOKUPS_PER_POLL);
             if !unmapped.is_empty() {
                 let resolver = &ctx.ext.resolver;
@@ -955,7 +953,7 @@ impl PollingService {
                     }
                 }
                 let mut v: Vec<ActiveGeoCountryDto> = by_cc.into_iter().map(|(_, d)| d).collect();
-                v.sort_by(|a, b| (b.tx_bytes + b.rx_bytes).cmp(&(a.tx_bytes + a.rx_bytes)));
+                v.sort_by_key(|a| std::cmp::Reverse(a.tx_bytes + a.rx_bytes));
                 self.active_geo.store(Arc::new(v));
             }
 
@@ -1007,7 +1005,7 @@ impl PollingService {
                         }
                     })
                     .collect();
-                open.sort_by(|a, b| b.total_bytes.cmp(&a.total_bytes));
+                open.sort_by_key(|a| std::cmp::Reverse(a.total_bytes));
                 let flagged: HashSet<String> =
                     if modules.security() { ctx.ext.ids.evaluate_connections(ctx, device.id, &open, snap) } else { HashSet::new() };
                 if modules.connections() {
@@ -1160,7 +1158,7 @@ impl PollingService {
                 d
             })
             .collect();
-        out.sort_by(|a, b| b.total_bytes.cmp(&a.total_bytes));
+        out.sort_by_key(|a| std::cmp::Reverse(a.total_bytes));
         out
     }
 
@@ -1235,10 +1233,10 @@ impl PollingService {
         let mut deleted: Vec<i64> = vec![];
         let now = Utc::now();
         let remove = |clients: &mut HashMap<String, Client>, deleted: &mut Vec<i64>, mac: &str| {
-            if let Some(c) = clients.remove(mac) {
-                if c.id != 0 {
-                    deleted.push(c.id);
-                }
+            if let Some(c) = clients.remove(mac)
+                && c.id != 0
+            {
+                deleted.push(c.id);
             }
         };
 
@@ -1319,12 +1317,12 @@ impl PollingService {
             }
             for ip in merge_ips {
                 let syn = synthetic_mac_from_ip(&ip).to_uppercase();
-                if syn != mac {
-                    if let Some(s) = clients.get(&syn) {
-                        cb.0 += s.tx_bytes;
-                        cb.1 += s.rx_bytes;
-                        remove(&mut clients, &mut deleted, &syn);
-                    }
+                if syn != mac
+                    && let Some(s) = clients.get(&syn)
+                {
+                    cb.0 += s.tx_bytes;
+                    cb.1 += s.rx_bytes;
+                    remove(&mut clients, &mut deleted, &syn);
                 }
             }
             match clients.get_mut(&mac) {
@@ -1802,10 +1800,10 @@ impl PollingService {
                 }
             });
             let mut uptime = None;
-            if let Some(id) = &d.id {
-                if let Ok(Some(s)) = api.device_stats(host, &key, &site, id, trust).await {
-                    uptime = s.uptime_sec;
-                }
+            if let Some(id) = &d.id
+                && let Ok(Some(s)) = api.device_stats(host, &key, &site, id, trust).await
+            {
+                uptime = s.uptime_sec;
             }
             dev_rows.push((d.clone(), dtype, uptime));
         }
@@ -1929,10 +1927,10 @@ impl PollingService {
             if m.trim().is_empty() || d.name.is_none() {
                 continue;
             }
-            if let Some(u) = unified.get_mut(&m) {
-                if u.hostname.is_none() {
-                    u.hostname = d.name.clone();
-                }
+            if let Some(u) = unified.get_mut(&m)
+                && u.hostname.is_none()
+            {
+                u.hostname = d.name.clone();
             }
         }
         let current: HashSet<String> = api_clients
@@ -2336,19 +2334,19 @@ async fn persist_layer2(ctx: &AppCtx, device: &Device, hosts: &[PolledBridgeHost
 
 async fn fetch_external_wan_info(cache: &mut WanCache, wan_ip: Option<&str>) {
     let client = reqwest::Client::builder().timeout(StdDuration::from_secs(10)).build().unwrap_or_default();
-    if let Ok(r) = client.get("https://ip.leardev.de/as").send().await {
-        if let Ok(t) = r.text().await {
-            let t = t.trim().to_string();
-            cache.asn = Some(match ASN_RE.captures(&t) {
-                Some(c) => c[2].trim().to_string(),
-                None => t,
-            });
-        }
+    if let Ok(r) = client.get("https://ip.leardev.de/as").send().await
+        && let Ok(t) = r.text().await
+    {
+        let t = t.trim().to_string();
+        cache.asn = Some(match ASN_RE.captures(&t) {
+            Some(c) => c[2].trim().to_string(),
+            None => t,
+        });
     }
-    if let Ok(r) = client.get("https://ip4.leardev.de/ip").send().await {
-        if let Ok(t) = r.text().await {
-            cache.public_ipv4 = Some(t.trim().to_string());
-        }
+    if let Ok(r) = client.get("https://ip4.leardev.de/ip").send().await
+        && let Ok(t) = r.text().await
+    {
+        cache.public_ipv4 = Some(t.trim().to_string());
     }
     if !cache.ipv6_unreachable {
         match client.get("https://ip6.leardev.de/ip").send().await {
@@ -2361,10 +2359,10 @@ async fn fetch_external_wan_info(cache: &mut WanCache, wan_ip: Option<&str>) {
             Err(_) => {}
         }
     }
-    if let (Some(w), Some(p)) = (wan_ip, cache.public_ipv4.as_deref()) {
-        if w.eq_ignore_ascii_case(p) && !is_cgnat(w) {
-            cache.public_ipv4 = None;
-        }
+    if let (Some(w), Some(p)) = (wan_ip, cache.public_ipv4.as_deref())
+        && w.eq_ignore_ascii_case(p) && !is_cgnat(w)
+    {
+        cache.public_ipv4 = None;
     }
 }
 
@@ -2482,25 +2480,24 @@ pub fn connection_destination_ips(conns: &[Row]) -> Vec<String> {
 }
 
 pub fn parse_address(raw: &str) -> (Option<String>, Option<i32>) {
-    if let Some(rest) = raw.strip_prefix('[') {
-        if let Some(close) = rest.find(']') {
-            let ip = &rest[..close];
-            let after = &rest[close + 1..];
-            if let Some(p) = after.strip_prefix(':').and_then(|p| p.parse().ok()) {
-                return (Some(ip.to_string()), Some(p));
-            }
-            return (Some(ip.to_string()), None);
+    if let Some(rest) = raw.strip_prefix('[')
+        && let Some(close) = rest.find(']')
+    {
+        let ip = &rest[..close];
+        let after = &rest[close + 1..];
+        if let Some(p) = after.strip_prefix(':').and_then(|p| p.parse().ok()) {
+            return (Some(ip.to_string()), Some(p));
         }
+        return (Some(ip.to_string()), None);
     }
     if raw.matches(':').count() > 1 {
         return (Some(raw.to_string()), None);
     }
-    if let Some(i) = raw.rfind(':') {
-        if i > 0 {
-            if let Ok(p) = raw[i + 1..].parse() {
-                return (Some(raw[..i].to_string()), Some(p));
-            }
-        }
+    if let Some(i) = raw.rfind(':')
+        && i > 0
+        && let Ok(p) = raw[i + 1..].parse()
+    {
+        return (Some(raw[..i].to_string()), Some(p));
     }
     (Some(raw.to_string()), None)
 }

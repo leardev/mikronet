@@ -47,14 +47,14 @@ pub async fn run(ctx: AppCtx) {
         if let Ok(Ok((n, _))) = recv {
             let msg = String::from_utf8_lossy(&buf[..n]);
             let state = ctx.modules.current();
-            if state.dns() || state.security() {
-                if let Some((ip, domain, qtype)) = parse(&msg) {
-                    if state.dns() {
-                        batch.push((Utc::now(), ip.clone(), domain.clone(), qtype.clone()));
-                    }
-                    if state.security() {
-                        ctx.ext.ids.observe_dns_query(&ctx, &ip, &domain, &qtype);
-                    }
+            if (state.dns() || state.security())
+                && let Some((ip, domain, qtype)) = parse(&msg)
+            {
+                if state.dns() {
+                    batch.push((Utc::now(), ip.clone(), domain.clone(), qtype.clone()));
+                }
+                if state.security() {
+                    ctx.ext.ids.observe_dns_query(&ctx, &ip, &domain, &qtype);
                 }
             }
         }

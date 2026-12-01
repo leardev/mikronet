@@ -71,10 +71,10 @@ struct ClassifyQ {
 
 async fn classify(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<ClassifyQ>) -> ApiResult<Response> {
     let protocol = q.protocol.unwrap_or_else(|| "TCP".into());
-    if let Some(ip) = &q.ip {
-        if ip.parse::<std::net::IpAddr>().is_err() {
-            return Err(ApiError::bad_request_json(json!({ "title": "Invalid IP address", "detail": ip })));
-        }
+    if let Some(ip) = &q.ip
+        && ip.parse::<std::net::IpAddr>().is_err()
+    {
+        return Err(ApiError::bad_request_json(json!({ "title": "Invalid IP address", "detail": ip })));
     }
     let (mut as_name, mut as_domain, mut hostname) = (q.as_name, q.as_domain, q.hostname);
     let mut from_ptr = q.hostname_from_reverse_dns;
@@ -88,15 +88,13 @@ async fn classify(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<ClassifyQ>) -> 
                 as_domain = g.as_ref().and_then(|g| g.as_domain.clone());
             }
         }
-        if hostname.is_none() {
-            if let Ok(addr) = ip.parse() {
-                if let Ok(Ok(names)) = tokio::time::timeout(std::time::Duration::from_secs(2), ctx.ext.resolver.reverse_lookup(addr)).await {
-                    if let Some(n) = names.iter().next() {
-                        hostname = Some(n.to_utf8().trim_end_matches('.').to_string());
-                        from_ptr = true;
-                    }
-                }
-            }
+        if hostname.is_none()
+            && let Ok(addr) = ip.parse()
+            && let Ok(Ok(names)) = tokio::time::timeout(std::time::Duration::from_secs(2), ctx.ext.resolver.reverse_lookup(addr)).await
+            && let Some(n) = names.iter().next()
+        {
+            hostname = Some(n.to_utf8().trim_end_matches('.').to_string());
+            from_ptr = true;
         }
     }
     let r = classifier::global().explain(&protocol, q.port, as_name.as_deref(), as_domain.as_deref(), hostname.as_deref(), 15, from_ptr, q.src_port);
@@ -179,7 +177,7 @@ fn group_dests<T, K: PartialEq + Clone>(rows: &[T], key: impl Fn(&T) -> K) -> Ve
 }
 
 fn sort_take(mut v: Vec<TrafficDestinationDto>, n: usize) -> Vec<TrafficDestinationDto> {
-    v.sort_by(|a, b| b.total_bytes.cmp(&a.total_bytes));
+    v.sort_by_key(|a| std::cmp::Reverse(a.total_bytes));
     v.truncate(n);
     v
 }
@@ -237,7 +235,7 @@ async fn by_application(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): 
     tx.commit().await?;
 
     let mut grouped: Vec<&CombinedRow> = rows.iter().filter(|r| r.row_type == "app").collect();
-    grouped.sort_by(|a, b| (b.tx_bytes + b.rx_bytes).cmp(&(a.tx_bytes + a.rx_bytes)));
+    grouped.sort_by_key(|a| std::cmp::Reverse(a.tx_bytes + a.rx_bytes));
     let total_tx: i64 = grouped.iter().map(|g| g.tx_bytes).sum();
     let total_rx: i64 = grouped.iter().map(|g| g.rx_bytes).sum();
     let grand = total_tx + total_rx;
@@ -285,7 +283,7 @@ async fn by_application(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): 
     for a in merged.iter_mut() {
         a.percentage = pct(a.total_bytes, grand);
     }
-    merged.sort_by(|a, b| b.total_bytes.cmp(&a.total_bytes));
+    merged.sort_by_key(|a| std::cmp::Reverse(a.total_bytes));
     ok(json!({ "totalTxBytes": total_tx, "totalRxBytes": total_rx, "applications": merged }))
 }
 
@@ -315,7 +313,7 @@ fn merge_unclassified(apps: Vec<TrafficByApplicationDto>, dest_by_app: &HashMap<
         let tx = ports.iter().map(|p| p.1.tx_bytes).sum::<i64>() + existing.as_ref().map(|e| e.tx_bytes).unwrap_or(0);
         let rx = ports.iter().map(|p| p.1.rx_bytes).sum::<i64>() + existing.as_ref().map(|e| e.rx_bytes).unwrap_or(0);
         let mut sorted: Vec<&(i32, TrafficByApplicationDto)> = ports.iter().collect();
-        sorted.sort_by(|a, b| b.1.total_bytes.cmp(&a.1.total_bytes));
+        sorted.sort_by_key(|a| std::cmp::Reverse(a.1.total_bytes));
         let breakdown: Vec<PortBreakdown> = sorted
             .iter()
             .map(|(p, a)| PortBreakdown { port: *p, tx_bytes: a.tx_bytes, rx_bytes: a.rx_bytes, total_bytes: a.total_bytes })
@@ -417,7 +415,7 @@ async fn search(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Search
         .iter()
         .map(|(app, tx, rx)| {
             let mut cl = clients_by_app.get(app).cloned().unwrap_or_default();
-            cl.sort_by(|a, b| (b.1 + b.2).cmp(&(a.1 + a.2)));
+            cl.sort_by_key(|a| std::cmp::Reverse(a.1 + a.2));
             cl.truncate(10);
             let clients: Vec<_> =
                 cl.iter().map(|(ip, tx, rx)| json!({ "sourceIp": ip, "hostname": name_of(ip), "txBytes": tx, "rxBytes": rx })).collect();
@@ -461,7 +459,7 @@ fn merge_dests_with_country(rows: &[DestRow], take: usize) -> Vec<TrafficDestina
                     None => countries.push((c, x.tx + x.rx)),
                 }
             }
-            countries.sort_by(|a, b| b.1.cmp(&a.1));
+            countries.sort_by_key(|a| std::cmp::Reverse(a.1));
             let mut d = dest(domain, ip, asn, port, merge_protocol_strings(g.iter().map(|x| x.protocol.as_deref())), tx, rx);
             d.country_code = countries.first().map(|c| c.0.clone());
             d
@@ -523,7 +521,7 @@ async fn clients_by_app(State(ctx): State<AppCtx>, _v: Viewer, Path(app): Path<S
     .await?;
     let dir = ctx.clients.get().await;
     let mut sorted = rows;
-    sorted.sort_by(|a, b| (b.2 + b.3).cmp(&(a.2 + a.3)));
+    sorted.sort_by_key(|a| std::cmp::Reverse(a.2 + a.3));
     ok(sorted
         .into_iter()
         .map(|(k, ip, tx, rx)| {
@@ -734,7 +732,7 @@ async fn client_activity(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i
         .into_iter()
         .filter_map(|(k, mut apps)| {
             apps.retain(|a| a.1 + a.2 > 0);
-            apps.sort_by(|a, b| (b.1 + b.2).cmp(&(a.1 + a.2)));
+            apps.sort_by_key(|a| std::cmp::Reverse(a.1 + a.2));
             if apps.is_empty() {
                 return None;
             }
@@ -891,7 +889,7 @@ async fn geo(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiResult<Resp
             }
         }
     }
-    out.sort_by(|a, b| (b.2 + b.3).cmp(&(a.2 + a.3)));
+    out.sort_by_key(|a| std::cmp::Reverse(a.2 + a.3));
     ok(out
         .into_iter()
         .map(|(cc, n, tx, rx, c)| json!({ "countryCode": cc, "countryName": n, "txBytes": tx, "rxBytes": rx, "connectionCount": c }))
@@ -1070,7 +1068,7 @@ async fn talkers(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Timel
             None => merged.push(Merged { key: name, ips: vec![ip.clone()], total: *total, keys: [lc(k)].into_iter().collect() }),
         }
     }
-    merged.sort_by(|a, b| b.total.cmp(&a.total));
+    merged.sort_by_key(|a| std::cmp::Reverse(a.total));
     merged.truncate(top_n.max(0) as usize);
     let all_keys: HashSet<String> = merged.iter().flat_map(|m| m.keys.iter().cloned()).collect();
 

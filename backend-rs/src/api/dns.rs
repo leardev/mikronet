@@ -303,16 +303,16 @@ async fn client_names(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Respon
     let mut order: Vec<String> = vec![];
     let mut map: HashMap<String, String> = HashMap::new();
     let add = |k: String, v: String, order: &mut Vec<String>, map: &mut HashMap<String, String>| {
-        if !map.contains_key(&k) {
-            order.push(k.clone());
-            map.insert(k, v);
+        if let std::collections::hash_map::Entry::Vacant(e) = map.entry(k) {
+            order.push(e.key().clone());
+            e.insert(v);
         }
     };
     for (addr, c) in dir.addresses() {
-        if c.has_name {
-            if let Some(ip) = normalize_ip(addr) {
-                add(ip, c.name.clone(), &mut order, &mut map);
-            }
+        if c.has_name
+            && let Some(ip) = normalize_ip(addr)
+        {
+            add(ip, c.name.clone(), &mut order, &mut map);
         }
     }
     let neighbors: Vec<(Option<String>, Option<String>)> = sqlx::query_as(

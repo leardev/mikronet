@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type DeviceCreateDto, type DeviceDto } from '../api';
 import { Card, Button, StatusBadge, Modal, Input, Select, EmptyState, SourceBadge, formatDeviceType, DeviceTypeIcon, SkeletonTable } from '../components/ui';
-import { formatUptime, formatPercent } from '../utils';
+import { formatUptime, formatPercent, compareSortValues } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiServer, mdiPlus, mdiDelete, mdiWifi } from '@mdi/js';
 import { DeviceTypes, defaultPortForType } from '../deviceTypes';
@@ -49,10 +49,7 @@ export function DevicesPage() {
     return [...devices].sort((a, b) => {
       const av = getDevSortValue(a, sortKey);
       const bv = getDevSortValue(b, sortKey);
-      let cmp = 0;
-      if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
-      else cmp = String(av).localeCompare(String(bv));
-      return sortDir === 'asc' ? cmp : -cmp;
+      return compareSortValues(av, bv, sortDir);
     });
   }, [devices, sortKey, sortDir]);
 

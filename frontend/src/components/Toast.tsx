@@ -1,34 +1,13 @@
-import { createContext, useContext, useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import styles from './Toast.module.css';
 import { MdiIcon } from './MdiIcon';
 import { mdiClose, mdiCheckCircle, mdiAlertCircle, mdiInformation, mdiAlert } from '@mdi/js';
-
-export type ToastType = 'success' | 'error' | 'info' | 'warning';
+import { ToastContext, type ToastContextType, type ToastType } from '../hooks/useToast';
 
 interface Toast {
   id: number;
   type: ToastType;
   message: string;
-}
-
-interface ToastContextType {
-  toast: (type: ToastType, message: string) => void;
-  success: (message: string) => void;
-  error: (message: string) => void;
-  info: (message: string) => void;
-  warning: (message: string) => void;
-}
-
-const ToastContext = createContext<ToastContextType>({
-  toast: () => {},
-  success: () => {},
-  error: () => {},
-  info: () => {},
-  warning: () => {},
-});
-
-export function useToast() {
-  return useContext(ToastContext);
 }
 
 let nextId = 0;

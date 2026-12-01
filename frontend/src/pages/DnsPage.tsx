@@ -32,6 +32,13 @@ function QueryTypeBadge({ type }: { type: string }) {
 }
 
 /** Domain row in the top-domains list with favicon + country + ASN enrichment. */
+/** A page number that starts over at 1 whenever `resetKey` changes. */
+function usePageFor(resetKey: string): [number, (page: number) => void] {
+  const [state, setState] = useState({ key: resetKey, page: 1 });
+  const setPage = useCallback((page: number) => setState({ key: resetKey, page }), [resetKey]);
+  return [state.key === resetKey ? state.page : 1, setPage];
+}
+
 function DomainInfoBadge({ domain }: { domain: string }) {
   const { data } = useQuery({
     queryKey: ['dns-domain-info', domain],
@@ -74,8 +81,6 @@ export function DnsPage() {
   // A merged device is selected by all of its addresses (comma-separated); its first address names it
   const selectedClientIp = selectedClient?.split(',')[0] ?? null;
   const selectedAddressCount = selectedClient ? selectedClient.split(',').length : 0;
-  const [queryPage, setQueryPage] = useState(1);
-  const [domainPage, setDomainPage] = useState(1);
   const queryLogRef = useRef<HTMLDivElement>(null);
   const [queryFilter, setQueryFilter] = useState('');
   const [debouncedFilter, setDebouncedFilter] = useState('');
@@ -87,9 +92,9 @@ export function DnsPage() {
     return () => clearTimeout(t);
   }, [queryFilter]);
 
-  // Reset pages on filter/hours change
-  useEffect(() => { setQueryPage(1); }, [debouncedFilter, hours]);
-  useEffect(() => { setDomainPage(1); }, [hours]);
+  // Back to page 1 when the filter or the time range changes
+  const [queryPage, setQueryPage] = usePageFor(`${hours}|${debouncedFilter}`);
+  const [domainPage, setDomainPage] = usePageFor(String(hours));
 
   // Scroll query log into view on page navigation (prevents scroll-to-top on page change)
   useEffect(() => {
@@ -202,15 +207,16 @@ export function DnsPage() {
   }, [allDomainsForCategories?.items, topDomains?.items, cfCategories]);
 
   // Filter domains by selected category (client-side)
+  const domainItems = topDomains?.items;
   const filteredDomains = useMemo(() => {
-    if (!categoryFilter || !topDomains?.items) return topDomains?.items ?? [];
+    if (!categoryFilter || !domainItems) return domainItems ?? [];
     const filterCat = CATEGORIES[categoryFilter];
-    if (!filterCat) return topDomains?.items ?? [];
-    return topDomains.items.filter(d => {
+    if (!filterCat) return domainItems;
+    return domainItems.filter(d => {
       const resolved = resolveCategory(d.domain);
       return resolved && resolved.name === filterCat.name;
     });
-  }, [topDomains?.items, categoryFilter, resolveCategory]);
+  }, [domainItems, categoryFilter, resolveCategory]);
 
   const maxDomainCount = filteredDomains[0]?.queryCount ?? 1;
   const maxClientCount = topClients?.items[0]?.queryCount ?? 1;

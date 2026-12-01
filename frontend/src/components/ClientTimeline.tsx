@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type ClientSessionDto } from '../api';
-import { formatBytes, formatClock } from '../utils';
+import { formatBytes, formatClock, formatWindow } from '../utils';
 import { pollIntervalFor } from './TimeRangeSelector';
 import { useLiveWindow } from '../hooks/useLive';
 import { AppIcon, getAppColor, useFaviconColors } from './AppIcons';
@@ -20,11 +20,6 @@ const STACKED_APPS = 3;
 /** Minimum distance between two app icons above the bars, in slots (~25 px at panel width). */
 const ICON_GAP_SLOTS = 5;
 const OTHER_COLOR = '#6b7280';
-
-/** "14:05 – 14:10" style label for a selected window. */
-export function formatWindow(w: TimeWindow, rangeHours: number): string {
-    return `${formatClock(w.from, rangeHours)} – ${formatClock(w.to, rangeHours)}`;
-}
 
 interface TimelineEvent {
     t: number;

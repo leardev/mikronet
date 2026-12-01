@@ -27,10 +27,10 @@ static ITEM_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:'[^']*'|0x[\d
 static DIGEST_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(\w+)="?([^",]+)"?"#).unwrap());
 
 fn parse_scalar(v: &str) -> JsValue {
-    if v.len() > 2 && v[..2].eq_ignore_ascii_case("0x") {
-        if let Ok(h) = i64::from_str_radix(&v[2..], 16) {
-            return JsValue::Int(h);
-        }
+    if v.len() > 2 && v[..2].eq_ignore_ascii_case("0x")
+        && let Ok(h) = i64::from_str_radix(&v[2..], 16)
+    {
+        return JsValue::Int(h);
     }
     if v.len() >= 2 && v.starts_with('\'') && v.ends_with('\'') {
         return JsValue::Str(v[1..v.len() - 1].to_string());

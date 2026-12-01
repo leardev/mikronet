@@ -85,8 +85,8 @@ impl ClientDirectorySnapshot {
         let Some(ip) = ip.filter(|i| !i.trim().is_empty()) else { return };
         let key = normalize_ip(ip).unwrap_or_else(|| ip.trim().to_string());
         let lower = key.to_lowercase();
-        if !self.by_ip.contains_key(&lower) {
-            self.by_ip.insert(lower, identity.clone());
+        if let std::collections::hash_map::Entry::Vacant(e) = self.by_ip.entry(lower) {
+            e.insert(identity.clone());
             self.addresses.push((key, identity.clone()));
         }
     }
@@ -105,12 +105,11 @@ impl ClientDirectorySnapshot {
         if let Some(c) = self.by_ip.get(&ip.to_lowercase()) {
             return Some(c.clone());
         }
-        if ip.contains(':') {
-            if let Some(n) = normalize_ip(ip) {
-                if n != ip {
-                    return self.by_ip.get(&n.to_lowercase()).cloned();
-                }
-            }
+        if ip.contains(':')
+            && let Some(n) = normalize_ip(ip)
+            && n != ip
+        {
+            return self.by_ip.get(&n.to_lowercase()).cloned();
         }
         None
     }

@@ -403,10 +403,10 @@ fn apply(ctx: &AppCtx, s: &mut IdsSuppression, d: &SaveDto, now: chrono::DateTim
     if protocol.as_deref() == Some("ANY") {
         protocol = None;
     }
-    if let Some(p) = &protocol {
-        if !MUTE_PROTOCOLS.contains(&p.as_str()) {
-            return Err(format!("Protocol must be one of {}", MUTE_PROTOCOLS.join(", ")));
-        }
+    if let Some(p) = &protocol
+        && !MUTE_PROTOCOLS.contains(&p.as_str())
+    {
+        return Err(format!("Protocol must be one of {}", MUTE_PROTOCOLS.join(", ")));
     }
     let mut direction = blank(&d.direction).map(|p| p.to_lowercase());
     if matches!(direction.as_deref(), Some("any") | Some("both")) {

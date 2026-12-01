@@ -223,10 +223,10 @@ async fn topology(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> 
         add_name(&mut by_name, Some(&n.name), n.id);
     }
     let resolve = |ip: Option<&str>, identity: Option<&str>| -> Option<Uuid> {
-        if let Some(ip) = ip.filter(|i| !i.is_empty()) {
-            if let Some(id) = by_ip.get(&ip.to_lowercase()) {
-                return Some(*id);
-            }
+        if let Some(ip) = ip.filter(|i| !i.is_empty())
+            && let Some(id) = by_ip.get(&ip.to_lowercase())
+        {
+            return Some(*id);
         }
         for k in lookup_keys(identity) {
             if let Some(m) = by_name.get(&k) {
@@ -408,17 +408,17 @@ async fn topology(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> 
     let managed: HashSet<Uuid> = devices.iter().map(|d| d.0).collect();
     let mut port_peer: HashMap<(Uuid, String), Uuid> = HashMap::new();
     for l in &links {
-        if let Some(t) = l.eff() {
-            if !l.local_interface.is_empty() {
-                port_peer.entry((l.source_device_id, l.local_interface.clone())).or_insert(t);
-            }
+        if let Some(t) = l.eff()
+            && !l.local_interface.is_empty()
+        {
+            port_peer.entry((l.source_device_id, l.local_interface.clone())).or_insert(t);
         }
     }
     for h in &bridge {
-        if let Some(infra) = infra_mac.get(&h.mac_address.to_uppercase()) {
-            if *infra != h.device_id {
-                port_peer.entry((h.device_id, h.interface.clone())).or_insert(*infra);
-            }
+        if let Some(infra) = infra_mac.get(&h.mac_address.to_uppercase())
+            && *infra != h.device_id
+        {
+            port_peer.entry((h.device_id, h.interface.clone())).or_insert(*infra);
         }
     }
     let locate = |mac: &str| -> Option<(Uuid, String, Option<i32>)> {
@@ -469,13 +469,12 @@ async fn topology(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> 
         } else if let Some(a) = arp_by_mac.get(&c.mac_address) {
             let mut parent = a.device_id;
             let mut iface = a.interface.clone().unwrap_or_default();
-            if let Some(i) = a.interface.as_ref().filter(|i| !i.is_empty()) {
-                if ci_contains(&ty(a.device_id), "Router") {
-                    if let Some(sw) = router_iface_switch.get(&(a.device_id, i.clone())) {
-                        parent = *sw;
-                        iface = String::new();
-                    }
-                }
+            if let Some(i) = a.interface.as_ref().filter(|i| !i.is_empty())
+                && ci_contains(&ty(a.device_id), "Router")
+                && let Some(sw) = router_iface_switch.get(&(a.device_id, i.clone()))
+            {
+                parent = *sw;
+                iface = String::new();
             }
             links.push(Link::new(parent, iface, Some(cid), None, None, None, None, c.last_seen_at));
         }

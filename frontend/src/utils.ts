@@ -145,3 +145,14 @@ export function formatShare(pct: number, bytes?: number): string {
   if ((pct > 0 && pct < 0.1) || (pct === 0 && (bytes ?? 0) > 0)) return '<0.1%';
   return `${Number(pct.toFixed(1))}%`;
 }
+
+/** Table sort comparison: numbers numerically, anything else as text; `desc` reverses. */
+export function compareSortValues(a: unknown, b: unknown, dir: 'asc' | 'desc'): number {
+  const cmp = typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b));
+  return dir === 'asc' ? cmp : -cmp;
+}
+
+/** "14:05 – 14:10" label for a selected time window (epoch ms). */
+export function formatWindow(w: { from: number; to: number }, rangeHours: number): string {
+  return `${formatClock(w.from, rangeHours)} – ${formatClock(w.to, rangeHours)}`;
+}

@@ -6,14 +6,14 @@ import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, Sk
 import { MdiIcon } from '../components/MdiIcon';
 import { PageHeader } from '../components/PageHeader';
 import { mdiRefresh, mdiDelete, mdiWifi, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiServer, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork, mdiLanConnect, mdiCloudSearch, mdiChevronUp, mdiChevronDown, mdiPuzzleOutline, mdiCog } from '@mdi/js';
-import { formatUptime, formatPercent } from '../utils';
+import { formatUptime, formatPercent, compareSortValues } from '../utils';
 import { DeviceTypes, type DeviceType, defaultPortForType } from '../deviceTypes';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useUrlState } from '../hooks/useUrlState';
 import { useAuth } from '../hooks/useAuth';
 import { useModules, MODULES } from '../hooks/useModules';
 import { useInstanceName, DEFAULT_INSTANCE_NAME } from '../hooks/useBranding';
-import { useToast } from '../components/Toast';
+import { useToast } from '../hooks/useToast';
 import { SortableHeader, ColHeader } from '../components/SortableHeader';
 import { AlertsTab } from '../components/AlertsTab';
 import { AuditLogTab } from '../components/AuditLogTab';
@@ -214,10 +214,7 @@ function DevicesTab() {
     return [...devices].sort((a, b) => {
       const av = getDevSortValue(a, sortKey);
       const bv = getDevSortValue(b, sortKey);
-      let cmp = 0;
-      if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
-      else cmp = String(av).localeCompare(String(bv));
-      return sortDir === 'asc' ? cmp : -cmp;
+      return compareSortValues(av, bv, sortDir);
     });
   }, [devices, sortKey, sortDir]);
 

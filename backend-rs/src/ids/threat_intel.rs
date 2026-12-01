@@ -464,10 +464,10 @@ impl ThreatIntel {
             Err(e) => {
                 tracing::warn!("Threat-intel feed {} download failed: {e}", feed.id);
                 let mut state = current.map(|c| (*c).clone()).unwrap_or_default();
-                if !state.loaded {
-                    if let Ok(text) = tokio::fs::read_to_string(&path).await {
-                        state = parse(feed, &text, mtime_utc.unwrap_or_else(Utc::now));
-                    }
+                if !state.loaded
+                    && let Ok(text) = tokio::fs::read_to_string(&path).await
+                {
+                    state = parse(feed, &text, mtime_utc.unwrap_or_else(Utc::now));
                 }
                 let m = e.to_string();
                 state.error = Some(m.chars().take(300).collect());

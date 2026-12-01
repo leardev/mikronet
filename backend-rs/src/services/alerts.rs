@@ -118,16 +118,16 @@ impl AlertService {
         let settings = alert_settings(&self.db).await?;
         for evt in &events {
             for rule in rules.iter().filter(|r| r.event_type == evt.event_type) {
-                if let (Some(level), Some(min)) = (evt.level, rule.threshold) {
-                    if level < min {
-                        continue;
-                    }
+                if let (Some(level), Some(min)) = (evt.level, rule.threshold)
+                    && level < min
+                {
+                    continue;
                 }
                 let key = format!("{}:{}", rule.id, evt.target_id.as_deref().unwrap_or("global"));
-                if let Some(last) = self.cooldowns.get(&key) {
-                    if Utc::now() - *last < chrono::Duration::minutes(rule.cooldown_minutes as i64) {
-                        continue;
-                    }
+                if let Some(last) = self.cooldowns.get(&key)
+                    && Utc::now() - *last < chrono::Duration::minutes(rule.cooldown_minutes as i64)
+                {
+                    continue;
                 }
                 let (delivered, error) = match self.dispatch(&rule.channel, evt, &settings).await {
                     Ok(()) => {

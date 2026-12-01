@@ -46,20 +46,19 @@ pub fn apply(
         }
         let has_open = open_sessions.contains_key(&client.id);
         if client.is_connected && !has_open {
-            if let Some(prev) = last_closed.get_mut(&client.id) {
-                if let Some(left) = prev.disconnected_at {
-                    if now - left <= reconnect_grace() && same_machine(prev.hostname.as_deref(), client.hostname.as_deref()) {
-                        prev.disconnected_at = None;
-                        if prev.hostname.is_none() {
-                            prev.hostname = client.hostname.clone();
-                        }
-                        let (tx, rx) = traffic_of(client);
-                        prev.tx_bytes += tx;
-                        prev.rx_bytes += rx;
-                        out.touched.push(prev.id);
-                        continue;
-                    }
+            if let Some(prev) = last_closed.get_mut(&client.id)
+                && let Some(left) = prev.disconnected_at
+                && now - left <= reconnect_grace() && same_machine(prev.hostname.as_deref(), client.hostname.as_deref())
+            {
+                prev.disconnected_at = None;
+                if prev.hostname.is_none() {
+                    prev.hostname = client.hostname.clone();
                 }
+                let (tx, rx) = traffic_of(client);
+                prev.tx_bytes += tx;
+                prev.rx_bytes += rx;
+                out.touched.push(prev.id);
+                continue;
             }
             out.new_sessions.push(open(client, now));
             out.transitions.push(Transition { change: Change::Connected, client_index: idx, previous_hostname: None });

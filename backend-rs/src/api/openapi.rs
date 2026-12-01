@@ -62,11 +62,11 @@ mod tests {
                     .map(|(j, _)| j)
                     .unwrap_or(after.len());
                 let call = &after[..end];
-                if let Some(path) = path_re.captures(call).map(|c| c[1].to_string()) {
-                    if path != "/openapi/v1.json" {
-                        for m in method_re.captures_iter(call) {
-                            out.insert((m[1].to_uppercase(), normalize(&path)));
-                        }
+                if let Some(path) = path_re.captures(call).map(|c| c[1].to_string())
+                    && path != "/openapi/v1.json"
+                {
+                    for m in method_re.captures_iter(call) {
+                        out.insert((m[1].to_uppercase(), normalize(&path)));
                     }
                 }
                 rest = &after[end..];

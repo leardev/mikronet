@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type DashboardLatencyDto, type DeviceDto } from '../api';
 import { StatCard, Card, StatusBadge, EmptyState, SourceBadge, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonTable, SkeletonChart, LiveNumber } from '../components/ui';
-import { formatBitsPerSec, formatClock, formatUptime, formatLatency } from '../utils';
+import { formatBitsPerSec, formatClock, formatUptime, formatLatency, compareSortValues } from '../utils';
 import { mdiServer, mdiArrowDown, mdiArrowUp, mdiViewDashboard } from '@mdi/js';
 import { MdiIcon } from '../components/MdiIcon';
 import { PageHeader } from '../components/PageHeader';
@@ -224,10 +224,7 @@ function DeviceTable({ devices }: { devices: DeviceDto[] }) {
     return [...devices].sort((a, b) => {
       const av = getDashDevSort(a, sortKey);
       const bv = getDashDevSort(b, sortKey);
-      let cmp = 0;
-      if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
-      else cmp = String(av).localeCompare(String(bv));
-      return sortDir === 'asc' ? cmp : -cmp;
+      return compareSortValues(av, bv, sortDir);
     });
   }, [devices, sortKey, sortDir]);
 

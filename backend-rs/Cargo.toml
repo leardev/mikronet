@@ -69,6 +69,10 @@ name = "classifier"
 harness = false
 required-features = ["bench"]
 
+[lints.clippy]
+# Row tuples for sqlx::query_as and inline demo-data tables trip this; naming each one adds nothing.
+type_complexity = "allow"
+
 # Line numbers in our own backtraces; no debug info for dependencies (faster builds, a smaller target/)
 [profile.dev]
 debug = "line-tables-only"

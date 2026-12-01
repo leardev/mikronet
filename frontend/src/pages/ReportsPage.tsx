@@ -8,7 +8,7 @@ import { MdiIcon } from '../components/MdiIcon';
 import { ClientIcon } from '../components/ClientIcon';
 import { AppIcon } from '../components/AppIcons';
 import { useAuth } from '../hooks/useAuth';
-import { useToast } from '../components/Toast';
+import { useToast } from '../hooks/useToast';
 import { useUrlState, useSetUrlState } from '../hooks/useUrlState';
 import { formatBytes, DOWNLOAD_COLOR, UPLOAD_COLOR } from '../utils';
 import { mdiChartBoxOutline, mdiPlus, mdiEmailCheckOutline, mdiAlertCircleOutline, mdiCheckCircleOutline, mdiDelete } from '@mdi/js';

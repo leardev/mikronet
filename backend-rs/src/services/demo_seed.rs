@@ -572,7 +572,7 @@ fn demo_connections(router: Uuid, clients: &[(String, String, String)], tick: u6
             }
             let base = ((ci * 31 + fi * 17) as i64 + 1) * 40_000;
             let grow = tick as i64 * (fi as i64 + 1) * 3_000;
-            let idle = (ci + fi + tick as usize) % 4 == 0;
+            let idle = (ci + fi + tick as usize).is_multiple_of(4);
             let closed = (ci + fi) % 11 == 5;
             rows.push(crate::polling::dto::ActiveConnectionDto {
                 id: format!("{router}|{ip}|{peer}|{}|{proto}", port.map(|p| p.to_string()).unwrap_or_default()),
@@ -610,7 +610,7 @@ fn demo_connections(router: Uuid, clients: &[(String, String, String)], tick: u6
             });
         }
     }
-    rows.sort_by(|a, b| b.total_bytes.cmp(&a.total_bytes));
+    rows.sort_by_key(|a| std::cmp::Reverse(a.total_bytes));
     rows
 }
 

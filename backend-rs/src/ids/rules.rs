@@ -886,13 +886,12 @@ fn port_cond(node: &Value, path: &str, lists: &RuleLists) -> R<FlowCondition> {
     let mut ports = HashSet::new();
     let mut ranges = vec![];
     for item in lists.resolve(Some(node), path)? {
-        if let Some(d) = item.find('-').filter(|d| *d > 0) {
-            if let (Ok(a), Ok(b)) = (item[..d].parse::<i32>(), item[d + 1..].parse::<i32>()) {
-                if a <= b {
-                    ranges.push((a, b));
-                    continue;
-                }
-            }
+        if let Some(d) = item.find('-').filter(|d| *d > 0)
+            && let (Ok(a), Ok(b)) = (item[..d].parse::<i32>(), item[d + 1..].parse::<i32>())
+            && a <= b
+        {
+            ranges.push((a, b));
+            continue;
         }
         match item.parse::<i32>() {
             Ok(p) if (0..=65535).contains(&p) => {
@@ -1133,10 +1132,10 @@ impl IpMatcher {
             return true;
         }
         let Ok(mut addr) = ip.parse::<IpAddr>() else { return false };
-        if let IpAddr::V6(v6) = addr {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                addr = IpAddr::V4(v4);
-            }
+        if let IpAddr::V6(v6) = addr
+            && let Some(v4) = v6.to_ipv4_mapped()
+        {
+            addr = IpAddr::V4(v4);
         }
         if !self.exact.is_empty() && self.exact.contains(&addr.to_string().to_lowercase()) {
             return true;
@@ -1522,11 +1521,11 @@ impl ConnectionRule {
                 fmt_2(*at_least)
             ));
         }
-        if let Some(cap) = matched.and_then(|m| m.max_severity).or(self.max_severity) {
-            if severity > cap {
-                severity = cap;
-                why.push(format!("capped at {}", severity_name(cap)));
-            }
+        if let Some(cap) = matched.and_then(|m| m.max_severity).or(self.max_severity)
+            && severity > cap
+        {
+            severity = cap;
+            why.push(format!("capped at {}", severity_name(cap)));
         }
         let distinct = |it: Vec<String>| -> Vec<String> {
             let mut seen = HashSet::new();

@@ -5,7 +5,7 @@ function normalized(protocol: string | null | undefined): string {
 }
 
 /** "TCP", "UDP", "TCP/UDP" (merged rows), or null when there is no protocol. */
-export function formatProtocolLabel(protocol: string | null | undefined): string | null {
+function formatProtocolLabel(protocol: string | null | undefined): string | null {
   const p = normalized(protocol);
   if (!p) return null;
   if (p.includes('tcp') && p.includes('udp')) return 'TCP/UDP';
@@ -13,7 +13,7 @@ export function formatProtocolLabel(protocol: string | null | undefined): string
 }
 
 /** The port as text, or null when there is none (ICMP has no ports). */
-export function formatPortLabel(port: number | null | undefined, protocol: string | null | undefined): string | null {
+function formatPortLabel(port: number | null | undefined, protocol: string | null | undefined): string | null {
   if (port === null || port === undefined || port <= 0) return null;
   const p = normalized(protocol);
   if (p === 'icmp' || p === 'icmpv6') return null;
