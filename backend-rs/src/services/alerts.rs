@@ -293,6 +293,8 @@ fn emoji_for(t: &str) -> &'static str {
         "WatchdogUnreachable" => "🚫",
         "WatchdogRecovered" => "✅",
         "IdsIncident" => "🛡",
+        "HardwareHealth" => "🌡",
+        "TlsCertificateChanged" => "🔐",
         _ => "🔔",
     }
 }

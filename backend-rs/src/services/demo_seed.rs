@@ -6,6 +6,9 @@ use rand::{Rng, SeedableRng};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+/// Stored as the password of seeded devices (re-encrypted at startup like any legacy value).
+pub const DEMO_PASSWORD: &str = "demo";
+
 struct DemoDevice {
     id: Uuid,
     memory_total: i64,
@@ -506,6 +509,11 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
     .fetch_one(db)
     .await?;
     tracing::info!("[DemoSeed] Inserted {d} devices, {c} clients, {t} traffic entries, {g} geo summaries");
+    // The 1-minute aggregate is otherwise filled by its policy a minute after startup, so charts read
+    // from it stayed empty for whatever ran first
+    if let Err(e) = sqlx::query(r#"CALL refresh_continuous_aggregate('"TrafficEntries1Min"', NULL, NULL)"#).execute(db).await {
+        tracing::warn!("[DemoSeed] Refreshing TrafficEntries1Min failed: {e}");
+    }
     Ok(())
 }
 
@@ -513,6 +521,9 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
 /// cannot provide. This keeps a connection snapshot for the seeded router fresh (and runs it through the
 /// IDS like a poll would) and appends router log lines.
 pub async fn run_live(ctx: crate::state::AppCtx) {
+    if let Err(e) = crate::services::demo_insights::seed(&ctx).await {
+        tracing::warn!("[DemoSeed] Seeding device insights failed: {e:#}");
+    }
     let router: Option<Uuid> = sqlx::query_scalar(r#"SELECT "Id" FROM "Devices" WHERE "Name" = 'Main Router'"#)
         .fetch_optional(&ctx.db)
         .await
@@ -542,6 +553,15 @@ pub async fn run_live(ctx: crate::state::AppCtx) {
             for entry in demo_log_lines(&clients, tick, now) {
                 ctx.ext.router_logs.push(&ctx, entry);
             }
+        }
+        // The seeded insights stand in for live readings: keep online devices fresh like polling would
+        if tick.is_multiple_of(6) {
+            let _ = sqlx::query(
+                r#"UPDATE "DeviceInsightAreas" a SET "UpdatedAt" = now() FROM "Devices" d WHERE d."Id" = a."DeviceId" AND d."Status" = 'Online'"#,
+            )
+            .execute(&ctx.db)
+            .await;
+            let _ = sqlx::query(r#"UPDATE "Devices" SET "LastSeenAt" = now() WHERE "Status" = 'Online'"#).execute(&ctx.db).await;
         }
         tick += 1;
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;

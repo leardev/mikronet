@@ -57,6 +57,22 @@ pub fn unifi_device_dto(d: &UnifiDevice) -> DeviceDto {
         wan_interface_list: None,
         polling_interval_seconds: 0,
         source: "UniFi".into(),
+        use_tls: false,
+        tls_verify_mode: String::new(),
+        tls_fingerprint: None,
+        tls_pinned_at: None,
+        tls_presented_fingerprint: None,
+        tls_ca_certificate: None,
+        tls_pinned_by: None,
+        tls_version: None,
+        tls_certificate: None,
+        last_error: None,
+        last_error_kind: None,
+        issues: Default::default(),
+        insights_state: "unsupported".into(),
+        areas: crate::api::dto::default_areas("UniFi"),
+        area_counts: Default::default(),
+        area_updated_at: Default::default(),
     }
 }
 

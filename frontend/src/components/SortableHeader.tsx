@@ -12,6 +12,9 @@ interface SortableHeaderProps<K extends string = string> {
   colIndex?: number;
   activeCol?: number;
   onStartResize?: (colIndex: number, e: React.MouseEvent) => void;
+  className?: string;
+  /** Sorting is turned off (the header still shows the label) */
+  disabled?: boolean;
 }
 
 export function SortableHeader<K extends string>({
@@ -24,12 +27,15 @@ export function SortableHeader<K extends string>({
   colIndex,
   activeCol,
   onStartResize,
+  className,
+  disabled,
 }: SortableHeaderProps<K>) {
-  const active = sortKey === sortId;
+  const active = sortKey === sortId && !disabled;
   return (
     <th
-      className={`${styles.sortable} ${align === 'right' ? styles.thRight : ''}`}
-      onClick={() => onToggleSort(sortId)}
+      className={`${disabled ? '' : styles.sortable} ${align === 'right' ? styles.thRight : ''} ${className ?? ''}`}
+      onClick={disabled ? undefined : () => onToggleSort(sortId)}
+      aria-sort={active ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
     >
       <span className={styles.thContent}>
         {label}

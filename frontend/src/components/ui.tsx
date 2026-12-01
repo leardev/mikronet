@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
-import { useId, useState, type ReactNode } from 'react';
-import { mdiChevronUp, mdiChevronDown, mdiChevronLeft, mdiChevronRight, mdiMagnify, mdiClose } from '@mdi/js';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { mdiChevronUp, mdiChevronDown, mdiChevronLeft, mdiChevronRight, mdiMagnify, mdiClose, mdiInformationOutline, mdiAlert, mdiAlertOctagon, mdiCheckCircle } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import styles from './ui.module.css';
 import { formatDeviceType as _formatDeviceType, deviceTypeIconPath } from '../deviceTypes';
@@ -49,18 +49,29 @@ export function LiveNumber({ value, format = (v) => String(Math.round(v)) }: {
 }
 
 /* ---- Status Badge ---- */
-export function StatusBadge({ status }: { status: string }) {
+export type BadgeVariant = 'success' | 'warning' | 'error' | 'info' | 'muted';
+
+export function StatusBadge({ status, variant, icon, title, iconOnly }: {
+  status: string;
+  /** Overrides the colour derived from the status text */
+  variant?: BadgeVariant;
+  /** An icon instead of the dot, so the state never relies on colour alone */
+  icon?: string;
+  title?: string;
+  /** Show only the icon; the text stays available to screen readers */
+  iconOnly?: boolean;
+}) {
   const s = status.toLowerCase();
-  const variant =
+  const v = variant ?? (
     s === 'online' || s === 'connected' ? 'success' :
     s === 'warning' || s === 'pending' ? 'warning' :
     s === 'error' || s === 'offline' ? 'error' :
-    s === 'updating' ? 'info' : 'muted';
+    s === 'updating' ? 'info' : 'muted');
 
   return (
-    <span className={`${styles.badge} ${styles[`badge-${variant}`]}`}>
-      <span className={styles.badgeDot} />
-      {status}
+    <span className={`${styles.badge} ${styles[`badge-${v}`]} ${iconOnly ? styles.badgeIconOnly : ''}`} title={title}>
+      {icon ? <MdiIcon path={icon} size={12} /> : <span className={styles.badgeDot} />}
+      {iconOnly ? <span className="sr-only">{status}</span> : status}
     </span>
   );
 }
@@ -218,6 +229,10 @@ export interface TabItem<T extends string> {
   label: ReactNode;
   icon?: string;
   count?: number;
+  /** Tints the icon (the icon itself should also change, so colour is not the only signal) */
+  tone?: 'warning' | 'error';
+  /** Extra text for screen readers, e.g. ", 2 issues" */
+  srText?: string;
 }
 
 export function Tabs<T extends string>({
@@ -246,9 +261,10 @@ export function Tabs<T extends string>({
             className={`${styles.tab} ${value === item.id ? styles.tabActive : ''}`}
             onClick={() => onChange(item.id)}
           >
-            {item.icon && <MdiIcon path={item.icon} size={size === 'small' ? 13 : 14} />}
+            {item.icon && <MdiIcon path={item.icon} size={size === 'small' ? 13 : 14} className={item.tone ? styles[`tabTone-${item.tone}`] : undefined} />}
             {item.label}
             {item.count != null && <span className={styles.tabCount}>{item.count}</span>}
+            {item.srText && <span className="sr-only">{item.srText}</span>}
           </button>
         ))}
       </div>
@@ -333,6 +349,50 @@ export function Input({ label, error, ...props }: { label?: string; error?: stri
   );
 }
 
+/* ---- Textarea ---- */
+export function Textarea({ label, error, hint, ...props }: { label?: string; error?: string; hint?: ReactNode } & React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const generatedId = useId();
+  const id = props.id ?? generatedId;
+  const hintId = `${id}-hint`;
+  return (
+    <div className={styles.formGroup}>
+      {label && <label className={styles.formLabel} htmlFor={id}>{label}</label>}
+      <textarea
+        id={id}
+        className={`${styles.input} ${styles.textarea} ${error ? styles.inputError : ''}`}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={hint || error ? hintId : undefined}
+        {...props}
+      />
+      {error ? <span id={hintId} className={styles.formError}>{error}</span> : hint && <span id={hintId} className={styles.formHint}>{hint}</span>}
+    </div>
+  );
+}
+
+/* ---- Notice ---- */
+const NOTICE_ICON = { info: mdiInformationOutline, success: mdiCheckCircle, warning: mdiAlert, error: mdiAlertOctagon } as const;
+
+/** An inline strip with an icon, a title, body text and actions. Errors are announced (`role="alert"`). */
+export function Notice({ tone = 'info', title, children, actions, className, icon }: {
+  tone?: 'info' | 'success' | 'warning' | 'error';
+  title?: ReactNode;
+  children?: ReactNode;
+  actions?: ReactNode;
+  className?: string;
+  icon?: string;
+}) {
+  return (
+    <div className={`${styles.notice} ${styles[`notice-${tone}`]} ${className ?? ''}`} role={tone === 'error' ? 'alert' : 'status'}>
+      <MdiIcon path={icon ?? NOTICE_ICON[tone]} size={16} className={styles.noticeIcon} />
+      <div className={styles.noticeContent}>
+        {title && <div className={styles.noticeTitle}>{title}</div>}
+        {children && <div className={styles.noticeBody}>{children}</div>}
+        {actions && <div className={styles.noticeActions}>{actions}</div>}
+      </div>
+    </div>
+  );
+}
+
 /* ---- Select ---- */
 export function Select({ label, size = 'default', className, children, ...props }: { label?: string; size?: 'small' | 'default' } & Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'size'>) {
   const generatedId = useId();
@@ -408,11 +468,65 @@ export function NumberStepper({
 }
 
 /* ---- Modal ---- */
-export function Modal({ open, onClose, title, children, footer, className }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; className?: string }) {
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Dialog with a scrolling body (header and footer stay visible), Escape to close, focus moved in on open,
+ * kept inside while open and returned to the trigger on close.
+ */
+export function Modal({ open, onClose, title, children, footer, className, size = 'default' }: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
+  footer?: ReactNode;
+  className?: string;
+  size?: 'default' | 'wide';
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; });
+
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const dialog = ref.current;
+    // Focus the first form control, else the dialog itself
+    const first = dialog?.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled]), textarea:not([disabled])')
+      ?? dialog?.querySelector<HTMLElement>(FOCUSABLE);
+    (first ?? dialog)?.focus({ preventScroll: true });
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== 'Tab' || !dialog) return;
+      const items = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(el => el.offsetParent !== null);
+      if (items.length === 0) return;
+      const [head, tail] = [items[0], items[items.length - 1]];
+      if (e.shiftKey && document.activeElement === head) { e.preventDefault(); tail.focus(); }
+      else if (!e.shiftKey && document.activeElement === tail) { e.preventDefault(); head.focus(); }
+    }
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      previous?.focus?.({ preventScroll: true });
+    };
+  }, [open]);
+
   if (!open) return null;
   return (
     <div className={styles.overlay} onClick={onClose}>
-      <div className={`${styles.modal} ${className ?? ''}`} role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={ref}
+        tabIndex={-1}
+        className={`${styles.modal} ${size === 'wide' ? styles.modalWide : ''} ${className ?? ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className={styles.modalHeader}>{title}</div>
         <div className={styles.modalBody}>{children}</div>
         {footer && <div className={styles.modalFooter}>{footer}</div>}
@@ -473,12 +587,21 @@ export function SkeletonStatRow({ count = 4 }: { count?: number }) {
 export function SkeletonChart({ height = 200 }: { height?: number }) {
   return <Skeleton width="100%" height={height} style={{ borderRadius: 8 }} />;
 }
-export function EmptyState({ icon, title, description }: { icon: ReactNode; title: string; description?: string }) {
+export function EmptyState({ icon, title, description, children, compact }: {
+  icon: ReactNode;
+  title: string;
+  description?: ReactNode;
+  /** Actions or extra details under the description */
+  children?: ReactNode;
+  /** Less padding, for empty states inside a card section */
+  compact?: boolean;
+}) {
   return (
-    <div className={styles.emptyState}>
+    <div className={`${styles.emptyState} ${compact ? styles.emptyCompact : ''}`}>
       <div className={styles.emptyIcon}>{icon}</div>
       <div className={styles.emptyTitle}>{title}</div>
       {description && <div className={styles.emptyDesc}>{description}</div>}
+      {children && <div className={styles.emptyActions}>{children}</div>}
     </div>
   );
 }

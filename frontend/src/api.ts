@@ -20,23 +20,33 @@ function authHeaders(): Record<string, string> {
   return {};
 }
 
-async function extractErrorMessage(res: Response): Promise<string> {
+async function extractError(res: Response): Promise<{ message: string; field?: string; code?: string }> {
   try {
     const data = await res.clone().json();
-    if (data && typeof data.error === 'string') return data.error;
+    const field = data && typeof data.field === 'string' ? data.field : undefined;
+    const code = data && typeof data.code === 'string' ? data.code : undefined;
+    if (data && typeof data.error === 'string') return { message: data.error, field, code };
+    if (data && typeof data.message === 'string') return { message: data.message, field, code };
     // RFC 7807 problem details
-    if (data && typeof data.title === 'string') return typeof data.detail === 'string' ? `${data.title}: ${data.detail}` : data.title;
+    if (data && typeof data.title === 'string') return { message: typeof data.detail === 'string' ? `${data.title}: ${data.detail}` : data.title, field, code };
+    if (code) return { message: code, code };
   } catch { /* body wasn't JSON */ }
-  return `API error: ${res.status}`;
+  return { message: `API error: ${res.status}` };
 }
 
 /** Non-2xx API response; `status` lets callers tell client errors (no point retrying) from outages. */
 export class ApiError extends Error {
   readonly status: number;
-  constructor(message: string, status: number) {
+  /** The form field a validation error belongs to */
+  readonly field?: string;
+  /** Machine-readable error code (e.g. "fingerprint_changed") */
+  readonly code?: string;
+  constructor(message: string, status: number, field?: string, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.field = field;
+    this.code = code;
   }
 }
 
@@ -51,7 +61,8 @@ export function onUnauthorized(listener: () => void): () => void {
 async function ensureOk(res: Response): Promise<void> {
   if (res.ok) return;
   if (res.status === 401) unauthorizedListeners.forEach(l => l());
-  throw new ApiError(await extractErrorMessage(res), res.status);
+  const e = await extractError(res);
+  throw new ApiError(e.message, res.status, e.field, e.code);
 }
 
 /** Parses a JSON body, tolerating empty responses (e.g. 204 No Content). */
@@ -163,6 +174,329 @@ export interface DeviceDto {
   wanInterfaceList: string | null;
   pollingIntervalSeconds: number;
   source: string;
+  useTls: boolean;
+  tlsVerifyMode: TlsVerifyMode | '';
+  /** Lowercase hex SHA-256 of the pinned certificate */
+  tlsFingerprint: string | null;
+  tlsPinnedAt: string | null;
+  tlsPinnedBy: 'user' | 'auto' | null;
+  /** Set while a pinned device presents a different certificate (polling stopped) */
+  tlsPresentedFingerprint: string | null;
+  tlsCaCertificate: string | null;
+  tlsVersion: string | null;
+  tlsCertificate: CertificateInfo | null;
+  lastError: string | null;
+  lastErrorKind: string | null;
+  issues: IssueSummary;
+  insightsState: 'ok' | 'stale' | 'waiting' | 'unsupported';
+  areas: Record<InsightTab, TabAvailability>;
+  areaCounts: Partial<Record<InsightTab, number>>;
+  areaUpdatedAt: Partial<Record<InsightTab, string>>;
+}
+
+export type TlsVerifyMode = 'Pinned' | 'Ca';
+export type InsightTab = 'health' | 'ports' | 'vpn' | 'routing' | 'queues' | 'firewall';
+export type TabAvailability = 'available' | 'not_configured' | 'not_collected' | 'unsupported' | 'unavailable' | 'waiting';
+export type IssueArea = 'hardware' | 'poe' | 'optics' | 'port_errors' | 'link_flap' | 'vpn' | 'routing';
+export type Severity = 'warning' | 'critical';
+/** Evaluated state of an item */
+export type ItemState = 'normal' | 'warning' | 'critical' | 'info';
+
+export interface IssueSummary {
+  worst: Severity | null;
+  count: number;
+  top: { area: IssueArea; title: string } | null;
+}
+
+export interface CertificateInfo {
+  fingerprintSha256: string;
+  subject: string;
+  issuer: string;
+  selfSigned: boolean;
+  notBefore: string | null;
+  notAfter: string | null;
+  sans: string[];
+}
+
+export interface Issue {
+  id: string;
+  deviceId: string;
+  area: IssueArea;
+  severity: Severity;
+  title: string;
+  item: string;
+  label: string;
+  since: string;
+  tab: InsightTab;
+  itemParam: string | null;
+}
+
+export interface FleetIssues {
+  routerOsDevices: number;
+  offlineNotChecked: number;
+  issues: (Issue & { deviceName: string; deviceType: string })[];
+}
+
+export interface DeviceEvent {
+  at: string;
+  area: string;
+  item: string;
+  label: string;
+  from: string;
+  to: string;
+  value: number | null;
+  unit: string | null;
+  message: string;
+}
+
+export type AreaStatus = 'ok' | 'waiting' | 'not_configured' | 'not_collected' | 'unsupported' | 'unavailable';
+
+export interface AreaMeta {
+  status: AreaStatus;
+  reason: string | null;
+  updatedAt: string | null;
+  intervalSeconds: number;
+  lastError: { message: string | null; at: string } | null;
+}
+
+export interface Pair { warn: number; crit: number }
+
+export interface HealthSensor {
+  key: string;
+  label: string;
+  group: 'temperature' | 'power' | 'fans' | 'other';
+  kind: string;
+  unit: string;
+  value: number | null;
+  text: string | null;
+  state: ItemState | 'ignored';
+  thresholds: Pair | null;
+  ignored: boolean;
+}
+
+export interface DeviceHealth {
+  meta: AreaMeta;
+  state: 'normal' | 'warning' | 'critical' | 'unknown';
+  deviceOnline: boolean;
+  sensors: HealthSensor[];
+}
+
+export interface HealthHistory {
+  bucketSeconds: number;
+  series: { key: string; label: string; group: string; unit: string; points: [number, number, number][] }[];
+}
+
+export interface PortCounter { total: number | null; lastHour: number; last24h: number }
+
+export interface PortOptics {
+  present: boolean;
+  ddm: boolean;
+  vendor?: string | null;
+  partNumber?: string | null;
+  serial?: string | null;
+  moduleType?: string | null;
+  wavelengthNm?: number | null;
+  temperatureC?: number | null;
+  supplyVoltage?: number | null;
+  txBiasMa?: number | null;
+  txPowerDbm?: number | null;
+  rxPowerDbm?: number | null;
+  thresholds?: { rxWarn: number; rxCrit: number; tempWarn: number; tempCrit: number; voltLow: number; voltHigh: number; source: 'module' | 'default' };
+  states?: { rx: ItemState; tx: ItemState; temp: ItemState; voltage: ItemState; bias: ItemState };
+  evaluated?: boolean;
+}
+
+export interface DevicePort {
+  name: string;
+  kind: string;
+  comment: string | null;
+  physical: boolean;
+  hasSfpCage: boolean;
+  hasPoe: boolean;
+  running: boolean;
+  disabled: boolean;
+  rate: string | null;
+  fullDuplex: boolean | null;
+  rxBps: number | null;
+  txBps: number | null;
+  errors: Record<'rxErrors' | 'txErrors' | 'fcsErrors' | 'rxDrops' | 'txDrops' | 'linkDowns', PortCounter>;
+  errorsLastHour: number;
+  errorsRising: boolean;
+  countersResetAt: string | null;
+  lastLinkDown: string | null;
+  poe: { mode: string | null; status: string | null; label: string; state: ItemState; voltage: number | null; currentMa: number | null; powerW: number | null } | null;
+  optics: PortOptics | null;
+  state: 'normal' | 'warning' | 'critical' | 'no_link' | 'disabled';
+  issueTitles: string[];
+}
+
+export interface DevicePorts {
+  meta: AreaMeta;
+  poe: { supported: boolean; totalW: number | null; budgetW: number | null; meta: AreaMeta };
+  ports: DevicePort[];
+}
+
+export interface PortHistory {
+  bucketSeconds: number;
+  rxPowerDbm: [number, number][] | null;
+  txPowerDbm: [number, number][] | null;
+  errors: [number, number, number, number][];
+  linkDowns: [number, number][];
+}
+
+export interface WireGuardPeerDto {
+  id: string;
+  interface: string | null;
+  name: string;
+  publicKeyShort: string | null;
+  endpoint: string | null;
+  endpointConfigured: boolean;
+  allowedAddress: string[];
+  lastHandshakeSecs: number | null;
+  rxBytes: number | null;
+  txBytes: number | null;
+  disabled: boolean;
+  state: 'up' | 'down' | 'idle' | 'never' | 'disabled';
+  downSince: string | null;
+}
+
+export interface IpsecPeerDto {
+  id: string;
+  name: string;
+  remoteAddress: string | null;
+  localAddress: string | null;
+  state: string | null;
+  passive: boolean;
+  uptimeSecs: number | null;
+  rxBytes: number | null;
+  txBytes: number | null;
+  configured: boolean;
+  uiState: 'established' | 'not_connected' | 'waiting' | 'other';
+  downSince: string | null;
+}
+
+export interface PppSessionDto { name: string; service: string | null; callerId: string | null; address: string | null; uptimeSecs: number | null }
+
+export interface DeviceVpn {
+  meta: AreaMeta;
+  wireguard: { meta: AreaMeta; peers: WireGuardPeerDto[] };
+  ipsec: { meta: AreaMeta; peers: IpsecPeerDto[] };
+  ppp: { meta: AreaMeta; total: number; page: number; pageSize: number; sessions: PppSessionDto[] };
+}
+
+export interface BgpSessionDto {
+  name: string;
+  remoteAddress: string | null;
+  remoteAs: string | null;
+  state: string;
+  uptimeSecs: number | null;
+  prefixesReceived: number | null;
+  prefixesSent: number | null;
+  disabled: boolean;
+  everEstablished: boolean;
+  downSince: string | null;
+  uiState: 'established' | 'down' | 'disabled';
+}
+
+export interface OspfNeighborDto {
+  routerId: string;
+  address: string | null;
+  interface: string | null;
+  state: string;
+  adjacencySecs: number | null;
+  stateChanges: number | null;
+  lostAt: string | null;
+  uiState: 'full' | 'two_way' | 'forming' | 'lost';
+}
+
+export interface DeviceRouting {
+  meta: AreaMeta;
+  bgp: { meta: AreaMeta; sessions: BgpSessionDto[] };
+  ospf: { meta: AreaMeta; neighbors: OspfNeighborDto[] };
+}
+
+export interface QueueDto {
+  id: string;
+  name: string;
+  kind: 'simple' | 'tree';
+  target: string | null;
+  comment: string | null;
+  maxLimitUp: number | null;
+  maxLimitDown: number | null;
+  rateUp: number | null;
+  rateDown: number | null;
+  droppedUp: number | null;
+  droppedDown: number | null;
+  queuedPackets: number | null;
+  disabled: boolean;
+  droppedLastHour: number | null;
+  usageUpPct?: number | null;
+  usageDownPct?: number | null;
+  usagePct?: number | null;
+  parent?: string | null;
+  depth?: number;
+}
+
+export interface DeviceQueues {
+  meta: AreaMeta;
+  simple: { meta: AreaMeta; items: QueueDto[] };
+  tree: { meta: AreaMeta; items: QueueDto[] };
+}
+
+export interface FirewallRuleDto {
+  id: string;
+  position: number;
+  chain: string;
+  action: string;
+  jumpTarget: string | null;
+  comment: string | null;
+  summary: string;
+  packets: number | null;
+  bytes: number | null;
+  packetsWindow: number | null;
+  bytesWindow: number | null;
+  disabled: boolean;
+  dynamic: boolean;
+  neverHit: boolean;
+}
+
+export interface DeviceFirewall {
+  meta: AreaMeta;
+  watchingSince: string | null;
+  countersResetAt: string | null;
+  windowHours: number;
+  totalHitsWindow: number | null;
+  rules: FirewallRuleDto[];
+}
+
+export interface MonitoringThresholds {
+  cpuTemp: Pair;
+  boardTemp: Pair;
+  sfpTemp: Pair;
+  rxPowerDbm: Pair;
+  errorsPerHour: Pair;
+  flapsPerHour: Pair;
+  wireguardDownAfterSeconds: number;
+}
+
+export interface TestConnectionRequest {
+  deviceId?: string;
+  host: string;
+  port: number;
+  useTls: boolean;
+  tlsVerifyMode: TlsVerifyMode;
+  tlsCaCertificate?: string | null;
+  username: string;
+  password?: string;
+}
+
+export type TestConnectionResult =
+  | { ok: true; tlsVersion: string | null; routerOsVersion: string | null; identity: string | null; certificate: CertificateInfo | null }
+  | { ok: false; error: { code: string; message: string; detail: string | null }; certificate: CertificateInfo | null };
+
+export interface DeviceTls {
+  pinned: (Partial<CertificateInfo> & { fingerprintSha256: string; pinnedAt: string | null; pinnedBy: string | null }) | null;
+  presented: (Partial<CertificateInfo> & { fingerprintSha256: string; firstSeenAt: string | null }) | null;
 }
 
 export interface WanInfoDto {
@@ -340,6 +674,10 @@ export interface AppSettingsDto {
   retentionLogsDays: number;
   retentionIconCacheDays: number;
   retentionIdsDays: number;
+  retentionHardwareHealthDays: number;
+  retentionPortStatsDays: number;
+  retentionCountersDays: number;
+  retentionDeviceEventsDays: number;
 }
 
 export type ModuleId =
@@ -363,6 +701,10 @@ export interface AppSettingsUpdateDto {
   retentionLogsDays?: number;
   retentionIconCacheDays?: number;
   retentionIdsDays?: number;
+  retentionHardwareHealthDays?: number;
+  retentionPortStatsDays?: number;
+  retentionCountersDays?: number;
+  retentionDeviceEventsDays?: number;
 }
 
 export interface DataPurgeResultDto {
@@ -789,6 +1131,13 @@ export interface DeviceCreateDto {
   pollingIntervalSeconds?: number;
   lanInterfaceList?: string | null;
   wanInterfaceList?: string | null;
+  useTls?: boolean;
+  tlsVerifyMode?: TlsVerifyMode;
+  tlsCaCertificate?: string | null;
+  /** Pin this fingerprint now (confirmed by a connection test) */
+  expectedFingerprint?: string | null;
+  /** Edit only: drop the pinned certificate */
+  forgetPin?: boolean;
 }
 
 // === UniFi Integration Types ===
@@ -1003,8 +1352,27 @@ export const api = {
   updateDevice: (id: string, dto: Partial<DeviceCreateDto>) => putJson<DeviceDto>(`/devices/${id}`, dto),
   deleteDevice: (id: string) => deleteReq(`/devices/${id}`),
   getDeviceInterfaceLists: (id: string) => fetchJson<string[]>(`/devices/${id}/interface-lists`),
-  probeInterfaceLists: (dto: { host: string; port: number; username: string; password: string }) =>
+  probeInterfaceLists: (dto: { host: string; port: number; username: string; password: string; useTls?: boolean; tlsVerifyMode?: TlsVerifyMode; tlsCaCertificate?: string | null }) =>
     postJson<string[]>('/devices/probe-interface-lists', dto),
+  testConnection: (dto: TestConnectionRequest) => postJson<TestConnectionResult>('/devices/test-connection', dto),
+  getDeviceTls: (id: string) => fetchJson<DeviceTls>(`/devices/${id}/tls`),
+  trustDeviceCertificate: (id: string, fingerprintSha256: string) =>
+    request('POST', `/devices/${id}/tls/trust`, { fingerprintSha256 }).then(() => undefined),
+  getFleetIssues: () => fetchJson<FleetIssues>('/issues'),
+  getDeviceIssues: (id: string) => fetchJson<Issue[]>(`/devices/${id}/issues`),
+  getDeviceEvents: (id: string, area?: string, limit = 20) => fetchJson<DeviceEvent[]>(`/devices/${id}/events${qs({ area, limit })}`),
+  getDeviceHealth: (id: string) => fetchJson<DeviceHealth>(`/devices/${id}/health`),
+  getDeviceHealthHistory: (id: string, hours: number) => fetchJson<HealthHistory>(`/devices/${id}/health/history${qs({ hours })}`),
+  setIgnoredSensors: (id: string, sensorKeys: string[]) => request('PUT', `/devices/${id}/health/ignored`, { sensorKeys }).then(() => undefined),
+  getDevicePorts: (id: string) => fetchJson<DevicePorts>(`/devices/${id}/ports`),
+  getPortHistory: (id: string, port: string, hours: number) =>
+    fetchJson<PortHistory>(`/devices/${id}/ports/${encodeURIComponent(port)}/history${qs({ hours })}`),
+  getDeviceVpn: (id: string, pppPage: number, pppQ: string) => fetchJson<DeviceVpn>(`/devices/${id}/vpn${qs({ pppPage, pppSize: 25, pppQ })}`),
+  getDeviceRouting: (id: string) => fetchJson<DeviceRouting>(`/devices/${id}/routing`),
+  getDeviceQueues: (id: string) => fetchJson<DeviceQueues>(`/devices/${id}/queues`),
+  getDeviceFirewall: (id: string, hours: number) => fetchJson<DeviceFirewall>(`/devices/${id}/firewall/filter${qs({ hours })}`),
+  getMonitoringThresholds: () => fetchJson<MonitoringThresholds>('/settings/monitoring-thresholds'),
+  updateMonitoringThresholds: (t: MonitoringThresholds) => putJson<MonitoringThresholds>('/settings/monitoring-thresholds', t),
   /** The next poll re-reads every device's configuration instead of using its poll cache (up to 5 min old). */
   refreshDeviceConfig: () => request('POST', '/devices/refresh-config').then(() => undefined),
   resetDeviceClients: (id: string) => request('POST', `/devices/${id}/reset-clients`).then(() => undefined),

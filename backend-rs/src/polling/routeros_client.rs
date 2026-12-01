@@ -1,13 +1,15 @@
-//! Minimal RouterOS API client (word-length protocol), plaintext and challenge login.
+//! Minimal RouterOS API client (word-length protocol) over plain TCP or TLS (`api-ssl`), with
+//! plaintext and challenge login.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
-use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, ReadHalf, WriteHalf};
 use tokio::net::TcpStream;
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+
+use super::routeros_tls::{self, TlsSettings};
 
 pub type Row = HashMap<String, String>;
 pub type Rows = Arc<Vec<Row>>;
@@ -25,11 +27,20 @@ pub mod read_age {
     pub const CONNECTION: Duration = Duration::from_secs(u64::MAX / 4);
 }
 
+/// A TCP or TLS stream.
+trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Io for T {}
+type BoxIo = Box<dyn Io>;
+
 pub struct RouterOsClient {
-    reader: BufReader<OwnedReadHalf>,
-    writer: OwnedWriteHalf,
+    reader: BufReader<ReadHalf<BoxIo>>,
+    writer: WriteHalf<BoxIo>,
     cache: ReadCache,
     pub last_activity: Instant,
+    /// The DER certificate the router presented (TLS connections only).
+    pub tls_certificate: Option<Vec<u8>>,
+    /// "TLS 1.3" / "TLS 1.2" (TLS connections only).
+    pub tls_version: Option<String>,
 }
 
 /// Per-connection memory of recent reads, keyed by command and query words.
@@ -98,7 +109,10 @@ fn parse_attrs<'a>(words: impl Iterator<Item = &'a String>) -> Row {
 }
 
 impl RouterOsClient {
-    pub async fn connect(host: &str, port: u16, timeout: Duration) -> anyhow::Result<RouterOsClient> {
+    /// Connects over plain TCP or, unless `tls` is [`TlsSettings::Off`], TLS. A changed pinned
+    /// certificate fails with [`routeros_tls::CertificateChanged`], any other handshake failure with
+    /// [`routeros_tls::TlsHandshakeFailed`].
+    pub async fn connect(host: &str, port: u16, timeout: Duration, tls: &TlsSettings) -> anyhow::Result<RouterOsClient> {
         let stream = tokio::time::timeout(timeout, TcpStream::connect((host, port)))
             .await
             .map_err(|_| anyhow!("Connection to {host}:{port} timed out"))??;
@@ -111,12 +125,37 @@ impl RouterOsClient {
                 .with_retries(4);
             let _ = sock.set_tcp_keepalive(&ka);
         }
-        let (r, w) = stream.into_split();
+        let (io, tls_certificate, tls_version): (BoxIo, Option<Vec<u8>>, Option<String>) = match tls {
+            TlsSettings::Off => (Box::new(stream), None, None),
+            settings => {
+                let (config, presented) = routeros_tls::client_config(settings)?;
+                let name = routeros_tls::server_name(host)?;
+                let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+                let handshake = tokio::time::timeout(timeout, connector.connect(name, stream))
+                    .await
+                    .map_err(|_| anyhow!("TLS handshake with {host}:{port} timed out"))?;
+                let seen = presented.lock().clone();
+                match handshake {
+                    Ok(s) => {
+                        let version = s.get_ref().1.protocol_version().map(|v| match v {
+                            rustls::ProtocolVersion::TLSv1_3 => "TLS 1.3".to_string(),
+                            rustls::ProtocolVersion::TLSv1_2 => "TLS 1.2".to_string(),
+                            other => format!("{other:?}"),
+                        });
+                        (Box::new(s), seen, version)
+                    }
+                    Err(e) => return Err(routeros_tls::handshake_error(settings, seen, e)),
+                }
+            }
+        };
+        let (r, w) = tokio::io::split(io);
         Ok(RouterOsClient {
             reader: BufReader::with_capacity(64 * 1024, r),
             writer: w,
             cache: ReadCache::default(),
             last_activity: Instant::now(),
+            tls_certificate,
+            tls_version,
         })
     }
 
@@ -246,6 +285,8 @@ impl RouterOsClient {
 
     async fn send(&mut self, words: &[String]) -> anyhow::Result<()> {
         self.writer.write_all(&encode_sentence(words)).await.context("write to router")?;
+        // TLS buffers records until flushed; a no-op on plain TCP
+        self.writer.flush().await.context("write to router")?;
         Ok(())
     }
 
@@ -417,7 +458,7 @@ mod tests {
     #[tokio::test]
     async fn execute_cached_parses_rows_and_asks_once_within_max_age() {
         let (port, received) = fake_router().await;
-        let mut client = RouterOsClient::connect("127.0.0.1", port, Duration::from_secs(5)).await.unwrap();
+        let mut client = RouterOsClient::connect("127.0.0.1", port, Duration::from_secs(5), &TlsSettings::Off).await.unwrap();
 
         let first = client.execute_cached("/ip/address/print", read_age::CONFIG, &[]).await.unwrap();
         let second = client.execute_cached("/ip/address/print", read_age::CONFIG, &[]).await.unwrap();
@@ -488,7 +529,7 @@ mod tests {
     #[tokio::test]
     async fn execute_cached_does_not_remember_a_failed_read() {
         let (port, received) = fake_router_with(1).await;
-        let mut client = RouterOsClient::connect("127.0.0.1", port, Duration::from_secs(5)).await.unwrap();
+        let mut client = RouterOsClient::connect("127.0.0.1", port, Duration::from_secs(5), &TlsSettings::Off).await.unwrap();
 
         let err = client.execute_cached("/ip/route/print", read_age::DYNAMIC, &[]).await.unwrap_err();
         assert!(err.to_string().contains("router went away"), "{err}");

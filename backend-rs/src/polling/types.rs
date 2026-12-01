@@ -174,4 +174,11 @@ pub struct DevicePollResult {
     pub lan_interfaces: CiSet,
     pub own_ip_addresses: CiSet,
     pub wan_info: Option<PolledWanInfo>,
+    /// DER certificate presented over TLS and the negotiated version (RouterOS over `api-ssl` only).
+    pub tls_certificate: Option<Vec<u8>>,
+    pub tls_version: Option<String>,
+    /// Hardware sensors when they were read this poll (every [`SLOW_INTERVAL`](super::routeros::SLOW_INTERVAL)).
+    pub health: Option<super::insights::Area<Vec<super::health::HealthSensor>>>,
+    /// Insight areas read this poll.
+    pub insights: super::insights::Insights,
 }

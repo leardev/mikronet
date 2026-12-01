@@ -1,0 +1,66 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.wide {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.noIssues {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-success);
+  font-size: 14px;
+}
+
+.conn {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.conn p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.conn code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.connLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.connIcon {
+  color: var(--color-success);
+  flex-shrink: 0;
+}
+
+.switchNotice {
+  margin-bottom: 12px;
+}
+
+.areas td {
+  max-width: none;
+}
+
+.statusCell {
+  white-space: normal !important;
+}
+
+@media (max-width: 1023px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

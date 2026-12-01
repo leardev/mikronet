@@ -29,6 +29,64 @@ pub struct DeviceDto {
     pub wan_interface_list: Option<String>,
     pub polling_interval_seconds: i32,
     pub source: String,
+    pub use_tls: bool,
+    pub tls_verify_mode: String,
+    pub tls_fingerprint: Option<String>,
+    pub tls_pinned_at: Option<Ts>,
+    /// The untrusted certificate a pinned device presented instead (polling stops until it is trusted).
+    pub tls_presented_fingerprint: Option<String>,
+    pub tls_ca_certificate: Option<String>,
+    /// "user" | "auto"
+    pub tls_pinned_by: Option<String>,
+    pub tls_version: Option<String>,
+    /// Details of the pinned certificate, when known.
+    pub tls_certificate: Option<crate::polling::routeros_tls::CertificateInfo>,
+    pub last_error: Option<String>,
+    pub last_error_kind: Option<String>,
+    pub issues: IssueSummary,
+    /// "ok" | "stale" | "waiting" | "unsupported"
+    pub insights_state: String,
+    /// Tab availability: health, ports, vpn, routing, queues, firewall →
+    /// "available" | "not_configured" | "not_collected" | "unsupported" | "unavailable" | "waiting"
+    pub areas: std::collections::BTreeMap<String, String>,
+    /// Items per tab (interfaces, sensors, peers + sessions, sessions + neighbors, queues, rules)
+    pub area_counts: std::collections::BTreeMap<String, i64>,
+    /// Newest reading per tab
+    pub area_updated_at: std::collections::BTreeMap<String, Ts>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueSummary {
+    /// "critical" | "warning" | null
+    pub worst: Option<String>,
+    pub count: usize,
+    pub top: Option<IssueTop>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueTop {
+    pub area: String,
+    pub title: String,
+}
+
+pub const INSIGHT_TABS: [&str; 6] = ["health", "ports", "vpn", "routing", "queues", "firewall"];
+
+/// Tab availability before any data is known: by device type only.
+pub fn default_areas(device_type: &str) -> std::collections::BTreeMap<String, String> {
+    INSIGHT_TABS
+        .iter()
+        .map(|t| {
+            let v = match device_type {
+                "RouterOsRouter" => "waiting",
+                "RouterOsSwitch" if matches!(*t, "health" | "ports") => "waiting",
+                "RouterOsSwitch" => "not_collected",
+                _ => "unsupported",
+            };
+            (t.to_string(), v.to_string())
+        })
+        .collect()
 }
 
 impl From<&Device> for DeviceDto {
@@ -55,6 +113,22 @@ impl From<&Device> for DeviceDto {
             wan_interface_list: d.wan_interface_list.clone(),
             polling_interval_seconds: d.polling_interval_seconds,
             source: d.source_label().into(),
+            use_tls: d.use_tls,
+            tls_verify_mode: d.tls_verify_mode.clone(),
+            tls_fingerprint: d.tls_fingerprint.clone(),
+            tls_pinned_at: d.tls_pinned_at,
+            tls_presented_fingerprint: d.tls_presented_fingerprint.clone(),
+            tls_ca_certificate: d.tls_ca_certificate.clone(),
+            tls_pinned_by: d.tls_pinned_by.clone(),
+            tls_version: d.tls_version.clone(),
+            tls_certificate: d.tls_certificate.as_deref().map(crate::polling::routeros_tls::certificate_info),
+            last_error: d.last_error.clone(),
+            last_error_kind: d.last_error_kind.clone(),
+            issues: IssueSummary::default(),
+            insights_state: if crate::polling::routeros::can_poll(&d.device_type) { "waiting" } else { "unsupported" }.into(),
+            areas: default_areas(&d.device_type),
+            area_counts: Default::default(),
+            area_updated_at: Default::default(),
         }
     }
 }

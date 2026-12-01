@@ -465,21 +465,57 @@
     font-size: 12px;
   }
 
-  /* Devices tab: hide Source(3), Type(4), MAC(6), Model(7), Firmware(8), CPU(9) */
+  /* Devices tab: phones keep Status(1), Name(2), Connection(6) and the actions(12) */
   .devicesTable thead th:nth-child(3),
   .devicesTable tbody td:nth-child(3),
   .devicesTable thead th:nth-child(4),
   .devicesTable tbody td:nth-child(4),
-  .devicesTable thead th:nth-child(6),
-  .devicesTable tbody td:nth-child(6),
+  .devicesTable thead th:nth-child(5),
+  .devicesTable tbody td:nth-child(5),
   .devicesTable thead th:nth-child(7),
   .devicesTable tbody td:nth-child(7),
   .devicesTable thead th:nth-child(8),
   .devicesTable tbody td:nth-child(8),
   .devicesTable thead th:nth-child(9),
-  .devicesTable tbody td:nth-child(9) {
+  .devicesTable tbody td:nth-child(9),
+  .devicesTable thead th:nth-child(10),
+  .devicesTable tbody td:nth-child(10),
+  .devicesTable thead th:nth-child(11),
+  .devicesTable tbody td:nth-child(11) {
     display: none;
   }
+
+  .hideOnPhone {
+    display: none;
+  }
+
+  .phoneOnly {
+    display: inline;
+  }
+}
+
+.phoneOnly {
+  display: none;
+}
+
+.nameLink {
+  color: inherit;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nameLink:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.connButton {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  min-height: 24px;
 }
 
 /* ────────────── Interface List Picker ────────────── */

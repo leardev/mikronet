@@ -14,8 +14,9 @@ use crate::api::Q;
 use crate::api::query::{Paging, Window};
 use crate::auth::Viewer;
 use crate::error::{ApiError, ApiResult, no_content, ok};
-use crate::models::Ts;
+use crate::models::{DEVICE_COLUMNS, Device, Ts};
 use crate::polling::routeros_client::{Row, RouterOsClient};
+use crate::polling::routeros_tls::TlsSettings;
 use crate::services::net::normalize_ip;
 use crate::state::AppCtx;
 
@@ -386,20 +387,21 @@ async fn live_neighbor_names(ctx: &AppCtx) -> Vec<(String, String)> {
             }
         }
     }
-    let devices: Vec<(String, i32, String, String)> = sqlx::query_as(
-        r#"SELECT "Host","Port","Username","EncryptedPassword" FROM "Devices" WHERE "DeviceType" IN ('RouterOsRouter','RouterOsSwitch')"#,
-    )
+    let devices: Vec<Device> = sqlx::query_as(&format!(
+        r#"SELECT {DEVICE_COLUMNS} FROM "Devices" WHERE "DeviceType" IN ('RouterOsRouter','RouterOsSwitch')"#
+    ))
     .fetch_all(&ctx.db)
     .await
     .unwrap_or_default();
-    for (host, port, user, enc) in devices {
-        let pw = ctx.creds.unprotect(&enc);
+    for d in devices {
+        let pw = ctx.creds.unprotect(&d.encrypted_password);
         if pw.trim().is_empty() {
             continue;
         }
         let r: anyhow::Result<()> = async {
-            let mut c = RouterOsClient::connect(&host, port as u16, StdDuration::from_secs(5)).await?;
-            c.login(&user, &pw).await?;
+            let tls = TlsSettings::for_device_pinned_only(&d)?;
+            let mut c = RouterOsClient::connect(&d.host, d.port as u16, StdDuration::from_secs(5), &tls).await?;
+            c.login(&d.username, &pw).await?;
             let neighbors = c.execute("/ip/neighbor/print", &[]).await?;
             let mut mac_to_name: HashMap<String, String> = HashMap::new();
             for n in &neighbors {
@@ -445,7 +447,7 @@ async fn live_neighbor_names(ctx: &AppCtx) -> Vec<(String, String)> {
         }
         .await;
         if let Err(e) = r {
-            tracing::debug!("DNS client-name live neighbor lookup failed for {host}:{port}: {e}");
+            tracing::debug!("DNS client-name live neighbor lookup failed for {}:{}: {e}", d.host, d.port);
         }
     }
     out

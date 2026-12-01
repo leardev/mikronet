@@ -13,7 +13,9 @@ import { LineChart, Line, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianG
 import { useLiveWindow } from '../hooks/useLive';
 import { TimeRangeSelector, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { SortableHeader } from '../components/SortableHeader';
+import { Link } from 'react-router';
 import styles from './DashboardPage.module.css';
+import { DeviceIssuesCard } from '../components/DeviceIssuesCard';
 
 type DashDevSortKey = 'status' | 'name' | 'source' | 'type' | 'host' | 'model' | 'uptime';
 type SortDir = 'asc' | 'desc';
@@ -121,6 +123,7 @@ export function DashboardPage() {
       )}
 
       <FirmwareCard />
+      <DeviceIssuesCard />
 
       <Card title="Devices">
         {data.devices.length === 0 ? (
@@ -260,7 +263,7 @@ function DeviceTable({ devices }: { devices: DeviceDto[] }) {
           {sorted.map((d, i) => (
             <tr key={d.id !== '00000000-0000-0000-0000-000000000000' ? d.id : `unifi-${i}`}>
               <td><StatusBadge status={d.status} /></td>
-              <td className={styles.deviceName} title={d.name}><DeviceTypeIcon deviceType={d.deviceType} size={14} className={styles.deviceIcon} />{d.name}</td>
+              <td className={styles.deviceName} title={d.name}><DeviceTypeIcon deviceType={d.deviceType} size={14} className={styles.deviceIcon} />{d.source === 'UniFi' ? d.name : <Link to={`/devices/${d.id}`} className={styles.deviceLink}>{d.name}</Link>}</td>
               <td><SourceBadge source={d.source} /></td>
               <td title={formatDeviceType(d.deviceType)}>{formatDeviceType(d.deviceType)}</td>
               <td className="mono" title={d.host}>{d.host}</td>

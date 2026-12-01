@@ -81,7 +81,8 @@ impl RouterLogStream {
             return Ok(());
         };
         let pw = ctx.creds.unprotect(&device.encrypted_password);
-        let mut c = RouterOsClient::connect(&device.host, device.port as u16, Duration::from_secs(30)).await?;
+        let tls = crate::polling::routeros_tls::TlsSettings::for_device_pinned_only(&device)?;
+        let mut c = RouterOsClient::connect(&device.host, device.port as u16, Duration::from_secs(30), &tls).await?;
         c.login(&device.username, &pw).await?;
         me.connected.store(true, Ordering::Relaxed);
         tracing::info!("Log stream connected to {}", device.name);

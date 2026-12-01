@@ -41,6 +41,10 @@ struct AppSettingsDto {
     retention_logs_days: i32,
     retention_icon_cache_days: i32,
     retention_ids_days: i32,
+    retention_hardware_health_days: i32,
+    retention_port_stats_days: i32,
+    retention_counters_days: i32,
+    retention_device_events_days: i32,
 }
 
 fn build_dto(s: &HashMap<String, String>) -> AppSettingsDto {
@@ -56,6 +60,10 @@ fn build_dto(s: &HashMap<String, String>) -> AppSettingsDto {
         retention_logs_days: ret::LOGS.days(s),
         retention_icon_cache_days: ret::ICON_CACHE.days(s),
         retention_ids_days: ret::IDS.days(s),
+        retention_hardware_health_days: ret::DEVICE_HEALTH.days(s),
+        retention_port_stats_days: ret::PORT_STATS.days(s),
+        retention_counters_days: ret::COUNTERS.days(s),
+        retention_device_events_days: ret::DEVICE_EVENTS.days(s),
     }
 }
 
@@ -77,6 +85,10 @@ struct AppSettingsUpdateDto {
     retention_logs_days: Option<i32>,
     retention_icon_cache_days: Option<i32>,
     retention_ids_days: Option<i32>,
+    retention_hardware_health_days: Option<i32>,
+    retention_port_stats_days: Option<i32>,
+    retention_counters_days: Option<i32>,
+    retention_device_events_days: Option<i32>,
 }
 
 async fn update_settings(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<AppSettingsUpdateDto>) -> ApiResult<Response> {
@@ -84,7 +96,7 @@ async fn update_settings(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d):
     if let Some(v) = d.dns_enrichment {
         settings::upsert_bool(&mut *tx, DNS_ENRICHMENT_KEY, v).await?;
     }
-    let updates: [(&Retention, Option<i32>); 10] = [
+    let updates: [(&Retention, Option<i32>); 14] = [
         (&ret::DEVICE_METRICS, d.retention_device_metrics_days),
         (&ret::LATENCY, d.retention_latency_days),
         (&ret::TRAFFIC, d.retention_traffic_days),
@@ -95,6 +107,10 @@ async fn update_settings(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d):
         (&ret::LOGS, d.retention_logs_days),
         (&ret::ICON_CACHE, d.retention_icon_cache_days),
         (&ret::IDS, d.retention_ids_days),
+        (&ret::DEVICE_HEALTH, d.retention_hardware_health_days),
+        (&ret::PORT_STATS, d.retention_port_stats_days),
+        (&ret::COUNTERS, d.retention_counters_days),
+        (&ret::DEVICE_EVENTS, d.retention_device_events_days),
     ];
     for (r, v) in updates {
         if let Some(v) = v {
@@ -176,7 +192,12 @@ async fn purge(db: &sqlx::PgPool, settings: Option<&HashMap<String, String>>) ->
         }
     };
     Ok(DataPurgeResultDto {
-        device_metrics_deleted: p(&ret::DEVICE_METRICS).await?,
+        // Insight history is counted with the device metrics
+        device_metrics_deleted: p(&ret::DEVICE_METRICS).await?
+            + p(&ret::DEVICE_HEALTH).await?
+            + p(&ret::PORT_STATS).await?
+            + p(&ret::COUNTERS).await?
+            + if settings.is_some() { p(&ret::DEVICE_EVENTS).await? } else { 0 },
         latency_deleted: p(&ret::LATENCY).await?,
         traffic_deleted: p(&ret::TRAFFIC).await?,
         geo_traffic_deleted: p(&ret::GEO_TRAFFIC).await?,

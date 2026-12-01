@@ -30,9 +30,31 @@ pub struct Device {
     pub uptime_seconds: Option<i64>,
     pub created_at: Ts,
     pub last_seen_at: Option<Ts>,
+    /// Connect over `api-ssl` (TLS) instead of the plain API.
+    pub use_tls: bool,
+    /// "Pinned" (trust on first use) or "Ca" (verify against `tls_ca_certificate`).
+    pub tls_verify_mode: String,
+    /// SHA-256 (lowercase hex) of the trusted certificate in "Pinned" mode.
+    pub tls_fingerprint: Option<String>,
+    pub tls_pinned_at: Option<Ts>,
+    /// "user" (confirmed in the UI) or "auto" (trusted on first use).
+    pub tls_pinned_by: Option<String>,
+    /// DER of the pinned certificate.
+    pub tls_certificate: Option<Vec<u8>>,
+    /// The certificate the device presented last, when it differs from the pinned one.
+    pub tls_presented_fingerprint: Option<String>,
+    pub tls_presented_certificate: Option<Vec<u8>>,
+    pub tls_presented_at: Option<Ts>,
+    /// Negotiated version of the last TLS connection ("TLS 1.3").
+    pub tls_version: Option<String>,
+    pub tls_ca_certificate: Option<String>,
+    /// Why the last poll failed; cleared by a successful poll.
+    pub last_error: Option<String>,
+    /// Machine-readable [`last_error`]: see [`DeviceErrorKind`](crate::polling::service::DeviceErrorKind).
+    pub last_error_kind: Option<String>,
 }
 
-pub const DEVICE_COLUMNS: &str = r#""Id","Name","Host","Port","Username","EncryptedPassword","DeviceType","Status","Model","FirmwareVersion","MacAddress","SerialNumber","LanInterfaceList","WanInterfaceList","PollingIntervalSeconds","CpuUsage","MemoryUsed","MemoryTotal","UptimeSeconds","CreatedAt","LastSeenAt""#;
+pub const DEVICE_COLUMNS: &str = r#""Id","Name","Host","Port","Username","EncryptedPassword","DeviceType","Status","Model","FirmwareVersion","MacAddress","SerialNumber","LanInterfaceList","WanInterfaceList","PollingIntervalSeconds","CpuUsage","MemoryUsed","MemoryTotal","UptimeSeconds","CreatedAt","LastSeenAt","UseTls","TlsVerifyMode","TlsFingerprint","TlsPinnedAt","TlsPinnedBy","TlsCertificate","TlsPresentedFingerprint","TlsPresentedCertificate","TlsPresentedAt","TlsVersion","TlsCaCertificate","LastError","LastErrorKind""#;
 
 impl Device {
     /// "Mikrotik", "TP-Link", ...
@@ -281,6 +303,12 @@ pub const ALERT_EVENT_TYPES: &[&str] = &[
     "WatchdogUnreachable",
     "WatchdogRecovered",
     "IdsIncident",
+    "HardwareHealth",
+    "PoeFault",
+    "OpticsOutOfRange",
+    "VpnPeerDown",
+    "RoutingPeerDown",
+    "TlsCertificateChanged",
 ];
 pub const ALERT_CHANNELS: &[&str] = &["Email", "Webhook", "Telegram"];
 

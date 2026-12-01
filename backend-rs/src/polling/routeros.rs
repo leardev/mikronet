@@ -10,6 +10,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use super::routeros_client::{RouterOsClient, Row, read_age};
+use super::routeros_tls::TlsSettings;
 use super::types::*;
 use crate::models::Device;
 use crate::services::net::is_link_local_ip;
@@ -21,9 +22,20 @@ const DEFAULT_ROUTE6_QUERY: &str = "?dst-address=::/0";
 
 pub type SharedClient = Arc<Mutex<RouterOsClient>>;
 
+/// How often health, ports, PoE and firewall are read (and their history written).
+pub const SLOW_INTERVAL: Duration = Duration::from_secs(super::insights::SLOW_INTERVAL_SECS);
+/// How often VPN, routing and queues are read.
+pub const FAST_INTERVAL: Duration = Duration::from_secs(super::insights::FAST_INTERVAL_SECS);
+
 #[derive(Default)]
 pub struct RouterOsPoller {
     clients: DashMap<Uuid, SharedClient>,
+    last_slow_read: DashMap<Uuid, std::time::Instant>,
+    last_fast_read: DashMap<Uuid, std::time::Instant>,
+}
+
+fn due(map: &DashMap<Uuid, std::time::Instant>, id: Uuid, every: Duration) -> bool {
+    map.get(&id).is_none_or(|t| t.elapsed() >= every)
 }
 
 fn get<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
@@ -68,6 +80,12 @@ impl RouterOsPoller {
         self.clients.remove(&device_id);
     }
 
+    /// Reads every insight area on the next poll instead of waiting out the intervals.
+    pub fn read_insights_next_poll(&self, device_id: Uuid) {
+        self.last_slow_read.remove(&device_id);
+        self.last_fast_read.remove(&device_id);
+    }
+
     /// The persistent connection for a device (used for traffic and DNS cache reads too).
     pub async fn connection(&self, device: &Device, password: &str) -> anyhow::Result<SharedClient> {
         if let Some(existing) = self.clients.get(&device.id).map(|e| e.value().clone()) {
@@ -84,7 +102,8 @@ impl RouterOsPoller {
             }
             self.clients.remove(&device.id);
         }
-        let mut c = RouterOsClient::connect(&device.host, device.port as u16, CONNECT_TIMEOUT).await?;
+        let tls = TlsSettings::for_device(device);
+        let mut c = RouterOsClient::connect(&device.host, device.port as u16, CONNECT_TIMEOUT, &tls).await?;
         c.login(&device.username, password).await?;
         let shared = Arc::new(Mutex::new(c));
         self.clients.insert(device.id, shared.clone());
@@ -97,7 +116,7 @@ impl RouterOsPoller {
         let mut client = shared.lock().await;
         let c = &mut *client;
 
-        let mut r = DevicePollResult::default();
+        let mut r = DevicePollResult { tls_certificate: c.tls_certificate.clone(), tls_version: c.tls_version.clone(), ..Default::default() };
         poll_system_info(c, device, &mut r).await?;
         let lan = fetch_lan_interfaces(c, device).await;
         let own = fetch_own_ips(c).await;
@@ -122,6 +141,22 @@ impl RouterOsPoller {
         }
         if device.device_type == "RouterOsRouter" {
             r.wan_info = poll_wan_info(c, device).await;
+        }
+        let is_router = device.device_type == "RouterOsRouter";
+        if due(&self.last_slow_read, device.id, SLOW_INTERVAL) {
+            r.health = Some(match c.execute("/system/health/print", &[]).await {
+                Ok(rows) => super::insights::Area::Ok(super::health::parse_health(&rows)),
+                Err(e) => {
+                    tracing::debug!("Reading /system/health of {} failed: {e}", device.name);
+                    super::insights::Area::Unavailable(e.to_string())
+                }
+            });
+            super::insights::read_slow(c, is_router, &mut r.insights).await;
+            self.last_slow_read.insert(device.id, std::time::Instant::now());
+        }
+        if is_router && due(&self.last_fast_read, device.id, FAST_INTERVAL) {
+            super::insights::read_fast(c, &mut r.insights).await;
+            self.last_fast_read.insert(device.id, std::time::Instant::now());
         }
         r.arp_entries = arp;
         r.unresolved_arp_ips = unresolved;

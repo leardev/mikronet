@@ -276,6 +276,7 @@ export function unique(prefix: string): string {
 /** Every page in the sidebar, in sidebar order. */
 export const PAGES: [name: string, path: string][] = [
   ['Dashboard', '/'],
+  ['Devices', '/devices'],
   ['Clients', '/clients'],
   ['Traffic', '/traffic'],
   ['Connections', '/connections'],
@@ -288,3 +289,22 @@ export const PAGES: [name: string, path: string][] = [
   ['Reports', '/reports'],
   ['Settings', '/settings'],
 ];
+
+/** The id of a device by name (the device pages have dynamic URLs). */
+export async function deviceId(page: Page, name: string): Promise<string> {
+  return page.evaluate(async (n) => {
+    const res = await fetch('/api/v1/devices', { headers: { Authorization: `Bearer ${localStorage.getItem('test_jwt_token')}` } });
+    const list: { id: string; name: string }[] = await res.json();
+    const d = list.find(x => x.name === n);
+    if (!d) throw new Error(`no device named ${n}`);
+    return d.id;
+  }, name);
+}
+
+/** Opens a device page (optionally a tab with more query parameters) and waits for it. */
+export async function openDevice(page: Page, name: string, query = ''): Promise<string> {
+  const id = await deviceId(page, name);
+  await navigateTo(page, `/devices/${id}${query ? `?${query}` : ''}`);
+  await expect(page.locator('main h1')).toHaveText(name);
+  return id;
+}

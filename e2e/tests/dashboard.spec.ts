@@ -31,7 +31,7 @@ test('refresh reloads the dashboard', async ({ page }) => {
 
 test('device table sorts by every column', async ({ page }) => {
   const table = page.locator('main table');
-  await expect(table.locator('tbody tr')).toHaveCount(3);
+  await expect(table.locator('tbody tr')).toHaveCount(5);
   await expectSortableColumns(table, ['Status', 'Name', 'Source', 'Type', 'IP Address', 'Model']);
   // Name ascending, then descending
   const name = table.getByRole('columnheader', { name: 'Name', exact: true });

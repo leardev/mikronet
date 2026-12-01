@@ -35,6 +35,10 @@ const fn retention(key: &'static str, default_days: i32, table: &'static str, co
 
 // Defaults match the rows the migrations seed (20260425000000_AddRetentionSettings and later).
 pub const DEVICE_METRICS: Retention = retention("retention.deviceMetrics.days", 30, "DeviceMetrics", "Timestamp");
+pub const DEVICE_HEALTH: Retention = retention("retention.hardwareHealth.days", 30, "DeviceHealthReadings", "Timestamp");
+pub const PORT_STATS: Retention = retention("retention.portStats.days", 14, "DevicePortSamples", "Timestamp");
+pub const COUNTERS: Retention = retention("retention.counters.days", 14, "DeviceCounterSamples", "Timestamp");
+pub const DEVICE_EVENTS: Retention = retention("retention.deviceEvents.days", 90, "DeviceEvents", "At");
 pub const LATENCY: Retention = retention("retention.latency.days", 30, "LatencyMeasurements", "Timestamp");
 pub const TRAFFIC: Retention = retention("retention.traffic.days", 14, "TrafficEntries", "Timestamp");
 pub const GEO_TRAFFIC: Retention = retention("retention.geoTraffic.days", 30, "GeoTrafficSummaries", "BucketTime");
@@ -54,9 +58,9 @@ pub const LOGS: Retention = Retention { key: "retention.logs.days", default_days
 pub const ICON_CACHE: Retention = Retention { key: "retention.iconCache.days", default_days: 30, target: None };
 
 /// TimescaleDB drops old chunks of these itself; the hourly job only keeps the policy in sync.
-const HYPERTABLES: [&Retention; 4] = [&TRAFFIC, &DEVICE_METRICS, &LATENCY, &DNS_QUERIES];
+const HYPERTABLES: [&Retention; 7] = [&TRAFFIC, &DEVICE_METRICS, &DEVICE_HEALTH, &PORT_STATS, &COUNTERS, &LATENCY, &DNS_QUERIES];
 /// Purged row by row every hour.
-const HOURLY: [&Retention; 6] = [&GEO_TRAFFIC, &ARP_ENTRIES, &CLIENT_SESSIONS, &WATCHDOG_CHECKS, &WATCHDOG_EVENTS, &IDS];
+const HOURLY: [&Retention; 7] = [&GEO_TRAFFIC, &ARP_ENTRIES, &CLIENT_SESSIONS, &WATCHDOG_CHECKS, &WATCHDOG_EVENTS, &IDS, &DEVICE_EVENTS];
 
 impl Retention {
     /// Configured days from a settings map; missing, unparsable or non-positive values fall back to the default.

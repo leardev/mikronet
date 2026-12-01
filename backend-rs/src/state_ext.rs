@@ -41,6 +41,16 @@ impl Ext {
     pub fn invalidate_poll_cache(&self, device: Option<uuid::Uuid>) {
         self.polling.invalidate_cache(device);
     }
+
+    /// Reads every insight area of a device on its next poll.
+    pub fn read_insights_next_poll(&self, device: uuid::Uuid) {
+        self.polling.read_insights_next_poll(device);
+    }
+
+    /// Reconnects a device on its next poll (after its host, credentials or TLS settings changed).
+    pub fn disconnect_device(&self, device: uuid::Uuid) {
+        self.polling.disconnect(device);
+    }
 }
 
 /// One-off startup work that must finish before serving (Program.cs).

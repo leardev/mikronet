@@ -17,6 +17,12 @@ import { useToast } from '../hooks/useToast';
 import { SortableHeader, ColHeader } from '../components/SortableHeader';
 import { AlertsTab } from '../components/AlertsTab';
 import { AuditLogTab } from '../components/AuditLogTab';
+import { Link, useSearchParams } from 'react-router';
+import { Notice } from '../components/ui';
+import { ConnectionCell } from './DevicesPage';
+import { RouterOsDeviceModal } from '../components/device/RouterOsDeviceModal';
+import { CertChangedModal } from '../components/device/CertChangedModal';
+import { CONNECTION_META, connectionState, isRouterOs } from '../components/device/deviceInsights';
 import styles from './SettingsPage.module.css';
 
 type SettingsTab = 'general' | 'devices' | 'modules' | 'traffic' | 'retention' | 'auth' | 'alerts' | 'audit';
@@ -115,7 +121,7 @@ function SyncButton() {
 
 /* ────────────────────── Devices Tab ────────────────────── */
 
-type DevSortKey = 'status' | 'name' | 'source' | 'type' | 'host' | 'mac' | 'model' | 'firmware' | 'cpu' | 'uptime';
+type DevSortKey = 'status' | 'name' | 'source' | 'type' | 'host' | 'connection' | 'mac' | 'model' | 'firmware' | 'cpu' | 'uptime';
 type SortDir = 'asc' | 'desc';
 
 function getDevSortValue(d: DeviceDto, key: DevSortKey): string | number {
@@ -125,6 +131,7 @@ function getDevSortValue(d: DeviceDto, key: DevSortKey): string | number {
     case 'source': return d.source;
     case 'type': return d.deviceType;
     case 'host': return d.host;
+    case 'connection': return CONNECTION_META[connectionState(d)].sort;
     case 'mac': return d.macAddress ?? '';
     case 'model': return (d.model ?? '').toLowerCase();
     case 'firmware': return d.firmwareVersion ?? '';
@@ -137,13 +144,12 @@ function getDevSortValue(d: DeviceDto, key: DevSortKey): string | number {
 function DevicesTab() {
   const queryClient = useQueryClient();
   const { data: devices, isLoading } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices, refetchInterval: 5_000 });
-  const [addMode, setAddMode] = useState<null | 'routeros' | 'tplink' | 'switchos' | 'unifi'>(null);
+  const [addMode, setAddMode] = useState<null | 'tplink' | 'switchos' | 'unifi'>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const addMenuRef = useRef<HTMLDivElement>(null);
   const [form, setForm] = useState<DeviceCreateDto>({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), username: 'admin', password: '', deviceType: DeviceTypes.RouterOsRouter, pollingIntervalSeconds: 5 });
   // Probe key for add-form pickers — incremented to trigger a fresh fetch when user clicks "Fetch Lists"
   const [probeKey, setProbeKey] = useState(0);
-  const canProbe = !!(form.host && form.port && form.username && form.password);
 
   // UniFi controller config
   const { data: unifiConfig } = useQuery({ queryKey: ['unifi-config'], queryFn: api.getUnifiConfig, staleTime: 60_000 });
@@ -165,9 +171,8 @@ function DevicesTab() {
 
   function openAddRouterOs() {
     setAddMenuOpen(false);
-    setForm({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), username: 'admin', password: '', deviceType: DeviceTypes.RouterOsRouter, pollingIntervalSeconds: 5 });
     setProbeKey(0);
-    setAddMode('routeros');
+    setRosModal({ device: null, preferTls: true });
   }
 
   function openAddTpLink() {
@@ -189,6 +194,28 @@ function DevicesTab() {
     setAddMode('unifi');
   }
 
+  // RouterOS add/edit (one modal for both); `device: null` = add
+  const [rosModal, setRosModal] = useState<{ device: DeviceDto | null; preferTls: boolean } | null>(null);
+  const [certDevice, setCertDevice] = useState<DeviceDto | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const editParam = searchParams.get('edit');
+  // /settings?edit=<id>(&tls=1): open that device's form once the list has loaded
+  useEffect(() => {
+    if (!editParam || !devices) return;
+    const d = devices.find(x => x.id === editParam);
+    if (d) {
+      if (isRouterOs(d.deviceType)) setRosModal({ device: d, preferTls: searchParams.get('tls') === '1' });
+      else openEdit(d);
+    }
+    setSearchParams(prev => { const n = new URLSearchParams(prev); n.delete('edit'); n.delete('tls'); return n; }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editParam, devices]);
+  const certChanged = (devices ?? []).filter(d => connectionState(d) === 'cert_changed');
+  const plaintextCount = (devices ?? []).filter(d => connectionState(d) === 'plaintext').length;
+  const [plainDismissed, setPlainDismissed] = useState<number>(() => {
+    try { return Number(localStorage.getItem('plaintextHintDismissed') ?? '0'); } catch { return 0; }
+  });
+
   const [editDevice, setEditDevice] = useState<DeviceDto | null>(null);
   const [editForm, setEditForm] = useState({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), deviceType: DeviceTypes.RouterOsRouter as DeviceType, username: '', password: '', pollingIntervalSeconds: 5, lanInterfaceList: '', wanInterfaceList: '' });
   // Track original interface lists to detect changes and offer client reset
@@ -201,6 +228,10 @@ function DevicesTab() {
   const [sortDir, setSortDir] = useState<SortDir>('asc');
 
   function openEdit(d: DeviceDto) {
+    if (isRouterOs(d.deviceType)) {
+      setRosModal({ device: d, preferTls: false });
+      return;
+    }
     setEditDevice(d);
     const lan = d.lanInterfaceList ?? '';
     const wan = d.wanInterfaceList ?? '';
@@ -223,7 +254,7 @@ function DevicesTab() {
     else { setSortKey(key); setSortDir('asc'); }
   }
 
-  const { widths: colWidths, startResize, activeCol } = useResizableColumns('devices-cols', [80, 130, 90, 130, 150, 130, 130, 110, 70, 100, 40]);
+  const { widths: colWidths, startResize, activeCol } = useResizableColumns('devices-cols-v2', [80, 130, 90, 130, 150, 130, 130, 130, 110, 70, 100, 40]);
 
   const createMut = useMutation({
     mutationFn: (dto: DeviceCreateDto) => api.createDevice(dto),
@@ -308,9 +339,30 @@ function DevicesTab() {
         </div>
       </div>
 
+      {certChanged.length > 0 ? (
+        <Notice
+          tone="error"
+          title={certChanged.length === 1 ? `Certificate changed on ${certChanged[0].name}` : `Certificate changed on ${certChanged.length} devices`}
+          actions={certChanged.length === 1 ? <Button size="small" onClick={() => setCertDevice(certChanged[0])}>Review</Button> : undefined}
+        >
+          Polling is stopped until you review the new certificate.
+        </Notice>
+      ) : plaintextCount > 0 && plaintextCount > plainDismissed && (
+        <Notice
+          tone="warning"
+          title={`${plaintextCount} RouterOS device${plaintextCount === 1 ? '' : 's'} use${plaintextCount === 1 ? 's' : ''} the unencrypted API`}
+          actions={<Button variant="secondary" size="small" onClick={() => {
+            setPlainDismissed(plaintextCount);
+            try { localStorage.setItem('plaintextHintDismissed', String(plaintextCount)); } catch { /* ignore */ }
+          }}>Dismiss</Button>}
+        >
+          Passwords and data are sent in plain text. Switch them to API-SSL in their settings.
+        </Notice>
+      )}
+
       <Card>
         {isLoading ? (
-          <SkeletonTable cols={11} rows={4} />
+          <SkeletonTable cols={12} rows={4} />
         ) : !devices || devices.length === 0 ? (
           <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No devices" description="Add a Mikrotik device or connect a UniFi controller." />
         ) : (
@@ -327,11 +379,12 @@ function DevicesTab() {
                     <SortableHeader label="Source" sortId="source" colIndex={2} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
                     <SortableHeader label="Type" sortId="type" colIndex={3} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
                     <SortableHeader label="IP Address" sortId="host" colIndex={4} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                    <SortableHeader label="MAC Address" sortId="mac" colIndex={5} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                    <SortableHeader label="Model" sortId="model" colIndex={6} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                    <SortableHeader label="Firmware" sortId="firmware" colIndex={7} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                    <SortableHeader label="CPU" sortId="cpu" align="right" colIndex={8} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                    <SortableHeader label="Uptime" sortId="uptime" colIndex={9} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <SortableHeader label="Connection" sortId="connection" colIndex={5} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <SortableHeader label="MAC Address" sortId="mac" colIndex={6} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <SortableHeader label="Model" sortId="model" colIndex={7} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <SortableHeader label="Firmware" sortId="firmware" colIndex={8} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <SortableHeader label="CPU" sortId="cpu" align="right" colIndex={9} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                    <SortableHeader label="Uptime" sortId="uptime" colIndex={10} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
                     <th></th>
                   </tr>
                 </thead>
@@ -351,6 +404,7 @@ function DevicesTab() {
                         <td>—</td>
                         <td>—</td>
                         <td>—</td>
+                        <td>—</td>
                         <td className={styles.thRight}>—</td>
                         <td>—</td>
                         <td>
@@ -367,11 +421,16 @@ function DevicesTab() {
                       <td><StatusBadge status={d.status} /></td>
                       <td className={styles.name} title={d.name}>
                         <DeviceTypeIcon deviceType={d.deviceType} size={14} className={styles.deviceIcon} />
-                        {d.name}
+                        {d.source === 'UniFi' ? d.name : <Link to={`/devices/${d.id}`} className={styles.nameLink}>{d.name}</Link>}
                       </td>
                       <td><SourceBadge source={d.source} /></td>
                       <td title={formatDeviceType(d.deviceType)}>{formatDeviceType(d.deviceType)}</td>
                       <td className="mono" title={d.host ? `${d.host}${d.port ? `:${d.port}` : ''}` : ''}>{d.host ? `${d.host}${d.port ? `:${d.port}` : ''}` : '—'}</td>
+                      <td>
+                        {connectionState(d) === 'cert_changed'
+                          ? <button type="button" className={styles.connButton} onClick={() => setCertDevice(d)} aria-label={`Cert changed: review certificate for ${d.name}`}><ConnectionCell device={d} iconOnly={false} /></button>
+                          : <><span className={styles.hideOnPhone}><ConnectionCell device={d} /></span><span className={styles.phoneOnly}><ConnectionCell device={d} iconOnly /></span></>}
+                      </td>
                       <td className="mono" title={d.macAddress ?? ''}>{d.macAddress ?? '—'}</td>
                       <td title={d.model ?? ''}>{d.model ?? '—'}</td>
                       <td title={d.firmwareVersion ?? ''}>{d.firmwareVersion ?? '—'}</td>
@@ -422,74 +481,61 @@ function DevicesTab() {
         </Card>
       )}
 
-      {/* RouterOS Add Modal */}
-      <Modal
-        open={addMode === 'routeros'}
-        onClose={() => { setAddMode(null); setProbeKey(0); }}
-        title="Add RouterOS Device"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => { setAddMode(null); setProbeKey(0); }}>Cancel</Button>
-            <Button onClick={handleSubmit} disabled={createMut.isPending}>
-              {createMut.isPending ? 'Adding...' : 'Add Device'}
-            </Button>
-          </>
-        }
-      >
-        <div className={styles.form}>
-          <Input label="Name" placeholder="Core Router" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          <Input label="Host / IP" placeholder="192.168.88.1" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} />
-          <Input label="API Port" type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} />
-          <div className={styles.fieldGroup}>
-            <label className={styles.fieldLabel}>Mode</label>
-            <div className={styles.radioGroup}>
-              <label className={`${styles.radioOption} ${form.deviceType === DeviceTypes.RouterOsRouter ? styles.radioActive : ''}`}>
-                <input type="radio" name="rosMode" checked={form.deviceType === DeviceTypes.RouterOsRouter} onChange={() => setForm({ ...form, deviceType: DeviceTypes.RouterOsRouter })} />
-                Router
-              </label>
-              <label className={`${styles.radioOption} ${form.deviceType === DeviceTypes.RouterOsSwitch ? styles.radioActive : ''}`}>
-                <input type="radio" name="rosMode" checked={form.deviceType === DeviceTypes.RouterOsSwitch} onChange={() => setForm({ ...form, deviceType: DeviceTypes.RouterOsSwitch })} />
-                Switch
-              </label>
-            </div>
-          </div>
-          <Input label="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
-          <Input label="Password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-          <Input label="Polling Interval (seconds)" type="number" min={1} value={form.pollingIntervalSeconds ?? 5} onChange={(e) => setForm({ ...form, pollingIntervalSeconds: Math.max(1, Number(e.target.value)) })} />
-          <div className={styles.probeRow}>
-            <Button
-              variant="secondary"
-              disabled={!canProbe}
-              onClick={() => setProbeKey(k => k + 1)}
-            >
-              Fetch Interface Lists
-            </Button>
-            {!canProbe && <span className={styles.ifaceHint}>Fill Host, Port, Username and Password first</span>}
-          </div>
-          {probeKey > 0 && (
-            <>
+      {/* RouterOS Add / Edit Modal */}
+      <RouterOsDeviceModal
+        open={rosModal !== null}
+        device={rosModal?.device ?? null}
+        preferTls={rosModal?.preferTls}
+        onClose={() => { setRosModal(null); setProbeKey(0); }}
+        onSaved={(saved, listsChanged) => {
+          queryClient.invalidateQueries({ queryKey: ['devices'] });
+          queryClient.invalidateQueries({ queryKey: ['device'] });
+          setRosModal(null);
+          setProbeKey(0);
+          if (listsChanged) {
+            setPendingResetId(saved.id);
+            setShowResetPrompt(true);
+          }
+        }}
+        renderInterfaceLists={(f, setF) => {
+          const editing = rosModal?.device ?? null;
+          if (editing) {
+            return <>
               <InterfaceListPicker
-                queryKey={['probe-iface', form.host, form.port, form.username, probeKey]}
-                queryFn={() => api.probeInterfaceLists({ host: form.host, port: form.port, username: form.username, password: form.password })}
+                queryKey={['device-interface-lists', editing.id]}
+                queryFn={() => api.getDeviceInterfaceLists(editing.id)}
                 label="LAN Interface List"
                 placeholder="auto-detect"
                 hint="Lists to treat as LAN. Leave empty for auto-detect."
-                value={form.lanInterfaceList ?? ''}
-                onChange={(v) => setForm({ ...form, lanInterfaceList: v || null })}
+                value={f.lanInterfaceList}
+                onChange={(v) => setF({ lanInterfaceList: v })}
               />
               <InterfaceListPicker
-                queryKey={['probe-iface', form.host, form.port, form.username, probeKey]}
-                queryFn={() => api.probeInterfaceLists({ host: form.host, port: form.port, username: form.username, password: form.password })}
+                queryKey={['device-interface-lists', editing.id]}
+                queryFn={() => api.getDeviceInterfaceLists(editing.id)}
                 label="WAN Interface List"
                 placeholder="auto-detect"
                 hint="Lists to treat as WAN. Leave empty for auto-detect."
-                value={form.wanInterfaceList ?? ''}
-                onChange={(v) => setForm({ ...form, wanInterfaceList: v || null })}
+                value={f.wanInterfaceList}
+                onChange={(v) => setF({ wanInterfaceList: v })}
               />
-            </>
-          )}
-        </div>
-      </Modal>
+            </>;
+          }
+          const probeOk = !!(f.host && f.port && f.username && f.password);
+          const probe = () => api.probeInterfaceLists({ host: f.host, port: f.port, username: f.username, password: f.password, useTls: f.useTls, tlsVerifyMode: f.tlsVerifyMode, tlsCaCertificate: f.tlsVerifyMode === 'Ca' ? f.tlsCaCertificate : null });
+          return <>
+            <div className={styles.probeRow}>
+              <Button variant="secondary" disabled={!probeOk} onClick={() => setProbeKey(k => k + 1)}>Fetch Interface Lists</Button>
+              {!probeOk && <span className={styles.ifaceHint}>Fill Host, Port, Username and Password first</span>}
+            </div>
+            {probeKey > 0 && <>
+              <InterfaceListPicker queryKey={['probe-iface', f.host, f.port, f.username, f.useTls, probeKey]} queryFn={probe} label="LAN Interface List" placeholder="auto-detect" hint="Lists to treat as LAN. Leave empty for auto-detect." value={f.lanInterfaceList} onChange={(v) => setF({ lanInterfaceList: v })} />
+              <InterfaceListPicker queryKey={['probe-iface', f.host, f.port, f.username, f.useTls, probeKey]} queryFn={probe} label="WAN Interface List" placeholder="auto-detect" hint="Lists to treat as WAN. Leave empty for auto-detect." value={f.wanInterfaceList} onChange={(v) => setF({ wanInterfaceList: v })} />
+            </>}
+          </>;
+        }}
+      />
+      {certDevice && <CertChangedModal device={certDevice} open onClose={() => setCertDevice(null)} />}
 
       {/* TP-Link Add Modal */}
       <Modal
@@ -536,65 +582,6 @@ function DevicesTab() {
           <Input label="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
           <Input label="Password" type="password" placeholder="Leave empty for no password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
           <Input label="Polling Interval (seconds)" type="number" min={1} value={form.pollingIntervalSeconds ?? 5} onChange={(e) => setForm({ ...form, pollingIntervalSeconds: Math.max(1, Number(e.target.value)) })} />
-        </div>
-      </Modal>
-
-      {/* RouterOS Edit Modal */}
-      <Modal
-        open={editDevice !== null && (editForm.deviceType === DeviceTypes.RouterOsRouter || editForm.deviceType === DeviceTypes.RouterOsSwitch)}
-        onClose={() => setEditDevice(null)}
-        title={`Edit RouterOS Device — ${editDevice?.name ?? ''}`}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setEditDevice(null)}>Cancel</Button>
-            <Button onClick={() => editDevice && updateMut.mutate({ id: editDevice.id, dto: editForm })} disabled={updateMut.isPending}>
-              {updateMut.isPending ? 'Saving...' : 'Save Changes'}
-            </Button>
-          </>
-        }
-      >
-        <div className={styles.form}>
-          <Input label="Name" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
-          <Input label="Host / IP" value={editForm.host} onChange={(e) => setEditForm({ ...editForm, host: e.target.value })} />
-          <Input label="API Port" type="number" value={editForm.port} onChange={(e) => setEditForm({ ...editForm, port: Number(e.target.value) })} />
-          <div className={styles.fieldGroup}>
-            <label className={styles.fieldLabel}>Mode</label>
-            <div className={styles.radioGroup}>
-              <label className={`${styles.radioOption} ${editForm.deviceType === DeviceTypes.RouterOsRouter ? styles.radioActive : ''}`}>
-                <input type="radio" name="editRosMode" checked={editForm.deviceType === DeviceTypes.RouterOsRouter} onChange={() => setEditForm({ ...editForm, deviceType: DeviceTypes.RouterOsRouter })} />
-                Router
-              </label>
-              <label className={`${styles.radioOption} ${editForm.deviceType === DeviceTypes.RouterOsSwitch ? styles.radioActive : ''}`}>
-                <input type="radio" name="editRosMode" checked={editForm.deviceType === DeviceTypes.RouterOsSwitch} onChange={() => setEditForm({ ...editForm, deviceType: DeviceTypes.RouterOsSwitch })} />
-                Switch
-              </label>
-            </div>
-          </div>
-          <Input label="Username" value={editForm.username} onChange={(e) => setEditForm({ ...editForm, username: e.target.value })} />
-          <Input label="Password" type="password" placeholder="Leave blank to keep current" value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} />
-          <Input label="Polling Interval (seconds)" type="number" min={1} value={editForm.pollingIntervalSeconds} onChange={(e) => setEditForm({ ...editForm, pollingIntervalSeconds: Math.max(1, Number(e.target.value)) })} />
-          {editDevice && (
-            <InterfaceListPicker
-              queryKey={['device-interface-lists', editDevice.id]}
-              queryFn={() => api.getDeviceInterfaceLists(editDevice.id)}
-              label="LAN Interface List"
-              placeholder="auto-detect"
-              hint="Lists to treat as LAN. Leave empty for auto-detect."
-              value={editForm.lanInterfaceList}
-              onChange={(v) => setEditForm({ ...editForm, lanInterfaceList: v })}
-            />
-          )}
-          {editDevice && (
-            <InterfaceListPicker
-              queryKey={['device-interface-lists', editDevice.id]}
-              queryFn={() => api.getDeviceInterfaceLists(editDevice.id)}
-              label="WAN Interface List"
-              placeholder="auto-detect"
-              hint="Lists to treat as WAN. Leave empty for auto-detect."
-              value={editForm.wanInterfaceList}
-              onChange={(v) => setEditForm({ ...editForm, wanInterfaceList: v })}
-            />
-          )}
         </div>
       </Modal>
 
@@ -1035,6 +1022,10 @@ const RETENTION_FIELDS = [
   { key: 'retentionLogsDays' as const, label: 'Router Logs', desc: 'Live router log entries streamed via the RouterOS API.', icon: mdiDatabase },
   { key: 'retentionIconCacheDays' as const, label: 'Icon Cache', desc: 'Cached favicons/app icons, persisted in the database so a restart doesn\'t re-fetch them all at once.', icon: mdiDatabase },
   { key: 'retentionIdsDays' as const, label: 'Security Incidents', desc: 'Resolved intrusion-detection incidents and their evidence. Open incidents are never purged.', icon: mdiDatabase },
+  { key: 'retentionHardwareHealthDays' as const, label: 'Hardware Health', desc: 'Readings from /system/health.', icon: mdiPulse },
+  { key: 'retentionPortStatsDays' as const, label: 'Port Statistics', desc: 'PoE, optical levels and error counters per port.', icon: mdiPulse },
+  { key: 'retentionCountersDays' as const, label: 'Queue & Firewall Counters', desc: 'Rates, drops and rule hit counters.', icon: mdiDatabase },
+  { key: 'retentionDeviceEventsDays' as const, label: 'Device Events', desc: 'State changes: hardware, PoE, optics, VPN and routing peers.', icon: mdiDatabase },
 ];
 
 function DataRetentionTab() {

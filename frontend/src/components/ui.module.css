@@ -705,6 +705,15 @@
   max-width: 480px;
   width: 100%;
   box-shadow: var(--shadow-overlay);
+  /* Header and footer stay visible; the body scrolls */
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 32px);
+  outline: none;
+}
+
+.modalWide {
+  max-width: 640px;
 }
 
 .modalHeader {
@@ -716,6 +725,9 @@
 
 .modalBody {
   padding: 20px 24px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
 }
 
 .modalFooter {
@@ -751,6 +763,111 @@
   font-size: 14px;
   color: var(--text-secondary);
   margin-top: 4px;
+  max-width: 520px;
+}
+
+.emptyCompact {
+  padding: 24px 16px;
+}
+
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.badgeIconOnly {
+  padding: 3px;
+}
+
+.tabTone-warning {
+  color: var(--color-warning);
+}
+
+.tabTone-error {
+  color: var(--color-error);
+}
+
+.textarea {
+  min-height: 120px;
+  height: auto;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.formHint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+/* ---- Notice ---- */
+.notice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.notice-info {
+  background: var(--color-primary-subtle);
+  border-color: color-mix(in srgb, var(--color-primary) 30%, transparent);
+}
+
+.notice-success {
+  background: var(--color-success-subtle);
+  border-color: color-mix(in srgb, var(--color-success) 30%, transparent);
+}
+
+.notice-warning {
+  background: var(--color-warning-subtle);
+  border-color: color-mix(in srgb, var(--color-warning) 35%, transparent);
+}
+
+.notice-error {
+  background: var(--color-error-subtle);
+  border-color: color-mix(in srgb, var(--color-error) 35%, transparent);
+}
+
+.noticeIcon {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.notice-info .noticeIcon { color: var(--color-blue-light); }
+.notice-success .noticeIcon { color: var(--color-success); }
+.notice-warning .noticeIcon { color: var(--color-warning); }
+.notice-error .noticeIcon { color: var(--color-error); }
+
+.noticeContent {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.noticeTitle {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.noticeBody {
+  color: var(--text-secondary);
+}
+
+.noticeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 /* ── Mobile ── */

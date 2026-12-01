@@ -151,3 +151,85 @@
 .checkboxRow input[type="checkbox"] {
   accent-color: var(--color-primary);
 }
+
+.hint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  margin: 0;
+}
+
+/* ── Monitoring thresholds ── */
+.thresholds {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.thresholdGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.thresholdHead,
+.thresholdRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+
+.thresholdHead {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+}
+
+.thresholdRowWide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.thresholdLabel {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.thresholdField {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.thresholdField > div {
+  width: 96px;
+}
+
+.thresholdUnit {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.thresholdError {
+  font-size: 13px;
+  color: var(--color-error);
+}
+
+@media (max-width: 767px) {
+  .thresholdHead {
+    display: none;
+  }
+
+  .thresholdRow {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .thresholdLabel {
+    grid-column: 1 / -1;
+  }
+}

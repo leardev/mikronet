@@ -1,0 +1,18 @@
+.statusLine {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.menuBtn {
+  margin: -4px -6px -4px 0;
+}
+
+.confirmText {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}

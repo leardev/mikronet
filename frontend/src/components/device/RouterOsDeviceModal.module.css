@@ -1,0 +1,222 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.row2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.help {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  line-height: 1.45;
+}
+
+.help code,
+.raw {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.tip {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.section {
+  margin: 6px 0 -4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+}
+
+.portRow {
+  display: grid;
+  grid-template-columns: minmax(0, 160px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: end;
+}
+
+.portRow .help {
+  padding-bottom: 10px;
+}
+
+.linkButton {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--text-link);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.pinBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.inlineConfirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.testOk {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--color-success) 35%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--color-success-subtle);
+  min-width: 0;
+}
+
+.testHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.testHead svg {
+  color: var(--color-success);
+  flex-shrink: 0;
+}
+
+.certKv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.certKv dt {
+  color: var(--text-secondary);
+}
+
+.certKv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.raw {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.rawCopy {
+  display: inline-flex;
+  margin-top: 4px;
+}
+
+/* Prepare router helper */
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.checkRow input {
+  width: 18px;
+  height: 18px;
+}
+
+.subFields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: -6px 0 0;
+  padding: 0 0 0 26px;
+  border: none;
+  min-width: 0;
+}
+
+.subFields:disabled {
+  opacity: 0.5;
+}
+
+.passwordRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.script {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--bg-base);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+@media (max-width: 767px) {
+  .row2,
+  .portRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .portRow .help {
+    padding-bottom: 0;
+  }
+
+  .field [role='radiogroup'] {
+    width: 100%;
+  }
+
+  .field [role='radiogroup'] > button {
+    flex: 1;
+    min-height: 32px;
+  }
+
+  .passwordRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

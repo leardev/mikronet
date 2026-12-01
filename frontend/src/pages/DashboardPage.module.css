@@ -227,3 +227,13 @@
     -webkit-overflow-scrolling: touch;
   }
 }
+
+.deviceLink {
+  color: inherit;
+  text-decoration: none;
+}
+
+.deviceLink:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

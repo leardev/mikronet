@@ -24,6 +24,8 @@ const definePages = <K extends string>(loaders: Record<K, PageLoader>) => loader
 
 const pageLoaders = definePages({
   dashboard: () => import('./pages/DashboardPage').then(m => ({ default: m.DashboardPage })),
+  devices: () => import('./pages/DevicesPage').then(m => ({ default: m.DevicesPage })),
+  device: () => import('./pages/DevicePage').then(m => ({ default: m.DevicePage })),
   clients: () => import('./pages/ClientsPage').then(m => ({ default: m.ClientsPage })),
   traffic: () => import('./pages/TrafficPage').then(m => ({ default: m.TrafficPage })),
   connections: () => import('./pages/ConnectionsPage').then(m => ({ default: m.ConnectionsPage })),
@@ -38,6 +40,8 @@ const pageLoaders = definePages({
 });
 
 const DashboardPage = lazy(pageLoaders.dashboard);
+const DevicesPage = lazy(pageLoaders.devices);
+const DevicePage = lazy(pageLoaders.device);
 const ClientsPage = lazy(pageLoaders.clients);
 const TrafficPage = lazy(pageLoaders.traffic);
 const ConnectionsPage = lazy(pageLoaders.connections);
@@ -107,6 +111,8 @@ export default function App() {
               <Routes>
                 <Route element={<Layout />}>
                   <Route index element={<Page><DashboardPage /></Page>} />
+                  <Route path="devices" element={<Page><DevicesPage /></Page>} />
+                  <Route path="devices/:id" element={<Page><DevicePage /></Page>} />
                   <Route path="clients" element={<ModulePage module="clients"><ClientsPage /></ModulePage>} />
                   <Route path="traffic" element={<ModulePage module="traffic"><TrafficPage /></ModulePage>} />
                   <Route path="connections" element={<ModulePage module="connections"><ConnectionsPage /></ModulePage>} />

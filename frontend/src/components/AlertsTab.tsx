@@ -1,16 +1,31 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type AlertRuleCreateDto, type AlertRuleDto } from '../api';
-import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, Toggle, IconButton } from './ui';
+import { api, type AlertRuleCreateDto, type AlertRuleDto, type MonitoringThresholds, type Pair } from '../api';
+import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, Toggle, IconButton, NumberStepper } from './ui';
 import { MdiIcon } from './MdiIcon';
 import { mdiPlus, mdiDelete, mdiPencil, mdiChevronDown, mdiChevronRight, mdiEmail, mdiWebhook, mdiSend, mdiBellOutline } from '@mdi/js';
 import { useToast } from '../hooks/useToast';
 import styles from './AlertsTab.module.css';
 
-const EVENT_TYPES = [
-  'DeviceOffline', 'DeviceOnline', 'HighCpu', 'HighMemory', 'LatencyThreshold', 'FirmwareAvailable',
-  'WatchdogDnsChanged', 'WatchdogLatencyChanged', 'WatchdogUnreachable', 'WatchdogRecovered', 'IdsIncident',
-] as const;
+/** The backend's ALERT_EVENT_TYPES, grouped with readable labels. */
+const EVENT_GROUPS: { label: string; types: [string, string][] }[] = [
+  { label: 'Devices', types: [['DeviceOffline', 'Device offline'], ['DeviceOnline', 'Device online'], ['HighCpu', 'High CPU'], ['HighMemory', 'High memory'], ['TlsCertificateChanged', 'TLS certificate changed'], ['FirmwareAvailable', 'Firmware available']] },
+  { label: 'Hardware & ports', types: [['HardwareHealth', 'Hardware health'], ['PoeFault', 'PoE fault'], ['OpticsOutOfRange', 'Optics out of range']] },
+  { label: 'VPN & routing', types: [['VpnPeerDown', 'VPN peer down'], ['RoutingPeerDown', 'Routing peer down']] },
+  { label: 'Latency', types: [['HighLatency', 'High latency'], ['LatencyTimeout', 'Latency timeout']] },
+  { label: 'Clients', types: [['NewClient', 'New client']] },
+  { label: 'Watchdog', types: [['WatchdogDnsChanged', 'Watchdog DNS changed'], ['WatchdogLatencyChanged', 'Watchdog latency changed'], ['WatchdogUnreachable', 'Watchdog unreachable'], ['WatchdogRecovered', 'Watchdog recovered']] },
+  { label: 'Security', types: [['IdsIncident', 'IDS incident']] },
+];
+
+/** Device insight alerts use the threshold as a minimum severity (warning = 1, critical = 2). */
+const INSIGHT_SEVERITY_LEVELS = [
+  { value: 1, label: 'Warning and above' },
+  { value: 2, label: 'Critical only' },
+];
+const SEVERITY_EVENTS = ['HardwareHealth', 'OpticsOutOfRange'];
+const NO_THRESHOLD_EVENTS = ['PoeFault', 'VpnPeerDown', 'RoutingPeerDown', 'TlsCertificateChanged'];
+const RECOVERY_EVENTS = ['HardwareHealth', 'PoeFault', 'OpticsOutOfRange', 'VpnPeerDown', 'RoutingPeerDown'];
 const CHANNELS = ['Email', 'Webhook', 'Telegram'] as const;
 
 /** IDS incidents use the threshold as a minimum severity (IdsSeverity on the backend). */
@@ -23,16 +38,123 @@ const IDS_SEVERITY_LEVELS = [
 function formatThreshold(eventType: string, threshold: number | null): string {
   if (threshold === null) return '—';
   if (eventType === 'IdsIncident') return IDS_SEVERITY_LEVELS.find(l => l.value === threshold)?.label ?? String(threshold);
+  if (SEVERITY_EVENTS.includes(eventType)) return INSIGHT_SEVERITY_LEVELS.find(l => l.value === threshold)?.label ?? String(threshold);
   return String(threshold);
 }
 
 export function AlertsTab() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <MonitoringThresholdsCard />
       <AlertRulesSection />
       <ChannelSettingsSection />
       <NotificationHistorySection />
     </div>
+  );
+}
+
+/* ────────────────── Monitoring Thresholds ────────────────── */
+
+const DEFAULT_THRESHOLDS: MonitoringThresholds = {
+  cpuTemp: { warn: 70, crit: 85 },
+  boardTemp: { warn: 65, crit: 80 },
+  sfpTemp: { warn: 70, crit: 80 },
+  rxPowerDbm: { warn: -20, crit: -25 },
+  errorsPerHour: { warn: 10, crit: 1000 },
+  flapsPerHour: { warn: 3, crit: 10 },
+  wireguardDownAfterSeconds: 180,
+};
+
+type PairKey = Exclude<keyof MonitoringThresholds, 'wireguardDownAfterSeconds'>;
+
+const THRESHOLD_ROWS: { group: string; rows: { key: PairKey; label: string; unit: string; lower?: boolean }[] }[] = [
+  { group: 'Hardware', rows: [
+    { key: 'cpuTemp', label: 'CPU temperature', unit: '°C' },
+    { key: 'boardTemp', label: 'Board temperature', unit: '°C' },
+    { key: 'sfpTemp', label: 'SFP / module temperature', unit: '°C' },
+  ] },
+  { group: 'Optics', rows: [{ key: 'rxPowerDbm', label: 'RX power below', unit: 'dBm', lower: true }] },
+  { group: 'Ports', rows: [
+    { key: 'errorsPerHour', label: 'Errors per hour', unit: '' },
+    { key: 'flapsPerHour', label: 'Link flaps per hour', unit: '' },
+  ] },
+];
+
+function validateThresholds(t: MonitoringThresholds): string | null {
+  for (const g of THRESHOLD_ROWS) {
+    for (const r of g.rows) {
+      const p: Pair = t[r.key];
+      if (!Number.isFinite(p.warn) || !Number.isFinite(p.crit)) return `${r.label}: enter a number.`;
+      if (r.lower ? p.crit >= p.warn : p.crit <= p.warn) return `${r.label}: ${r.lower ? 'Critical must be lower than warning.' : 'Critical must be higher than warning.'}`;
+    }
+  }
+  if (t.wireguardDownAfterSeconds < 120 || t.wireguardDownAfterSeconds > 3600) return 'WireGuard: enter between 120 and 3600 seconds.';
+  return null;
+}
+
+function MonitoringThresholdsCard() {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const { data } = useQuery({ queryKey: ['monitoring-thresholds'], queryFn: api.getMonitoringThresholds });
+  const [draft, setDraft] = useState<MonitoringThresholds | null>(null);
+  const current = draft ?? data ?? null;
+  const error = current ? validateThresholds(current) : null;
+  const changed = draft !== null && JSON.stringify(draft) !== JSON.stringify(data);
+  const save = useMutation({
+    mutationFn: (t: MonitoringThresholds) => api.updateMonitoringThresholds(t),
+    onSuccess: (t) => {
+      queryClient.setQueryData(['monitoring-thresholds'], t);
+      setDraft(null);
+      toast.success('Thresholds saved');
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+  });
+  const setPair = (key: PairKey, side: keyof Pair, v: number | '') => {
+    if (!current) return;
+    setDraft({ ...current, [key]: { ...current[key], [side]: v === '' ? NaN : v } });
+  };
+
+  return (
+    <Card title="Monitoring Thresholds" actions={<>
+      <Button variant="secondary" size="small" onClick={() => setDraft(DEFAULT_THRESHOLDS)}>Reset to defaults</Button>
+      <Button size="small" disabled={!changed || !!error || save.isPending} onClick={() => current && save.mutate(current)}>Save thresholds</Button>
+    </>}>
+      {!current ? <SkeletonChart height={160} /> : (
+        <div className={styles.thresholds}>
+          <p className={styles.hint}>States and alerts use these values for all RouterOS devices.</p>
+          {THRESHOLD_ROWS.map(g => (
+            <div key={g.group} className={styles.thresholdGroup} role="group" aria-label={g.group}>
+              <div className={styles.thresholdHead}><span>{g.group}</span><span>Warning at</span><span>Critical at</span></div>
+              {g.rows.map(r => (
+                <div key={r.key} className={styles.thresholdRow}>
+                  <span className={styles.thresholdLabel}>{r.label}</span>
+                  <span className={styles.thresholdField}>
+                    <NumberStepper size="small" value={Number.isFinite(current[r.key].warn) ? current[r.key].warn : ''} onChange={v => setPair(r.key, 'warn', v)} aria-label={`${r.label} warning threshold${r.unit ? `, ${r.unit}` : ''}`} />
+                    {r.unit && <span className={styles.thresholdUnit}>{r.unit}</span>}
+                  </span>
+                  <span className={styles.thresholdField}>
+                    <NumberStepper size="small" value={Number.isFinite(current[r.key].crit) ? current[r.key].crit : ''} onChange={v => setPair(r.key, 'crit', v)} aria-label={`${r.label} critical threshold${r.unit ? `, ${r.unit}` : ''}`} />
+                    {r.unit && <span className={styles.thresholdUnit}>{r.unit}</span>}
+                  </span>
+                </div>
+              ))}
+              {g.group === 'Hardware' && <div className={styles.hint}>Power supply / PoE: failed, short circuit or overload → Critical (fixed)</div>}
+            </div>
+          ))}
+          <div className={styles.thresholdGroup} role="group" aria-label="VPN">
+            <div className={styles.thresholdHead}><span>VPN</span></div>
+            <div className={styles.thresholdRowWide}>
+              <span className={styles.thresholdLabel}>WireGuard peer counts as down after no handshake for</span>
+              <span className={styles.thresholdField}>
+                <NumberStepper size="small" min={120} max={3600} value={current.wireguardDownAfterSeconds} onChange={v => setDraft({ ...current, wireguardDownAfterSeconds: v === '' ? NaN : v })} aria-label="WireGuard down after, seconds" />
+                <span className={styles.thresholdUnit}>s</span>
+              </span>
+            </div>
+          </div>
+          {error && <span className={styles.thresholdError} role="alert">{error}</span>}
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -149,10 +271,15 @@ function RuleModal({ rule, onClose }: { rule?: AlertRuleDto; onClose: () => void
         <Input label="Name" value={form.name} onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))} placeholder="e.g. Router offline alert" />
         <Select label="Event Type" value={form.eventType} onChange={(e) => {
           const eventType = e.target.value;
-          setForm(f => ({ ...f, eventType, threshold: eventType === 'IdsIncident' ? 2 : undefined }));
+          setForm(f => ({ ...f, eventType, threshold: eventType === 'IdsIncident' ? 2 : SEVERITY_EVENTS.includes(eventType) ? 1 : undefined }));
         }}>
-          {EVENT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+          {EVENT_GROUPS.map(g => (
+            <optgroup key={g.label} label={g.label}>
+              {g.types.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </optgroup>
+          ))}
         </Select>
+        {RECOVERY_EVENTS.includes(form.eventType) && <span className={styles.hint}>You'll also get a message when it recovers.</span>}
         <Select label="Channel" value={form.channel} onChange={(e) => setForm(f => ({ ...f, channel: e.target.value }))}>
           {CHANNELS.map(c => <option key={c} value={c}>{c}</option>)}
         </Select>
@@ -160,7 +287,11 @@ function RuleModal({ rule, onClose }: { rule?: AlertRuleDto; onClose: () => void
           <Select label="Minimum severity" value={form.threshold ?? 2} onChange={(e) => setForm(f => ({ ...f, threshold: Number(e.target.value) }))}>
             {IDS_SEVERITY_LEVELS.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}
           </Select>
-        ) : (
+        ) : SEVERITY_EVENTS.includes(form.eventType) ? (
+          <Select label="Minimum severity" value={form.threshold ?? 1} onChange={(e) => setForm(f => ({ ...f, threshold: Number(e.target.value) }))}>
+            {INSIGHT_SEVERITY_LEVELS.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}
+          </Select>
+        ) : NO_THRESHOLD_EVENTS.includes(form.eventType) ? null : (
           <Input label="Threshold (optional)" type="number" value={form.threshold ?? ''} onChange={(e) => setForm(f => ({ ...f, threshold: e.target.value ? Number(e.target.value) : undefined }))} placeholder="e.g. 90" />
         )}
         <Input label="Cooldown (minutes)" type="number" value={form.cooldownMinutes ?? 15} onChange={(e) => setForm(f => ({ ...f, cooldownMinutes: Number(e.target.value) || 15 }))} />

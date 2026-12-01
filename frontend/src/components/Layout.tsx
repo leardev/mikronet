@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback, type TouchEvent } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router';
-import {
+import { mdiServerNetwork,
   mdiViewDashboard, mdiAccountMultiple, mdiSwapVertical, mdiEarth,
   mdiCog, mdiBackburger, mdiMenu,
   mdiClose, mdiRefresh, mdiLogin, mdiLogout,
@@ -21,6 +21,7 @@ import { useInstanceName } from '../hooks/useBranding';
 import { AppLogo } from './AppLogo';
 import type { ModuleId } from '../api';
 import styles from './Layout.module.css';
+import { usePageTitleOverride } from '../hooks/usePageTitle';
 
 // "v2.0.142 · abc1234": major.minor.build, then the commit it was built from
 const VERSION_LABEL = `v${__APP_VERSION__} · ${__GIT_HASH__}`;
@@ -36,6 +37,7 @@ interface NavItem {
 
 const ALL_NAV_ITEMS: NavItem[] = [
   { to: '/', icon: mdiViewDashboard, label: 'Dashboard', adminOnly: false },
+  { to: '/devices', icon: mdiServerNetwork, label: 'Devices', adminOnly: false },
   { to: '/clients', icon: mdiAccountMultiple, label: 'Clients', adminOnly: false, module: 'clients' },
   { to: '/traffic', icon: mdiSwapVertical, label: 'Traffic', adminOnly: false, module: 'traffic' },
   { to: '/connections', icon: mdiSwapHorizontal, label: 'Connections', adminOnly: false, module: 'connections' },
@@ -89,14 +91,18 @@ export function Layout() {
   const touchStartY = useRef(0);
   const pulling = useRef(false);
 
+  // Prefix match, so sub-pages like /devices/:id keep their section's title
   const pageTitle =
-    ALL_NAV_ITEMS.find((n) => n.to === location.pathname)?.label ?? 'Dashboard';
+    ALL_NAV_ITEMS.find((n) => n.to === location.pathname)?.label
+    ?? ALL_NAV_ITEMS.find((n) => n.to !== '/' && location.pathname.startsWith(`${n.to}/`))?.label
+    ?? 'Dashboard';
   const instanceName = useInstanceName();
 
   // "Clients · Home Lab" — tells several open instances apart in the browser's tab bar
+  const titleOverride = usePageTitleOverride();
   useEffect(() => {
-    document.title = `${pageTitle} · ${instanceName}`;
-  }, [pageTitle, instanceName]);
+    document.title = titleOverride ? `${titleOverride} · ${pageTitle} · ${instanceName}` : `${pageTitle} · ${instanceName}`;
+  }, [pageTitle, instanceName, titleOverride]);
 
   // Close mobile menu on navigation (state-during-render pattern)
   const [prevPath, setPrevPath] = useState(location.pathname);

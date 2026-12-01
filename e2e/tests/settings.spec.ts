@@ -41,7 +41,7 @@ test('general: save is only enabled for a changed name', async ({ page }) => {
 test('devices: sort every column', async ({ page }) => {
   await openSettingsTab(page, 'Devices');
   await expectSortableColumns(page.locator('main table').first(),
-    ['Status', 'Name', 'Source', 'Type', 'IP Address', 'MAC Address', 'Model', 'Firmware', 'CPU', 'Uptime']);
+    ['Status', 'Name', 'Source', 'Type', 'IP Address', 'Connection', 'MAC Address', 'Model', 'Firmware', 'CPU', 'Uptime']);
 });
 
 test('devices: every add dialog opens and cancels', async ({ page }) => {

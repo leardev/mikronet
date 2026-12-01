@@ -1,173 +1,177 @@
-import { useState, useMemo } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type DeviceCreateDto, type DeviceDto } from '../api';
-import { Card, Button, StatusBadge, Modal, Input, Select, EmptyState, SourceBadge, formatDeviceType, DeviceTypeIcon, SkeletonTable } from '../components/ui';
-import { formatUptime, formatPercent, compareSortValues } from '../utils';
-import { MdiIcon } from '../components/MdiIcon';
-import { mdiServer, mdiPlus, mdiDelete, mdiWifi } from '@mdi/js';
-import { DeviceTypes, defaultPortForType } from '../deviceTypes';
-import { useResizableColumns } from '../hooks/useResizableColumns';
+import { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
+import { mdiServerNetwork, mdiMagnify, mdiCloseCircle, mdiAlert, mdiLockOpenVariant } from '@mdi/js';
+import { api, type DeviceDto } from '../api';
+import { Card, Button, EmptyState, SearchInput, FilterChip, SkeletonTable, StatusBadge, DeviceTypeIcon } from '../components/ui';
+import { PageHeader } from '../components/PageHeader';
+import { RefreshButton } from '../components/RefreshButton';
 import { SortableHeader } from '../components/SortableHeader';
-import styles from './DevicesPage.module.css';
+import { MdiIcon } from '../components/MdiIcon';
+import { useUrlState } from '../hooks/useUrlState';
+import { formatPercent, formatUptime, compareSortValues } from '../utils';
+import {
+  CONNECTION_META, ISSUES_CELL_META, SEVERITY_RANK, connectionState, connectionTooltip, issuesCell, isRouterOs,
+} from '../components/device/deviceInsights';
+import { useIsAdmin } from '../components/device/shared';
+import styles from '../components/device/device.module.css';
 
-const DEVICE_TYPE_OPTIONS = [
-  { value: DeviceTypes.RouterOsRouter, label: formatDeviceType(DeviceTypes.RouterOsRouter) },
-  { value: DeviceTypes.RouterOsSwitch, label: formatDeviceType(DeviceTypes.RouterOsSwitch) },
-  { value: DeviceTypes.TpLinkSwitch, label: formatDeviceType(DeviceTypes.TpLinkSwitch) },
-  { value: DeviceTypes.SwitchOsSwitch, label: formatDeviceType(DeviceTypes.SwitchOsSwitch) },
-];
+type SortKey = 'status' | 'name' | 'issues' | 'connection' | 'host' | 'model' | 'firmware' | 'cpu' | 'uptime';
+type Filter = 'all' | 'issues' | 'unencrypted' | 'offline';
 
-type DevSortKey = 'status' | 'name' | 'source' | 'type' | 'host' | 'mac' | 'model' | 'firmware' | 'cpu' | 'uptime';
-type SortDir = 'asc' | 'desc';
-
-function getDevSortValue(d: DeviceDto, key: DevSortKey): string | number {
+function sortValue(d: DeviceDto, key: SortKey): string | number {
   switch (key) {
     case 'status': return d.status;
     case 'name': return d.name.toLowerCase();
-    case 'source': return d.source;
-    case 'type': return d.deviceType;
+    case 'issues': return SEVERITY_RANK[issuesCell(d)] * 100 - Math.min(99, d.issues.count);
+    case 'connection': return CONNECTION_META[connectionState(d)].sort;
     case 'host': return d.host;
-    case 'mac': return d.macAddress ?? '';
     case 'model': return (d.model ?? '').toLowerCase();
     case 'firmware': return d.firmwareVersion ?? '';
     case 'cpu': return d.cpuUsage ?? -1;
     case 'uptime': return d.uptimeSeconds ?? -1;
-    default: return 0;
   }
 }
 
+const isUnencrypted = (d: DeviceDto) => isRouterOs(d.deviceType) && ['plaintext', 'cert_changed', 'tls_error'].includes(connectionState(d));
+const hasIssues = (d: DeviceDto) => d.issues.worst !== null && d.insightsState === 'ok';
+
+export function IssuesCell({ device, iconOnly }: { device: DeviceDto; iconOnly?: boolean }) {
+  const cell = issuesCell(device);
+  const m = ISSUES_CELL_META[cell];
+  const extra = device.issues.count > 1 ? ` +${device.issues.count - 1}` : '';
+  const text = (cell === 'critical' || cell === 'warning') && device.issues.top && !iconOnly
+    ? `${m.text} · ${device.issues.top.title}${extra}`
+    : m.text;
+  const title = cell === 'na' ? `Insights aren't available for ${device.deviceType.replace(/([a-z])([A-Z])/g, '$1 $2')}` : device.issues.top?.title;
+  return <StatusBadge status={text} variant={m.variant} icon={m.icon} title={title} />;
+}
+
+export function ConnectionCell({ device, iconOnly }: { device: DeviceDto; iconOnly?: boolean }) {
+  const state = connectionState(device);
+  const m = CONNECTION_META[state];
+  return <StatusBadge status={m.text} variant={m.variant} icon={m.icon} title={connectionTooltip(device, state)} iconOnly={iconOnly} />;
+}
+
 export function DevicesPage() {
-  const queryClient = useQueryClient();
-  const { data: devices, isLoading } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices, refetchInterval: 5_000 });
-  const [showAdd, setShowAdd] = useState(false);
-  const [form, setForm] = useState<DeviceCreateDto>({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), username: 'admin', password: '', deviceType: DeviceTypes.RouterOsRouter });
-  const [sortKey, setSortKey] = useState<DevSortKey>('name');
-  const [sortDir, setSortDir] = useState<SortDir>('asc');
+  const isAdmin = useIsAdmin();
+  const navigate = useNavigate();
+  const { data: devices, isLoading, error, refetch } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices, refetchInterval: 5_000 });
+  const [filter, setFilter] = useUrlState<Filter>('filter', 'all');
+  const [search, setSearch] = useState('');
+  const [sortKey, setSortKey] = useState<SortKey>('issues');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
-  const sorted = useMemo(() => {
+  const counts = useMemo(() => ({
+    all: devices?.length ?? 0,
+    issues: devices?.filter(hasIssues).length ?? 0,
+    unencrypted: devices?.filter(isUnencrypted).length ?? 0,
+    offline: devices?.filter(d => d.status !== 'Online').length ?? 0,
+  }), [devices]);
+
+  const rows = useMemo(() => {
     if (!devices) return [];
-    return [...devices].sort((a, b) => {
-      const av = getDevSortValue(a, sortKey);
-      const bv = getDevSortValue(b, sortKey);
-      return compareSortValues(av, bv, sortDir);
-    });
-  }, [devices, sortKey, sortDir]);
+    const q = search.trim().toLowerCase();
+    return devices
+      .filter(d => filter === 'issues' ? hasIssues(d) : filter === 'unencrypted' ? isUnencrypted(d) : filter === 'offline' ? d.status !== 'Online' : true)
+      .filter(d => !q || [d.name, d.host, d.model ?? '', d.firmwareVersion ?? ''].some(v => v.toLowerCase().includes(q)))
+      .sort((a, b) => compareSortValues(sortValue(a, sortKey), sortValue(b, sortKey), sortDir) || a.name.localeCompare(b.name));
+  }, [devices, filter, search, sortKey, sortDir]);
 
-  function toggleSort(key: DevSortKey) {
-    if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
+  function toggleSort(key: SortKey) {
+    if (sortKey === key) setSortDir(d => (d === 'asc' ? 'desc' : 'asc'));
     else { setSortKey(key); setSortDir('asc'); }
   }
 
-  const { widths: colWidths, startResize, activeCol } = useResizableColumns('devices-cols', [80, 130, 90, 130, 150, 130, 130, 110, 70, 100, 40]);
+  const header = (label: string, id: SortKey, className?: string, align?: 'right') => (
+    <SortableHeader label={label} sortId={id} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} className={className} align={align} />
+  );
 
-  const createMut = useMutation({
-    mutationFn: (dto: DeviceCreateDto) => api.createDevice(dto),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['devices'] }); setShowAdd(false); resetForm(); },
-  });
-
-  const deleteMut = useMutation({
-    mutationFn: (id: string) => api.deleteDevice(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['devices'] }),
-  });
-
-  function resetForm() {
-    setForm({ name: '', host: '', port: defaultPortForType(DeviceTypes.RouterOsRouter), username: 'admin', password: '', deviceType: DeviceTypes.RouterOsRouter });
-  }
-
-  function handleSubmit() {
-    if (!form.name || !form.host) return;
-    createMut.mutate(form);
-  }
+  const activeFilter = filter ?? 'all';
 
   return (
     <div className={styles.page}>
-      <div className={styles.header}>
-        <h1 className={styles.title}>Devices</h1>
-        <Button onClick={() => setShowAdd(true)}><MdiIcon path={mdiPlus} size={14} /> Add Device</Button>
-      </div>
+      <PageHeader title="Devices" icon={mdiServerNetwork} subtitle="Devices, issues and connection security">
+        <SearchInput value={search} onChange={setSearch} placeholder="Search devices…" aria-label="Search devices" />
+        {isAdmin && <Button variant="secondary" size="small" onClick={() => navigate('/settings')}>Manage devices</Button>}
+        <RefreshButton queryKeys={['devices']} />
+      </PageHeader>
+
+      {devices && devices.length > 0 && (
+        <div className={styles.chips} role="group" aria-label="Filter devices">
+          <FilterChip active={activeFilter === 'all'} onClick={() => setFilter('all')}>All {counts.all}</FilterChip>
+          {counts.issues > 0 && (
+            <FilterChip active={activeFilter === 'issues'} onClick={() => setFilter('issues')}><MdiIcon path={mdiAlert} size={12} /> Has issues {counts.issues}</FilterChip>
+          )}
+          {counts.unencrypted > 0 && (
+            <FilterChip active={activeFilter === 'unencrypted'} onClick={() => setFilter('unencrypted')}><MdiIcon path={mdiLockOpenVariant} size={12} /> Unencrypted {counts.unencrypted}</FilterChip>
+          )}
+          {activeFilter === 'offline' && <FilterChip active onClick={() => setFilter('offline')}>Offline {counts.offline}</FilterChip>}
+        </div>
+      )}
 
       <Card>
         {isLoading ? (
-          <SkeletonTable cols={11} rows={4} />
+          <SkeletonTable cols={9} rows={4} />
+        ) : error && !devices ? (
+          <EmptyState icon={<MdiIcon path={mdiCloseCircle} size={24} />} title="Couldn't load devices" description={error instanceof Error ? error.message : undefined}>
+            <Button variant="secondary" size="small" onClick={() => refetch()}>Try again</Button>
+          </EmptyState>
         ) : !devices || devices.length === 0 ? (
-          <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No devices" description="Add a Mikrotik device or connect a UniFi controller." />
+          <EmptyState icon={<MdiIcon path={mdiServerNetwork} size={24} />} title="No devices yet" description="Add a RouterOS, SwitchOS or TP-Link device, or connect a UniFi controller.">
+            {isAdmin && <Button size="small" onClick={() => navigate('/settings')}>Add a device</Button>}
+          </EmptyState>
+        ) : rows.length === 0 ? (
+          <EmptyState icon={<MdiIcon path={mdiMagnify} size={24} />} title="No devices match" description="Try another search or filter.">
+            <Button variant="secondary" size="small" onClick={() => { setSearch(''); setFilter('all'); }}>Show all</Button>
+          </EmptyState>
         ) : (
           <div className={styles.tableWrap}>
-            <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
-              <colgroup>
-                {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
-              </colgroup>
+            <table className={styles.table} aria-label="Devices">
               <thead>
                 <tr>
-                  <SortableHeader label="Status" sortId="status" colIndex={0} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Name" sortId="name" colIndex={1} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Source" sortId="source" colIndex={2} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Type" sortId="type" colIndex={3} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="IP Address" sortId="host" colIndex={4} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="MAC Address" sortId="mac" colIndex={5} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Model" sortId="model" colIndex={6} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Firmware" sortId="firmware" colIndex={7} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="CPU" sortId="cpu" align="right" colIndex={8} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <SortableHeader label="Uptime" sortId="uptime" colIndex={9} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                  <th></th>
+                  {header('Status', 'status', styles.hideMobile)}
+                  {header('Name', 'name')}
+                  {header('Issues', 'issues', styles.colIssues)}
+                  {header('Connection', 'connection', styles.colConn)}
+                  {header('IP', 'host', styles.hideMobile)}
+                  {header('Model', 'model', `${styles.hideMobile} ${styles.hideTablet}`)}
+                  {header('Firmware', 'firmware', `${styles.hideMobile} ${styles.hideTablet}`)}
+                  {header('CPU', 'cpu', `${styles.hideMobile} ${styles.hideTablet}`, 'right')}
+                  {header('Uptime', 'uptime', styles.hideMobile)}
                 </tr>
               </thead>
               <tbody>
-                {sorted.map((d) => (
-                  <tr key={d.id}>
-                    <td><StatusBadge status={d.status} /></td>
-                    <td className={styles.name} title={d.name}>
-                      <DeviceTypeIcon deviceType={d.deviceType} size={14} className={styles.deviceIcon} />
-                      {d.source === 'UniFi' && <MdiIcon path={mdiWifi} size={14} className={styles.sourceIcon} />}
-                      {d.name}
-                    </td>
-                    <td><SourceBadge source={d.source} /></td>
-                    <td title={formatDeviceType(d.deviceType)}>{formatDeviceType(d.deviceType)}</td>
-                    <td className="mono" title={d.host ? `${d.host}${d.port ? `:${d.port}` : ''}` : ''}>{d.host ? `${d.host}${d.port ? `:${d.port}` : ''}` : '—'}</td>
-                    <td className="mono" title={d.macAddress ?? ''}>{d.macAddress ?? '—'}</td>
-                    <td title={d.model ?? ''}>{d.model ?? '—'}</td>
-                    <td title={d.firmwareVersion ?? ''}>{d.firmwareVersion ?? '—'}</td>
-                    <td className={styles.thRight}>{formatPercent(d.cpuUsage)}</td>
-                    <td>{formatUptime(d.uptimeSeconds)}</td>
-                    <td>
-                      {d.source === 'Mikrotik' && (
-                        <button className={styles.iconBtn} onClick={() => deleteMut.mutate(d.id)} title="Delete">
-                          <MdiIcon path={mdiDelete} size={14} />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {rows.map(d => {
+                  const linkable = d.source !== 'UniFi';
+                  return (
+                    <tr key={d.id} className={linkable ? styles.clickRow : undefined} onClick={linkable ? () => navigate(`/devices/${d.id}`) : undefined}>
+                      <td className={styles.hideMobile}><StatusBadge status={d.status} /></td>
+                      <td>
+                        <span className={styles.nameCell}>
+                          <span className={`${styles.statusDot} ${styles[`dot${d.status}`] ?? ''} ${styles.phoneOnly}`} aria-hidden="true" />
+                          <span className="sr-only">{d.status}, </span>
+                          <DeviceTypeIcon deviceType={d.deviceType} size={14} />
+                          {linkable
+                            ? <Link to={`/devices/${d.id}`} onClick={e => e.stopPropagation()} title={d.name}>{d.name}</Link>
+                            : <span title={d.name}>{d.name}</span>}
+                        </span>
+                      </td>
+                      <td><span className={styles.hideMobile}><IssuesCell device={d} /></span><span className={styles.phoneOnly}><IssuesCell device={d} iconOnly /></span></td>
+                      <td><span className={styles.hideMobile}><ConnectionCell device={d} /></span><span className={styles.phoneOnly}><ConnectionCell device={d} iconOnly /></span></td>
+                      <td className={`mono ${styles.hideMobile}`}>{d.host || '—'}</td>
+                      <td className={`${styles.hideMobile} ${styles.hideTablet}`} title={d.model ?? ''}>{d.model ?? '—'}</td>
+                      <td className={`${styles.hideMobile} ${styles.hideTablet}`}>{d.firmwareVersion ?? '—'}</td>
+                      <td className={`${styles.right} ${styles.hideMobile} ${styles.hideTablet}`}>{formatPercent(d.cpuUsage)}</td>
+                      <td className={styles.hideMobile}>{formatUptime(d.uptimeSeconds)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </Card>
-
-      <Modal
-        open={showAdd}
-        onClose={() => setShowAdd(false)}
-        title="Add Mikrotik Device"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setShowAdd(false)}>Cancel</Button>
-            <Button onClick={handleSubmit} disabled={createMut.isPending}>
-              {createMut.isPending ? 'Adding...' : 'Add Device'}
-            </Button>
-          </>
-        }
-      >
-        <div className={styles.form}>
-          <Input label="Name" placeholder="Core Router" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          <Input label="Host / IP" placeholder="192.168.88.1" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} />
-          <Input label="API Port" type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} />
-          <Select label="Device Type" value={form.deviceType} onChange={(e) => setForm({ ...form, deviceType: e.target.value })}>
-            {DEVICE_TYPE_OPTIONS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-          </Select>
-          <Input label="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
-          <Input label="Password" type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-        </div>
-      </Modal>
     </div>
   );
 }

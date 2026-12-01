@@ -17,6 +17,7 @@ use super::dns_schedule::DnsCacheSchedule;
 use super::dto::{ActiveConnectionDto, ActiveGeoCountryDto};
 use super::routeros::{RouterOsPoller, can_poll as routeros_can_poll};
 use super::routeros_client::{RouterOsClient, Row, read_age};
+use super::routeros_tls::{CertificateChanged, TlsFailure, TlsHandshakeFailed, VERIFY_PINNED};
 use super::tplink::TpLinkPoller;
 use super::types::*;
 use crate::models::{ArpEntry, Client, ClientSession, DEVICE_COLUMNS, Device, MonitoredHost, Ts};
@@ -36,6 +37,65 @@ const MAX_FLAGGED_BEYOND_CAP: usize = 500;
 const SYNTHETIC_MAC_PREFIX: &str = "02:00:";
 const CONNECTION_PROPLIST: &str = "=.proplist=protocol,src-address,dst-address,src-port,dst-port,reply-src-address,orig-bytes,repl-bytes,orig-fasttrack-bytes,repl-fasttrack-bytes,tcp-state,timeout";
 const DNS_PROPLIST: &str = "=.proplist=name,type,data,address";
+
+/// Why a device poll failed, stored in `Devices.LastErrorKind` for the UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceErrorKind {
+    Timeout,
+    Unreachable,
+    AuthFailed,
+    PermissionDenied,
+    TlsCertificateChanged,
+    Tls(TlsFailure),
+    Other,
+}
+
+impl DeviceErrorKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DeviceErrorKind::Timeout => "Timeout",
+            DeviceErrorKind::Unreachable => "Unreachable",
+            DeviceErrorKind::AuthFailed => "AuthFailed",
+            DeviceErrorKind::PermissionDenied => "PermissionDenied",
+            DeviceErrorKind::TlsCertificateChanged => "TlsCertificateChanged",
+            DeviceErrorKind::Tls(f) => f.kind(),
+            DeviceErrorKind::Other => "Other",
+        }
+    }
+
+    /// Offline (the device may simply be down) or Error (it answers, but something needs fixing).
+    pub fn status(self) -> &'static str {
+        match self {
+            DeviceErrorKind::Timeout | DeviceErrorKind::Unreachable => "Offline",
+            _ => "Error",
+        }
+    }
+
+    pub fn classify(e: &anyhow::Error) -> DeviceErrorKind {
+        if e.downcast_ref::<CertificateChanged>().is_some() {
+            return DeviceErrorKind::TlsCertificateChanged;
+        }
+        if let Some(h) = e.downcast_ref::<TlsHandshakeFailed>() {
+            return DeviceErrorKind::Tls(h.failure);
+        }
+        let msg = e.to_string();
+        if msg.contains("timed out") {
+            DeviceErrorKind::Timeout
+        } else if msg.starts_with("Login failed") {
+            DeviceErrorKind::AuthFailed
+        } else if msg.contains("not enough permissions") {
+            DeviceErrorKind::PermissionDenied
+        } else if e.chain().any(|c| c.downcast_ref::<std::io::Error>().is_some())
+            || msg.contains("Connection refused")
+            || msg.contains("Connection closed")
+            || msg.contains("No route to host")
+        {
+            DeviceErrorKind::Unreachable
+        } else {
+            DeviceErrorKind::Other
+        }
+    }
+}
 
 static ASN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^AS?(\d+)\s*/\s*(.+)$").unwrap());
 
@@ -127,6 +187,16 @@ impl PollingService {
         self.routeros.invalidate_cache(device);
     }
 
+    pub fn read_insights_next_poll(&self, device: Uuid) {
+        self.routeros.read_insights_next_poll(device);
+    }
+
+    /// Drops a device's open connection so the next poll reconnects with its current settings.
+    pub fn disconnect(&self, device: Uuid) {
+        self.routeros.dispose_connection(device);
+        self.tplink.dispose_connection(device);
+    }
+
     fn dispose_connection(&self, device: &Device) {
         self.routeros.dispose_connection(device.id);
         self.tplink.dispose_connection(device.id);
@@ -174,6 +244,10 @@ impl PollingService {
 
         let mut handles = vec![];
         for d in devices {
+            // Demo mode (E2E): devices keep their seeded state, there is no router behind them
+            if ctx.config.seed_demo_data {
+                continue;
+            }
             if let Some(started) = me.running.get(&d.id).map(|s| *s) {
                 if started.elapsed().as_secs() > 60 {
                     tracing::warn!("Device {}: poll task stuck for {:.0}s — will be cancelled at 120s", d.name, started.elapsed().as_secs_f64());
@@ -247,7 +321,8 @@ impl PollingService {
     async fn save_device(ctx: &AppCtx, d: &Device) -> anyhow::Result<()> {
         sqlx::query(
             r#"UPDATE "Devices" SET "Status"=$2,"CpuUsage"=$3,"MemoryUsed"=$4,"MemoryTotal"=$5,"UptimeSeconds"=$6,"Model"=$7,
-               "FirmwareVersion"=$8,"SerialNumber"=$9,"MacAddress"=$10,"LastSeenAt"=$11 WHERE "Id"=$1"#,
+               "FirmwareVersion"=$8,"SerialNumber"=$9,"MacAddress"=$10,"LastSeenAt"=$11,"LastError"=$12,"LastErrorKind"=$13,
+               "TlsPresentedFingerprint"=$14,"TlsPresentedCertificate"=$15,"TlsPresentedAt"=$16 WHERE "Id"=$1"#,
         )
         .bind(d.id)
         .bind(&d.status)
@@ -260,6 +335,11 @@ impl PollingService {
         .bind(d.serial_number.as_deref().map(|s| truncate(s, 50)))
         .bind(d.mac_address.as_deref().map(|s| truncate(s, 17)))
         .bind(d.last_seen_at)
+        .bind(&d.last_error)
+        .bind(&d.last_error_kind)
+        .bind(&d.tls_presented_fingerprint)
+        .bind(&d.tls_presented_certificate)
+        .bind(d.tls_presented_at)
         .execute(&ctx.db)
         .await?;
         Ok(())
@@ -282,19 +362,33 @@ impl PollingService {
             Err(e) => {
                 me.dispose_connection(device);
                 let msg = e.to_string();
-                let is_timeout = msg.contains("timed out");
-                let is_socket = e.chain().any(|c| c.downcast_ref::<std::io::Error>().is_some())
-                    || msg.contains("Connection refused")
-                    || msg.contains("Connection closed")
-                    || msg.contains("No route to host");
-                let (status, text) = if is_timeout {
-                    ("Offline", format!("Device '{}' timed out", device.name))
-                } else if is_socket {
-                    ("Offline", format!("Device '{}' is offline (socket error)", device.name))
-                } else {
-                    ("Error", format!("Device '{}' error: {msg}", device.name))
+                let kind = DeviceErrorKind::classify(&e);
+                let status = kind.status();
+                let text = match kind {
+                    DeviceErrorKind::Timeout => format!("Device '{}' timed out", device.name),
+                    DeviceErrorKind::Unreachable => format!("Device '{}' is offline (socket error)", device.name),
+                    _ => format!("Device '{}' error: {msg}", device.name),
                 };
                 device.status = status.into();
+                device.last_error = Some(truncate(&msg, 500));
+                device.last_error_kind = Some(kind.as_str().into());
+                if let Some(cc) = e.downcast_ref::<CertificateChanged>() {
+                    // Once per new presented certificate
+                    if device.tls_presented_fingerprint.as_deref() != Some(cc.presented.as_str()) {
+                        tracing::warn!("Device {} presented an untrusted TLS certificate {}", device.name, cc.presented);
+                        device.tls_presented_at = Some(Utc::now());
+                        device.tls_presented_certificate = Some(cc.certificate.clone());
+                        ctx.alerts.enqueue(
+                            "TlsCertificateChanged",
+                            format!("Device '{}' presented a different TLS certificate; polling is stopped until an administrator reviews it", device.name),
+                            Some(device.id.to_string()),
+                            None,
+                            Some(format!("TLS certificate changed: {}", device.name)),
+                            Some(2.0),
+                        );
+                    }
+                    device.tls_presented_fingerprint = Some(cc.presented.clone());
+                }
                 ctx.alerts.enqueue_simple("DeviceOffline", text, Some(device.id.to_string()));
                 if prev_status != status {
                     ctx.hub.device_status_changed(device.id, &device.name, status);
@@ -374,6 +468,10 @@ impl PollingService {
         if let Some(w) = &result.wan_info {
             me.persist_wan_info(ctx, device, w).await?;
         }
+        if let Some(der) = &result.tls_certificate {
+            trust_on_first_use(ctx, device, der, result.tls_version.as_deref()).await?;
+        }
+        crate::services::insights::persist(ctx, device, result.health.as_ref(), &result.insights).await;
 
         // ARP entries (load, merge, mark stale, write back)
         let mut arps = sqlx::query_as::<_, ArpEntry>(r#"SELECT * FROM "ArpEntries" WHERE "DeviceId" = $1"#).bind(device.id).fetch_all(&ctx.db).await?;
@@ -457,6 +555,11 @@ impl PollingService {
 
         device.status = "Online".into();
         device.last_seen_at = Some(Utc::now());
+        device.last_error = None;
+        device.last_error_kind = None;
+        device.tls_presented_fingerprint = None;
+        device.tls_presented_certificate = None;
+        device.tls_presented_at = None;
         if prev_status != "Online" {
             ctx.alerts.enqueue_simple("DeviceOnline", format!("Device '{}' is now online", device.name), Some(device.id.to_string()));
             ctx.hub.device_status_changed(device.id, &device.name, "Online");
@@ -2534,6 +2637,45 @@ pub fn parse_routeros_duration(v: Option<&str>) -> Option<f64> {
         return None;
     }
     Some(total)
+}
+
+/// Pins the certificate of a device's first TLS connection (and keeps the negotiated version
+/// current). Only an unpinned device in "Pinned" mode is pinned, so a fingerprint the user trusted in
+/// the meantime is never overwritten.
+async fn trust_on_first_use(ctx: &AppCtx, device: &mut Device, der: &[u8], version: Option<&str>) -> anyhow::Result<()> {
+    if device.tls_version.as_deref() != version {
+        sqlx::query(r#"UPDATE "Devices" SET "TlsVersion"=$2 WHERE "Id"=$1"#).bind(device.id).bind(version).execute(&ctx.db).await?;
+        device.tls_version = version.map(str::to_string);
+    }
+    let fingerprint = super::routeros_tls::fingerprint(der);
+    if device.tls_certificate.is_none() && device.tls_fingerprint.as_deref() == Some(fingerprint.as_str()) {
+        // Pinned from a confirmed test: keep the certificate for its details
+        sqlx::query(r#"UPDATE "Devices" SET "TlsCertificate"=$2 WHERE "Id"=$1"#).bind(device.id).bind(der).execute(&ctx.db).await?;
+        device.tls_certificate = Some(der.to_vec());
+    }
+    if !device.use_tls || device.tls_verify_mode != VERIFY_PINNED || device.tls_fingerprint.is_some() {
+        return Ok(());
+    }
+    let now = Utc::now();
+    let pinned = sqlx::query(
+        r#"UPDATE "Devices" SET "TlsFingerprint"=$2,"TlsPinnedAt"=$3,"TlsPinnedBy"='auto',"TlsCertificate"=$4
+           WHERE "Id"=$1 AND "UseTls" AND "TlsVerifyMode"='Pinned' AND "TlsFingerprint" IS NULL"#,
+    )
+    .bind(device.id)
+    .bind(&fingerprint)
+    .bind(now)
+    .bind(der)
+    .execute(&ctx.db)
+    .await?
+    .rows_affected();
+    if pinned > 0 {
+        device.tls_fingerprint = Some(fingerprint.clone());
+        device.tls_pinned_at = Some(now);
+        device.tls_pinned_by = Some("auto".into());
+        device.tls_certificate = Some(der.to_vec());
+        tracing::info!("Trusted TLS certificate {fingerprint} of device {} on first use", device.name);
+    }
+    Ok(())
 }
 
 #[allow(dead_code)]

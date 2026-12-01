@@ -27,6 +27,7 @@ pub mod reports;
 pub mod misc;
 pub mod icons;
 pub mod ids;
+pub mod insights;
 pub mod dns;
 pub mod cloudflare;
 
@@ -117,6 +118,7 @@ pub fn router(ctx: AppCtx) -> axum::Router<AppCtx> {
         .merge(settings::routes())
         .merge(dashboard::routes())
         .merge(devices::routes())
+        .merge(insights::routes())
         .merge(clients::routes())
         .merge(traffic::routes())
         .merge(cloudflare::routes())

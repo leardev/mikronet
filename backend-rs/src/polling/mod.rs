@@ -1,7 +1,10 @@
 pub mod dns_schedule;
 pub mod dto;
+pub mod health;
+pub mod insights;
 pub mod routeros;
 pub mod routeros_client;
+pub mod routeros_tls;
 pub mod service;
 pub mod swos;
 pub mod tplink;
