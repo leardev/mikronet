@@ -50,6 +50,8 @@ services:
       dockerfile: Dockerfile
       args:
         GIT_HASH: ${GIT_HASH:-dev}
+        BUILD_NUMBER: ${BUILD_NUMBER:-dev}
+        APP_VERSION: ${APP_VERSION:-}
     ports:
       - "8080:80"
     restart: unless-stopped

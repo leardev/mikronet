@@ -69,6 +69,8 @@ build-frontend:
   before_script: *docker-login
   script:
     - docker build --build-arg GIT_HASH=$CI_COMMIT_SHORT_SHA
+      --build-arg BUILD_NUMBER=$CI_PIPELINE_IID
+      --build-arg APP_VERSION=$CI_COMMIT_TAG
       -t $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA -f
       frontend/Dockerfile frontend/
     - push $CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA

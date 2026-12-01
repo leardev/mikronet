@@ -19,6 +19,8 @@ services:
     environment:
       API_TARGET: "http://backend:8080"
       GIT_HASH: ${GIT_HASH:-dev}
+      BUILD_NUMBER: ${BUILD_NUMBER:-dev}
+      APP_VERSION: ${APP_VERSION:-}
 
 volumes:
   frontend_node_modules:

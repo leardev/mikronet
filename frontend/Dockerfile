@@ -1,7 +1,9 @@
 FROM node:24.21.0-alpine AS build
 WORKDIR /app
 ARG GIT_HASH=dev
-ENV GIT_HASH=${GIT_HASH}
+ARG APP_VERSION=
+ARG BUILD_NUMBER=dev
+ENV GIT_HASH=${GIT_HASH} APP_VERSION=${APP_VERSION} BUILD_NUMBER=${BUILD_NUMBER}
 
 COPY package.json package-lock.json ./
 RUN npm ci

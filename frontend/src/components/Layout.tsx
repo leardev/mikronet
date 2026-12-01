@@ -22,6 +22,10 @@ import { AppLogo } from './AppLogo';
 import type { ModuleId } from '../api';
 import styles from './Layout.module.css';
 
+// "v2.0.142 · abc1234": major.minor.build, then the commit it was built from
+const VERSION_LABEL = `v${__APP_VERSION__} · ${__GIT_HASH__}`;
+const VERSION_TITLE = `Version ${__APP_VERSION__} (commit ${__GIT_HASH__})`;
+
 interface NavItem {
   to: string;
   icon: string;
@@ -195,8 +199,8 @@ export function Layout() {
             {(!collapsed || isMobile) && <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>}
           </button>
         </div>
-        <div className={styles.version} title={__GIT_HASH__}>
-          {(!collapsed || isMobile) && <span>{__GIT_HASH__}</span>}
+        <div className={styles.version} title={VERSION_TITLE}>
+          {(!collapsed || isMobile) && <span>{VERSION_LABEL}</span>}
         </div>
         {authEnabled && (
           <div className={styles.authSection}>
