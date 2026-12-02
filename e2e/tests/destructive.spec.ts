@@ -63,7 +63,7 @@ test('traffic: Cloudflare configuration saves, edits, clears its cache and is re
 });
 
 test('devices: add, edit and delete a RouterOS device', async ({ page }) => {
-  await openSettingsTab(page, 'Devices');
+  await navigateTo(page, '/devices');
   const name = unique('e2e router');
   await page.getByRole('button', { name: 'Add Device' }).click();
   await page.getByRole('button', { name: 'RouterOS', exact: true }).click();
@@ -78,7 +78,7 @@ test('devices: add, edit and delete a RouterOS device', async ({ page }) => {
   await expect(add).toHaveCount(0);
 
   const row = tableRows(page).filter({ hasText: name });
-  await expect(row).toContainText('127.0.0.1:1');
+  await expect(row).toContainText('127.0.0.1');
   await row.getByRole('button', { name: 'Edit' }).click();
   const edit = dialog(page, `Edit RouterOS Device — ${name}`);
   await edit.getByLabel('Name', { exact: true }).fill(`${name} edited`);
@@ -87,12 +87,14 @@ test('devices: add, edit and delete a RouterOS device', async ({ page }) => {
 
   const edited = tableRows(page).filter({ hasText: `${name} edited` });
   await expect(edited).toBeVisible();
+  // Deleting asks for confirmation
+  page.once('dialog', d => void d.accept());
   await edited.getByRole('button', { name: 'Delete' }).click();
   await expect(edited).toHaveCount(0);
 });
 
 test('devices: add and delete a SwitchOS and a TP-Link switch', async ({ page }) => {
-  await openSettingsTab(page, 'Devices');
+  await navigateTo(page, '/devices');
   for (const [item, title] of [['SwitchOS', 'Add SwitchOS Device'], ['TP-Link Switch', 'Add TP-Link Switch']]) {
     const name = unique(`e2e ${item}`);
     await page.getByRole('button', { name: 'Add Device' }).click();
@@ -104,6 +106,7 @@ test('devices: add and delete a SwitchOS and a TP-Link switch', async ({ page })
     await add.getByRole('button', { name: /^Add/ }).click();
     const row = tableRows(page).filter({ hasText: name });
     await expect(row).toBeVisible();
+    page.once('dialog', d => void d.accept());
     await row.getByRole('button', { name: 'Delete' }).click();
     await expect(row).toHaveCount(0);
   }

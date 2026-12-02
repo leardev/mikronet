@@ -129,55 +129,6 @@
   margin-top: -4px;
 }
 
-.tableWrap {
-  overflow-x: auto;
-}
-
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
-}
-
-.table thead th {
-  height: 36px;
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-tertiary);
-  text-align: left;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--border-default);
-}
-
-.table tbody td {
-  height: 40px;
-  padding: 0 16px;
-  font-size: 14px;
-  color: var(--text-primary);
-  border-bottom: 1px solid var(--border-subtle);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.table tbody tr:last-child td {
-  border-bottom: none;
-}
-
-.table tbody tr:hover {
-  background: var(--bg-hover);
-}
-
-.deviceName {
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .deviceIcon {
   flex-shrink: 0;
   color: var(--text-tertiary);
@@ -272,12 +223,134 @@
   white-space: nowrap;
 }
 
-.deviceLink {
+.cardLink {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-link);
+}
+
+.statOf {
+  font-size: 0.6em;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+
+.alertValue {
+  color: var(--color-error);
+}
+
+/* Latency next to a side column of reference information */
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.mainColumn,
+.sideColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+@media (max-width: 1100px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The side column stacks the ISP facts as label/value rows */
+.sideColumn .wanGrid {
+  grid-template-columns: 1fr;
+  gap: 0;
+}
+
+.sideColumn .wanItem {
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: right;
+}
+
+.sideColumn .wanItem:last-child {
+  border-bottom: none;
+}
+
+.sideColumn .wanLabel {
+  flex-shrink: 0;
+  text-align: left;
+}
+
+/* Latency targets stack in the narrower main column */
+.mainColumn .latencyGrid {
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+/* Device status tiles */
+.deviceStrip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.deviceTile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
   color: inherit;
+  min-width: 0;
+}
+
+.deviceTileLink:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
   text-decoration: none;
 }
 
-.deviceLink:hover {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+.deviceTileTop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.deviceTileName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.deviceTileMeta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.latencySpread {
+  display: flex;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.latencySpread strong {
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }

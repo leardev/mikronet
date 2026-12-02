@@ -25,6 +25,34 @@ test('every sidebar link opens its page', async ({ page }) => {
   }
 });
 
+test('the sidebar is grouped and flags what needs attention', async ({ page }) => {
+  await navigateTo(page, '/');
+  const nav = page.getByRole('navigation');
+  await expect(nav.locator('[class*="_sectionLabel_"]')).toHaveText(['Overview', 'Traffic', 'Monitoring', 'Admin']);
+  // Seeded devices with issues or down, and open critical incidents
+  await expect(nav.getByRole('link', { name: 'Devices', exact: true })).toHaveAttribute('title', /need attention/);
+  await expect(nav.getByRole('link', { name: 'Security', exact: true })).toHaveAttribute('title', /open incident/);
+});
+
+test('search finds a client from the top bar and opens it', async ({ page }) => {
+  await navigateTo(page, '/');
+  await page.keyboard.press('Control+K');
+  const palette = page.getByRole('dialog', { name: 'Search' });
+  await expect(palette).toBeVisible();
+  await palette.getByRole('combobox').fill('192.168.1.100');
+  await expect(palette.getByRole('option', { name: /Gaming PC/ })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/clients\?client=\d+/);
+  await expect(page.locator('main [class*="_panelTitle_"]')).toContainText('Gaming PC');
+
+  // The top-bar button opens it too, and Escape closes it
+  await page.getByRole('button', { name: 'Search pages, devices and clients' }).click();
+  await palette.getByRole('combobox').fill('core');
+  await expect(palette.getByRole('option', { name: /Core Switch/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(palette).toHaveCount(0);
+});
+
 test('sidebar collapses to icons and expands again', async ({ page }) => {
   await navigateTo(page, '/');
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();

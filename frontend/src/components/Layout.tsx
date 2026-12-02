@@ -3,13 +3,15 @@ import { Outlet, NavLink, useLocation } from 'react-router';
 import { mdiServerNetwork,
   mdiViewDashboard, mdiAccountMultiple, mdiSwapVertical, mdiEarth,
   mdiCog, mdiBackburger, mdiDotsHorizontal,
-  mdiRefresh, mdiLogin, mdiLogout,
+  mdiRefresh, mdiMagnify, mdiLogin, mdiLogout,
   mdiWeatherNight, mdiWeatherSunny,
   mdiLan, mdiDns, mdiTextBoxMultiple,
   mdiSwapHorizontal, mdiChartBoxOutline, mdiRadar, mdiShieldAlertOutline,
 } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import { BottomSheet } from './Sheet';
+import { CommandPalette, PALETTE_SHORTCUT, usePaletteShortcut } from './CommandPalette';
+import { useNavBadges } from '../hooks/useNavBadges';
 import { OverflowMenuHost } from './HeaderOverflow';
 import { SkeletonChart } from './ui';
 import { useQueryClient } from '@tanstack/react-query';
@@ -35,22 +37,27 @@ interface NavItem {
   label: string;
   adminOnly: boolean;
   module?: ModuleId;
+  /** Sidebar section (desktop) */
+  group: NavGroup;
 }
 
+type NavGroup = 'Overview' | 'Traffic' | 'Monitoring' | 'Admin';
+const NAV_GROUPS: NavGroup[] = ['Overview', 'Traffic', 'Monitoring', 'Admin'];
+
 const ALL_NAV_ITEMS: NavItem[] = [
-  { to: '/', icon: mdiViewDashboard, label: 'Dashboard', adminOnly: false },
-  { to: '/devices', icon: mdiServerNetwork, label: 'Devices', adminOnly: false },
-  { to: '/clients', icon: mdiAccountMultiple, label: 'Clients', adminOnly: false, module: 'clients' },
-  { to: '/traffic', icon: mdiSwapVertical, label: 'Traffic', adminOnly: false, module: 'traffic' },
-  { to: '/connections', icon: mdiSwapHorizontal, label: 'Connections', adminOnly: false, module: 'connections' },
-  { to: '/security', icon: mdiShieldAlertOutline, label: 'Security', adminOnly: false, module: 'security' },
-  { to: '/map', icon: mdiEarth, label: 'Map', adminOnly: false, module: 'map' },
-  { to: '/topology', icon: mdiLan, label: 'Topology', adminOnly: false, module: 'topology' },
-  { to: '/dns', icon: mdiDns, label: 'DNS', adminOnly: false, module: 'dns' },
-  { to: '/watchdog', icon: mdiRadar, label: 'Watchdog', adminOnly: false, module: 'watchdog' },
-  { to: '/logs', icon: mdiTextBoxMultiple, label: 'Logs', adminOnly: false, module: 'logs' },
-  { to: '/reports', icon: mdiChartBoxOutline, label: 'Reports', adminOnly: false, module: 'reports' },
-  { to: '/settings', icon: mdiCog, label: 'Settings', adminOnly: true },
+  { to: '/', icon: mdiViewDashboard, label: 'Dashboard', adminOnly: false, group: 'Overview' },
+  { to: '/devices', icon: mdiServerNetwork, label: 'Devices', adminOnly: false, group: 'Overview' },
+  { to: '/clients', icon: mdiAccountMultiple, label: 'Clients', adminOnly: false, module: 'clients', group: 'Overview' },
+  { to: '/topology', icon: mdiLan, label: 'Topology', adminOnly: false, module: 'topology', group: 'Overview' },
+  { to: '/traffic', icon: mdiSwapVertical, label: 'Traffic', adminOnly: false, module: 'traffic', group: 'Traffic' },
+  { to: '/connections', icon: mdiSwapHorizontal, label: 'Connections', adminOnly: false, module: 'connections', group: 'Traffic' },
+  { to: '/map', icon: mdiEarth, label: 'Map', adminOnly: false, module: 'map', group: 'Traffic' },
+  { to: '/dns', icon: mdiDns, label: 'DNS', adminOnly: false, module: 'dns', group: 'Traffic' },
+  { to: '/security', icon: mdiShieldAlertOutline, label: 'Security', adminOnly: false, module: 'security', group: 'Monitoring' },
+  { to: '/watchdog', icon: mdiRadar, label: 'Watchdog', adminOnly: false, module: 'watchdog', group: 'Monitoring' },
+  { to: '/logs', icon: mdiTextBoxMultiple, label: 'Logs', adminOnly: false, module: 'logs', group: 'Monitoring' },
+  { to: '/reports', icon: mdiChartBoxOutline, label: 'Reports', adminOnly: false, module: 'reports', group: 'Admin' },
+  { to: '/settings', icon: mdiCog, label: 'Settings', adminOnly: true, group: 'Admin' },
 ];
 
 const COLLAPSED_KEY = 'sidebar-collapsed';
@@ -103,6 +110,14 @@ export function Layout() {
   const bottomTabs = [...preferredTabs, ...NAV_ITEMS.filter((item) => !preferredTabs.includes(item))].slice(0, BOTTOM_TAB_COUNT);
   const moreItems = NAV_ITEMS.filter((item) => !bottomTabs.includes(item));
   const moreActive = moreItems.some((item) => isActivePath(item.to, location.pathname));
+
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const openPalette = useCallback(() => setPaletteOpen(true), []);
+  usePaletteShortcut(openPalette);
+
+  // No polling before sign-in: the requests would only be rejected
+  const authReady = !authLoading && (!authEnabled || authenticated);
+  const badges = useNavBadges(authReady, isEnabled('security') === true);
 
   const contentRef = useRef<HTMLElement>(null);
   const [pullDistance, setPullDistance] = useState(0);
@@ -195,21 +210,41 @@ export function Layout() {
           )}
         </div>
         <nav className={styles.nav}>
-          {!collapsed && <div className={styles.sectionLabel}>Network</div>}
-          {NAV_ITEMS.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.to === '/'}
-              className={({ isActive }) =>
-                `${styles.navItem} ${isActive ? styles.navItemActive : ''}`
-              }
-              title={collapsed ? item.label : undefined}
-            >
-              <MdiIcon path={item.icon} size={16} />
-              {!collapsed && <span>{item.label}</span>}
-            </NavLink>
-          ))}
+          {NAV_GROUPS.map((group) => {
+            const items = NAV_ITEMS.filter((item) => item.group === group);
+            if (items.length === 0) return null;
+            return (
+              <div key={group} className={styles.navGroup}>
+                {collapsed ? <div className={styles.navDivider} /> : <div className={styles.sectionLabel}>{group}</div>}
+                {items.map((item) => {
+                  const badge = badges[item.to];
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      end={item.to === '/'}
+                      className={({ isActive }) =>
+                        `${styles.navItem} ${isActive ? styles.navItemActive : ''}`
+                      }
+                      title={collapsed || badge ? `${item.label}${badge ? ` · ${badge.title}` : ''}` : undefined}
+                    >
+                      <MdiIcon path={item.icon} size={16} />
+                      {!collapsed && <span className={styles.navLabel}>{item.label}</span>}
+                      {badge && (
+                        <span
+                          className={`${collapsed ? styles.navBadgeDot : styles.navBadge} ${badge.tone === 'error' ? styles.navBadgeError : styles.navBadgeWarning}`}
+                          // Kept out of the link's name, which stays the section name; the link's tooltip carries it
+                          aria-hidden="true"
+                        >
+                          {!collapsed && badge.count}
+                        </span>
+                      )}
+                    </NavLink>
+                  );
+                })}
+              </div>
+            );
+          })}
         </nav>
         <div className={styles.themeToggle}>
           <button className={styles.navItem} onClick={toggleTheme} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
@@ -259,7 +294,15 @@ export function Layout() {
       <OverflowMenuHost renderButton={(overflowButton) => (
         <header className={styles.topbar}>
           {isMobile && <AppLogo size={20} className={styles.topbarLogo} />}
-          <span className={styles.breadcrumb}>{pageTitle}</span>
+          {/* Desktop: the page shows its own title, so the bar holds search instead (the name stays for screen readers) */}
+          <span className={isMobile ? styles.breadcrumb : 'sr-only'}>{pageTitle}</span>
+          {!isMobile && (
+            <button type="button" className={styles.searchTrigger} onClick={openPalette} aria-label="Search pages, devices and clients">
+              <MdiIcon path={mdiMagnify} size={16} />
+              <span className={styles.searchTriggerText}>Search clients, devices, pages…</span>
+              <kbd className={styles.searchKbd}>{PALETTE_SHORTCUT}</kbd>
+            </button>
+          )}
           {newVersionAvailable && (
             <button
               className={styles.updateBtn}
@@ -331,6 +374,10 @@ export function Layout() {
           </nav>
         )}
       </div>
+
+      {paletteOpen && (
+        <CommandPalette sections={NAV_ITEMS.map(({ to, icon, label }) => ({ to, icon, label }))} onClose={() => setPaletteOpen(false)} />
+      )}
 
       {isMobile && mobileOpen && (
         <BottomSheet title={instanceName} onClose={() => setMobileOpen(false)}>

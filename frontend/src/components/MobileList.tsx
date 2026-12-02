@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react';
-import { mdiFilterVariant, mdiSortAscending, mdiSortDescending } from '@mdi/js';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { mdiChevronDown, mdiFilterVariant, mdiSortAscending, mdiSortDescending } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import { BottomSheet } from './Sheet';
 import { Button } from './ui';
@@ -167,5 +167,40 @@ export function MobileFilters({ count, onReset, children, label = 'Filters' }: {
         </BottomSheet>
       )}
     </>
+  );
+}
+
+/**
+ * Desktop: secondary filters behind a "More filters" button, in a panel under it. The count shows how
+ * many of them are active, so hidden filters are never silently in effect.
+ */
+export function FilterPopover({ count, children, label = 'More filters' }: { count: number; children: ReactNode; label?: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className={styles.popoverWrap} ref={ref}>
+      <Button variant="secondary" size="small" className={styles.filtersBtn} onClick={() => setOpen(o => !o)} aria-expanded={open}>
+        <MdiIcon path={mdiFilterVariant} size={14} />
+        <span>{label}</span>
+        {count > 0 && <span className={styles.filtersCount}>{count}</span>}
+        <MdiIcon path={mdiChevronDown} size={12} />
+      </Button>
+      {open && <div className={styles.popover} role="group" aria-label={label}>{children}</div>}
+    </div>
   );
 }

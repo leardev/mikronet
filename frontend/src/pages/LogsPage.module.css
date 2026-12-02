@@ -43,7 +43,8 @@
 }
 
 .logContainer {
-  max-height: calc(100vh - 320px);
+  /* Fills the window below the toolbar instead of leaving empty space under a fixed-height box */
+  height: calc(100dvh - 330px);
   min-height: 400px;
   overflow-y: auto;
   font-family: var(--font-mono);
@@ -81,8 +82,8 @@
 
 .logTopics {
   white-space: nowrap;
-  min-width: 100px;
-  max-width: 160px;
+  /* One fixed width, so messages start in the same column whatever the topics */
+  width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   flex-shrink: 0;
@@ -120,8 +121,13 @@
   }
 
   .logTopics {
-    min-width: unset;
-    max-width: unset;
+    width: auto;
+  }
+
+  /* Phones: the page scrolls; the log box keeps a sensible height */
+  .logContainer {
+    height: auto;
+    max-height: calc(100dvh - 260px);
   }
 
   .topicFilters {

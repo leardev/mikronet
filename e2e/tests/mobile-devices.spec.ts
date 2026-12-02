@@ -1,4 +1,4 @@
-import { test, expect, dialog, deviceId, expectNoHorizontalOverflow, listRows, navigateMobile, navigateTo, openSettingsTab, rowButton, sheet, tableRows } from './fixtures';
+import { test, expect, dialog, deviceId, expectNoHorizontalOverflow, listRows, navigateMobile, navigateTo, rowButton, sheet, tableRows } from './fixtures';
 
 test('devices list fits the phone', async ({ page }) => {
   await navigateMobile(page, 'Devices');
@@ -52,7 +52,7 @@ test('vpn: rows expand to show the hidden columns', async ({ page }) => {
 });
 
 test('add RouterOS dialog scrolls and keeps its footer reachable', async ({ page }) => {
-  await openSettingsTab(page, 'Devices');
+  await navigateTo(page, '/devices');
   await page.getByRole('button', { name: 'Add Device' }).click();
   await page.getByRole('button', { name: 'RouterOS', exact: true }).click();
   const d = dialog(page, 'Add RouterOS Device');

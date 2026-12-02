@@ -384,8 +384,9 @@ export function DnsPage() {
                         <span className={styles.rankNum}>{i + 1}</span>
                         <ClientIcon ip={c.clientIp} hostname={clientNames[c.clientIp]} size={14} />
                         <div className={styles.rankInfo}>
-                          <div className={`${styles.rankName} mono`}>{c.clientIp}{clientNames[c.clientIp] && <><span className={styles.clientNameSep}>·</span><span className={styles.clientName}>{clientNames[c.clientIp]}</span></>}</div>
-                          <div className={styles.rankMeta}>{c.domainCount} domain{c.domainCount !== 1 ? 's' : ''}{extra > 0 && <> · +{extra} address{extra !== 1 ? 'es' : ''}</>} · {formatRelative(c.lastSeen)}</div>
+                          {/* The name leads, as everywhere else; the address moves to the second line */}
+                          <div className={clientNames[c.clientIp] ? styles.rankName : `${styles.rankName} mono`}>{clientNames[c.clientIp] ?? c.clientIp}</div>
+                          <div className={styles.rankMeta}>{clientNames[c.clientIp] && <><span className="mono">{c.clientIp}</span> · </>}{c.domainCount} domain{c.domainCount !== 1 ? 's' : ''}{extra > 0 && <> · +{extra} address{extra !== 1 ? 'es' : ''}</>} · {formatRelative(c.lastSeen)}</div>
                         </div>
                         <div className={styles.rankBar}>
                           <div className={styles.rankBarFill} style={{ width: `${Math.round((c.queryCount / maxClientCount) * 100)}%` }} />

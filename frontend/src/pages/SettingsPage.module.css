@@ -800,3 +800,9 @@
 .instanceRow > :first-child {
   flex: 1;
 }
+
+.unifiCardActions {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: auto;
+}

@@ -1,10 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { mdiServerNetwork, mdiMagnify, mdiCloseCircle, mdiAlert, mdiLockOpenVariant, mdiCog } from '@mdi/js';
-import { OverflowMenuItem, OverflowPortal } from '../components/HeaderOverflow';
+import { mdiServerNetwork, mdiMagnify, mdiCloseCircle, mdiAlert, mdiLockOpenVariant, mdiPencil, mdiDelete } from '@mdi/js';
 import { api, type DeviceDto } from '../api';
-import { Card, Button, EmptyState, SearchInput, FilterChip, SkeletonTable, StatusBadge, DeviceTypeIcon } from '../components/ui';
+import { Card, Button, IconButton, EmptyState, SearchInput, FilterChip, SkeletonTable, StatusBadge, DeviceTypeIcon } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { SortableHeader } from '../components/SortableHeader';
@@ -12,9 +11,11 @@ import { MdiIcon } from '../components/MdiIcon';
 import { useUrlState } from '../hooks/useUrlState';
 import { formatPercent, formatUptime, compareSortValues } from '../utils';
 import {
-  CONNECTION_META, ISSUES_CELL_META, SEVERITY_RANK, connectionState, connectionTooltip, issuesCell, isRouterOs,
+  CONNECTION_META, SEVERITY_RANK, connectionState, issuesCell, isRouterOs,
 } from '../components/device/deviceInsights';
 import { useIsAdmin } from '../components/device/shared';
+import { ConnectionCell, IssuesCell } from '../components/device/DeviceCells';
+import { DeviceManagementProvider, useDeviceManagement } from '../components/device/DeviceManagement';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { MobileList, MobileListRow, MobileSortBar, Facts } from '../components/MobileList';
 import styles from '../components/device/device.module.css';
@@ -39,23 +40,6 @@ function sortValue(d: DeviceDto, key: SortKey): string | number {
 const isUnencrypted = (d: DeviceDto) => isRouterOs(d.deviceType) && ['plaintext', 'cert_changed', 'tls_error'].includes(connectionState(d));
 const hasIssues = (d: DeviceDto) => d.issues.worst !== null && d.insightsState === 'ok';
 
-export function IssuesCell({ device, iconOnly }: { device: DeviceDto; iconOnly?: boolean }) {
-  const cell = issuesCell(device);
-  const m = ISSUES_CELL_META[cell];
-  const extra = device.issues.count > 1 ? ` +${device.issues.count - 1}` : '';
-  const text = (cell === 'critical' || cell === 'warning') && device.issues.top && !iconOnly
-    ? `${m.text} · ${device.issues.top.title}${extra}`
-    : m.text;
-  const title = cell === 'na' ? `Insights aren't available for ${device.deviceType.replace(/([a-z])([A-Z])/g, '$1 $2')}` : device.issues.top?.title;
-  return <StatusBadge status={text} variant={m.variant} icon={m.icon} title={title} />;
-}
-
-export function ConnectionCell({ device, iconOnly }: { device: DeviceDto; iconOnly?: boolean }) {
-  const state = connectionState(device);
-  const m = CONNECTION_META[state];
-  return <StatusBadge status={m.text} variant={m.variant} icon={m.icon} title={connectionTooltip(device, state)} iconOnly={iconOnly} />;
-}
-
 const MOBILE_SORT_OPTIONS: readonly { id: SortKey; label: string }[] = [
   { id: 'issues', label: 'Issues' },
   { id: 'name', label: 'Name' },
@@ -66,8 +50,14 @@ const MOBILE_SORT_OPTIONS: readonly { id: SortKey; label: string }[] = [
   { id: 'uptime', label: 'Uptime' },
 ];
 
+/** Devices with their issues and connection security; admins also add, edit and delete them here. */
 export function DevicesPage() {
   const isAdmin = useIsAdmin();
+  return isAdmin ? <DeviceManagementProvider><DevicesView /></DeviceManagementProvider> : <DevicesView />;
+}
+
+function DevicesView() {
+  const manage = useDeviceManagement();
   const isMobile = useIsMobile();
   const navigate = useNavigate();
   const { data: devices, isLoading, error, refetch } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices, refetchInterval: 5_000 });
@@ -107,14 +97,11 @@ export function DevicesPage() {
     <div className={styles.page}>
       <PageHeader title="Devices" icon={mdiServerNetwork} subtitle="Devices, issues and connection security">
         <SearchInput value={search} onChange={setSearch} placeholder="Search devices…" aria-label="Search devices" />
-        {isAdmin && (
-          <OverflowPortal
-            menu={<OverflowMenuItem icon={mdiCog} label="Manage devices" onClick={() => navigate('/settings')} />}
-            inline={<Button variant="secondary" size="small" onClick={() => navigate('/settings')}>Manage devices</Button>}
-          />
-        )}
         <RefreshButton queryKeys={['devices']} />
+        {manage?.addButton}
       </PageHeader>
+
+      {manage?.notices}
 
       {devices && devices.length > 0 && (
         <div className={styles.chips} role="group" aria-label="Filter devices">
@@ -138,7 +125,7 @@ export function DevicesPage() {
           </EmptyState>
         ) : !devices || devices.length === 0 ? (
           <EmptyState icon={<MdiIcon path={mdiServerNetwork} size={24} />} title="No devices yet" description="Add a RouterOS, SwitchOS or TP-Link device, or connect a UniFi controller.">
-            {isAdmin && <Button size="small" onClick={() => navigate('/settings')}>Add a device</Button>}
+            {manage?.addButton}
           </EmptyState>
         ) : rows.length === 0 ? (
           <EmptyState icon={<MdiIcon path={mdiMagnify} size={24} />} title="No devices match" description="Try another search or filter.">
@@ -179,6 +166,7 @@ export function DevicesPage() {
                   {header('Firmware', 'firmware', `${styles.hideMobile} ${styles.hideTablet}`)}
                   {header('CPU', 'cpu', `${styles.hideMobile} ${styles.hideTablet}`, 'right')}
                   {header('Uptime', 'uptime', styles.hideMobile)}
+                  {manage && <th className={styles.colActions}><span className="sr-only">Actions</span></th>}
                 </tr>
               </thead>
               <tbody>
@@ -198,12 +186,29 @@ export function DevicesPage() {
                         </span>
                       </td>
                       <td><span className={styles.hideMobile}><IssuesCell device={d} /></span><span className={styles.phoneOnly}><IssuesCell device={d} iconOnly /></span></td>
-                      <td><span className={styles.hideMobile}><ConnectionCell device={d} /></span><span className={styles.phoneOnly}><ConnectionCell device={d} iconOnly /></span></td>
+                      <td>
+                        {manage && connectionState(d) === 'cert_changed' ? (
+                          // Polling stays stopped until an admin reviews the new certificate
+                          <button type="button" className={styles.connButton} onClick={e => { e.stopPropagation(); manage.reviewCertificate(d); }} aria-label={`Cert changed: review certificate for ${d.name}`}>
+                            <ConnectionCell device={d} />
+                          </button>
+                        ) : <><span className={styles.hideMobile}><ConnectionCell device={d} /></span><span className={styles.phoneOnly}><ConnectionCell device={d} iconOnly /></span></>}
+                      </td>
                       <td className={`mono ${styles.hideMobile}`}>{d.host || '—'}</td>
                       <td className={`${styles.hideMobile} ${styles.hideTablet}`} title={d.model ?? ''}>{d.model ?? '—'}</td>
                       <td className={`${styles.hideMobile} ${styles.hideTablet}`}>{d.firmwareVersion ?? '—'}</td>
                       <td className={`${styles.right} ${styles.hideMobile} ${styles.hideTablet}`}>{formatPercent(d.cpuUsage)}</td>
                       <td className={styles.hideMobile}>{formatUptime(d.uptimeSeconds)}</td>
+                      {manage && (
+                        <td className={styles.colActions} onClick={e => e.stopPropagation()}>
+                          {linkable && (
+                            <span className={styles.rowActions}>
+                              <IconButton icon={mdiPencil} label={`Edit ${d.name}`} onClick={() => manage.openEdit(d)} />
+                              <IconButton icon={mdiDelete} label={`Delete ${d.name}`} danger onClick={() => manage.remove(d)} />
+                            </span>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -212,6 +217,8 @@ export function DevicesPage() {
           </div>
         )}
       </Card>
+
+      {manage?.unifiCard}
     </div>
   );
 }

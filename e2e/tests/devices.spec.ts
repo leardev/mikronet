@@ -274,7 +274,7 @@ test.describe('dashboard', () => {
 
   test('the devices table links to device pages', async ({ page }) => {
     await navigateTo(page, '/');
-    await page.locator('main table').getByRole('link', { name: 'Core Switch' }).click();
+    await page.locator('main [class*="_deviceTile_"]').filter({ hasText: 'Core Switch' }).click();
     await expect(page.locator('main h1')).toHaveText('Core Switch');
   });
 });

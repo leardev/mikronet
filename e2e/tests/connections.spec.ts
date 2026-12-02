@@ -12,6 +12,14 @@ async function rowCount(page: Page): Promise<number> {
   return tableRows(page).count();
 }
 
+/** Opens the "More filters" panel (protocols, ports, ASN, countries, keep-closed, switches) unless it's open. */
+async function moreFilters(page: Page): Promise<void> {
+  const button = page.getByRole('button', { name: /^More filters/ });
+  if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
+}
+
+const SECONDARY = new Set(['Protocols', 'ASN', 'Countries']);
+
 test('each filter dropdown narrows the table and writes the URL; Clear all resets it', async ({ page }) => {
   const total = await rowCount(page);
   const filters: [label: string, option: RegExp, param: string][] = [
@@ -22,6 +30,7 @@ test('each filter dropdown narrows the table and writes the URL; Clear all reset
     ['Countries', /United States/, 'country'],
   ];
   for (const [label, option, param] of filters) {
+    if (SECONDARY.has(label)) await moreFilters(page);
     const panel = await openDropdown(page, label);
     await panel.locator('label').filter({ hasText: option }).first().click();
     await expect(page).toHaveURL(new RegExp(`[?&]${param}=`));
@@ -45,6 +54,7 @@ test('destination and port filters, then Clear filters', async ({ page }) => {
   await page.getByRole('searchbox', { name: 'Destination IP or host' }).fill('1.1.1.1');
   await expect(page).toHaveURL(/destination=1\.1\.1\.1/);
   await expect.poll(() => rowCount(page)).toBeLessThan(total);
+  await moreFilters(page);
   await page.getByRole('spinbutton', { name: 'Destination port' }).fill('443');
   await expect(page).toHaveURL(/dstPort=443/);
   await page.getByRole('spinbutton', { name: 'Source port' }).fill('40000');
@@ -55,6 +65,7 @@ test('destination and port filters, then Clear filters', async ({ page }) => {
 });
 
 test('port steppers change the port filter', async ({ page }) => {
+  await moreFilters(page);
   const dst = page.getByRole('spinbutton', { name: 'Destination port' });
   await dst.fill('442');
   await dst.locator('xpath=..').getByRole('button', { name: 'Increase' }).click();
@@ -64,6 +75,7 @@ test('port steppers change the port filter', async ({ page }) => {
 });
 
 test('keep-closed limit and the only-transferring / only-new / only-flagged switches', async ({ page }) => {
+  await moreFilters(page);
   const keepClosed = page.getByRole('combobox', { name: 'Keep closed' });
   for (const option of ['Hide', '15s', '1m', '5m', '30s']) {
     await keepClosed.selectOption({ label: option });
@@ -82,6 +94,9 @@ test('keep-closed limit and the only-transferring / only-new / only-flagged swit
   }
   // The demo feed has flagged flows (DoH, DNS bypass): only-flagged keeps them
   await page.getByRole('checkbox', { name: 'Only flagged' }).click();
+  // The active filter shows as a chip while the panel is closed
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Remove filter Only flagged' })).toBeVisible();
   await expect(tableRows(page).first()).toBeVisible();
   await expect(page.getByRole('button', { name: /^Why was this flagged\?/ }).first()).toBeVisible();
 });
@@ -118,7 +133,10 @@ test('hovering the classification and flag buttons explains them', async ({ page
   await expect(page.locator('[class*="_classifyPopover_"]').last()).toContainText(/[a-z]+-[a-z]+.*Open incident/);
 });
 
-test('insights: collapse, ranking metric, breakdown filters and detections', async ({ page }) => {
+test('insights tab: ranking metric, breakdown filters and detections', async ({ page }) => {
+  await page.getByRole('tab', { name: /^Insights/ }).click();
+  await expect(page).toHaveURL(/view=insights/);
+  await expect(page.locator('main table')).toHaveCount(0);
   const insights = page.getByRole('region', { name: 'Connection insights' });
   for (const metric of ['Volume', 'Conns', 'Rate']) {
     const radio = insights.getByRole('radio', { name: metric });
@@ -139,18 +157,15 @@ test('insights: collapse, ranking metric, breakdown filters and detections', asy
   await expect(insights.getByRole('button', { name: 'Show fewer' })).toBeVisible();
   await insights.getByRole('button', { name: 'Show fewer' }).click();
 
-  // A detection replaces the filters with its own situation
+  // A detection replaces the filters with its own situation and shows the matching flows
   await insights.getByRole('list').first().getByRole('button').first().click();
   await expect(page).toHaveURL(/client=/);
-
-  const toggle = insights.getByRole('button', { name: 'Insights' });
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('tab', { name: /^Flows/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(tableRows(page).first()).toBeVisible();
 });
 
 test('a detection links to its recorded incident', async ({ page }) => {
+  await page.getByRole('tab', { name: /^Insights/ }).click();
   await page.getByRole('region', { name: 'Connection insights' }).getByRole('link', { name: 'Open the recorded incident' }).first().click();
   await expect(page).toHaveURL(/\/security\?incident=\d+/);
   await expect(page.getByRole('heading', { level: 1, name: 'Security' })).toBeVisible();

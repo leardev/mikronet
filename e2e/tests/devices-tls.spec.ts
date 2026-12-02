@@ -1,16 +1,16 @@
 import { test, expect, dialog, deviceId, navigateTo, openSettingsTab, tableRows } from './fixtures';
 
-// Encrypted API connection (Settings → Devices), monitoring thresholds and alert rules.
+// Encrypted API connection (device management on the Devices page), monitoring thresholds and alert rules.
 
 async function openAddRouterOs(page: import('@playwright/test').Page) {
-  await openSettingsTab(page, 'Devices');
+  await navigateTo(page, '/devices');
   await page.getByRole('button', { name: 'Add Device' }).click();
   await page.getByRole('button', { name: 'RouterOS', exact: true }).click();
   return dialog(page, 'Add RouterOS Device');
 }
 
 test('connection column, certificate banner and review dialog', async ({ page }) => {
-  await openSettingsTab(page, 'Devices');
+  await navigateTo(page, '/devices');
   await expect(tableRows(page).filter({ hasText: 'Core Switch' })).toContainText('Unencrypted');
   await expect(tableRows(page).filter({ hasText: 'Main Router' })).toContainText('TLS · pinned');
   const banner = page.locator('main').getByRole('alert').filter({ hasText: 'Certificate changed on Office Switch' });

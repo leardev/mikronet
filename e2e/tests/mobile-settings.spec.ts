@@ -39,13 +39,15 @@ test('switches between tabs', async ({ page }) => {
   }
 });
 
-test('Devices tab shows the device list', async ({ page }) => {
-  if ((await getTab(page, 'Devices').count()) > 0) await selectTab(page, 'Devices');
-  expect((await page.locator('main').textContent()) ?? '').toContain('Main Router');
+test('devices are managed on the Devices page', async ({ page }) => {
+  await expect(getTab(page, 'Devices')).toHaveCount(0);
+  await navigateTo(page, '/devices');
+  await expect(page.locator('main')).toContainText('Main Router');
+  await expect(page.getByRole('button', { name: 'Add Device' })).toBeVisible();
 });
 
-test('Devices tab opens the add device modal', async ({ page }) => {
-  if ((await getTab(page, 'Devices').count()) > 0) await selectTab(page, 'Devices');
+test('the Devices page opens the add device modal', async ({ page }) => {
+  await navigateTo(page, '/devices');
 
   const addButton = page.locator('button').filter({ hasText: /add/i });
   if ((await addButton.count()) === 0) return;
@@ -84,7 +86,7 @@ for (const tab of ['General', 'Modules', 'Authentication', 'Alerts', 'Audit Log'
 }
 
 test('UniFi controller dialog fits the screen', async ({ page }) => {
-  await selectTab(page, 'Devices');
+  await navigateTo(page, '/devices');
   await page.getByRole('button', { name: 'Add Device' }).click();
   await page.getByRole('button', { name: 'UniFi Controller' }).click();
   await expect(page.getByRole('dialog', { name: 'Add UniFi Controller' })).toBeVisible();

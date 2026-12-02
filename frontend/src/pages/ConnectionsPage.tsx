@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { api, type ActiveConnectionDto, type ClassificationExplainDto } from '../api';
-import { Card, EmptyState, SkeletonTable, NumberStepper, SearchInput, Button, Select } from '../components/ui';
+import { Card, EmptyState, SkeletonTable, NumberStepper, SearchInput, Button, Select, Tabs, StatCard } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiEarth, mdiFlagOffOutline, mdiBug, mdiAlert, mdiAlertOctagon, mdiInformationOutline, mdiClose } from '@mdi/js';
 import { AppIcon, FaviconImg, AsnIcon, isProtocolIcon } from '../components/AppIcons';
@@ -19,7 +19,7 @@ import { ColumnPicker } from '../components/ColumnPicker';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useUrlState, useUrlArrayState, useSetUrlState } from '../hooks/useUrlState';
 import { ConnectionInsights } from '../components/connections/ConnectionInsights';
-import { MobileList, MobileListRow, MobileSortBar, MobileFilters, Facts } from '../components/MobileList';
+import { MobileList, MobileListRow, MobileSortBar, MobileFilters, FilterPopover, Facts } from '../components/MobileList';
 import { useIsMobile } from '../hooks/useIsMobile';
 import {
   advanceTracking,
@@ -167,6 +167,9 @@ const MOBILE_SORT_OPTIONS: readonly { id: SortKey; label: string }[] = [
 
 export function ConnectionsPage() {
   const isMobile = useIsMobile();
+  // Desktop: the flow table and the insights are separate tabs, so the table isn't buried under the charts
+  const [viewParam, setView] = useUrlState<'flows' | 'insights'>('view', 'flows');
+  const view = isMobile ? 'flows' : viewParam ?? 'flows';
   const [sortKey, setSortKey] = useState<SortKey>('rate');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [clientFilter, setClientFilter] = useUrlArrayState('client');
@@ -418,6 +421,7 @@ export function ConnectionsPage() {
     // A detection describes one specific situation, so it replaces the current filters
     setUrlState({
       ...CLEARED_FILTERS,
+      view: null,
       client: d.filter.client ?? null,
       dstPort: d.filter.dstPort !== undefined ? String(d.filter.dstPort) : null,
       destination: d.filter.destination ?? null,
@@ -461,6 +465,57 @@ export function ConnectionsPage() {
     return visibleWidthIndexes.map(i => colWidths[i] + (FLEX_COLUMNS.includes(i) ? share : 0));
   }, [visibleWidthIndexes, colWidths, tableWidth, minTableWidth]);
 
+  const primaryFilters = <>
+    <FilterCombobox label="Clients" options={clients} selected={clientFilter} onChange={setClientFilter} />
+    <FilterCombobox label="Applications" options={applications} selected={applicationFilter} onChange={setApplicationFilter} />
+  </>;
+
+  const secondaryFilters = <>
+    <FilterCombobox label="Protocols" options={protocols} selected={protocolFilter} onChange={setProtocolFilter} />
+    <NumberStepper
+      className={styles.portStepper}
+      size="small"
+      min={0}
+      max={65535}
+      placeholder="Src port"
+      value={srcPortFilter ? Number(srcPortFilter) : ''}
+      onChange={v => setSrcPortFilter(v === '' ? null : String(v))}
+      aria-label="Source port"
+    />
+    <NumberStepper
+      className={styles.portStepper}
+      size="small"
+      min={0}
+      max={65535}
+      placeholder="Dst port"
+      value={dstPortFilter ? Number(dstPortFilter) : ''}
+      onChange={v => setDstPortFilter(v === '' ? null : String(v))}
+      aria-label="Destination port"
+    />
+    <FilterCombobox label="ASN" options={asns} selected={asnFilter} onChange={setAsnFilter} />
+    <FilterCombobox label="Countries" options={countries} selected={countryFilter} onChange={setCountryFilter} />
+    <label className={styles.idleLabel}>
+      Keep closed
+      <Select size="small" className={styles.filterSelect} value={closedLimit ?? DEFAULT_CLOSED_LIMIT} onChange={e => setClosedLimit(e.target.value)}>
+        {CLOSED_LIMITS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </Select>
+    </label>
+    <label className={styles.idleLabel}>
+      <input type="checkbox" checked={!!hideIdle} onChange={e => setHideIdle(e.target.checked ? '1' : null)} />
+      Only transferring
+    </label>
+    <label className={styles.idleLabel} title="Client → destination pairs that appeared in the last minute">
+      <input type="checkbox" checked={!!onlyNew} onChange={e => setOnlyNew(e.target.checked ? '1' : null)} />
+      Only new
+    </label>
+    <label className={styles.idleLabel} title="Flows that triggered a detection">
+      <input type="checkbox" checked={!!onlyFlagged} onChange={e => setOnlyFlagged(e.target.checked ? '1' : null)} />
+      Only flagged
+    </label>
+  </>;
+
+  const secondaryFilterCount = [protocolFilter.size > 0, !!srcPortFilter, !!dstPortFilter, asnFilter.size > 0, countryFilter.size > 0, !!hideIdle, !!onlyNew, !!onlyFlagged].filter(Boolean).length;
+
   const destinationSearch = (
     <SearchInput
       className={styles.destinationInput}
@@ -482,70 +537,33 @@ export function ConnectionsPage() {
       </PageHeader>
 
       <div className={styles.filters}>
-        {isMobile && destinationSearch}
-        <MobileFilters count={activeFilterChips.length} onReset={clearFilters}>
-        <FilterCombobox label="Clients" options={clients} selected={clientFilter} onChange={setClientFilter} />
-        <FilterCombobox label="Protocols" options={protocols} selected={protocolFilter} onChange={setProtocolFilter} />
-        <FilterCombobox label="Applications" options={applications} selected={applicationFilter} onChange={setApplicationFilter} />
-        {!isMobile && destinationSearch}
-        <NumberStepper
-          className={styles.portStepper}
-          size="small"
-          min={0}
-          max={65535}
-          placeholder="Src port"
-          value={srcPortFilter ? Number(srcPortFilter) : ''}
-          onChange={v => setSrcPortFilter(v === '' ? null : String(v))}
-          aria-label="Source port"
-        />
-        <NumberStepper
-          className={styles.portStepper}
-          size="small"
-          min={0}
-          max={65535}
-          placeholder="Dst port"
-          value={dstPortFilter ? Number(dstPortFilter) : ''}
-          onChange={v => setDstPortFilter(v === '' ? null : String(v))}
-          aria-label="Destination port"
-        />
-        <FilterCombobox label="ASN" options={asns} selected={asnFilter} onChange={setAsnFilter} />
-        <FilterCombobox label="Countries" options={countries} selected={countryFilter} onChange={setCountryFilter} />
-        <label className={styles.idleLabel}>
-          Keep closed
-          <Select size="small" className={styles.filterSelect} value={closedLimit ?? DEFAULT_CLOSED_LIMIT} onChange={e => setClosedLimit(e.target.value)}>
-            {CLOSED_LIMITS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </Select>
-        </label>
-        <label className={styles.idleLabel}>
-          <input type="checkbox" checked={!!hideIdle} onChange={e => setHideIdle(e.target.checked ? '1' : null)} />
-          Only transferring
-        </label>
-        <label className={styles.idleLabel} title="Client → destination pairs that appeared in the last minute">
-          <input type="checkbox" checked={!!onlyNew} onChange={e => setOnlyNew(e.target.checked ? '1' : null)} />
-          Only new
-        </label>
-        <label className={styles.idleLabel} title="Flows that triggered a detection">
-          <input type="checkbox" checked={!!onlyFlagged} onChange={e => setOnlyFlagged(e.target.checked ? '1' : null)} />
-          Only flagged
-        </label>
-        {hasFilters && !isMobile && (
-          <Button variant="secondary" size="small" onClick={clearFilters}>Clear filters</Button>
-        )}
-        {!isMobile && (
-          <ColumnPicker
-            columns={COLUMNS}
-            visible={visibleColumns}
-            onChange={next => {
-              // Sorting by a column you can no longer see is confusing — fall back to the default.
-              if (!next.has(sortKey)) { setSortKey('rate'); setSortDir('desc'); }
-              setVisibleColumns(next);
-            }}
-          />
-        )}
-        </MobileFilters>
+        {isMobile ? <>
+          {destinationSearch}
+          <MobileFilters count={activeFilterChips.length} onReset={clearFilters}>
+            {primaryFilters}
+            {secondaryFilters}
+          </MobileFilters>
+        </> : <>
+          {primaryFilters}
+          {destinationSearch}
+          <FilterPopover count={secondaryFilterCount}>{secondaryFilters}</FilterPopover>
+          {hasFilters && <Button variant="secondary" size="small" onClick={clearFilters}>Clear filters</Button>}
+          <span className={styles.filtersSpacer} />
+          {view === 'flows' && (
+            <ColumnPicker
+              columns={COLUMNS}
+              visible={visibleColumns}
+              onChange={next => {
+                // Sorting by a column you can no longer see is confusing — fall back to the default.
+                if (!next.has(sortKey)) { setSortKey('rate'); setSortDir('desc'); }
+                setVisibleColumns(next);
+              }}
+            />
+          )}
+        </>}
       </div>
 
-      {isMobile && activeFilterChips.length > 0 && (
+      {activeFilterChips.length > 0 && (
         <div className={styles.activeChips}>
           {activeFilterChips.map(chip => (
             <button key={chip.label} type="button" className={styles.activeChip} onClick={chip.clear} aria-label={`Remove filter ${chip.label}`}>
@@ -557,30 +575,27 @@ export function ConnectionsPage() {
       )}
 
       <div className={`${styles.stats} stat-strip`}>
-        <div className={styles.statItem}>
-          <span className={styles.statValue}>{totals.connections.toLocaleString()}</span>
-          <span className={styles.statLabel}>Connections</span>
-        </div>
-        <div className={styles.statItem}>
-          <span className={styles.statValue}>{sorted.length.toLocaleString()}</span>
-          <span className={styles.statLabel}>Flows</span>
-        </div>
-        <div className={styles.statItem}>
-          <span className={styles.statValue}>{totals.clients.toLocaleString()}</span>
-          <span className={styles.statLabel}>Clients</span>
-        </div>
-        <div className={styles.statItem}>
-          <span className={`${styles.statValue} ${styles.download}`}>{formatBitsPerSec(totals.rxRate)}</span>
-          <span className={styles.statLabel}>Download</span>
-        </div>
-        <div className={styles.statItem}>
-          <span className={`${styles.statValue} ${styles.upload}`}>{formatBitsPerSec(totals.txRate)}</span>
-          <span className={styles.statLabel}>Upload</span>
-        </div>
+        <StatCard label="Connections" value={totals.connections.toLocaleString()} />
+        <StatCard label="Flows" value={sorted.length.toLocaleString()} />
+        <StatCard label="Clients" value={totals.clients.toLocaleString()} />
+        <StatCard label="Download" value={<span className={styles.download}>{formatBitsPerSec(totals.rxRate)}</span>} />
+        <StatCard label="Upload" value={<span className={styles.upload}>{formatBitsPerSec(totals.txRate)}</span>} />
       </div>
 
-      {!isLoading && (
+      {!isMobile && (
+        <Tabs
+          value={view}
+          onChange={setView}
+          items={[
+            { id: 'flows', label: 'Flows', count: sorted.length },
+            { id: 'insights', label: 'Insights', count: detections.length, tone: detections.some(d => d.severity === 'critical') ? 'error' : undefined },
+          ]}
+        />
+      )}
+
+      {!isLoading && (isMobile || view === 'insights') && (
       <ConnectionInsights
+        alwaysOpen={!isMobile}
         rows={filtered}
         history={tracking.history}
         detections={detections}
@@ -595,6 +610,7 @@ export function ConnectionsPage() {
       />
       )}
 
+      {view === 'flows' && (
       <div ref={tableRef} className={styles.tableAnchor}>
       <Card>
         {isLoading ? (
@@ -674,6 +690,7 @@ export function ConnectionsPage() {
         )}
       </Card>
       </div>
+      )}
     </div>
   );
 }

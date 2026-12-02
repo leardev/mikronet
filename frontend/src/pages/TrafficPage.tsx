@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type TrafficByClientDto, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
-import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable, SearchInput, Tabs } from '../components/ui';
+import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable, SearchInput, Tabs, SegmentedControl } from '../components/ui';
 import { PortProtocolBadge } from '../components/PortProtocolBadge';
 import { formatBytes, formatShare, compareSortValues } from '../utils';
 import { getDomainCategory } from '../domainCategories';
@@ -139,6 +139,8 @@ export function TrafficPage() {
     else detail.open({ app, tab: null });
   }, [detail]);
   const [detailExpanded, setDetailExpanded] = useState(false);
+  // The bubble chart is another view of the same list, so the detail panel stays beside it
+  const [appView, setAppView] = useState<'list' | 'bubbles'>('list');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [hours, setHours] = useTimeRange();
@@ -324,65 +326,70 @@ export function TrafficPage() {
             </Card>
           </div>
 
-          <Card title={`Bandwidth Timeline (${formatTimeRange(hours)})`}>
-            <TrafficTimeline hours={hours} externalOnly={externalOnly} />
-          </Card>
-
-          <Card title={`Top Applications (${formatTimeRange(hours)})`}>
-            <div ref={cloudRef} className={styles.bubbleCloud} style={{ height: cloudHeight }}>
-              {bubbles.map((b) => (
-                <div
-                  key={b.name}
-                  className={`${styles.bubble} ${selectedApp === b.name ? styles.bubbleSelected : ''}`}
-                  style={{
-                    left: b.x - b.r,
-                    top: b.y - b.r,
-                    width: b.r * 2,
-                    height: b.r * 2,
-                    background: `radial-gradient(circle at 40% 38%, ${b.color}30, ${b.color}0d)`,
-                    borderColor: selectedApp === b.name ? '#f0f1f2' : `${b.color}50`,
-                    boxShadow: selectedApp === b.name ? `0 0 16px ${b.color}50` : 'none',
-                  }}
-                  onClick={() => selectApp(selectedApp === b.name ? null : b.name)}
-                  onMouseEnter={() => setHoveredBubble(b.name)}
-                  onMouseLeave={() => setHoveredBubble(null)}
-                >
-                  <AppIcon name={b.name} size={Math.max(16, Math.round(b.r * 0.52))} />
-                  {b.r >= 26 && <span className={styles.bubbleName}>{b.name}</span>}
-                  {b.r >= 40 && <span className={styles.bubblePercent}>{formatShare(b.percentage, b.total)}</span>}
-                </div>
-              ))}
-              {hoveredBubble && (() => {
-                const b = bubbles.find(b => b.name === hoveredBubble);
-                if (!b) return null;
-                const flipX = b.x + b.r + 180 > cloudWidth;
-                return (
-                  <div
-                    className={styles.bubbleTooltip}
-                    style={{
-                      left: flipX ? b.x - b.r - 12 : b.x + b.r + 12,
-                      top: b.y - 30,
-                      transform: flipX ? 'translateX(-100%)' : undefined,
-                    }}
-                  >
-                    <div className={styles.bubbleTooltipName}>
-                      <span className={styles.bubbleTooltipDot} style={{ background: b.color }} />
-                      {b.name}
-                    </div>
-                    <div className={styles.bubbleTooltipRow}>
-                      <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} /> {formatBytes(b.rx)}</span>
-                      <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} /> {formatBytes(b.tx)}</span>
-                    </div>
-                    <div className={styles.bubbleTooltipTotal}>{formatBytes(b.total)} total ({formatShare(b.percentage, b.total)})</div>
-                  </div>
-                );
-              })()}
-            </div>
-          </Card>
-
           <div className={`${styles.splitLayout} ${detailExpanded ? styles.splitExpanded : ''}`}>
             <div className={styles.splitMain}>
-              <Card title="Application Breakdown">
+              <Card
+                title={`Applications (${formatTimeRange(hours)})`}
+                actions={
+                  <SegmentedControl
+                    aria-label="View"
+                    value={appView}
+                    onChange={setAppView}
+                    options={[{ value: 'list', label: 'List' }, { value: 'bubbles', label: 'Bubbles' }]}
+                  />
+                }
+              >
+                {appView === 'bubbles' ? (
+                <div ref={cloudRef} className={styles.bubbleCloud} style={{ height: cloudHeight }}>
+                  {bubbles.map((b) => (
+                    <div
+                      key={b.name}
+                      className={`${styles.bubble} ${selectedApp === b.name ? styles.bubbleSelected : ''}`}
+                      style={{
+                        left: b.x - b.r,
+                        top: b.y - b.r,
+                        width: b.r * 2,
+                        height: b.r * 2,
+                        background: `radial-gradient(circle at 40% 38%, ${b.color}30, ${b.color}0d)`,
+                        borderColor: selectedApp === b.name ? '#f0f1f2' : `${b.color}50`,
+                        boxShadow: selectedApp === b.name ? `0 0 16px ${b.color}50` : 'none',
+                      }}
+                      onClick={() => selectApp(selectedApp === b.name ? null : b.name)}
+                      onMouseEnter={() => setHoveredBubble(b.name)}
+                      onMouseLeave={() => setHoveredBubble(null)}
+                    >
+                      <AppIcon name={b.name} size={Math.max(16, Math.round(b.r * 0.52))} />
+                      {b.r >= 26 && <span className={styles.bubbleName}>{b.name}</span>}
+                      {b.r >= 40 && <span className={styles.bubblePercent}>{formatShare(b.percentage, b.total)}</span>}
+                    </div>
+                  ))}
+                  {hoveredBubble && (() => {
+                    const b = bubbles.find(b => b.name === hoveredBubble);
+                    if (!b) return null;
+                    const flipX = b.x + b.r + 180 > cloudWidth;
+                    return (
+                      <div
+                        className={styles.bubbleTooltip}
+                        style={{
+                          left: flipX ? b.x - b.r - 12 : b.x + b.r + 12,
+                          top: b.y - 30,
+                          transform: flipX ? 'translateX(-100%)' : undefined,
+                        }}
+                      >
+                        <div className={styles.bubbleTooltipName}>
+                          <span className={styles.bubbleTooltipDot} style={{ background: b.color }} />
+                          {b.name}
+                        </div>
+                        <div className={styles.bubbleTooltipRow}>
+                          <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} /> {formatBytes(b.rx)}</span>
+                          <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} /> {formatBytes(b.tx)}</span>
+                        </div>
+                        <div className={styles.bubbleTooltipTotal}>{formatBytes(b.total)} total ({formatShare(b.percentage, b.total)})</div>
+                      </div>
+                    );
+                  })()}
+                </div>
+                ) : <>
                 <SearchInput
                   className={styles.searchInput}
                   placeholder="Search by app, domain, IP, ASN, or client…"
@@ -457,6 +464,7 @@ export function TrafficPage() {
                   </table>
                 </div>
                 )}
+                </>}
               </Card>
             </div>
 
@@ -479,6 +487,10 @@ export function TrafficPage() {
               </div>
             )}
           </div>
+
+          <Card title={`Bandwidth Timeline (${formatTimeRange(hours)})`}>
+            <TrafficTimeline hours={hours} externalOnly={externalOnly} />
+          </Card>
         </>
       )}
     </div>

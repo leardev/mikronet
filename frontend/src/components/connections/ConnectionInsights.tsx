@@ -106,17 +106,20 @@ export interface ConnectionInsightsProps {
   onToggleCountry: (code: string) => void;
   onToggleAsn: (asn: string) => void;
   onSelectDetection: (d: Detection) => void;
+  /** Shown on its own tab: no collapse toggle */
+  alwaysOpen?: boolean;
 }
 
 export function ConnectionInsights(props: ConnectionInsightsProps) {
   const { rows, history, detections, newFlowCount } = props;
   // Collapsed by default on phones, where the charts would push the connection list far down
-  const [collapsed, setCollapsed] = useState(() => loadBool(COLLAPSE_STORAGE_KEY, window.matchMedia('(max-width: 767px)').matches));
+  const [storedCollapsed, setCollapsed] = useState(() => loadBool(COLLAPSE_STORAGE_KEY, window.matchMedia('(max-width: 767px)').matches));
+  const collapsed = !props.alwaysOpen && storedCollapsed;
   const [metric, setMetric] = useState<InsightMetric>(loadMetric);
 
   useEffect(() => {
-    try { localStorage.setItem(COLLAPSE_STORAGE_KEY, collapsed ? '1' : '0'); } catch { /* ignore */ }
-  }, [collapsed]);
+    try { localStorage.setItem(COLLAPSE_STORAGE_KEY, storedCollapsed ? '1' : '0'); } catch { /* ignore */ }
+  }, [storedCollapsed]);
   useEffect(() => {
     try { localStorage.setItem(METRIC_STORAGE_KEY, metric); } catch { /* ignore */ }
   }, [metric]);
@@ -132,15 +135,19 @@ export function ConnectionInsights(props: ConnectionInsightsProps) {
   return (
     <section className={styles.insights} aria-label="Connection insights">
       <div className={styles.header}>
-        <button
-          type="button"
-          className={styles.collapseBtn}
-          onClick={() => setCollapsed(c => !c)}
-          aria-expanded={!collapsed}
-        >
-          <MdiIcon path={collapsed ? mdiChevronRight : mdiChevronDown} size={16} />
+        {props.alwaysOpen ? (
           <span className={styles.headerTitle}>Insights</span>
-        </button>
+        ) : (
+          <button
+            type="button"
+            className={styles.collapseBtn}
+            onClick={() => setCollapsed(c => !c)}
+            aria-expanded={!collapsed}
+          >
+            <MdiIcon path={collapsed ? mdiChevronRight : mdiChevronDown} size={16} />
+            <span className={styles.headerTitle}>Insights</span>
+          </button>
+        )}
         <div className={styles.headerSummary}>
           {severityCounts.critical > 0 && <SeverityPill severity="critical" count={severityCounts.critical} />}
           {severityCounts.warning > 0 && <SeverityPill severity="warning" count={severityCounts.warning} />}

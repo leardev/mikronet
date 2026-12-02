@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import {
   test,
   expect,
+  deviceId,
   selectTab,
   expectAllFitViewport,
   expectFitsViewport,
@@ -102,15 +103,12 @@ test.describe('traffic app detail', () => {
 
 test.describe('settings detail', () => {
   test('device edit modal fits the viewport', async ({ page }) => {
-    await navigateTo(page, '/settings');
-    expect((await page.locator('main').textContent()) ?? '').toContain('Main Router');
-
-    const editButton = page.locator('button').filter({ hasText: /edit/i });
-    if ((await editButton.count()) > 0) {
-      await editButton.first().click();
-      const modal = page.locator("[class*='modal'], [role='dialog']");
-      if ((await modal.count()) > 0) await expectFitsViewport(page, modal.first(), 'Modal');
-    }
+    // Phones edit a device from its page, which deep-links to the Devices page's edit dialog
+    const id = await deviceId(page, 'Main Router');
+    await navigateTo(page, `/devices?edit=${id}`);
+    const modal = page.getByRole('dialog', { name: /Edit .* — Main Router/ });
+    await expect(modal).toBeVisible();
+    await expectFitsViewport(page, modal, 'Modal');
   });
 
   test('data retention purge confirmation fits', async ({ page }) => {
@@ -124,8 +122,7 @@ test.describe('settings detail', () => {
   });
 
   test('UniFi controller inputs use the available width', async ({ page }) => {
-    await navigateTo(page, '/settings');
-    await selectTab(page, 'Devices');
+    await navigateTo(page, '/devices');
     await page.getByRole('button', { name: 'Add Device' }).click();
     await page.getByRole('button', { name: 'UniFi Controller' }).click();
     const inputs = page.getByRole('dialog', { name: 'Add UniFi Controller' }).locator('input, select');

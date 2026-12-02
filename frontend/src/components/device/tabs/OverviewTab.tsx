@@ -103,7 +103,7 @@ export function OverviewTab({ device: d, issues: loadedIssues, onReviewCert }: {
       {routerOs && (
         <div className={ov.wide}>
           <Card title="Connection">
-            <ConnectionDetails device={d} isAdmin={isAdmin} onReviewCert={onReviewCert} onEdit={(tls) => navigate(`/settings?edit=${d.id}${tls ? '&tls=1' : ''}`)} conn={conn} />
+            <ConnectionDetails device={d} isAdmin={isAdmin} onReviewCert={onReviewCert} onEdit={(tls) => navigate(`/devices?edit=${d.id}${tls ? '&tls=1' : ''}`)} conn={conn} />
           </Card>
         </div>
       )}
@@ -112,7 +112,7 @@ export function OverviewTab({ device: d, issues: loadedIssues, onReviewCert }: {
         <div className={ov.wide}>
           <Card title="Collected data">
             {d.deviceType === 'RouterOsSwitch' && (
-              <Notice tone="info" className={ov.switchNotice} actions={isAdmin ? <Button variant="secondary" size="small" onClick={() => navigate(`/settings?edit=${d.id}`)}>Edit device</Button> : undefined}>
+              <Notice tone="info" className={ov.switchNotice} actions={isAdmin ? <Button variant="secondary" size="small" onClick={() => navigate(`/devices?edit=${d.id}`)}>Edit device</Button> : undefined}>
                 VPN, routing, queues and firewall aren't collected for devices added as Switch. Change Mode to Router in the device settings to collect them.
               </Notice>
             )}

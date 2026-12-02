@@ -12,7 +12,7 @@ import { HeaderActions } from '../components/HeaderOverflow';
 import { RefreshButton } from '../components/RefreshButton';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { formatUptime } from '../utils';
-import { ConnectionCell } from './DevicesPage';
+import { ConnectionCell } from '../components/device/DeviceCells';
 import { useIsAdmin } from '../components/device/shared';
 import { connectionState, errorCopy, formatDateTime, isRouterOs, TAB_OF_AREA } from '../components/device/deviceInsights';
 import { CertChangedModal } from '../components/device/CertChangedModal';
@@ -180,7 +180,7 @@ export function DevicePage() {
         </div>
         <div className={pageStyles.actions}>
           {isAdmin && device.source !== 'UniFi' && (
-            <Button variant="secondary" size="small" onClick={() => navigate(`/settings?edit=${device.id}`)}>Edit device</Button>
+            <Button variant="secondary" size="small" onClick={() => navigate(`/devices?edit=${device.id}`)}>Edit device</Button>
           )}
           {/* On mobile, Refresh goes into the top bar's menu */}
           <HeaderActions>
@@ -236,7 +236,7 @@ function DeviceErrorNotice({ device, isAdmin }: { device: DeviceDto; isAdmin: bo
     <Notice
       tone="error"
       title={copy.title}
-      actions={isAdmin ? <Button variant="secondary" size="small" onClick={() => navigate(`/settings?edit=${device.id}`)}>Edit connection</Button> : undefined}
+      actions={isAdmin ? <Button variant="secondary" size="small" onClick={() => navigate(`/devices?edit=${device.id}`)}>Edit connection</Button> : undefined}
     >
       {copy.body}
       {device.lastError && <code className={pageStyles.rawError}>{device.lastError.slice(0, 300)}</code>}

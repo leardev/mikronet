@@ -34,13 +34,9 @@
 
 /* ── Stats ── */
 .stats {
-  display: flex;
-  gap: 24px;
-  padding: 12px 16px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 16px;
 }
 
 .statItem {
@@ -70,6 +66,25 @@
 .tableWrap {
   overflow-x: auto;
   overflow-y: hidden;
+}
+
+/* Desktop: the table scrolls inside a viewport-high box, so its header row stays in view */
+@media (min-width: 768px) {
+  .tableWrap {
+    max-height: max(360px, calc(100dvh - 330px));
+    overflow-y: auto;
+  }
+
+  .table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg-elevated);
+  }
+}
+
+.filtersSpacer {
+  flex: 1;
 }
 
 .table {
@@ -407,21 +422,6 @@ tr:hover .debugBtn,
     order: 1;
   }
 
-  .stats {
-    gap: 8px;
-    padding: 0;
-    background: none;
-    border: none;
-  }
-
-  .statItem {
-    align-items: flex-start;
-    min-width: 0;
-    padding: 10px 12px;
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-lg);
-  }
 }
 
 /* Active filters as removable chips (mobile) */

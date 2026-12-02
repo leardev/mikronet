@@ -18,6 +18,26 @@
   border-color: var(--border-strong);
 }
 
+.statCardLink,
+.statCardLink:hover {
+  color: inherit;
+  text-decoration: none;
+}
+
+.statCardLink:hover {
+  background: var(--card-sheen), var(--bg-hover);
+}
+
+.statHint {
+  order: 4;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
 .statValue {
   order: 2;
   /* Shrinks with the tile so values like "642.2 Kbps" stay on one line */

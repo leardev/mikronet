@@ -106,6 +106,102 @@
   padding: 4px 10px 6px;
 }
 
+/* Sidebar sections */
+.navGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.navGroup + .navGroup {
+  margin-top: 12px;
+}
+
+.navDivider {
+  height: 1px;
+  margin: 2px 10px 6px;
+  background: var(--border-subtle);
+}
+
+.navLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.navBadge {
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
+/* Collapsed sidebar: a dot on the icon instead of a number */
+.navBadgeDot {
+  position: absolute;
+  top: 7px;
+  right: 10px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.navBadgeError {
+  color: #fff;
+  background: var(--color-error);
+}
+
+.navBadgeWarning {
+  color: #1a1306;
+  background: var(--color-warning);
+}
+
+/* Top-bar search (desktop) */
+.searchTrigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(420px, 50%);
+  height: 32px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-tertiary);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 120ms ease-out, color 120ms ease-out;
+}
+
+.searchTrigger:hover {
+  border-color: var(--border-strong);
+  color: var(--text-secondary);
+}
+
+.searchTriggerText {
+  flex: 1;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.searchKbd {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-default);
+  font-family: inherit;
+  font-size: 11px;
+}
+
 .navItem {
   position: relative;
   display: flex;

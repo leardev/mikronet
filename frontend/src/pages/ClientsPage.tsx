@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { api, type ClientDto, type ClientUpdateDto } from '../api';
-import { Card, EmptyState, Button, SourceBadge, SkeletonTable, Skeleton, SearchInput, Tabs, Select, LiveNumber } from '../components/ui';
+import { Card, StatCard, EmptyState, Button, SourceBadge, SkeletonTable, Skeleton, SearchInput, Tabs, Select, LiveNumber } from '../components/ui';
 import { PortProtocolBadge } from '../components/PortProtocolBadge';
 import { DeviceIcon, ALL_ICONS, effectiveIcon } from '../components/DeviceIcon';
 import { ClientIcon } from '../components/ClientIcon';
@@ -196,6 +196,8 @@ export function ClientsPage() {
   }
 
   const { widths: colWidths, startResize, activeCol } = useResizableColumns('clients-cols', [200, 120, 110, 130, 90, 90, 90, 90]);
+  // With the detail panel open the table is narrower: vendor, activity and total give way (the panel shows them)
+  const hiddenCols = useMemo(() => new Set<number>(selectedClient && !detailExpanded ? [1, 4, 5] : []), [selectedClient, detailExpanded]);
 
   return (
     <div className={styles.page}>
@@ -228,28 +230,11 @@ export function ClientsPage() {
 
       {sorted.length > 0 && (
         <div className={`${styles.stats} stat-strip`}>
-          <div className={styles.statItem}>
-            <span className={styles.statValue}>{sorted.length}</span>
-            <span className={styles.statLabel}>Total</span>
-          </div>
-          <div className={styles.statItem}>
-            <span className={`${styles.statValue} ${styles.onlineStat}`}><LiveNumber value={sorted.filter(c => c.isConnected).length} /></span>
-            <span className={styles.statLabel}>Online</span>
-          </div>
-          <div className={styles.statItem}>
-            <span className={styles.statValue}>{sorted.filter(c => !isWirelessClient(c)).length}</span>
-            <span className={styles.statLabel}>Wired</span>
-          </div>
-          <div className={styles.statItem}>
-            <span className={styles.statValue}>{sorted.filter(isWirelessClient).length}</span>
-            <span className={styles.statLabel}>Wireless</span>
-          </div>
-          <div className={styles.statItem}>
-            <span className={styles.statValue}>
-              <LiveNumber value={sorted.reduce((sum, c) => sum + c.txRate + c.rxRate, 0)} format={formatBitsPerSec} />
-            </span>
-            <span className={styles.statLabel}>Total Activity</span>
-          </div>
+          <StatCard label="Total" value={sorted.length} />
+          <StatCard label="Online" value={<span className={styles.onlineStat}><LiveNumber value={sorted.filter(c => c.isConnected).length} /></span>} />
+          <StatCard label="Wired" value={sorted.filter(c => !isWirelessClient(c)).length} />
+          <StatCard label="Wireless" value={sorted.filter(isWirelessClient).length} />
+          <StatCard label="Total activity" value={<LiveNumber value={sorted.reduce((sum, c) => sum + c.txRate + c.rxRate, 0)} format={formatBitsPerSec} />} />
         </div>
       )}
 
@@ -277,18 +262,18 @@ export function ClientsPage() {
               </>
             ) : (
               <div className={styles.tableWrap}>
-                <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
+                <table className={styles.table} style={{ width: colWidths.reduce((a, b, i) => a + (hiddenCols.has(i) ? 0 : b), 0), minWidth: '100%' }}>
                   <colgroup>
-                    {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
+                    {colWidths.map((w, i) => hiddenCols.has(i) ? null : <col key={i} style={{ width: w }} />)}
                   </colgroup>
                   <thead>
                     <tr>
                       <SortableHeader label="Name" sortId="name" colIndex={0} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                      <SortableHeader label="Vendor" sortId="vendor" colIndex={1} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                      {!hiddenCols.has(1) && <SortableHeader label="Vendor" sortId="vendor" colIndex={1} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />}
                       <SortableHeader label="Connection" sortId="connection" colIndex={2} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
                       <SortableHeader label="IP Address" sortId="ipAddress" colIndex={3} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                      <SortableHeader label="Activity" sortId="activity" align="right" colIndex={4} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
-                      <SortableHeader label="Total" sortId="total" align="right" colIndex={5} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
+                      {!hiddenCols.has(4) && <SortableHeader label="Activity" sortId="activity" align="right" colIndex={4} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />}
+                      {!hiddenCols.has(5) && <SortableHeader label="Total" sortId="total" align="right" colIndex={5} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />}
                       <SortableHeader label="Download" sortId="rxRate" align="right" colIndex={6} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
                       <SortableHeader label="Upload" sortId="txRate" align="right" colIndex={7} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} activeCol={activeCol} onStartResize={startResize} />
                     </tr>
@@ -298,6 +283,7 @@ export function ClientsPage() {
                       <ClientRow
                         key={c.id}
                         client={c}
+                        hiddenCols={hiddenCols}
                         active={selectedClientId === c.id}
                         onClick={() => selectClient(selectedClientId === c.id ? null : c.id)}
                       />
@@ -439,13 +425,22 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
 
   return (
     <DetailPanel
+      title={
+        <span className={styles.panelTitle}>
+          <span className={`${styles.statusDot} ${client.isConnected ? styles.online : styles.offline}`} />
+          <ClientIcon client={client} size={18} />
+          <span className={styles.panelTitleName} title={name}>{name}</span>
+          <span className={styles.detailHeaderMac} title={client.macAddress}>{macTailValue}</span>
+        </span>
+      }
       expanded={expanded}
       onToggleExpand={onToggleExpand}
       onClose={onClose}
       sheetTitle={name}
     >
 
-      <div className={styles.detailHeader}>
+      {/* Mobile only: the sheet's top bar has just the name */}
+      <div className={`${styles.detailHeader} ${styles.mobileOnly}`}>
         <span className={`${styles.statusDot} ${client.isConnected ? styles.online : styles.offline}`} />
         <ClientIcon client={client} size={24} />
         <div className={styles.detailHeaderInfo}>
@@ -588,10 +583,6 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
               <div className={styles.detailGridItem}>
                 <span className={styles.detailGridLabel}>Last Seen</span>
                 <span className={styles.detailGridValue}>{new Date(client.lastSeenAt).toLocaleString()}</span>
-              </div>
-              <div className={styles.detailGridItem}>
-                <span className={styles.detailGridLabel}>Known Duration</span>
-                <span className={styles.detailGridValue}>{formatDurationBetween(client.firstSeenAt, client.lastSeenAt)}</span>
               </div>
             </div>
           </div>
@@ -1024,7 +1015,7 @@ function ClientListRow({ client: c, sortKey, onClick }: { client: ClientDto; sor
   );
 }
 
-function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: boolean; onClick: () => void }) {
+function ClientRow({ client: c, active, onClick, hiddenCols }: { client: ClientDto; active: boolean; onClick: () => void; hiddenCols: Set<number> }) {
   const name = c.displayName || c.hostname || c.macAddress;
   const suffix = macSuffix(c.macAddress);
   const connectionLabel = getConnectionLabel(c);
@@ -1038,9 +1029,11 @@ function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: 
         {' '}
         <span className={styles.macSuffix}>{suffix}</span>
       </td>
-      <td className={styles.vendorCell} title={c.macVendor ?? (c.isRandomizedMac ? PRIVATE_MAC_HINT : '')}>
-        <VendorLabel client={c} />
-      </td>
+      {!hiddenCols.has(1) && (
+        <td className={styles.vendorCell} title={c.macVendor ?? (c.isRandomizedMac ? PRIVATE_MAC_HINT : '')}>
+          <VendorLabel client={c} />
+        </td>
+      )}
       <td className={styles.connectionCell}>
         <span className={styles.connectionIcon}>
           {c.isWired === false ? <MdiIcon path={mdiWifi} size={12} /> : <MdiIcon path={mdiEthernet} size={12} />}
@@ -1056,12 +1049,16 @@ function ClientRow({ client: c, active, onClick }: { client: ClientDto; active: 
           })()}
         </div>
       </td>
-      <td className={`${styles.bandwidthCell} mono`}>
-        <LiveNumber value={c.txRate + c.rxRate} format={formatBitsPerSec} />
-      </td>
-      <td className={`${styles.bandwidthCell} mono`}>
-        {(c.txBytes + c.rxBytes) > 0 ? <LiveNumber value={c.txBytes + c.rxBytes} format={formatBytes} /> : '—'}
-      </td>
+      {!hiddenCols.has(4) && (
+        <td className={`${styles.bandwidthCell} mono`}>
+          <LiveNumber value={c.txRate + c.rxRate} format={formatBitsPerSec} />
+        </td>
+      )}
+      {!hiddenCols.has(5) && (
+        <td className={`${styles.bandwidthCell} mono`}>
+          {(c.txBytes + c.rxBytes) > 0 ? <LiveNumber value={c.txBytes + c.rxBytes} format={formatBytes} /> : '—'}
+        </td>
+      )}
       <td className={`${styles.bandwidthCell} mono`}>
         <span className={styles.download}>
           <MdiIcon path={mdiArrowDown} size={11} />

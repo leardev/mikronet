@@ -1,4 +1,4 @@
-import { test, expect, apiRequest, dialog, expectSortableColumns, navigateTo, unique, openSettingsTab, tableRows } from './fixtures';
+import { test, expect, apiRequest, dialog, navigateTo, unique, openSettingsTab, tableRows } from './fixtures';
 
 // Settings that change what other pages show (modules, device list, instance name, purges) are covered
 // by destructive.spec.ts, which runs after everything else.
@@ -8,7 +8,6 @@ test('every tab opens and is kept in the URL', async ({ page }) => {
   await navigateTo(page, '/settings');
   for (const [tab, id, heading] of [
     ['General', 'general', 'Instance'],
-    ['Devices', 'devices', 'Add Device'],
     ['Modules', 'modules', 'Modules'],
     ['Traffic', 'traffic', 'Traffic Classification'],
     ['Data Retention', 'retention', 'Retention Periods'],
@@ -17,8 +16,8 @@ test('every tab opens and is kept in the URL', async ({ page }) => {
     ['Audit Log', 'audit', 'Audit Log'],
   ]) {
     await page.getByRole('tab', { name: tab, exact: true }).click();
-    // Devices is the default tab and leaves the URL clean
-    if (id === 'devices') await expect(page).not.toHaveURL(/tab=/);
+    // General is the default tab and leaves the URL clean
+    if (id === 'general') await expect(page).not.toHaveURL(/tab=/);
     else await expect(page).toHaveURL(new RegExp(`tab=${id}`));
     await expect(page.locator('main')).toContainText(heading);
   }
@@ -38,14 +37,16 @@ test('general: save is only enabled for a changed name', async ({ page }) => {
   await expect(save).toBeDisabled();
 });
 
-test('devices: sort every column', async ({ page }) => {
-  await openSettingsTab(page, 'Devices');
-  await expectSortableColumns(page.locator('main table').first(),
-    ['Status', 'Name', 'Source', 'Type', 'IP Address', 'Connection', 'MAC Address', 'Model', 'Firmware', 'CPU', 'Uptime']);
+test('devices are managed on the Devices page; old Settings links go there', async ({ page }) => {
+  await navigateTo(page, '/settings');
+  await expect(page.getByRole('tab', { name: 'Devices', exact: true })).toHaveCount(0);
+  await navigateTo(page, '/settings?tab=devices');
+  await expect(page).toHaveURL(/\/devices$/);
+  await expect(page.getByRole('button', { name: 'Add Device' })).toBeVisible();
 });
 
 test('devices: every add dialog opens and cancels', async ({ page }) => {
-  await openSettingsTab(page, 'Devices');
+  await navigateTo(page, '/devices');
   for (const [item, title, placeholder] of [
     ['RouterOS', 'Add RouterOS Device', 'Core Router'],
     ['TP-Link Switch', 'Add TP-Link Switch', 'Office Switch'],
@@ -77,7 +78,7 @@ test('devices: every add dialog opens and cancels', async ({ page }) => {
 });
 
 test('devices: RouterOS interface lists can only be fetched with credentials', async ({ page }) => {
-  await openSettingsTab(page, 'Devices');
+  await navigateTo(page, '/devices');
   await page.getByRole('button', { name: 'Add Device' }).click();
   await page.getByRole('button', { name: 'RouterOS', exact: true }).click();
   const d = dialog(page, 'Add RouterOS Device');
@@ -93,9 +94,9 @@ test('devices: RouterOS interface lists can only be fetched with credentials', a
 });
 
 test('devices: the edit dialog shows the device and cancels', async ({ page }) => {
-  await openSettingsTab(page, 'Devices');
+  await navigateTo(page, '/devices');
   const row = tableRows(page).filter({ hasText: 'Office Switch' });
-  await row.getByRole('button', { name: 'Edit' }).click();
+  await row.getByRole('button', { name: 'Edit Office Switch' }).click();
   const d = page.getByRole('dialog', { name: /^Edit .* — Office Switch$/ });
   await expect(d.getByLabel('Name', { exact: true })).toHaveValue('Office Switch');
   await expect(d.getByLabel('Password')).toHaveAttribute('placeholder', 'Leave blank to keep current');

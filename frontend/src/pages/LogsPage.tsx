@@ -146,11 +146,7 @@ export function LogsPage() {
 
   return (
     <div className={styles.page}>
-      <PageHeader title="Logs" icon={mdiTextBoxMultiple} subtitle={
-        connected
-          ? `Live router log stream · ${entries.length} entries`
-          : 'Disconnected — waiting for router'
-      }>
+      <PageHeader title="Logs" icon={mdiTextBoxMultiple} subtitle="Live router log stream">
         <RefreshButton queryKeys={['router-logs']} />
       </PageHeader>
 
@@ -181,7 +177,7 @@ export function LogsPage() {
           <div className={styles.statusRow}>
             <MdiIcon path={connected ? mdiConnection : mdiLanDisconnect} size={14}
               className={connected ? styles.statusConnected : styles.statusDisconnected} />
-            <span className={styles.statusText}>{connected ? 'Connected' : 'Disconnected'}</span>
+            <span className={styles.statusText}>{connected ? `Connected · ${entries.length} entries` : 'Disconnected — waiting for router'}</span>
             {!autoScroll && (
               <Button variant="secondary" size="small" className={styles.scrollBtn} onClick={() => { setAutoScroll(true); scrollLogToEnd(); }}>
                 <MdiIcon path={mdiArrowDown} size={14} /> Scroll to bottom

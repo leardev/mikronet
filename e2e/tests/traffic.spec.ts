@@ -34,6 +34,8 @@ test('external-only, time range, export and refresh', async ({ page }) => {
 });
 
 test('a top-applications bubble opens the application, a second click closes it', async ({ page }) => {
+  // The bubbles are the second view of the application list
+  await page.getByRole('radio', { name: 'Bubbles' }).click();
   const bubble = page.locator('[class*="_bubble_"]').filter({ hasText: 'HTTPS' }).first();
   await bubble.click();
   await expect(bubble).toHaveClass(/bubbleSelected/);

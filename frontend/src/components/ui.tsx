@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { mdiChevronUp, mdiChevronDown, mdiChevronLeft, mdiChevronRight, mdiMagnify, mdiClose, mdiInformationOutline, mdiAlert, mdiAlertOctagon, mdiCheckCircle } from '@mdi/js';
+import { Link } from 'react-router';
 import { MdiIcon } from './MdiIcon';
 import styles from './ui.module.css';
 import { formatDeviceType as _formatDeviceType, deviceTypeIconPath } from '../deviceTypes';
@@ -14,18 +15,30 @@ export function DeviceTypeIcon({ deviceType, size = 14, className }: { deviceTyp
 }
 
 /* ---- Stat Card ---- */
-export function StatCard({ label, value, trend }: { label: string; value: ReactNode; trend?: { direction: 'up' | 'down' | 'neutral'; text: string } }) {
-  return (
-    <div className={styles.statCard}>
+/** A key figure. With `to`, the whole tile links to where the figure comes from. */
+export function StatCard({ label, value, trend, hint, to }: {
+  label: string;
+  value: ReactNode;
+  trend?: { direction: 'up' | 'down' | 'neutral'; text: string };
+  /** Small context under the label, e.g. which devices are offline */
+  hint?: ReactNode;
+  to?: string;
+}) {
+  const body = (
+    <>
       <div className={styles.statValue}>{value}</div>
       <div className={styles.statLabel}>{label}</div>
+      {hint != null && <div className={styles.statHint}>{hint}</div>}
       {trend && (
         <div className={`${styles.statTrend} ${styles[`trend-${trend.direction}`]}`}>
           {trend.direction === 'up' ? '↑' : trend.direction === 'down' ? '↓' : '—'} {trend.text}
         </div>
       )}
-    </div>
+    </>
   );
+  return to
+    ? <Link to={to} className={`${styles.statCard} ${styles.statCardLink}`}>{body}</Link>
+    : <div className={styles.statCard}>{body}</div>;
 }
 
 /* ---- Live Number ---- */

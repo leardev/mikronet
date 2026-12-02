@@ -61,8 +61,8 @@ test('table sorts by every column', async ({ page }) => {
 
 test('row opens the detail panel with all tabs; expand, collapse and close', async ({ page }) => {
   await tableRows(page).filter({ hasText: 'Gaming PC' }).click();
-  const panel = page.locator('[class*="detail"]').filter({ hasText: 'Gaming PC' }).first();
-  await expect(panel).toBeVisible();
+  // The panel's header names the client
+  await expect(page.locator('main [class*="_panelTitle_"]')).toContainText('Gaming PC');
   for (const tab of ['Traffic', 'Details', 'Sessions', 'Overview']) {
     const t = page.getByRole('tab', { name: tab, exact: true });
     await t.click();

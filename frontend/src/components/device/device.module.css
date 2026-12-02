@@ -801,3 +801,23 @@ a.listRow:hover {
     animation: none;
   }
 }
+
+/* Devices page: admin row actions (edit, delete) */
+.colActions {
+  width: 84px;
+  text-align: right;
+}
+
+.rowActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.connButton {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  min-height: 24px;
+}

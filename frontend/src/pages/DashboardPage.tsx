@@ -1,7 +1,7 @@
-import { useState, useMemo } from 'react';
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type DashboardLatencyDto, type DeviceDto } from '../api';
-import { StatCard, Card, StatusBadge, EmptyState, SourceBadge, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonTable, SkeletonChart, LiveNumber } from '../components/ui';
+import { StatCard, Card, StatusBadge, EmptyState, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonTable, SkeletonChart, LiveNumber } from '../components/ui';
 import { formatBitsPerSec, formatClock, formatUptime, formatLatency, compareSortValues } from '../utils';
 import { mdiServer, mdiArrowDown, mdiArrowUp, mdiViewDashboard } from '@mdi/js';
 import { MdiIcon } from '../components/MdiIcon';
@@ -12,28 +12,11 @@ import { FirmwareCard } from '../components/FirmwareCard';
 import { LineChart, Line, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { useLiveWindow } from '../hooks/useLive';
 import { TimeRangeSelector, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
-import { SortableHeader } from '../components/SortableHeader';
 import { Link, useNavigate } from 'react-router';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { MobileList, MobileListRow, Facts } from '../components/MobileList';
 import styles from './DashboardPage.module.css';
 import { DeviceIssuesCard } from '../components/DeviceIssuesCard';
-
-type DashDevSortKey = 'status' | 'name' | 'source' | 'type' | 'host' | 'model' | 'uptime';
-type SortDir = 'asc' | 'desc';
-
-function getDashDevSort(d: DeviceDto, key: DashDevSortKey): string | number {
-  switch (key) {
-    case 'status': return d.status;
-    case 'name': return d.name.toLowerCase();
-    case 'source': return d.source;
-    case 'type': return d.deviceType;
-    case 'host': return d.host;
-    case 'model': return (d.model ?? '').toLowerCase();
-    case 'uptime': return d.uptimeSeconds ?? -1;
-    default: return 0;
-  }
-}
 
 export function DashboardPage() {
   const isMobile = useIsMobile();
@@ -73,83 +56,98 @@ export function DashboardPage() {
   );
 
   const devicesCard = (
-    <Card title="Devices">
+    <Card title="Devices" actions={<Link to="/devices" className={styles.cardLink}>All devices</Link>}>
       {data.devices.length === 0 ? (
         <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No devices" description="Add a Mikrotik device to get started." />
       ) : isMobile ? (
         <DeviceList devices={data.devices} />
       ) : (
-        <DeviceTable devices={data.devices} />
+        <DeviceStatusStrip devices={data.devices} />
       )}
     </Card>
   );
+
+  const ispCard = data.wanInfo && (
+    <Card title="ISP Information">
+      <div className={styles.wanGrid}>
+        <div className={styles.wanItem}>
+          <span className={styles.wanLabel}>ISP</span>
+          <span>{data.wanInfo.ispName ?? '—'}</span>
+        </div>
+        <div className={styles.wanItem}>
+          <span className={styles.wanLabel}>WAN IPv4</span>
+          <span className="mono">{data.wanInfo.ipAddress ?? '—'}</span>
+        </div>
+        <div className={styles.wanItem}>
+          <span className={styles.wanLabel}>WAN IPv6</span>
+          <span className="mono">{data.wanInfo.ipv6Address ?? '—'}</span>
+        </div>
+        {(data.wanInfo.publicIpv4 || data.wanInfo.publicIpv6) && (
+          <div className={styles.wanItem}>
+            <span className={styles.wanLabel}>Public IP</span>
+            <span className="mono">{[data.wanInfo.publicIpv4, data.wanInfo.publicIpv6].filter(Boolean).join(', ')}</span>
+          </div>
+        )}
+        <div className={styles.wanItem}>
+          <span className={styles.wanLabel}>Gateway</span>
+          <span className="mono">{[data.wanInfo.gateway, data.wanInfo.ipv6Gateway].filter(Boolean).join(', ') || '—'}</span>
+        </div>
+        <div className={styles.wanItem}>
+          <span className={styles.wanLabel}>DNS</span>
+          <span className="mono">{[data.wanInfo.dns1, data.wanInfo.dns2, data.wanInfo.dns3, data.wanInfo.dns4].filter(Boolean).join(', ') || '—'}</span>
+        </div>
+        <div className={styles.wanItem}>
+          <span className={styles.wanLabel}>Uptime</span>
+          <span>{formatUptime(data.wanInfo.uptimeSeconds)}</span>
+        </div>
+      </div>
+    </Card>
+  );
+
+  const down = data.devices.filter(d => d.status !== 'Online');
 
   return (
     <div className={styles.page}>
       {header}
       <div className={`${styles.stats} stat-strip`}>
-        <StatCard label="Devices" value={data.totalDevices} />
-        <StatCard label="Online" value={data.onlineDevices} />
-        <StatCard label="Clients" value={<LiveNumber value={data.totalClients} />} />
-        <StatCard label="Download" value={
+        <StatCard label="Devices" value={data.totalDevices} to="/devices" />
+        <StatCard
+          label="Online"
+          value={<>{data.onlineDevices}<span className={styles.statOf}> / {data.totalDevices}</span></>}
+          hint={down.length > 0 ? `${down.map(d => d.name).join(', ')} down` : 'All devices up'}
+          to={down.length > 0 ? '/devices?filter=offline' : '/devices'}
+        />
+        <StatCard label="Clients" value={<LiveNumber value={data.totalClients} />} to="/clients" />
+        <StatCard label="Download" to="/traffic" value={
           <span className={styles.download}><MdiIcon path={mdiArrowDown} size={14} /><LiveNumber value={data.totalThroughputRx} format={formatBitsPerSec} /></span>
         } />
-        <StatCard label="Upload" value={
+        <StatCard label="Upload" to="/traffic" value={
           <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={14} /><LiveNumber value={data.totalThroughputTx} format={formatBitsPerSec} /></span>
         } />
-        <StatCard label="Alerts" value={data.alertCount} />
+        {/* The backend counts devices that are offline or in error */}
+        <StatCard
+          label="Offline or error"
+          value={<span className={data.alertCount > 0 ? styles.alertValue : undefined}>{data.alertCount}</span>}
+          to={data.alertCount > 0 ? '/devices?filter=offline' : undefined}
+        />
       </div>
 
-      {/* Phones: what needs attention first, then device status; reference information last */}
-      {isMobile && <>
-        <DeviceIssuesCard />
+      {/* What needs attention first, then device status; reference information last */}
+      <DeviceIssuesCard />
+      {isMobile ? <>
         {devicesCard}
         {latencyCard}
-      </>}
-
-      {data.wanInfo && (
-        <Card title="ISP Information">
-          <div className={styles.wanGrid}>
-            <div className={styles.wanItem}>
-              <span className={styles.wanLabel}>ISP</span>
-              <span>{data.wanInfo.ispName ?? '—'}</span>
-            </div>
-            <div className={styles.wanItem}>
-              <span className={styles.wanLabel}>WAN IPv4</span>
-              <span className="mono">{data.wanInfo.ipAddress ?? '—'}</span>
-            </div>
-            <div className={styles.wanItem}>
-              <span className={styles.wanLabel}>WAN IPv6</span>
-              <span className="mono">{data.wanInfo.ipv6Address ?? '—'}</span>
-            </div>
-            {(data.wanInfo.publicIpv4 || data.wanInfo.publicIpv6) && (
-              <div className={styles.wanItem}>
-                <span className={styles.wanLabel}>Public IP</span>
-                <span className="mono">{[data.wanInfo.publicIpv4, data.wanInfo.publicIpv6].filter(Boolean).join(', ')}</span>
-              </div>
-            )}
-            <div className={styles.wanItem}>
-              <span className={styles.wanLabel}>Gateway</span>
-              <span className="mono">{[data.wanInfo.gateway, data.wanInfo.ipv6Gateway].filter(Boolean).join(', ') || '—'}</span>
-            </div>
-            <div className={styles.wanItem}>
-              <span className={styles.wanLabel}>DNS</span>
-              <span className="mono">{[data.wanInfo.dns1, data.wanInfo.dns2, data.wanInfo.dns3, data.wanInfo.dns4].filter(Boolean).join(', ') || '—'}</span>
-            </div>
-            <div className={styles.wanItem}>
-              <span className={styles.wanLabel}>Uptime</span>
-              <span>{formatUptime(data.wanInfo.uptimeSeconds)}</span>
-            </div>
-          </div>
-        </Card>
-      )}
-
-      {!isMobile && latencyCard}
-
-      <FirmwareCard />
-      {!isMobile && <>
-        <DeviceIssuesCard />
+        {ispCard}
+        <FirmwareCard />
+      </> : <>
         {devicesCard}
+        <div className={styles.columns}>
+          <div className={styles.mainColumn}>{latencyCard}</div>
+          <div className={styles.sideColumn}>
+            {ispCard}
+            <FirmwareCard />
+          </div>
+        </div>
       </>}
     </div>
   );
@@ -190,6 +188,14 @@ function LatencyCard({ target, hours, compact }: { target: DashboardLatencyDto; 
       ms: m.latencyMs ?? 0,
     })) ?? []
     , [data]);
+
+  // Typical and worst-case latency over the range, from answered pings only
+  const spread = useMemo(() => {
+    const values = (data?.measurements ?? []).map(m => m.latencyMs).filter((v): v is number => v !== null).sort((a, b) => a - b);
+    if (values.length < 3) return null;
+    const at = (q: number) => values[Math.min(values.length - 1, Math.floor(q * values.length))];
+    return { median: at(0.5), p95: at(0.95) };
+  }, [data]);
 
   if (compact) {
     return (
@@ -233,6 +239,12 @@ function LatencyCard({ target, hours, compact }: { target: DashboardLatencyDto; 
           {formatLatency(target.latencyMs)}
         </span>
       </div>
+      {spread && (
+        <div className={styles.latencySpread}>
+          <span>median <strong>{formatLatency(spread.median)}</strong></span>
+          <span>p95 <strong>{formatLatency(spread.p95)}</strong></span>
+        </div>
+      )}
       {chartData.length > 2 && (
         <div className={styles.latencyChart}>
           <ResponsiveContainer width="100%" height={80}>
@@ -288,60 +300,30 @@ function DeviceList({ devices }: { devices: DeviceDto[] }) {
   );
 }
 
-function DeviceTable({ devices }: { devices: DeviceDto[] }) {
-  const [sortKey, setSortKey] = useState<DashDevSortKey>('name');
-  const [sortDir, setSortDir] = useState<SortDir>('asc');
-
-  const sorted = useMemo(() => {
-    return [...devices].sort((a, b) => {
-      const av = getDashDevSort(a, sortKey);
-      const bv = getDashDevSort(b, sortKey);
-      return compareSortValues(av, bv, sortDir);
-    });
-  }, [devices, sortKey, sortDir]);
-
-  function toggleSort(key: DashDevSortKey) {
-    if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
-    else { setSortKey(key); setSortDir('asc'); }
-  }
-
+/** Desktop: one tile per device — status, name, address, uptime — linking to the device. */
+function DeviceStatusStrip({ devices }: { devices: DeviceDto[] }) {
+  const sorted = useMemo(() => [...devices].sort((a, b) =>
+    // Problems first, then by name
+    Number(a.status === 'Online') - Number(b.status === 'Online') || a.name.localeCompare(b.name)), [devices]);
   return (
-    <div className={styles.tableWrap}>
-      <table className={styles.table}>
-        <colgroup>
-          <col style={{ width: '8%' }} />
-          <col />
-          <col style={{ width: '10%' }} />
-          <col style={{ width: '14%' }} />
-          <col style={{ width: '14%' }} />
-          <col style={{ width: '14%' }} />
-          <col style={{ width: '10%' }} />
-        </colgroup>
-        <thead>
-          <tr>
-            <SortableHeader label="Status" sortId="status" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
-            <SortableHeader label="Name" sortId="name" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
-            <SortableHeader label="Source" sortId="source" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
-            <SortableHeader label="Type" sortId="type" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
-            <SortableHeader label="IP Address" sortId="host" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
-            <SortableHeader label="Model" sortId="model" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
-            <SortableHeader label="Uptime" sortId="uptime" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((d, i) => (
-            <tr key={d.id !== '00000000-0000-0000-0000-000000000000' ? d.id : `unifi-${i}`}>
-              <td><StatusBadge status={d.status} /></td>
-              <td className={styles.deviceName} title={d.name}><DeviceTypeIcon deviceType={d.deviceType} size={14} className={styles.deviceIcon} />{d.source === 'UniFi' ? d.name : <Link to={`/devices/${d.id}`} className={styles.deviceLink}>{d.name}</Link>}</td>
-              <td><SourceBadge source={d.source} /></td>
-              <td title={formatDeviceType(d.deviceType)}>{formatDeviceType(d.deviceType)}</td>
-              <td className="mono" title={d.host}>{d.host}</td>
-              <td title={d.model ?? ''}>{d.model ?? '—'}</td>
-              <td>{formatUptime(d.uptimeSeconds)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className={styles.deviceStrip}>
+      {sorted.map((d, i) => {
+        const body = <>
+          <span className={styles.deviceTileTop}>
+            <DeviceTypeIcon deviceType={d.deviceType} size={16} className={styles.deviceIcon} />
+            <span className={styles.deviceTileName}>{d.name}</span>
+            <StatusBadge status={d.status} />
+          </span>
+          <span className={styles.deviceTileMeta}>
+            <span className="mono">{d.host}</span>
+            {d.uptimeSeconds != null && <span>up {formatUptime(d.uptimeSeconds)}</span>}
+          </span>
+        </>;
+        const key = d.id !== '00000000-0000-0000-0000-000000000000' ? d.id : `unifi-${i}`;
+        return d.source === 'UniFi'
+          ? <div key={key} className={styles.deviceTile} title={formatDeviceType(d.deviceType)}>{body}</div>
+          : <Link key={key} to={`/devices/${d.id}`} className={`${styles.deviceTile} ${styles.deviceTileLink}`} title={formatDeviceType(d.deviceType)}>{body}</Link>;
+      })}
     </div>
   );
 }
