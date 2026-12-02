@@ -799,12 +799,27 @@
 
 .instanceRow > :first-child {
   flex: 1;
+  min-width: 0;
 }
 
 .unifiCardActions {
   display: inline-flex;
   gap: 2px;
   margin-left: auto;
+}
+
+/* Phones: name, status and actions on one line, the controller's address below them */
+@media (max-width: 767px) {
+  .unifiCardTitle {
+    flex-wrap: wrap;
+  }
+
+  .unifiCardHost {
+    order: 1;
+    flex-basis: 100%;
+    margin-left: 0;
+    overflow-wrap: anywhere;
+  }
 }
 
 .confirmText {

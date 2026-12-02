@@ -379,6 +379,7 @@
   .categoryFilters {
     flex-wrap: nowrap;
     overflow-x: auto;
+    overflow-y: hidden;
     scrollbar-width: none;
     margin-left: -16px;
     margin-right: -16px;

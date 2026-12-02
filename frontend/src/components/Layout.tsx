@@ -122,7 +122,9 @@ export function Layout() {
   const contentRef = useRef<HTMLElement>(null);
   const [pullDistance, setPullDistance] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
-  const touchStartY = useRef(0);
+  const touchStart = useRef({ x: 0, y: 0 });
+  /** Set once a touch has moved far enough to tell a pull from a sideways swipe (tabs, stat strips) */
+  const pullConfirmed = useRef(false);
   const pulling = useRef(false);
 
   // Prefix match, so sub-pages like /devices/:id keep their section's title
@@ -151,7 +153,8 @@ export function Layout() {
     const el = contentRef.current;
     // Sheets are portalled out of the page but their touches still bubble here through React
     if (!el || el.scrollTop > 0 || !el.contains(e.target as Node)) return;
-    touchStartY.current = e.touches[0].clientY;
+    touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    pullConfirmed.current = false;
     pulling.current = true;
   }, [refreshing]);
 
@@ -163,7 +166,16 @@ export function Layout() {
       setPullDistance(0);
       return;
     }
-    const dy = e.touches[0].clientY - touchStartY.current;
+    const dx = Math.abs(e.touches[0].clientX - touchStart.current.x);
+    const dy = e.touches[0].clientY - touchStart.current.y;
+    if (!pullConfirmed.current) {
+      if (Math.max(dx, Math.abs(dy)) < 8) return;
+      if (dx >= Math.abs(dy)) {
+        pulling.current = false;
+        return;
+      }
+      pullConfirmed.current = true;
+    }
     if (dy > 0) {
       setPullDistance(Math.min(dy * 0.5, 100));
     }

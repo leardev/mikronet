@@ -132,6 +132,7 @@
 
   .topicFilters {
     overflow-x: auto;
+    overflow-y: hidden;
     flex-wrap: nowrap;
   }
 }

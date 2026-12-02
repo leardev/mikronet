@@ -54,6 +54,46 @@ test.describe('client detail', () => {
     }
   });
 
+  test('traffic and details tabs keep long addresses and bytes inside their cards', async ({ page }) => {
+    const ip = '2a02:26f0:6d00:1234:5678:9abc:def0:1234';
+    const domain = 'a-very-long-edge-node-name.cluster-017.eu-central-1.compute.internal.example.net';
+    await page.route(/\/api\/v1\/traffic\/clients\/[^/]+\/applications/, async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      const dest = (d: string | null) => ({ ip, domain: d, port: 443, protocol: 'tcp', asn: 'AS20940 Akamai International B.V. Long Name', countryCode: 'DE', rxBytes: 123456789, txBytes: 98765432, totalBytes: 222222221 });
+      data.applications = [{ application: 'HTTPS', percentage: 100, totalBytes: 222222221, rxBytes: 123456789, txBytes: 98765432, topDestinations: [dest(domain), dest(null)] }];
+      data.topDestinations = [dest(domain), dest(null)];
+      await route.fulfill({ response, json: data });
+    });
+    await openFirstClient(page);
+    for (const [tab, card] of [['Traffic', 'trafficServiceCard'], ['Details', 'destCard_']]) {
+      await detailTab(page, tab).first().click();
+      const cards = sheet(page).locator(`[class*="${card}"]`);
+      await expect(cards.first()).toContainText(domain);
+      const outside = await cards.evaluateAll((els) => els.flatMap((el) => {
+        const right = el.getBoundingClientRect().right;
+        return [...el.querySelectorAll('*')].filter((c) => c.getBoundingClientRect().right > right).map((c) => c.className.toString());
+      }));
+      expect(outside, `${tab}: content outside its card`).toEqual([]);
+      await expectNoHorizontalOverflow(page);
+    }
+  });
+
+  test('download and upload have their own colours', async ({ page }) => {
+    await openFirstClient(page);
+    for (const [label, variable] of [['Download', '--color-download'], ['Upload', '--color-upload']]) {
+      const value = sheet(page).locator('[class*="summaryCard"]').filter({ hasText: label }).locator('[class*="summaryValue"]');
+      const expected = await page.evaluate((v) => {
+        const probe = document.body.appendChild(document.createElement('i'));
+        probe.style.color = `var(${v})`;
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      }, variable);
+      await expect(value).toHaveCSS('color', expected);
+    }
+  });
+
   test('destinations tab shows top destinations', async ({ page }) => {
     await openFirstClient(page);
     const tab = detailTab(page, 'Destinations');

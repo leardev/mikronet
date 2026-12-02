@@ -595,7 +595,7 @@
 .summaryValue {
   font-size: 15px;
   font-weight: 600;
-  color: var(--text-primary);
+  /* No colour here: it would override .download and .upload */
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
@@ -625,11 +625,11 @@
 
 .overviewCols {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .splitExpanded .overviewCols {
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
 }
 

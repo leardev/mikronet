@@ -39,12 +39,19 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: 500;
   color: var(--text-primary);
 }
 
+.deviceName svg {
+  flex-shrink: 0;
+}
+
 .deviceMeta {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 6px;
   color: var(--text-secondary);

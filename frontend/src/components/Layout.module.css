@@ -470,7 +470,8 @@ button.navItem {
 .bottomNav {
   display: flex;
   flex-shrink: 0;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  /* The tabs already leave 8px under their labels, so that much of the system's inset is covered */
+  padding-bottom: max(0px, env(safe-area-inset-bottom, 0px) - 8px);
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);
   background: color-mix(in srgb, var(--bg-base) 85%, transparent);
@@ -493,6 +494,7 @@ button.navItem {
   font-family: inherit;
   font-size: 11px;
   font-weight: 500;
+  line-height: 1.5; /* buttons don't inherit it: "More" would sit lower than the links */
   color: var(--text-tertiary);
   text-decoration: none;
   cursor: pointer;

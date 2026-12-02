@@ -388,7 +388,11 @@
   display: flex;
   flex: 1;
   min-width: 0;
+  /* The active tab's underline covers the bar's border */
+  margin-bottom: -1px;
   overflow-x: auto;
+  /* Sideways only: "auto" in one direction makes the other one scrollable too */
+  overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
 }
@@ -398,7 +402,6 @@
   align-items: center;
   gap: 6px;
   padding: 10px 14px;
-  margin-bottom: -1px;
   background: none;
   border: none;
   border-bottom: 2px solid transparent;
@@ -784,7 +787,8 @@
   font-size: 14px;
   color: var(--text-secondary);
   margin-top: 4px;
-  max-width: 520px;
+  max-width: min(520px, 100%);
+  overflow-wrap: anywhere;
 }
 
 .emptyCompact {

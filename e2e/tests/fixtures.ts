@@ -181,11 +181,17 @@ export async function navigateMobile(page: Page, linkName: string): Promise<void
   await waitForLoading(page);
 }
 
+/**
+ * Nothing can be scrolled sideways: not the document, and not the page content or an open sheet, which
+ * scroll on their own (the document is clipped, so it never overflows because of them).
+ */
 export async function expectNoHorizontalOverflow(page: Page): Promise<void> {
-  const hasOverflow = await page.evaluate(
-    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  const overflowing = await page.evaluate(() =>
+    [document.documentElement, ...document.querySelectorAll('main, [class*="fullScreenBody"], [class*="bottomBody"]')]
+      .filter((el) => el.scrollWidth > el.clientWidth)
+      .map((el) => `${el.tagName.toLowerCase()} (${el.scrollWidth}px in ${el.clientWidth}px)`),
   );
-  expect(hasOverflow, 'Page has horizontal overflow').toBe(false);
+  expect(overflowing, 'Page has horizontal overflow').toEqual([]);
 }
 
 export async function expectPageRendered(page: Page): Promise<void> {

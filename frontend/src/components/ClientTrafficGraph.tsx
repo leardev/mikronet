@@ -68,12 +68,12 @@ export function ClientTrafficGraph({ clientId }: Props) {
                 <div className={styles.legendItem}>
                     <span className={styles.legendDot} style={{ background: DOWNLOAD_COLOR }} />
                     Down
-                    <span className={styles.legendValue}><LiveNumber value={currentDown} format={formatBitsPerSec} /></span>
+                    <span className={styles.legendValue} style={{ color: DOWNLOAD_COLOR }}><LiveNumber value={currentDown} format={formatBitsPerSec} /></span>
                 </div>
                 <div className={styles.legendItem}>
                     <span className={styles.legendDot} style={{ background: UPLOAD_COLOR }} />
                     Up
-                    <span className={styles.legendValue}><LiveNumber value={currentUp} format={formatBitsPerSec} /></span>
+                    <span className={styles.legendValue} style={{ color: UPLOAD_COLOR }}><LiveNumber value={currentUp} format={formatBitsPerSec} /></span>
                 </div>
             </div>
             {chartData.length < 2 ? (

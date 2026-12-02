@@ -747,6 +747,8 @@ a.listRow:hover {
   }
 
   .toolbarEnd {
+    flex-wrap: wrap;
+    min-width: 0;
     margin-left: 0;
   }
 }

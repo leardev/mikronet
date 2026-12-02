@@ -15,6 +15,25 @@ test('devices list fits the phone', async ({ page }) => {
   await expect(page.locator('main h1')).toHaveText('Core Switch');
 });
 
+test('the UniFi controller card keeps its actions on screen', async ({ page }) => {
+  const now = new Date().toISOString();
+  // The demo data has no controller
+  await page.route('**/api/v1/unifi/config', (route) => route.fulfill({
+    json: {
+      id: '00000000-0000-0000-0000-000000000001', apiHost: 'https://unifi.home.example.net:8443', siteName: 'Default',
+      enabled: true, pollingIntervalSeconds: 30, connectionStatus: 'Connected', trustSelfSignedCert: true,
+      createdAt: now, lastPolledAt: now,
+    },
+  }));
+  await navigateTo(page, '/devices');
+  for (const name of ['Edit UniFi Controller', 'Delete UniFi Controller']) {
+    const button = page.getByRole('button', { name });
+    await button.scrollIntoViewIfNeeded();
+    await expect(button).toBeInViewport({ ratio: 1 });
+  }
+  await expectNoHorizontalOverflow(page);
+});
+
 test('device page: the tab strip scrolls inside itself', async ({ page }) => {
   const id = await deviceId(page, 'Main Router');
   await navigateTo(page, `/devices/${id}?tab=firewall`);
@@ -37,6 +56,13 @@ test('ports: the port detail opens as a full-screen sheet', async ({ page }) => 
   await page.goBack();
   await expect(detail).toHaveCount(0);
   await expect(page).toHaveURL(/tab=ports/);
+});
+
+test('ports: the toolbar of an offline device fits', async ({ page }) => {
+  const id = await deviceId(page, 'Office Switch');
+  await navigateTo(page, `/devices/${id}?tab=ports`);
+  await expect(page.getByLabel('Search ports')).toBeVisible();
+  await expectNoHorizontalOverflow(page);
 });
 
 test('vpn: rows expand to show the hidden columns', async ({ page }) => {

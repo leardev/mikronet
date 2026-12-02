@@ -101,6 +101,13 @@
   min-width: 0;
 }
 
+.latencyLabel,
+.latencyHost {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .latencyLabel {
   font-size: 14px;
   font-weight: 500;
@@ -150,7 +157,7 @@
   }
 
   .latencyGrid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0;
   }
 

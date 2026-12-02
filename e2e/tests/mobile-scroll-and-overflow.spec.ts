@@ -1,4 +1,4 @@
-import { PAGES, expect, navigateTo, test } from './fixtures';
+import { PAGES, expect, expectNoHorizontalOverflow, navigateTo, test } from './fixtures';
 
 for (const [name, path] of PAGES) {
   test.describe(name, () => {
@@ -51,6 +51,7 @@ for (const [name, path] of PAGES) {
     });
 
     test('no element extends beyond the viewport width', async ({ page }) => {
+      await expectNoHorizontalOverflow(page);
       const overflow = await page.evaluate(() => {
         const viewportWidth = document.documentElement.clientWidth;
         const offenders: string[] = [];

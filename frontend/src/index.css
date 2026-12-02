@@ -142,6 +142,16 @@ body,
   overflow: hidden;
 }
 
+/* Installed on an iPhone (iOS 26+), the viewport is one status bar too short and leaves a strip under the
+   bottom bar, but only while the page is shorter than the screen (WebKit bug 301108). A screen-tall page
+   gets the full viewport, and the app shell (100dvh) follows. Don't make the shell itself taller: iOS
+   cuts it off at the short edge. Elsewhere this equals 100%: no top inset, or capped by 100lvh. */
+@media (display-mode: standalone) {
+  html {
+    min-height: min(100lvh, calc(100% + env(safe-area-inset-top, 0px)));
+  }
+}
+
 body {
   font-family: var(--font-primary);
   font-size: 14px;
@@ -251,6 +261,7 @@ body.col-resizing * {
     flex-wrap: nowrap !important;
     gap: 8px !important;
     overflow-x: auto;
+    overflow-y: hidden;
     scroll-snap-type: x proximity;
     scrollbar-width: none;
     /* !important: pages style their stat containers with their own margins and padding */

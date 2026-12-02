@@ -600,7 +600,7 @@
   font-weight: 600;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
-  color: var(--text-primary);
+  /* No colour here: it would override .download and .upload */
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1324,23 +1324,47 @@
   }
 
   .trafficServiceGrid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .destCards {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .trafficServiceHeader,
-  .trafficServiceFooter,
-  .destRowCompact {
-    grid-template-columns: 1fr;
-    flex-direction: column;
+  /* Long domains and IPv6 addresses wrap: there is no tooltip to read a cut-off one */
+  .destRowInfo {
     align-items: flex-start;
+    white-space: normal;
   }
 
-  .trafficServiceStats {
-    align-items: flex-start;
+  .destRowDomain,
+  .destCardDomain,
+  .destCardIp {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Port and bytes share a line, the address goes under them */
+  .destRowDetail {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .destRowIpInline {
+    order: 1;
+    flex-basis: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .destCard {
+    min-width: 0;
+  }
+
+  .destMetaChip {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 
@@ -1495,6 +1519,15 @@
 }
 
 @media (max-width: 767px) {
+  .sessionMetaGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sessionMetaValue {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .mobileOnly {
     display: flex;
   }
