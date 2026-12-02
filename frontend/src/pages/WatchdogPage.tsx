@@ -104,7 +104,7 @@ export function WatchdogPage() {
                 <RefreshButton queryKeys={['watchdog']} />
             </PageHeader>
 
-            <div className={styles.stats}>
+            <div className={`${styles.stats} stat-strip`}>
                 {isLoading ? <SkeletonStatRow count={4} /> : (
                     <>
                         <StatCard label="Targets" value={data?.summary.totalTargets ?? 0} />

@@ -770,6 +770,13 @@ a.listRow:hover {
   }
 }
 
+/* Phones: the port detail opens as a full-screen sheet (rendered outside the page) */
+@media (max-width: 767px) {
+  .splitSide {
+    display: none;
+  }
+}
+
 @media (max-width: 1023px) and (min-width: 768px) {
   .hideTablet {
     display: none !important;

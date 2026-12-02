@@ -1,7 +1,9 @@
 import { useState, useRef, useEffect } from 'react';
 import { MdiIcon } from './MdiIcon';
-import { mdiDownload } from '@mdi/js';
+import { mdiCodeJson, mdiDownload, mdiFileDelimitedOutline } from '@mdi/js';
 import { Button } from './ui';
+import { OverflowMenuItem, useOverflowMenu } from './HeaderOverflow';
+import { createPortal } from 'react-dom';
 import { useToast } from '../hooks/useToast';
 import { downloadFile } from '../api';
 import styles from './ExportButton.module.css';
@@ -17,6 +19,7 @@ export function ExportButton({ csvUrl, jsonUrl, label = 'Export' }: ExportButton
   const [busy, setBusy] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const toast = useToast();
+  const overflow = useOverflowMenu();
 
   useEffect(() => {
     if (!open) return;
@@ -34,6 +37,10 @@ export function ExportButton({ csvUrl, jsonUrl, label = 'Export' }: ExportButton
   const handleDownload = async (e: React.MouseEvent, url: string) => {
     e.preventDefault();
     setOpen(false);
+    await download(url);
+  };
+
+  async function download(url: string) {
     setBusy(true);
     try {
       await downloadFile(url);
@@ -42,7 +49,18 @@ export function ExportButton({ csvUrl, jsonUrl, label = 'Export' }: ExportButton
     } finally {
       setBusy(false);
     }
-  };
+  }
+
+  // Mobile page header: one menu item per format in the top bar's menu
+  if (overflow) {
+    return createPortal(
+      <>
+        <OverflowMenuItem icon={mdiFileDelimitedOutline} label={`${label} CSV`} disabled={busy} onClick={() => download(csvUrl)} />
+        {jsonUrl && <OverflowMenuItem icon={mdiCodeJson} label={`${label} JSON`} disabled={busy} onClick={() => download(jsonUrl)} />}
+      </>,
+      overflow.target,
+    );
+  }
 
   return (
     <div className={styles.wrapper} ref={wrapperRef}>

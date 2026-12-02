@@ -1,4 +1,4 @@
-import { test, expect, expectFitsViewport, expectNoHorizontalOverflow, expectPageRendered, navigateTo, tableRows } from './fixtures';
+import { test, expect, expectFitsViewport, expectNoHorizontalOverflow, expectPageRendered, listRows, navigateTo, rowButton, sheet } from './fixtures';
 
 test.beforeEach(async ({ page }) => {
   await navigateTo(page, '/traffic');
@@ -20,27 +20,22 @@ test('shows seeded application data', async ({ page }) => {
   expect((await page.locator('main').textContent()) ?? '').toContain('HTTPS');
 });
 
-test('shows the traffic table with seeded rows', async ({ page }) => {
-  const table = page.locator('table');
-  if ((await table.count()) > 0) {
-    await expect(table.first()).toBeVisible();
-    expect(await tableRows(page).count()).toBeGreaterThan(0);
-  }
+test('lists the seeded applications', async ({ page }) => {
+  await expect(page.locator('main table')).toHaveCount(0);
+  await expect(page.getByRole('list', { name: 'Applications' })).toBeVisible();
+  expect(await listRows(page, 'Applications').count()).toBeGreaterThan(0);
 });
 
-test('opens the application detail panel on click', async ({ page }) => {
-  if ((await tableRows(page).count()) > 0) {
-    await tableRows(page).first().click();
-    await expect(page.locator("[class*='detail'], [class*='panel']").first()).toBeVisible();
-  }
+test('opens the application detail as a sheet on tap', async ({ page }) => {
+  await rowButton(listRows(page, 'Applications').first()).click();
+  await expect(sheet(page)).toBeVisible();
 });
 
-test('still renders after opening an application', async ({ page }) => {
-  if ((await tableRows(page).count()) > 0) {
-    await tableRows(page).first().click();
-    await page.waitForTimeout(500);
-    await expectPageRendered(page);
-  }
+test('the bandwidth timeline chart has height', async ({ page }) => {
+  // The chart's container once collapsed to zero height on phones, leaving an empty card
+  const chart = page.locator('.recharts-responsive-container').first();
+  await expect(chart).toBeVisible();
+  expect((await chart.boundingBox())!.height).toBeGreaterThan(100);
 });
 
 test('searches for a seeded application', async ({ page }) => {

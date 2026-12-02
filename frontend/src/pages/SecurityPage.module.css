@@ -567,6 +567,28 @@
   .page {
     gap: 16px;
   }
+
+  .searchInput {
+    flex: 1 1 160px;
+    width: auto;
+    min-width: 0;
+  }
+
+  /* In the Filters sheet: one control per row, segments spread across the width */
+  .checkLabel {
+    min-height: 40px;
+    font-size: 14px;
+  }
+
+  .checkLabel input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+/* An acknowledged incident in the mobile list */
+.ackText {
+  opacity: 0.6;
 }
 
 .authKeyBox {

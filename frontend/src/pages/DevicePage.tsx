@@ -8,6 +8,7 @@ import {
 import { api, ApiError, type DeviceDto, type InsightTab, type Issue } from '../api';
 import { Button, EmptyState, Notice, Skeleton, SkeletonChart, StatusBadge, Tabs, DeviceTypeIcon, type TabItem } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
+import { HeaderActions } from '../components/HeaderOverflow';
 import { RefreshButton } from '../components/RefreshButton';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { formatUptime } from '../utils';
@@ -181,11 +182,14 @@ export function DevicePage() {
           {isAdmin && device.source !== 'UniFi' && (
             <Button variant="secondary" size="small" onClick={() => navigate(`/settings?edit=${device.id}`)}>Edit device</Button>
           )}
-          <RefreshButton onRefresh={() => {
-            for (const k of ['device', 'device-issues', 'device-health', 'device-ports', 'device-vpn', 'device-routing', 'device-queues', 'device-firewall', 'device-events']) {
-              queryClient.invalidateQueries({ queryKey: [k, id] });
-            }
-          }} queryKeys={['device']} />
+          {/* On mobile, Refresh goes into the top bar's menu */}
+          <HeaderActions>
+            <RefreshButton onRefresh={() => {
+              for (const k of ['device', 'device-issues', 'device-health', 'device-ports', 'device-vpn', 'device-routing', 'device-queues', 'device-firewall', 'device-events']) {
+                queryClient.invalidateQueries({ queryKey: [k, id] });
+              }
+            }} queryKeys={['device']} />
+          </HeaderActions>
         </div>
       </div>
 
@@ -217,7 +221,7 @@ export function DevicePage() {
           : tab === 'routing' ? <RoutingTab device={device} />
           : tab === 'queues' ? <QueuesTab device={device} />
           : tab === 'firewall' ? <FirewallTab device={device} />
-          : <OverviewTab device={device} issues={issues ?? []} onReviewCert={() => setCertOpen(true)} />}
+          : <OverviewTab device={device} issues={issues} onReviewCert={() => setCertOpen(true)} />}
       </div>
 
       {isAdmin && <CertChangedModal device={device} open={certOpen} onClose={() => setCertOpen(false)} />}

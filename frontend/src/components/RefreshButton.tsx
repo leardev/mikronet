@@ -2,6 +2,7 @@ import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { mdiRefresh } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import { Button } from './ui';
+import { OverflowMenuItem, OverflowPortal } from './HeaderOverflow';
 import styles from './RefreshButton.module.css';
 
 interface RefreshButtonProps {
@@ -26,9 +27,14 @@ export function RefreshButton({ queryKeys, label, onRefresh }: RefreshButtonProp
     }
 
     return (
-        <Button variant="secondary" size="small" onClick={handleRefresh} title="Refresh data">
-            <MdiIcon path={mdiRefresh} size={14} className={fetching ? styles.spin : ''} />
-            {label && <span>{label}</span>}
-        </Button>
+        <OverflowPortal
+            menu={<OverflowMenuItem icon={mdiRefresh} label={label ?? 'Refresh'} onClick={handleRefresh} />}
+            inline={
+                <Button variant="secondary" size="small" onClick={handleRefresh} title="Refresh data">
+                    <MdiIcon path={mdiRefresh} size={14} className={fetching ? styles.spin : ''} />
+                    {label && <span>{label}</span>}
+                </Button>
+            }
+        />
     );
 }

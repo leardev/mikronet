@@ -449,14 +449,13 @@
   /* Split layout stacks vertically */
   .splitLayout {
     flex-direction: column;
+    /* Stacked: the list takes the full width instead of shrinking to its content */
+    align-items: stretch;
   }
 
+  /* The detail opens as a full-screen sheet (rendered outside the page) */
   .splitSide {
-    width: 100%;
-    position: static;
-    max-height: none;
-    order: -1;
-    /* Show detail panel above table on mobile */
+    display: none;
   }
 
   .expandBtn {
@@ -879,12 +878,14 @@
     grid-template-columns: repeat(2, 1fr);
   }
 
+  /* Download and upload side by side: two short tiles instead of two full-width cards */
   .statsRow {
-    grid-template-columns: 1fr;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
   }
 
   .bigStat {
-    font-size: 22px;
+    font-size: 20px;
   }
 
   .chart {

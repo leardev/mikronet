@@ -1,6 +1,8 @@
 import { mdiArrowExpand, mdiArrowCollapse, mdiClose } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import { Card } from './ui';
+import { FullScreenSheet } from './Sheet';
+import { useIsMobile } from '../hooks/useIsMobile';
 import styles from './DetailPanel.module.css';
 import type { ReactNode } from 'react';
 
@@ -15,13 +17,20 @@ interface DetailPanelProps {
   onClose: () => void;
   /** Panel body content */
   children: ReactNode;
+  /** Title of the full-screen sheet on mobile; defaults to `title` */
+  sheetTitle?: ReactNode;
 }
 
 /**
  * Shared detail side-panel wrapper used by split-layout pages.
- * Provides consistent expand (desktop only) and close buttons.
+ * Provides consistent expand (desktop only) and close buttons. On mobile it opens as a full-screen
+ * sheet instead, so the detail is in view wherever the list was scrolled to.
  */
-export function DetailPanel({ title, expanded, onToggleExpand, onClose, children }: DetailPanelProps) {
+export function DetailPanel({ title, sheetTitle, expanded, onToggleExpand, onClose, children }: DetailPanelProps) {
+  const isMobile = useIsMobile();
+  if (isMobile) {
+    return <FullScreenSheet title={sheetTitle ?? title} onClose={onClose}>{children}</FullScreenSheet>;
+  }
   return (
     <Card title={title} actions={
       <div className={styles.panelActions}>

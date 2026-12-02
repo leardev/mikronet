@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { mdiServerNetwork, mdiMagnify, mdiCloseCircle, mdiAlert, mdiLockOpenVariant } from '@mdi/js';
+import { mdiServerNetwork, mdiMagnify, mdiCloseCircle, mdiAlert, mdiLockOpenVariant, mdiCog } from '@mdi/js';
+import { OverflowMenuItem, OverflowPortal } from '../components/HeaderOverflow';
 import { api, type DeviceDto } from '../api';
 import { Card, Button, EmptyState, SearchInput, FilterChip, SkeletonTable, StatusBadge, DeviceTypeIcon } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
@@ -14,6 +15,8 @@ import {
   CONNECTION_META, ISSUES_CELL_META, SEVERITY_RANK, connectionState, connectionTooltip, issuesCell, isRouterOs,
 } from '../components/device/deviceInsights';
 import { useIsAdmin } from '../components/device/shared';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { MobileList, MobileListRow, MobileSortBar, Facts } from '../components/MobileList';
 import styles from '../components/device/device.module.css';
 
 type SortKey = 'status' | 'name' | 'issues' | 'connection' | 'host' | 'model' | 'firmware' | 'cpu' | 'uptime';
@@ -53,8 +56,19 @@ export function ConnectionCell({ device, iconOnly }: { device: DeviceDto; iconOn
   return <StatusBadge status={m.text} variant={m.variant} icon={m.icon} title={connectionTooltip(device, state)} iconOnly={iconOnly} />;
 }
 
+const MOBILE_SORT_OPTIONS: readonly { id: SortKey; label: string }[] = [
+  { id: 'issues', label: 'Issues' },
+  { id: 'name', label: 'Name' },
+  { id: 'status', label: 'Status' },
+  { id: 'connection', label: 'Connection' },
+  { id: 'host', label: 'IP' },
+  { id: 'cpu', label: 'CPU' },
+  { id: 'uptime', label: 'Uptime' },
+];
+
 export function DevicesPage() {
   const isAdmin = useIsAdmin();
+  const isMobile = useIsMobile();
   const navigate = useNavigate();
   const { data: devices, isLoading, error, refetch } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices, refetchInterval: 5_000 });
   const [filter, setFilter] = useUrlState<Filter>('filter', 'all');
@@ -93,7 +107,12 @@ export function DevicesPage() {
     <div className={styles.page}>
       <PageHeader title="Devices" icon={mdiServerNetwork} subtitle="Devices, issues and connection security">
         <SearchInput value={search} onChange={setSearch} placeholder="Search devices…" aria-label="Search devices" />
-        {isAdmin && <Button variant="secondary" size="small" onClick={() => navigate('/settings')}>Manage devices</Button>}
+        {isAdmin && (
+          <OverflowPortal
+            menu={<OverflowMenuItem icon={mdiCog} label="Manage devices" onClick={() => navigate('/settings')} />}
+            inline={<Button variant="secondary" size="small" onClick={() => navigate('/settings')}>Manage devices</Button>}
+          />
+        )}
         <RefreshButton queryKeys={['devices']} />
       </PageHeader>
 
@@ -125,6 +144,27 @@ export function DevicesPage() {
           <EmptyState icon={<MdiIcon path={mdiMagnify} size={24} />} title="No devices match" description="Try another search or filter.">
             <Button variant="secondary" size="small" onClick={() => { setSearch(''); setFilter('all'); }}>Show all</Button>
           </EmptyState>
+        ) : isMobile ? (
+          <>
+            <MobileSortBar summary={`${rows.length} devices`} options={MOBILE_SORT_OPTIONS} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
+            <MobileList label="Devices">
+              {rows.map(d => (
+                <MobileListRow
+                  key={d.id}
+                  onClick={d.source !== 'UniFi' ? () => navigate(`/devices/${d.id}`) : undefined}
+                  leading={<>
+                    <span className={`${styles.statusDot} ${styles[`dot${d.status}`] ?? ''}`} aria-hidden="true" />
+                    <span className="sr-only">{d.status}, </span>
+                    <DeviceTypeIcon deviceType={d.deviceType} size={20} />
+                  </>}
+                  title={d.name}
+                  subtitle={<Facts items={[d.host, d.model, d.firmwareVersion, d.uptimeSeconds != null ? `up ${formatUptime(d.uptimeSeconds)}` : null]} />}
+                  value={<IssuesCell device={d} iconOnly />}
+                  subValue={<ConnectionCell device={d} />}
+                />
+              ))}
+            </MobileList>
+          </>
         ) : (
           <div className={styles.tableWrap}>
             <table className={styles.table} aria-label="Devices">

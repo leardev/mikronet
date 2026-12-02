@@ -372,9 +372,16 @@ tr:hover .debugBtn,
 
 /* ── Mobile ── */
 @media (max-width: 767px) {
+  /* Destination search and the Filters button share one row; the rest is in the Filters sheet */
   .filters {
-    flex-direction: column;
-    align-items: stretch;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .destinationInput {
+    flex: 1;
+    min-width: 0;
+    width: auto;
   }
 
   .filterSelect,
@@ -382,6 +389,82 @@ tr:hover .debugBtn,
     width: 100%;
     max-width: none;
   }
+
+  /* In the Filters sheet: label on the left, control on the right, finger-sized checkboxes */
+  .idleLabel {
+    justify-content: space-between;
+    min-height: 40px;
+    font-size: 13px;
+  }
+
+  .idleLabel .filterSelect {
+    flex: 0 0 120px;
+  }
+
+  .idleLabel input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+    order: 1;
+  }
+
+  .stats {
+    gap: 8px;
+    padding: 0;
+    background: none;
+    border: none;
+  }
+
+  .statItem {
+    align-items: flex-start;
+    min-width: 0;
+    padding: 10px 12px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+  }
+}
+
+/* Active filters as removable chips (mobile) */
+.activeChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.activeChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 8px 0 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 45%, transparent);
+  background: var(--color-primary-subtle);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.activeChip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activeChip svg {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+/* Destination in a mobile list row: flag and name */
+.mobileDest {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* ── Detection markers ── */

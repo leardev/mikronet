@@ -64,8 +64,12 @@ const METRICS: { id: InsightMetric; label: string }[] = [
   { id: 'connections', label: 'Conns' },
 ];
 
-function loadBool(key: string): boolean {
-  try { return localStorage.getItem(key) === '1'; } catch { return false; }
+/** A stored yes/no; `fallback` when nothing was stored yet. */
+function loadBool(key: string, fallback: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : raw === '1';
+  } catch { return fallback; }
 }
 
 function loadMetric(): InsightMetric {
@@ -106,7 +110,8 @@ export interface ConnectionInsightsProps {
 
 export function ConnectionInsights(props: ConnectionInsightsProps) {
   const { rows, history, detections, newFlowCount } = props;
-  const [collapsed, setCollapsed] = useState(() => loadBool(COLLAPSE_STORAGE_KEY));
+  // Collapsed by default on phones, where the charts would push the connection list far down
+  const [collapsed, setCollapsed] = useState(() => loadBool(COLLAPSE_STORAGE_KEY, window.matchMedia('(max-width: 767px)').matches));
   const [metric, setMetric] = useState<InsightMetric>(loadMetric);
 
   useEffect(() => {

@@ -24,13 +24,15 @@ import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector';
 import { DetailPanel } from '../components/DetailPanel';
+import { MobileList, MobileListRow, MobileFilters, Facts } from '../components/MobileList';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { FilterCombobox, type FilterComboboxOption } from '../components/FilterCombobox';
 import { ClientIcon, useClientDirectory, clientDisplayName } from '../components/ClientIcon';
 import { MdiIcon } from '../components/MdiIcon';
-import { useUrlState, useUrlArrayState, useUrlNumberState, useSetUrlState } from '../hooks/useUrlState';
+import { useUrlState, useUrlArrayState, useUrlNumberState, useSetUrlState, useDetailSelection } from '../hooks/useUrlState';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
-import { formatBytes, formatDurationBetween } from '../utils';
+import { formatBytes, formatDurationBetween, formatRelative } from '../utils';
 import styles from './SecurityPage.module.css';
 
 type Tab = 'incidents' | 'mutes' | 'rules' | 'feeds';
@@ -130,11 +132,17 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
   const [client, setClient] = useUrlState('client');
   const [search, setSearch] = useUrlState('q');
   const [unackOnly, setUnackOnly] = useUrlState('unack');
-  const [selectedId, setSelectedId] = useUrlNumberState('incident');
+  const [selectedId] = useUrlNumberState('incident');
   const setUrlState = useSetUrlState();
+  const detail = useDetailSelection();
+  const setSelectedId = (id: number | null) => {
+    if (id === null) detail.close({ incident: null });
+    else detail.open({ incident: String(id) });
+  };
   const [page, setPage] = useState(1);
   const [expanded, setExpanded] = useState(false);
   const [searchDraft, setSearchDraft] = useState(search ?? '');
+  const isMobile = useIsMobile();
   const queryClient = useQueryClient();
   const toast = useToast();
 
@@ -200,20 +208,7 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
     setSearchDraft('');
   }
 
-  return (
-    <>
-      <div className={styles.stats}>
-        {summaryLoading ? <SkeletonStatRow count={5} /> : (
-          <>
-            <StatCard label="Open critical" value={<span className={summary?.openCritical ? styles.textCritical : ''}>{summary?.openCritical ?? 0}</span>} />
-            <StatCard label="Open warnings" value={<span className={summary?.openWarning ? styles.textWarning : ''}>{summary?.openWarning ?? 0}</span>} />
-            <StatCard label="Open info" value={summary?.openInfo ?? 0} />
-            <StatCard label="Unacknowledged" value={summary?.unacknowledged ?? 0} />
-            <StatCard label="Incidents in range" value={summary?.inRange ?? 0} />
-          </>
-        )}
-      </div>
-
+  const overview = (
       <div className={styles.overview}>
         <Card title="Incidents Over Time">
           {timeline.length === 0 ? <div className={styles.chartEmpty} /> : (
@@ -248,8 +243,44 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
           />
         </Card>
       </div>
+  );
 
+  const searchForm = (
+    <form
+      className={styles.searchForm}
+      onSubmit={e => { e.preventDefault(); setSearch(searchDraft.trim() || null); }}
+    >
+      <SearchInput
+        className={styles.searchInput}
+        placeholder="Search title, IP, domain…"
+        value={searchDraft}
+        onChange={v => { setSearchDraft(v); if (!v) setSearch(null); }}
+        onBlur={() => setSearch(searchDraft.trim() || null)}
+      />
+    </form>
+  );
+
+  const filterCount = (severity ? 1 : 0) + ((status ?? 'all') !== 'all' ? 1 : 0) + (ruleFilter.size > 0 ? 1 : 0) + (unackOnly ? 1 : 0);
+
+  return (
+    <>
+      <div className={`${styles.stats} stat-strip`}>
+        {summaryLoading ? <SkeletonStatRow count={5} /> : (
+          <>
+            <StatCard label="Open critical" value={<span className={summary?.openCritical ? styles.textCritical : ''}>{summary?.openCritical ?? 0}</span>} />
+            <StatCard label="Open warnings" value={<span className={summary?.openWarning ? styles.textWarning : ''}>{summary?.openWarning ?? 0}</span>} />
+            <StatCard label="Open info" value={summary?.openInfo ?? 0} />
+            <StatCard label="Unacknowledged" value={summary?.unacknowledged ?? 0} />
+            <StatCard label="Incidents in range" value={summary?.inRange ?? 0} />
+          </>
+        )}
+      </div>
+
+      {/* Phones: the incident list first; the overview charts follow it */}
+      {!isMobile && overview}
       <div className={styles.filterBar}>
+        {isMobile && searchForm}
+        <MobileFilters count={filterCount} onReset={clearFilters}>
         <SegmentedControl
           aria-label="Severity"
           value={severity}
@@ -263,28 +294,18 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
           options={[{ value: 'all', label: 'All' }, { value: 'open', label: 'Open' }, { value: 'resolved', label: 'Resolved' }]}
         />
         <FilterCombobox label="Rules" options={ruleOptions} selected={ruleFilter} onChange={setRuleFilter} />
-        <form
-          className={styles.searchForm}
-          onSubmit={e => { e.preventDefault(); setSearch(searchDraft.trim() || null); }}
-        >
-          <SearchInput
-            className={styles.searchInput}
-            placeholder="Search title, IP, domain…"
-            value={searchDraft}
-            onChange={v => { setSearchDraft(v); if (!v) setSearch(null); }}
-            onBlur={() => setSearch(searchDraft.trim() || null)}
-          />
-        </form>
+        {!isMobile && searchForm}
         <label className={styles.checkLabel}>
           <input type="checkbox" checked={!!unackOnly} onChange={e => setUnackOnly(e.target.checked ? '1' : null)} />
           Unacknowledged
         </label>
+        </MobileFilters>
         {client && (
           <button className={styles.chip} onClick={() => setClient(null)} title="Remove client filter">
             Client: <span className="mono">{client}</span> ×
           </button>
         )}
-        {hasFilters && <button className={styles.linkBtn} onClick={clearFilters}>Clear filters</button>}
+        {hasFilters && !isMobile && <button className={styles.linkBtn} onClick={clearFilters}>Clear filters</button>}
         <span className={styles.spacer} />
         {isAdmin && (
           <Button size="small" variant="secondary" disabled={ackAll.isPending || !incidents?.total} onClick={() => ackAll.mutate()}>
@@ -303,6 +324,22 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
             />
           ) : (
             <>
+              {isMobile ? (
+                <MobileList label="Incidents">
+                  {incidents!.items.map(i => (
+                    <MobileListRow
+                      key={i.id}
+                      onClick={() => setSelectedId(i.id)}
+                      leading={<SeverityIcon severity={i.severity} size={18} />}
+                      title={<span className={i.acknowledgedAt ? styles.ackText : undefined}>{i.title}</span>}
+                      titleSuffix={i.isOpen ? <span className={styles.liveBadge}>Active</span> : undefined}
+                      subtitle={<Facts items={[clientText(i), peerText(i)]} />}
+                      value={formatRelative(i.lastSeenAt)}
+                      subValue={`${i.hitCount.toLocaleString()} hit${i.hitCount === 1 ? '' : 's'}`}
+                    />
+                  ))}
+                </MobileList>
+              ) : (
               <div className={styles.tableWrap}>
                 <table className={styles.table}>
                   <thead>
@@ -341,6 +378,7 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
                   </tbody>
                 </table>
               </div>
+              )}
               {totalPages > 1 && (
                 <Pagination page={page} totalPages={totalPages} onChange={setPage} summary={`${incidents!.total.toLocaleString()} incidents`} />
               )}
@@ -359,9 +397,11 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
           />
         )}
       </div>
+      {isMobile && overview}
     </>
   );
 }
+
 
 function TopList({ items, active, onSelect }: { items: { key: string; label: string; count: number }[]; active: (key: string) => boolean; onSelect: (key: string) => void }) {
   if (items.length === 0) return <div className={styles.muted}>Nothing in this range</div>;

@@ -139,29 +139,46 @@ export function tableRows(page: Page): Locator {
   return page.locator('main table tbody tr');
 }
 
-/** Opens the mobile menu (if closed) and follows a navigation link. */
-export async function navigateMobile(page: Page, linkName: string): Promise<void> {
-  // The hamburger toggles, so it is only clicked while the menu is closed, and then the test waits
-  // for the open state. A blind second click after a fixed delay closes the menu again whenever a
-  // busy runner handles the first click late, leaving the links off-screen.
-  const openSelector = "[class*='sidebarMobileOpen']";
-  const hamburger = page.locator('header button').first();
-  if ((await page.locator(openSelector).count()) === 0) {
-    // Force in case the sidebar overlay is covering it
-    await hamburger.click({ force: true });
-    try {
-      await page.waitForSelector(openSelector, { timeout: 5000 });
-    } catch (e) {
-      if (!isTimeout(e)) throw e;
-      // The click itself was lost (not merely slow): try once more
-      await hamburger.click({ force: true });
-      await page.waitForSelector(openSelector);
-    }
-  }
+/** Items of a mobile list (the phone layout's stand-in for a table), by the list's accessible name. */
+export function listRows(page: Page, list: string): Locator {
+  return page.locator('main').getByRole('list', { name: list, exact: true }).getByRole('listitem');
+}
 
-  await page.getByRole('navigation').getByRole('link', { name: linkName, exact: true }).click();
+/** The tappable part of a mobile list item. */
+export function rowButton(row: Locator): Locator {
+  return row.getByRole('button').first();
+}
+
+/** The full-screen detail sheet (mobile), or a bottom sheet, by its title. */
+export function sheet(page: Page, title?: string | RegExp): Locator {
+  return title === undefined
+    ? page.locator("[role='dialog'][aria-modal='true']")
+    : page.getByRole('dialog', { name: title });
+}
+
+/** The mobile bottom navigation bar. */
+export function bottomNav(page: Page): Locator {
+  return page.getByRole('navigation', { name: 'Sections' });
+}
+
+/** Bottom-bar labels that differ from the section names */
+const BOTTOM_TAB_LABELS: Record<string, string> = { Dashboard: 'Home' };
+
+/**
+ * Follows a section link on mobile: from the bottom bar when the section has a tab there, otherwise
+ * from the "More" sheet.
+ */
+export async function navigateMobile(page: Page, linkName: string): Promise<void> {
+  const tab = bottomNav(page).getByRole('link', { name: BOTTOM_TAB_LABELS[linkName] ?? linkName, exact: true });
+  if ((await tab.count()) > 0) {
+    await tab.click();
+  } else {
+    const more = page.getByRole('dialog').getByRole('link', { name: linkName, exact: true });
+    if ((await more.count()) === 0) await bottomNav(page).getByRole('button', { name: 'More' }).click();
+    await more.click();
+    await expect(more).toBeHidden();
+  }
   await waitForLoading(page);
-  await page.waitForTimeout(300);
 }
 
 export async function expectNoHorizontalOverflow(page: Page): Promise<void> {

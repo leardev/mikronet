@@ -2,13 +2,15 @@ import { useState, useRef, useEffect, useCallback, type TouchEvent } from 'react
 import { Outlet, NavLink, useLocation } from 'react-router';
 import { mdiServerNetwork,
   mdiViewDashboard, mdiAccountMultiple, mdiSwapVertical, mdiEarth,
-  mdiCog, mdiBackburger, mdiMenu,
-  mdiClose, mdiRefresh, mdiLogin, mdiLogout,
+  mdiCog, mdiBackburger, mdiDotsHorizontal,
+  mdiRefresh, mdiLogin, mdiLogout,
   mdiWeatherNight, mdiWeatherSunny,
   mdiLan, mdiDns, mdiTextBoxMultiple,
   mdiSwapHorizontal, mdiChartBoxOutline, mdiRadar, mdiShieldAlertOutline,
 } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
+import { BottomSheet } from './Sheet';
+import { OverflowMenuHost } from './HeaderOverflow';
 import { SkeletonChart } from './ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIsMobile } from '../hooks/useIsMobile';
@@ -53,6 +55,17 @@ const ALL_NAV_ITEMS: NavItem[] = [
 
 const COLLAPSED_KEY = 'sidebar-collapsed';
 
+/** Sections given a tab in the mobile bottom bar, when enabled; the rest are under "More". */
+const BOTTOM_TAB_PATHS = ['/', '/devices', '/clients', '/security'];
+const BOTTOM_TAB_COUNT = 4;
+
+/** Shorter labels where the bottom bar is tight */
+const SHORT_LABELS: Record<string, string> = { '/': 'Home' };
+
+function isActivePath(to: string, pathname: string): boolean {
+  return to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`);
+}
+
 const PULL_THRESHOLD = 60;
 
 export function Layout() {
@@ -85,6 +98,12 @@ export function Layout() {
   const NAV_ITEMS = ALL_NAV_ITEMS.filter((item) =>
     (!item.adminOnly || isAdmin) && (!item.module || isEnabled(item.module) === true));
 
+  // Mobile bottom bar: the preferred sections that are enabled, topped up from the rest in menu order
+  const preferredTabs = NAV_ITEMS.filter((item) => BOTTOM_TAB_PATHS.includes(item.to));
+  const bottomTabs = [...preferredTabs, ...NAV_ITEMS.filter((item) => !preferredTabs.includes(item))].slice(0, BOTTOM_TAB_COUNT);
+  const moreItems = NAV_ITEMS.filter((item) => !bottomTabs.includes(item));
+  const moreActive = moreItems.some((item) => isActivePath(item.to, location.pathname));
+
   const contentRef = useRef<HTMLElement>(null);
   const [pullDistance, setPullDistance] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -104,7 +123,7 @@ export function Layout() {
     document.title = titleOverride ? `${titleOverride} · ${pageTitle} · ${instanceName}` : `${pageTitle} · ${instanceName}`;
   }, [pageTitle, instanceName, titleOverride]);
 
-  // Close mobile menu on navigation (state-during-render pattern)
+  // Close the mobile "More" sheet on navigation (state-during-render pattern)
   const [prevPath, setPrevPath] = useState(location.pathname);
   if (prevPath !== location.pathname) {
     setPrevPath(location.pathname);
@@ -115,7 +134,8 @@ export function Layout() {
   const onTouchStart = useCallback((e: TouchEvent<HTMLElement>) => {
     if (refreshing) return;
     const el = contentRef.current;
-    if (!el || el.scrollTop > 0) return;
+    // Sheets are portalled out of the page but their touches still bubble here through React
+    if (!el || el.scrollTop > 0 || !el.contains(e.target as Node)) return;
     touchStartY.current = e.touches[0].clientY;
     pulling.current = true;
   }, [refreshing]);
@@ -153,20 +173,14 @@ export function Layout() {
     });
   }
 
-  const sidebarClass = isMobile
-    ? `${styles.sidebar} ${styles.sidebarMobile} ${mobileOpen ? styles.sidebarMobileOpen : ''}`
-    : `${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ''}`;
+  const sidebarClass = `${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ''}`;
 
   return (
     <div className={styles.shell}>
-      {/* Mobile overlay */}
-      {isMobile && mobileOpen && (
-        <div className={styles.overlay} onClick={() => setMobileOpen(false)} />
-      )}
-
-      <aside className={sidebarClass}>
+      {/* Mobile navigates with the bottom bar and the "More" sheet instead of the sidebar */}
+      {!isMobile && <aside className={sidebarClass}>
         <div className={styles.logo}>
-          {!isMobile && collapsed ? (
+          {collapsed ? (
             <button className={styles.logoBtn} onClick={toggleCollapsed} title="Expand sidebar">
               <AppLogo size={24} />
             </button>
@@ -174,16 +188,14 @@ export function Layout() {
             <>
               <AppLogo size={24} className={styles.logoMark} />
               <span className={styles.logoName} title={instanceName}>{instanceName}</span>
-              {!isMobile && (
-                <button className={styles.collapseBtn} onClick={toggleCollapsed} title="Collapse sidebar">
-                  <MdiIcon path={mdiBackburger} size={16} />
-                </button>
-              )}
+              <button className={styles.collapseBtn} onClick={toggleCollapsed} title="Collapse sidebar">
+                <MdiIcon path={mdiBackburger} size={16} />
+              </button>
             </>
           )}
         </div>
         <nav className={styles.nav}>
-          {(!collapsed || isMobile) && <div className={styles.sectionLabel}>Network</div>}
+          {!collapsed && <div className={styles.sectionLabel}>Network</div>}
           {NAV_ITEMS.map((item) => (
             <NavLink
               key={item.to}
@@ -192,27 +204,27 @@ export function Layout() {
               className={({ isActive }) =>
                 `${styles.navItem} ${isActive ? styles.navItemActive : ''}`
               }
-              title={collapsed && !isMobile ? item.label : undefined}
+              title={collapsed ? item.label : undefined}
             >
               <MdiIcon path={item.icon} size={16} />
-              {(!collapsed || isMobile) && <span>{item.label}</span>}
+              {!collapsed && <span>{item.label}</span>}
             </NavLink>
           ))}
         </nav>
         <div className={styles.themeToggle}>
           <button className={styles.navItem} onClick={toggleTheme} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
             <MdiIcon path={theme === 'dark' ? mdiWeatherSunny : mdiWeatherNight} size={16} />
-            {(!collapsed || isMobile) && <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>}
+            {!collapsed && <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>}
           </button>
         </div>
         <div className={styles.version} title={VERSION_TITLE}>
-          {(!collapsed || isMobile) && <span>{VERSION_LABEL}</span>}
+          {!collapsed && <span>{VERSION_LABEL}</span>}
         </div>
         {authEnabled && (
           <div className={styles.authSection}>
             {authenticated ? (
               <>
-                {(!collapsed || isMobile) && (
+                {!collapsed && (
                   <div className={styles.userInfo}>
                     {gravatarUrl && (
                       <img src={gravatarUrl} alt="" className={styles.avatar} />
@@ -225,31 +237,28 @@ export function Layout() {
                     </div>
                   </div>
                 )}
-                {collapsed && !isMobile && gravatarUrl && (
+                {collapsed && gravatarUrl && (
                   <img src={gravatarUrl} alt="" className={styles.avatarCollapsed} title={fullName ?? username ?? ''} />
                 )}
                 <button className={styles.authBtn} onClick={signOut} title="Sign out">
                   <MdiIcon path={mdiLogout} size={16} />
-                  {(!collapsed || isMobile) && <span>Sign Out</span>}
+                  {!collapsed && <span>Sign Out</span>}
                 </button>
               </>
             ) : (
               <button className={styles.authBtn} onClick={signIn} title="Sign in">
                 <MdiIcon path={mdiLogin} size={16} />
-                {(!collapsed || isMobile) && <span>Sign In</span>}
+                {!collapsed && <span>Sign In</span>}
               </button>
             )}
           </div>
         )}
-      </aside>
+      </aside>}
 
       <div className={styles.main}>
+      <OverflowMenuHost renderButton={(overflowButton) => (
         <header className={styles.topbar}>
-          {isMobile && (
-            <button className={styles.menuBtn} onClick={() => setMobileOpen((o) => !o)}>
-              {mobileOpen ? <MdiIcon path={mdiClose} size={20} /> : <MdiIcon path={mdiMenu} size={20} />}
-            </button>
-          )}
+          {isMobile && <AppLogo size={20} className={styles.topbarLogo} />}
           <span className={styles.breadcrumb}>{pageTitle}</span>
           {newVersionAvailable && (
             <button
@@ -261,7 +270,9 @@ export function Layout() {
               <span>{isMobile ? 'Update' : 'New version available — Reload'}</span>
             </button>
           )}
+          {isMobile && overflowButton}
         </header>
+      )}>
         <main
           ref={contentRef}
           className={styles.content}
@@ -291,7 +302,78 @@ export function Layout() {
             <Outlet />
           )}
         </main>
+      </OverflowMenuHost>
+
+        {isMobile && (
+          <nav className={styles.bottomNav} aria-label="Sections">
+            {bottomTabs.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.to === '/'}
+                className={({ isActive }) => `${styles.bottomTab} ${isActive ? styles.bottomTabActive : ''}`}
+              >
+                <MdiIcon path={item.icon} size={22} />
+                <span>{SHORT_LABELS[item.to] ?? item.label}</span>
+              </NavLink>
+            ))}
+            {(moreItems.length > 0 || authEnabled) && (
+              <button
+                type="button"
+                className={`${styles.bottomTab} ${moreActive || mobileOpen ? styles.bottomTabActive : ''}`}
+                onClick={() => setMobileOpen(true)}
+                aria-haspopup="dialog"
+              >
+                <MdiIcon path={mdiDotsHorizontal} size={22} />
+                <span>More</span>
+              </button>
+            )}
+          </nav>
+        )}
       </div>
+
+      {isMobile && mobileOpen && (
+        <BottomSheet title={instanceName} onClose={() => setMobileOpen(false)}>
+          {moreItems.length > 0 && (
+            <div className={styles.moreGrid}>
+              {moreItems.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  className={({ isActive }) => `${styles.moreItem} ${isActive ? styles.moreItemActive : ''}`}
+                >
+                  <MdiIcon path={item.icon} size={22} />
+                  <span>{item.label}</span>
+                </NavLink>
+              ))}
+            </div>
+          )}
+          <div className={styles.moreList}>
+            <button className={styles.moreRow} onClick={toggleTheme}>
+              <MdiIcon path={theme === 'dark' ? mdiWeatherSunny : mdiWeatherNight} size={18} />
+              <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+            </button>
+            {authEnabled && authenticated && (
+              <button className={styles.moreRow} onClick={signOut}>
+                {gravatarUrl
+                  ? <img src={gravatarUrl} alt="" className={styles.moreAvatar} />
+                  : <MdiIcon path={mdiLogout} size={18} />}
+                <span className={styles.moreRowText}>
+                  <span>Sign out</span>
+                  {(fullName || username) && <span className={styles.moreRowSub}>{fullName ?? username}</span>}
+                </span>
+              </button>
+            )}
+            {authEnabled && !authenticated && (
+              <button className={styles.moreRow} onClick={signIn}>
+                <MdiIcon path={mdiLogin} size={18} />
+                <span>Sign in</span>
+              </button>
+            )}
+          </div>
+          <div className={styles.moreVersion} title={VERSION_TITLE}>{VERSION_LABEL}</div>
+        </BottomSheet>
+      )}
     </div>
   );
 }

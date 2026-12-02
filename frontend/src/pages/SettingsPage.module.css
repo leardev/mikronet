@@ -186,6 +186,13 @@
   position: relative;
 }
 
+/* Mobile hides the page title it sits beside on desktop, so it flows below the tabs instead */
+@media (max-width: 767px) {
+  .devicesHeader {
+    position: static;
+  }
+}
+
 .addDeviceMenu {
   position: absolute;
   top: calc(100% + 4px);

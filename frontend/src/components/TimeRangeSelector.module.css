@@ -115,10 +115,21 @@
 
 /* ── Mobile ── */
 @media (max-width: 767px) {
+    /* Its own full-width row, with finger-sized segments */
+    .selector {
+        display: flex;
+        width: 100%;
+    }
+
     .option {
-        padding: 0 8px;
-        height: 26px;
-        font-size: 11px;
+        flex: 1;
+        padding: 0 4px;
+        height: 36px;
+        font-size: 13px;
+    }
+
+    .customWrap .option {
+        width: 44px;
     }
 
     .customPopover {

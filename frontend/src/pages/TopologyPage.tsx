@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ReactFlow,
@@ -19,7 +19,8 @@ import {
 import '@xyflow/react/dist/style.css';
 import ELK, { type ElkNode, type ElkExtendedEdge } from 'elkjs/lib/elk.bundled.js';
 import { api, type TopologyDto, type TopologyNodeDto, type TopologyLinkDto } from '../api';
-import { SkeletonChart, EmptyState } from '../components/ui';
+import { SkeletonChart, EmptyState, SegmentedControl } from '../components/ui';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { MdiIcon } from '../components/MdiIcon';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
@@ -106,14 +107,26 @@ export function TopologyPage() {
     queryKey: ['topology'],
     queryFn: async () => {
       const dto = await api.getTopology();
-      return { nodeCount: dto.nodes.length, graph: await buildGraph(dto) };
+      return { nodeCount: dto.nodes.length, dto, graph: await buildGraph(dto) };
     },
   });
+  // Phones start with the device list: the graph's labels are too small to read at that width
+  const isMobile = useIsMobile();
+  const [mobileView, setMobileView] = useState<'list' | 'graph'>('list');
+  const showList = isMobile && mobileView === 'list';
 
   return (
     <div className={styles.page}>
       <PageHeader title="Topology" icon={mdiLan} subtitle="Physical links, VLANs and attached clients">
-        {data && data.nodeCount > 0 && (
+        {isMobile && data && data.nodeCount > 0 && (
+          <SegmentedControl
+            aria-label="View"
+            value={mobileView}
+            onChange={setMobileView}
+            options={[{ value: 'list', label: 'List' }, { value: 'graph', label: 'Graph' }]}
+          />
+        )}
+        {data && data.nodeCount > 0 && !showList && (
           <div className={styles.legend}>
             <span className={styles.legendItem}><span className={`${styles.legendDot} ${styles.statusOnline}`} /> Online</span>
             <span className={styles.legendItem}><span className={`${styles.legendDot} ${styles.statusOffline}`} /> Offline</span>
@@ -127,11 +140,135 @@ export function TopologyPage() {
         <SkeletonChart height={500} />
       ) : !data || data.nodeCount === 0 ? (
         <EmptyState icon={<MdiIcon path={mdiLan} size={32} />} title="No topology data" description="Add devices to see the network topology." />
+      ) : showList ? (
+        <TopologyTree dto={data.dto} />
       ) : (
         // A refetch brings a fresh layout, which discards dragged positions
         <TopologyGraph key={dataUpdatedAt} graph={data.graph} />
       )}
     </div>
+  );
+}
+
+/* ── Mobile list: the same spanning tree as an indented list, clients grouped per port ── */
+function TopologyTree({ dto }: { dto: TopologyDto }) {
+  const { childrenOf, linkMeta, roots } = useMemo(() => {
+    const { parentOf, linkMeta } = assignParents(dto.nodes, dto.links);
+    const childrenOf = new Map<string, TopologyNodeDto[]>();
+    for (const n of dto.nodes) {
+      const parent = parentOf.get(n.id);
+      if (!parent) continue;
+      if (!childrenOf.has(parent)) childrenOf.set(parent, []);
+      childrenOf.get(parent)!.push(n);
+    }
+    const roots = dto.nodes
+      .filter(n => !parentOf.has(n.id))
+      .sort((a, b) => tierForType(a.deviceType) - tierForType(b.deviceType) || a.name.localeCompare(b.name));
+    return { childrenOf, linkMeta, roots };
+  }, [dto]);
+
+  const vlanNames = useMemo(() => new Map((dto.vlans ?? []).map(v => [v.id, v.name])), [dto]);
+  const infraRoots = roots.filter(n => n.deviceType !== 'Client');
+  const strayClients = roots.filter(n => n.deviceType === 'Client');
+
+  return (
+    <div className={styles.treeCard}>
+      <ul className={styles.tree}>
+        {infraRoots.map(n => (
+          <TreeBranch key={n.id} node={n} via={null} childrenOf={childrenOf} linkMeta={linkMeta} vlanNames={vlanNames} />
+        ))}
+        {strayClients.length > 0 && (
+          <li><ClientGroup port="Not linked to a device" clients={strayClients} /></li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
+function TreeBranch({ node, via, childrenOf, linkMeta, vlanNames }: {
+  node: TopologyNodeDto;
+  /** Port on the parent this device hangs off */
+  via: string | null;
+  childrenOf: Map<string, TopologyNodeDto[]>;
+  linkMeta: Map<string, LinkMeta>;
+  vlanNames: Map<number, string>;
+}) {
+  const clientsDir = useClientDirectory();
+  const children = childrenOf.get(node.id) ?? [];
+  const infra = children
+    .filter(c => c.deviceType !== 'Client')
+    .sort((a, b) => tierForType(a.deviceType) - tierForType(b.deviceType) || a.name.localeCompare(b.name));
+  const groups = new Map<string, TopologyNodeDto[]>();
+  for (const c of children) {
+    if (c.deviceType !== 'Client') continue;
+    const port = linkMeta.get(`${node.id}-${c.id}`)?.localInterface || '';
+    if (!groups.has(port)) groups.set(port, []);
+    groups.get(port)!.push(c);
+  }
+  const isInternet = node.id === INTERNET_ID;
+  const status = node.status.toLowerCase();
+  const dotCls = isInternet ? styles.internetNode
+    : node.isDiscovered ? styles.discoveredDot
+    : status === 'online' ? styles.statusOnline
+    : status === 'offline' ? styles.statusOffline
+    : styles.statusUnknown;
+  const vlan = node.vlanId != null ? `VLAN ${vlanLabel(node.vlanId, vlanNames)}` : null;
+  const facts = [isInternet ? null : node.host, via ? `via ${via}` : null, vlan, node.isDiscovered ? 'Discovered' : null].filter(Boolean);
+
+  return (
+    <li>
+      <div className={styles.treeRow}>
+        <span className={`${styles.legendDot} ${dotCls}`} aria-label={isInternet ? undefined : node.status} />
+        <MdiIcon path={deviceIcon(node, clientsDir)} size={18} className={styles.treeIcon} />
+        <span className={styles.treeText}>
+          <span className={styles.treeName}>{node.name}</span>
+          {facts.length > 0 && <span className={styles.treeMeta}>{facts.join(' · ')}</span>}
+        </span>
+        {!isInternet && !node.isDiscovered && node.deviceType !== 'Client' && (
+          <span className={styles.treeType}>{formatDeviceType(node.deviceType)}</span>
+        )}
+      </div>
+      {(infra.length > 0 || groups.size > 0) && (
+        <ul className={styles.tree}>
+          {infra.map(c => (
+            <TreeBranch
+              key={c.id}
+              node={c}
+              via={linkMeta.get(`${node.id}-${c.id}`)?.localInterface || null}
+              childrenOf={childrenOf}
+              linkMeta={linkMeta}
+              vlanNames={vlanNames}
+            />
+          ))}
+          {[...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([port, clients]) => (
+            <li key={port}><ClientGroup port={port || 'Clients'} clients={clients} /></li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/** The clients behind one port, collapsed to a count until opened. */
+function ClientGroup({ port, clients }: { port: string; clients: TopologyNodeDto[] }) {
+  const clientsDir = useClientDirectory();
+  const sorted = [...clients].sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <details className={styles.clientGroup}>
+      <summary className={styles.clientGroupSummary}>
+        <span className={styles.clientGroupPort}>{port}</span>
+        <span className={styles.treeMeta}>{clients.length} {clients.length === 1 ? 'client' : 'clients'}</span>
+      </summary>
+      <ul className={styles.clientGroupList}>
+        {sorted.map(c => (
+          <li key={c.id} className={styles.clientGroupItem}>
+            <MdiIcon path={deviceIcon(c, clientsDir)} size={15} className={styles.treeIcon} />
+            <span className={styles.treeName}>{c.name}</span>
+            {c.host && <span className={styles.treeMeta}>{c.host}</span>}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

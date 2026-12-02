@@ -251,6 +251,13 @@
   color: var(--color-upload);
 }
 
+/* Connection type inside a mobile list row */
+.connectionInline {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
 /* Experience badge */
 .experience {
   font-size: 12px;
@@ -1188,8 +1195,16 @@
   color: var(--color-primary);
 }
 
-/* ── Mobile ── */
+/* Narrow desktop windows: the stats wrap instead of overflowing */
 @media (max-width: 768px) {
+  .stats {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+
+/* ── Mobile ── */
+@media (max-width: 767px) {
   .page {
     gap: 16px;
   }
@@ -1203,15 +1218,6 @@
     width: 100%;
   }
 
-  .stats {
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 10px 12px;
-  }
-
-  .statItem {
-    min-width: 60px;
-  }
 
   .statValue {
     font-size: 16px;
@@ -1219,6 +1225,8 @@
 
   .splitLayout {
     flex-direction: column;
+    /* Stacked: the list takes the full width instead of growing to its content */
+    align-items: stretch;
   }
 
   .splitExpanded .splitMain {
@@ -1226,65 +1234,23 @@
     min-width: unset;
   }
 
+  /* The detail opens as a full-screen sheet (rendered outside the page) */
   .splitSide {
-    width: 100%;
-    position: static;
-    max-height: none;
-    order: -1;
-    /* Show detail panel above table on mobile */
-  }
-
-  .expandBtn {
     display: none;
   }
 
-  .table {
-    table-layout: fixed;
-    width: 100% !important;
-    min-width: 0 !important;
+  .stats {
+    padding: 0;
+    background: none;
+    border: none;
   }
 
-  .table thead th,
-  .table tbody td {
-    padding: 0 6px;
-    font-size: 11px;
-  }
-
-  /* Hide Vendor (col 2), Connection (col 3), IP (col 4), Activity (col 5), Total (col 6) on mobile; show Download + Upload */
-  .table thead th:nth-child(2),
-  .table tbody td:nth-child(2),
-  .table thead th:nth-child(3),
-  .table tbody td:nth-child(3),
-  .table thead th:nth-child(4),
-  .table tbody td:nth-child(4),
-  .table thead th:nth-child(5),
-  .table tbody td:nth-child(5),
-  .table thead th:nth-child(6),
-  .table tbody td:nth-child(6) {
-    display: none;
-  }
-
-  /* Give Download (col 7) and Upload (col 8) fixed widths; Name (col 1) fills the rest */
-  .table thead th:nth-child(7),
-  .table tbody td:nth-child(7) {
-    width: 80px;
-  }
-
-  .table thead th:nth-child(8),
-  .table tbody td:nth-child(8) {
-    width: 80px;
-  }
-
-  /* Name column (col 1): fills remaining width, truncates long text */
-  .table thead th:nth-child(1),
-  .table tbody td:nth-child(1) {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .table colgroup {
-    display: none;
+  .statItem {
+    align-items: flex-start;
+    padding: 10px 12px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
   }
 
   .iconGrid {
@@ -1320,12 +1286,66 @@
     gap: 10px;
   }
 
+  /* Facts as compact label/value rows instead of one card or block per field */
   .detailGrid {
     grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .detailGridItem {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .detailGridItem:last-child {
+    border-bottom: none;
+  }
+
+  .detailGridLabel {
+    flex-shrink: 0;
+  }
+
+  .detailGridValue {
+    text-align: right;
   }
 
   .identityStrip {
     grid-template-columns: 1fr;
+    gap: 0;
+    padding: 2px 14px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+  }
+
+  .identityCard {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 0;
+    padding: 10px 0;
+    background: none;
+    border: none;
+    border-radius: 0;
+  }
+
+  .identityCard + .identityCard {
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .identityValuePrimary,
+  .identityValueMuted {
+    font-size: 14px;
+  }
+
+  .summaryCard {
+    min-height: 0;
+    padding: 10px 12px;
   }
 
   .summaryStrip {

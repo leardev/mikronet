@@ -5,9 +5,12 @@ import {
   expectFitsViewport,
   expectNoHorizontalOverflow,
   expectPageRendered,
+  listRows,
   navigateTo,
-  tableRows,
+  rowButton,
 } from './fixtures';
+
+const countries = (page: Parameters<typeof listRows>[0]) => listRows(page, 'Countries');
 
 test.beforeEach(async ({ page }) => {
   await navigateTo(page, '/map');
@@ -31,34 +34,34 @@ test('shows the globe or map visualization', async ({ page }) => {
   await expectFitsViewport(page, map, 'Map');
 });
 
-test('shows the country table with seeded countries', async ({ page }) => {
-  const table = page.locator('table').first();
-  await expect(table).toBeVisible();
-  expect((await table.textContent()) ?? '').toContain('United States');
-  expect(await tableRows(page).count(), 'Expected at least 5 country rows').toBeGreaterThanOrEqual(5);
-  await expectFitsViewport(page, table, 'Table', 1);
+test('lists the seeded countries', async ({ page }) => {
+  const list = page.getByRole('list', { name: 'Countries' });
+  await expect(list).toBeVisible();
+  await expect(list).toContainText('United States');
+  expect(await countries(page).count(), 'Expected at least 5 countries').toBeGreaterThanOrEqual(5);
+  await expectFitsViewport(page, list, 'List', 1);
 });
 
-test('expands the country detail row on click', async ({ page }) => {
-  await tableRows(page).first().click();
-  const detail = page.locator("[class*='detail'], [class*='expand']");
-  if ((await detail.count()) > 0) {
-    await expect(detail.first()).toBeVisible();
-    await expectNoHorizontalOverflow(page);
-  }
+test('expands the country detail on tap', async ({ page }) => {
+  const button = rowButton(countries(page).first());
+  await button.click();
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  await expect(countries(page).first().locator("[class*='detail']").first()).toBeVisible();
+  await expectNoHorizontalOverflow(page);
 });
 
 test('country detail sections fit the viewport', async ({ page }) => {
-  await tableRows(page).first().click();
+  await rowButton(countries(page).first()).click();
   await page.waitForTimeout(300);
   await expectAllFitViewport(page, page.locator("[class*='detail'] [class*='col'], [class*='detail'] > div"), 'Detail column', 3);
 });
 
-test('collapses the expanded country row on second click', async ({ page }) => {
-  await tableRows(page).first().click();
-  await page.waitForTimeout(300);
-  await tableRows(page).first().click();
-  await page.waitForTimeout(300);
+test('collapses the expanded country on second tap', async ({ page }) => {
+  const button = rowButton(countries(page).first());
+  await button.click();
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  await button.click();
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
   await expectPageRendered(page);
 });
 

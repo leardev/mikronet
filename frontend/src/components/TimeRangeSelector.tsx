@@ -2,6 +2,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { mdiCalendar, mdiEarth } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
+import { OverflowMenuItem, OverflowPortal } from './HeaderOverflow';
 import styles from './TimeRangeSelector.module.css';
 
 export interface TimeRangeOption {
@@ -216,13 +217,18 @@ export function ExternalTrafficToggle({ value, onChange }: {
     onChange: (v: boolean) => void;
 }) {
     return (
-        <button
-            className={`${styles.externalToggle} ${value ? styles.active : ''}`}
-            onClick={() => onChange(!value)}
-            title={value ? 'Showing external traffic only — click to show all traffic' : 'Show only external traffic (exclude internal/LAN)'}
-        >
-            <MdiIcon path={mdiEarth} size={13} />
-            External Only
-        </button>
+        <OverflowPortal
+            menu={<OverflowMenuItem icon={mdiEarth} label="External traffic only" checked={value} onClick={() => onChange(!value)} />}
+            inline={
+                <button
+                    className={`${styles.externalToggle} ${value ? styles.active : ''}`}
+                    onClick={() => onChange(!value)}
+                    title={value ? 'Showing external traffic only — click to show all traffic' : 'Show only external traffic (exclude internal/LAN)'}
+                >
+                    <MdiIcon path={mdiEarth} size={13} />
+                    External Only
+                </button>
+            }
+        />
     );
 }

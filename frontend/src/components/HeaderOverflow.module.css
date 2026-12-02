@@ -1,0 +1,98 @@
+.wrap {
+  position: relative;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+/* Nothing to offer on this page: no button */
+.wrap:has(.menu:empty) {
+  display: none;
+}
+
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-right: -10px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.trigger:active,
+.trigger[aria-expanded="true"] {
+  background: var(--bg-hover);
+}
+
+.menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  right: -8px;
+  z-index: 120;
+  min-width: 220px;
+  padding: 6px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-overlay);
+}
+
+.menuOpen {
+  display: flex;
+  flex-direction: column;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.item:active {
+  background: var(--bg-hover);
+}
+
+.item:disabled {
+  opacity: 0.5;
+}
+
+.itemIcon {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.itemLabel {
+  flex: 1;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 1.5px solid var(--border-strong);
+  color: #fff;
+}
+
+.checkOn {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}

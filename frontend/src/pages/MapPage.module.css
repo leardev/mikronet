@@ -638,8 +638,13 @@
     gap: 8px;
   }
 
-  .statsRow {
-    grid-template-columns: repeat(2, 1fr);
+  /* Compact tiles in the sideways-scrolling strip */
+  .statCard {
+    padding: 10px 12px;
+  }
+
+  .statIcon {
+    display: none;
   }
 
   .globeContainer {

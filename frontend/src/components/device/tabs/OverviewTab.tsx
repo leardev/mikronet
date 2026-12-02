@@ -1,7 +1,7 @@
 import { Link, useNavigate } from 'react-router';
 import { mdiCheckCircle, mdiChevronRight } from '@mdi/js';
 import type { DeviceDto, InsightTab, Issue } from '../../../api';
-import { Button, Card, Notice, formatDeviceType } from '../../ui';
+import { Button, Card, Notice, Skeleton, formatDeviceType } from '../../ui';
 import { MdiIcon } from '../../MdiIcon';
 import { formatBytes, formatUptime, formatPercent } from '../../../utils';
 import {
@@ -40,8 +40,15 @@ function areaStatusText(d: DeviceDto, tab: InsightTab, issues: Issue[]): string 
   }
 }
 
-export function OverviewTab({ device: d, issues, onReviewCert }: { device: DeviceDto; issues: Issue[]; onReviewCert: () => void }) {
+export function OverviewTab({ device: d, issues: loadedIssues, onReviewCert }: {
+  device: DeviceDto;
+  /** Undefined while the list is loading — not the same as "no issues" */
+  issues: Issue[] | undefined;
+  onReviewCert: () => void;
+}) {
   const isAdmin = useIsAdmin();
+  const issues = loadedIssues ?? [];
+  const issuesLoading = loadedIssues === undefined && d.insightsState === 'ok';
   const navigate = useNavigate();
   const routerOs = isRouterOs(d.deviceType);
   const conn = connectionState(d);
@@ -50,8 +57,10 @@ export function OverviewTab({ device: d, issues, onReviewCert }: { device: Devic
   return (
     <div className={ov.grid}>
       {routerOs ? (
-        <Card title={`Issues (${d.insightsState === 'ok' ? issues.length : 0})`}>
-          {d.insightsState === 'stale' ? (
+        <Card title={issuesLoading ? 'Issues' : `Issues (${d.insightsState === 'ok' ? issues.length : 0})`}>
+          {issuesLoading ? (
+            <Skeleton height={36} />
+          ) : d.insightsState === 'stale' ? (
             <p className={styles.secondary}>Issues aren't checked while the device is offline or its data is out of date.</p>
           ) : issues.length === 0 ? (
             <p className={ov.noIssues}><MdiIcon path={mdiCheckCircle} size={16} /> No issues</p>

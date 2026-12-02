@@ -12,13 +12,14 @@ import { ClientIcon } from '../components/ClientIcon';
 import { TimeRangeSelector, formatTimeRange, ExternalTrafficToggle, useExternalOnly, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { TrafficTimeline } from '../components/TrafficTimeline';
 import { DetailPanel } from '../components/DetailPanel';
+import { MobileList, MobileListRow, MobileSortBar, Facts } from '../components/MobileList';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { SortableHeader } from '../components/SortableHeader';
 import { ExportButton } from '../components/ExportButton';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
-import { useUrlState, useSetUrlState } from '../hooks/useUrlState';
+import { useUrlState, useDetailSelection } from '../hooks/useUrlState';
 import styles from './TrafficPage.module.css';
 
 /* ------------------------------------------------------------------ */
@@ -119,14 +120,24 @@ function getSortValue(a: { application: string; txBytes: number; rxBytes: number
   }
 }
 
+const APP_SORT_OPTIONS: readonly { id: SortKey; label: string }[] = [
+  { id: 'totalBytes', label: 'Total' },
+  { id: 'rxBytes', label: 'Download' },
+  { id: 'txBytes', label: 'Upload' },
+  { id: 'application', label: 'Name' },
+];
+
 export function TrafficPage() {
   const isMobile = useIsMobile();
   const [sortKey, setSortKey] = useState<SortKey>('totalBytes');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [selectedApp] = useUrlState('app');
-  const setUrlState = useSetUrlState();
+  const detail = useDetailSelection();
   // Selecting a different app resets the detail panel back to its first tab.
-  const selectApp = useCallback((app: string | null) => setUrlState({ app, tab: null }), [setUrlState]);
+  const selectApp = useCallback((app: string | null) => {
+    if (app === null) detail.close({ app: null, tab: null });
+    else detail.open({ app, tab: null });
+  }, [detail]);
   const [detailExpanded, setDetailExpanded] = useState(false);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -379,6 +390,33 @@ export function TrafficPage() {
                   onChange={setSearch}
                   loading={isSearching}
                 />
+                {isMobile ? (
+                  <>
+                    <MobileSortBar
+                      summary={`${sorted.length} apps`}
+                      options={APP_SORT_OPTIONS}
+                      sortKey={sortKey}
+                      sortDir={sortDir}
+                      onToggleSort={toggleSort}
+                    />
+                    <MobileList label="Applications">
+                      {sorted.map((a) => (
+                        <MobileListRow
+                          key={a.application}
+                          onClick={() => selectApp(a.application)}
+                          leading={<AppIcon name={a.application} size={20} />}
+                          title={a.application}
+                          subtitle={<Facts items={[
+                            <span className={styles.download}><MdiIcon path={mdiArrowDown} size={11} />{formatBytes(a.rxBytes)}</span>,
+                            <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={11} />{formatBytes(a.txBytes)}</span>,
+                          ]} />}
+                          value={formatBytes(a.totalBytes)}
+                          subValue={formatShare(a.percentage, a.totalBytes)}
+                        />
+                      ))}
+                    </MobileList>
+                  </>
+                ) : (
                 <div className={styles.tableWrap}>
                   <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
                     <colgroup>
@@ -418,6 +456,7 @@ export function TrafficPage() {
                     </tbody>
                   </table>
                 </div>
+                )}
               </Card>
             </div>
 

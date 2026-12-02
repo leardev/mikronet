@@ -101,12 +101,18 @@
   font-size: 13px;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 767px) {
+  /* Time and topics share the first line; the message gets the full width below */
   .logRow {
-    flex-direction: column;
-    gap: 2px;
-    padding: 6px 8px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    padding: 8px;
     border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .logMessage {
+    flex-basis: 100%;
   }
 
   .logTime {

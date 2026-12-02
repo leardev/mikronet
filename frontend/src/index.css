@@ -244,6 +244,32 @@ body.col-resizing * {
   .mono {
     word-break: break-all;
   }
+
+  /* Stat tiles in one row that scrolls sideways, edge to edge, instead of a tall grid */
+  .stat-strip {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    gap: 8px !important;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    /* !important: pages style their stat containers with their own margins and padding */
+    margin-left: -16px !important;
+    margin-right: -16px !important;
+    padding: 0 16px !important;
+    scroll-padding: 0 16px;
+  }
+
+  .stat-strip::-webkit-scrollbar {
+    display: none;
+  }
+
+  .stat-strip > * {
+    flex: 0 0 auto;
+    min-width: 112px;
+    max-width: 200px;
+    scroll-snap-align: start;
+  }
 }
 
 /* ── react-globe.gl / three-globe tooltip background override ──────────── */

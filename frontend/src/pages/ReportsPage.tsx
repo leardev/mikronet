@@ -249,7 +249,7 @@ function ReportDetail({ detail }: { detail: NetworkReportDetailDto }) {
 
   return (
     <>
-      <div className={styles.stats}>
+      <div className={`${styles.stats} stat-strip`}>
         <StatCard label="Total data" value={formatBytes(data.totalTxBytes + data.totalRxBytes)} />
         <StatCard label="Uploaded" value={formatBytes(data.totalTxBytes)} />
         <StatCard label="Downloaded" value={formatBytes(data.totalRxBytes)} />

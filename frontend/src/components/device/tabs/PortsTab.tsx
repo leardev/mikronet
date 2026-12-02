@@ -7,7 +7,7 @@ import { FilterChip, SearchInput, SkeletonStatRow, SkeletonTable, EmptyState, fo
 import { MdiIcon } from '../../MdiIcon';
 import { DetailPanel } from '../../DetailPanel';
 import { TimeRangeSelector, useTimeRange, pollIntervalFor } from '../../TimeRangeSelector';
-import { useUrlState, useSetUrlState } from '../../../hooks/useUrlState';
+import { useUrlState, useDetailSelection } from '../../../hooks/useUrlState';
 import { formatClock } from '../../../utils';
 import { areaCopy } from '../areaCopy';
 import { AreaState, FreshnessLabel, StateBadge, UsageBar, useHighlight } from '../shared';
@@ -65,7 +65,7 @@ export function PortsTab({ device }: { device: DeviceDto }) {
   });
   const [filter, setFilter] = useUrlState<Filter>('filter', 'physical');
   const [selected] = useUrlState('port');
-  const setUrl = useSetUrlState();
+  const detail = useDetailSelection();
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState(false);
 
@@ -144,7 +144,7 @@ export function PortsTab({ device }: { device: DeviceDto }) {
                       const st = PORT_STATE[p.state];
                       const link = linkText(p);
                       const os = opticsState(p);
-                      const open = () => setUrl({ port: selected === p.name ? null : p.name });
+                      const open = () => (selected === p.name ? detail.close({ port: null }) : detail.open({ port: p.name }));
                       return (
                         <tr key={p.name} data-item={p.name} className={`${styles.clickRow} ${selected === p.name ? styles.activeRow : ''} ${p.disabled ? styles.mutedRow : ''}`} onClick={open}>
                           <td>
@@ -193,7 +193,7 @@ export function PortsTab({ device }: { device: DeviceDto }) {
                 title={selectedPort ? `${selectedPort.name}${selectedPort.comment ? ` · ${selectedPort.comment}` : ''}` : selected}
                 expanded={expanded}
                 onToggleExpand={() => setExpanded(e => !e)}
-                onClose={() => setUrl({ port: null })}
+                onClose={() => detail.close({ port: null })}
               >
                 {selectedPort ? <PortPanel deviceId={device.id} port={selectedPort} /> : <p className={styles.secondary}>Port {selected} isn't on this device anymore.</p>}
               </DetailPanel>
@@ -222,7 +222,7 @@ function PortStats({ data }: { data: DevicePorts }) {
   const hasSfp = data.ports.some(p => p.hasSfpCage);
   const poe = data.poe;
   return (
-    <div className={styles.stats}>
+    <div className={`${styles.stats} stat-strip`}>
       <div className={styles.statItem}><span className={styles.statLabel}>Links up</span><span className={styles.statValue}>{up}/{physical.length}</span></div>
       {poe.supported && (
         <div className={styles.statItem}>

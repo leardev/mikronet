@@ -18,7 +18,9 @@ import { ClientTimeline, type TimeWindow } from '../components/ClientTimeline';
 import { ExportButton } from '../components/ExportButton';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
-import { useUrlState, useUrlNumberState, useSetUrlState } from '../hooks/useUrlState';
+import { useUrlState, useUrlNumberState, useDetailSelection } from '../hooks/useUrlState';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { MobileList, MobileListRow, MobileSortBar, MobileFilters, Facts } from '../components/MobileList';
 import { getDomainCategory } from '../domainCategories';
 import styles from './ClientsPage.module.css';
 
@@ -150,9 +152,13 @@ export function ClientsPage() {
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState<string>('');
   const [selectedClientId] = useUrlNumberState('client');
-  const setUrlState = useSetUrlState();
+  const detail = useDetailSelection();
+  const isMobile = useIsMobile();
   // Selecting a different client resets the detail panel back to its first tab.
-  const selectClient = (id: number | null) => setUrlState({ client: id === null ? null : String(id), tab: null });
+  const selectClient = (id: number | null) => {
+    if (id === null) detail.close({ client: null, tab: null });
+    else detail.open({ client: String(id), tab: null });
+  };
   const [detailExpanded, setDetailExpanded] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
@@ -200,17 +206,20 @@ export function ClientsPage() {
           value={search}
           onChange={setSearch}
         />
-        <Select
-          size="small"
-          className={styles.filterSelect}
-          value={sourceFilter}
-          onChange={(e) => setSourceFilter(e.target.value)}
-        >
-          <option value="">All Sources</option>
-          <option value="Mikrotik">Mikrotik</option>
-          <option value="UniFi">UniFi</option>
-          <option value="Multiple">Multiple</option>
-        </Select>
+        <MobileFilters count={sourceFilter ? 1 : 0} onReset={() => setSourceFilter('')}>
+          <Select
+            size="small"
+            label={isMobile ? 'Source' : undefined}
+            className={styles.filterSelect}
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value)}
+          >
+            <option value="">All Sources</option>
+            <option value="Mikrotik">Mikrotik</option>
+            <option value="UniFi">UniFi</option>
+            <option value="Multiple">Multiple</option>
+          </Select>
+        </MobileFilters>
         <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
         <TimeRangeSelector value={hours} onChange={setHours} />
         <ExportButton csvUrl={api.exportClientsCsv()} jsonUrl={api.exportClientsJson()} />
@@ -218,7 +227,7 @@ export function ClientsPage() {
       </PageHeader>
 
       {sorted.length > 0 && (
-        <div className={styles.stats}>
+        <div className={`${styles.stats} stat-strip`}>
           <div className={styles.statItem}>
             <span className={styles.statValue}>{sorted.length}</span>
             <span className={styles.statLabel}>Total</span>
@@ -251,6 +260,21 @@ export function ClientsPage() {
               <SkeletonTable cols={8} rows={10} />
             ) : sorted.length === 0 ? (
               <EmptyState icon={<MdiIcon path={mdiAccountMultiple} size={24} />} title="No clients" description="Clients will appear once devices are connected and polled." />
+            ) : isMobile ? (
+              <>
+                <MobileSortBar
+                  summary={`${sorted.length} clients`}
+                  options={CLIENT_SORT_OPTIONS}
+                  sortKey={sortKey}
+                  sortDir={sortDir}
+                  onToggleSort={toggleSort}
+                />
+                <MobileList label="Clients">
+                  {sorted.map((c) => (
+                    <ClientListRow key={c.id} client={c} sortKey={sortKey} onClick={() => selectClient(c.id)} />
+                  ))}
+                </MobileList>
+              </>
             ) : (
               <div className={styles.tableWrap}>
                 <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
@@ -418,6 +442,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
       expanded={expanded}
       onToggleExpand={onToggleExpand}
       onClose={onClose}
+      sheetTitle={name}
     >
 
       <div className={styles.detailHeader}>
@@ -954,6 +979,48 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
         </>
       )}
     </DetailPanel>
+  );
+}
+
+const CLIENT_SORT_OPTIONS: readonly { id: SortKey; label: string }[] = [
+  { id: 'name', label: 'Name' },
+  { id: 'activity', label: 'Activity' },
+  { id: 'rxRate', label: 'Download' },
+  { id: 'txRate', label: 'Upload' },
+  { id: 'total', label: 'Total' },
+  { id: 'ipAddress', label: 'IP address' },
+  { id: 'vendor', label: 'Vendor' },
+  { id: 'connection', label: 'Connection' },
+];
+
+/** Mobile list item: name, then address · connection · vendor; current rates (or volume) on the right. */
+function ClientListRow({ client: c, sortKey, onClick }: { client: ClientDto; sortKey: SortKey; onClick: () => void }) {
+  const name = c.displayName || c.hostname || c.macAddress;
+  const totalBytes = c.txBytes + c.rxBytes;
+  const byVolume = sortKey === 'total';
+  return (
+    <MobileListRow
+      onClick={onClick}
+      leading={<>
+        <span className={`${styles.statusDot} ${c.isConnected ? styles.online : styles.offline}`} />
+        <ClientIcon client={c} size={20} />
+      </>}
+      title={name}
+      subtitle={<Facts items={[
+        c.ipAddress,
+        <span className={styles.connectionInline}>
+          <MdiIcon path={isWirelessClient(c) ? mdiWifi : mdiEthernet} size={12} />
+          {getConnectionLabel(c)}
+        </span>,
+        c.macVendor ?? (c.isRandomizedMac ? 'Private address' : null),
+      ]} />}
+      value={byVolume
+        ? (totalBytes > 0 ? <LiveNumber value={totalBytes} format={formatBytes} /> : '—')
+        : <span className={styles.download}><MdiIcon path={mdiArrowDown} size={11} /><LiveNumber value={c.rxRate} format={formatBitsPerSec} /></span>}
+      subValue={byVolume
+        ? <LiveNumber value={c.txRate + c.rxRate} format={formatBitsPerSec} />
+        : <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={11} /><LiveNumber value={c.txRate} format={formatBitsPerSec} /></span>}
+    />
   );
 }
 

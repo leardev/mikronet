@@ -212,6 +212,7 @@
 
     /* Give chartWrap an explicit height so ResponsiveContainer height="100%" resolves correctly */
     .chartWrap {
+        flex: none;
         height: 240px;
         min-height: 240px;
     }

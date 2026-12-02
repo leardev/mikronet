@@ -200,32 +200,76 @@
 
   .latencyGrid {
     grid-template-columns: 1fr;
+    gap: 0;
   }
 
-  .table {
-    table-layout: auto;
+  /* ISP facts as label/value rows */
+  .wanGrid {
+    gap: 0;
   }
 
-  .table thead th,
-  .table tbody td {
-    padding: 0 6px;
-    font-size: 11px;
+  .wanItem {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border-subtle);
+    text-align: right;
   }
 
-  /* Hide Source (col 3), Type (col 4), Model (col 6) on mobile */
-  .table thead th:nth-child(3),
-  .table tbody td:nth-child(3),
-  .table thead th:nth-child(4),
-  .table tbody td:nth-child(4),
-  .table thead th:nth-child(6),
-  .table tbody td:nth-child(6) {
-    display: none;
+  .wanItem:last-child {
+    border-bottom: none;
   }
 
-  .tableWrap {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
+  .wanLabel {
+    flex-shrink: 0;
+    text-align: left;
   }
+}
+
+/* Compact latency row (phones) */
+.latencyRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px 0;
+}
+
+.latencyRow + .latencyRow {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.latencyIconSmall {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-md);
+  background: var(--bg-hover);
+  flex-shrink: 0;
+}
+
+.latencyValueSmall.latencyTimeout {
+  color: var(--color-error);
+}
+
+.latencySpark {
+  width: 84px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.latencyValueSmall {
+  min-width: 56px;
+  text-align: right;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-success);
+  white-space: nowrap;
 }
 
 .deviceLink {

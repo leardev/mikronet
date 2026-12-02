@@ -1,13 +1,18 @@
-import { test, expect, dialog, deviceId, expectNoHorizontalOverflow, navigateMobile, navigateTo, openSettingsTab, tableRows } from './fixtures';
+import { test, expect, dialog, deviceId, expectNoHorizontalOverflow, listRows, navigateMobile, navigateTo, openSettingsTab, rowButton, sheet, tableRows } from './fixtures';
 
 test('devices list fits the phone', async ({ page }) => {
   await navigateMobile(page, 'Devices');
   await expect(page.locator('main h1')).toHaveText('Devices');
   await expectNoHorizontalOverflow(page);
-  const visible = await page.locator('main table thead th').evaluateAll(ths => ths.filter(th => (th as HTMLElement).offsetParent !== null).map(th => th.textContent?.trim()));
-  expect(visible).toEqual(['Name', 'Issues', 'Connection']);
-  // Status and connection stay readable for screen readers
-  await expect(tableRows(page).filter({ hasText: 'Core Switch' })).toContainText('Unencrypted');
+  await expect(page.locator('main table')).toHaveCount(0);
+  // Each device shows its address, issue state and connection security in one row
+  const coreSwitch = listRows(page, 'Devices').filter({ hasText: 'Core Switch' });
+  await expect(coreSwitch).toContainText('192.168.1.2');
+  await expect(coreSwitch).toContainText('Critical');
+  await expect(coreSwitch).toContainText('Unencrypted');
+  // Tapping a device opens it
+  await rowButton(coreSwitch).click();
+  await expect(page.locator('main h1')).toHaveText('Core Switch');
 });
 
 test('device page: the tab strip scrolls inside itself', async ({ page }) => {
@@ -19,17 +24,19 @@ test('device page: the tab strip scrolls inside itself', async ({ page }) => {
   await expect(tab).toBeInViewport();
 });
 
-test('ports: the panel opens above the table', async ({ page }) => {
+test('ports: the port detail opens as a full-screen sheet', async ({ page }) => {
   const id = await deviceId(page, 'Main Router');
   await navigateTo(page, `/devices/${id}?tab=ports`);
   await tableRows(page).filter({ hasText: 'sfp-sfpplus1' }).getByRole('button', { name: /sfp-sfpplus1/ }).click();
-  const panel = page.locator('main').getByText('FS · SFP-10GLR-31');
-  await expect(panel).toBeVisible();
-  const panelBox = await panel.boundingBox();
-  const tableBox = await page.getByRole('table', { name: 'Ports' }).boundingBox();
-  expect(panelBox!.y).toBeLessThan(tableBox!.y);
-  await expect(page.getByRole('button', { name: 'Expand panel' })).toBeHidden();
+  const detail = sheet(page, /sfp-sfpplus1/);
+  await expect(detail.getByText('FS · SFP-10GLR-31')).toBeVisible();
+  expect((await detail.boundingBox())!.y).toBe(0);
+  await expect(page.getByRole('button', { name: 'Expand panel' })).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
+  // Back closes the sheet and stays on the Ports tab
+  await page.goBack();
+  await expect(detail).toHaveCount(0);
+  await expect(page).toHaveURL(/tab=ports/);
 });
 
 test('vpn: rows expand to show the hidden columns', async ({ page }) => {

@@ -13,7 +13,9 @@ import { LineChart, Line, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianG
 import { useLiveWindow } from '../hooks/useLive';
 import { TimeRangeSelector, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { SortableHeader } from '../components/SortableHeader';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { MobileList, MobileListRow, Facts } from '../components/MobileList';
 import styles from './DashboardPage.module.css';
 import { DeviceIssuesCard } from '../components/DeviceIssuesCard';
 
@@ -34,6 +36,7 @@ function getDashDevSort(d: DeviceDto, key: DashDevSortKey): string | number {
 }
 
 export function DashboardPage() {
+  const isMobile = useIsMobile();
   const [hours, setHours] = useTimeRange();
   const { data, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: api.getDashboard, refetchInterval: 5_000 });
 
@@ -59,10 +62,32 @@ export function DashboardPage() {
     </div>
   );
 
+  const latencyCard = data.latency.length > 0 && (
+    <Card title="Latency" actions={<TimeRangeSelector value={hours} onChange={setHours} />}>
+      <div className={styles.latencyGrid}>
+        {data.latency.map((l) => (
+          <LatencyCard key={l.id} target={l} hours={hours} compact={isMobile} />
+        ))}
+      </div>
+    </Card>
+  );
+
+  const devicesCard = (
+    <Card title="Devices">
+      {data.devices.length === 0 ? (
+        <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No devices" description="Add a Mikrotik device to get started." />
+      ) : isMobile ? (
+        <DeviceList devices={data.devices} />
+      ) : (
+        <DeviceTable devices={data.devices} />
+      )}
+    </Card>
+  );
+
   return (
     <div className={styles.page}>
       {header}
-      <div className={styles.stats}>
+      <div className={`${styles.stats} stat-strip`}>
         <StatCard label="Devices" value={data.totalDevices} />
         <StatCard label="Online" value={data.onlineDevices} />
         <StatCard label="Clients" value={<LiveNumber value={data.totalClients} />} />
@@ -74,6 +99,13 @@ export function DashboardPage() {
         } />
         <StatCard label="Alerts" value={data.alertCount} />
       </div>
+
+      {/* Phones: what needs attention first, then device status; reference information last */}
+      {isMobile && <>
+        <DeviceIssuesCard />
+        {devicesCard}
+        {latencyCard}
+      </>}
 
       {data.wanInfo && (
         <Card title="ISP Information">
@@ -112,26 +144,13 @@ export function DashboardPage() {
         </Card>
       )}
 
-      {data.latency.length > 0 && (
-        <Card title="Latency" actions={<TimeRangeSelector value={hours} onChange={setHours} />}>
-          <div className={styles.latencyGrid}>
-            {data.latency.map((l) => (
-              <LatencyCard key={l.id} target={l} hours={hours} />
-            ))}
-          </div>
-        </Card>
-      )}
+      {!isMobile && latencyCard}
 
       <FirmwareCard />
-      <DeviceIssuesCard />
-
-      <Card title="Devices">
-        {data.devices.length === 0 ? (
-          <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No devices" description="Add a Mikrotik device to get started." />
-        ) : (
-          <DeviceTable devices={data.devices} />
-        )}
-      </Card>
+      {!isMobile && <>
+        <DeviceIssuesCard />
+        {devicesCard}
+      </>}
     </div>
   );
 }
@@ -152,7 +171,8 @@ function getLatencyColor(label: string, host: string): string {
   return '#006fff';
 }
 
-function LatencyCard({ target, hours }: { target: DashboardLatencyDto; hours: number }) {
+/** One latency target. `compact` (phones) is a single row: name, a small sparkline, current value. */
+function LatencyCard({ target, hours, compact }: { target: DashboardLatencyDto; hours: number; compact?: boolean }) {
   const color = getLatencyColor(target.label, target.host);
 
   const { data } = useQuery({
@@ -170,6 +190,34 @@ function LatencyCard({ target, hours }: { target: DashboardLatencyDto; hours: nu
       ms: m.latencyMs ?? 0,
     })) ?? []
     , [data]);
+
+  if (compact) {
+    return (
+      <div className={styles.latencyRow}>
+        <span className={styles.latencyIconSmall} style={{ color }}>
+          <TargetIcon label={target.label} host={target.host} size={16} />
+        </span>
+        <div className={styles.latencyInfo}>
+          <span className={styles.latencyLabel}>{target.label}</span>
+          <span className={styles.latencyHost}>{target.host}</span>
+        </div>
+        <div className={styles.latencySpark} aria-hidden="true">
+          {chartData.length > 2 && (
+            <ResponsiveContainer width="100%" height={28}>
+              <LineChart data={chartData} margin={{ left: 0, right: 0, top: 2, bottom: 2 }}>
+                <XAxis dataKey="t" type="number" scale="time" domain={[windowStart, windowEnd]} allowDataOverflow hide />
+                <YAxis type="number" domain={[0, 'dataMax']} hide />
+                <Line type="monotone" dataKey="ms" stroke={color} strokeWidth={1.5} dot={false} isAnimationActive={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          )}
+        </div>
+        <span className={`${styles.latencyValueSmall} ${target.latencyMs === null ? styles.latencyTimeout : ''}`}>
+          {formatLatency(target.latencyMs)}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div className={styles.latencyItem}>
@@ -216,6 +264,27 @@ function LatencyCard({ target, hours }: { target: DashboardLatencyDto; hours: nu
         </div>
       )}
     </div>
+  );
+}
+
+/** Mobile: devices as list rows, sorted by name; tapping a RouterOS device opens it. */
+function DeviceList({ devices }: { devices: DeviceDto[] }) {
+  const navigate = useNavigate();
+  const sorted = useMemo(() => [...devices].sort((a, b) => compareSortValues(a.name.toLowerCase(), b.name.toLowerCase(), 'asc')), [devices]);
+  return (
+    <MobileList label="Devices">
+      {sorted.map((d, i) => (
+        <MobileListRow
+          key={d.id !== '00000000-0000-0000-0000-000000000000' ? d.id : `unifi-${i}`}
+          onClick={d.source === 'UniFi' ? undefined : () => navigate(`/devices/${d.id}`)}
+          leading={<DeviceTypeIcon deviceType={d.deviceType} size={20} />}
+          title={d.name}
+          subtitle={<Facts items={[d.host, d.model ?? formatDeviceType(d.deviceType)]} />}
+          value={<StatusBadge status={d.status} />}
+          subValue={d.uptimeSeconds != null ? formatUptime(d.uptimeSeconds) : undefined}
+        />
+      ))}
+    </MobileList>
   );
 }
 

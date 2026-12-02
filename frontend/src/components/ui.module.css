@@ -873,11 +873,50 @@
 /* ── Mobile ── */
 @media (max-width: 767px) {
   .statCard {
-    padding: 12px;
+    padding: 10px 12px;
   }
 
   .statValue {
-    font-size: 20px;
+    font-size: 18px;
+  }
+
+  /* Touch targets: nothing tappable smaller than about 40px */
+  .btn-small,
+  .btn-default {
+    height: 40px;
+    padding: 0 14px;
+  }
+
+  .iconBtn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .filterChip {
+    height: 34px;
+    padding: 0 13px;
+  }
+
+  /* Segments share the width when the control is stretched (e.g. in a filter sheet) */
+  .segment {
+    flex: 1;
+    height: 34px;
+  }
+
+  .searchInput {
+    height: 40px;
+    /* 16px keeps iOS from zooming into the field */
+    font-size: 16px;
+  }
+
+  .tab {
+    min-height: 44px;
+  }
+
+  /* More tabs off to the right: fade the edge so the bar reads as scrollable */
+  .tabList[data-overflow-end="true"] {
+    mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
   }
 
   .modal {
@@ -898,8 +937,16 @@
     width: 100%;
   }
 
+  /* Wide header controls (e.g. a time range) drop below the title instead of squeezing it */
   .cardHeader {
+    flex-wrap: wrap;
+    gap: 8px;
     padding: 12px;
+  }
+
+  .cardActions {
+    flex: 1 1 auto;
+    justify-content: flex-end;
   }
 
   .cardBody {

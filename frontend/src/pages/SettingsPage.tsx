@@ -23,6 +23,8 @@ import { ConnectionCell } from './DevicesPage';
 import { RouterOsDeviceModal } from '../components/device/RouterOsDeviceModal';
 import { CertChangedModal } from '../components/device/CertChangedModal';
 import { CONNECTION_META, connectionState, isRouterOs } from '../components/device/deviceInsights';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { MobileList, MobileListRow, Facts } from '../components/MobileList';
 import styles from './SettingsPage.module.css';
 
 type SettingsTab = 'general' | 'devices' | 'modules' | 'traffic' | 'retention' | 'auth' | 'alerts' | 'audit';
@@ -143,6 +145,7 @@ function getDevSortValue(d: DeviceDto, key: DevSortKey): string | number {
 
 function DevicesTab() {
   const queryClient = useQueryClient();
+  const isMobile = useIsMobile();
   const { data: devices, isLoading } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices, refetchInterval: 5_000 });
   const [addMode, setAddMode] = useState<null | 'tplink' | 'switchos' | 'unifi'>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
@@ -365,6 +368,32 @@ function DevicesTab() {
           <SkeletonTable cols={12} rows={4} />
         ) : !devices || devices.length === 0 ? (
           <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No devices" description="Add a Mikrotik device or connect a UniFi controller." />
+        ) : isMobile ? (
+          <MobileList label="Devices">
+            {unifiConfig && (
+              <MobileListRow
+                onClick={() => setEditUnifi(true)}
+                leading={<MdiIcon path={mdiLanConnect} size={20} />}
+                title="UniFi Controller"
+                subtitle={<Facts items={[unifiConfig.apiHost]} />}
+                value={<StatusBadge status={unifiConfig.connectionStatus === 'Connected' ? 'Online' : unifiConfig.connectionStatus === 'Error' ? 'Offline' : unifiConfig.connectionStatus} />}
+                actions={<IconButton icon={mdiDelete} label="Delete UniFi Controller" danger onClick={() => deleteUnifiMut.mutate()} />}
+              />
+            )}
+            {sorted.map((d) => (
+              <MobileListRow
+                key={d.id}
+                // A changed certificate blocks polling, so reviewing it comes before editing
+                onClick={connectionState(d) === 'cert_changed' ? () => setCertDevice(d) : d.source !== 'UniFi' ? () => openEdit(d) : undefined}
+                leading={<DeviceTypeIcon deviceType={d.deviceType} size={20} />}
+                title={d.name}
+                subtitle={<Facts items={[d.host ? `${d.host}${d.port ? `:${d.port}` : ''}` : null, formatDeviceType(d.deviceType), d.firmwareVersion]} />}
+                value={<StatusBadge status={d.status} />}
+                subValue={<ConnectionCell device={d} />}
+                actions={d.source !== 'UniFi' ? <IconButton icon={mdiDelete} label={`Delete ${d.name}`} danger onClick={() => deleteMut.mutate(d.id)} /> : undefined}
+              />
+            ))}
+          </MobileList>
         ) : (
           <>
             <div className={styles.tableWrap}>

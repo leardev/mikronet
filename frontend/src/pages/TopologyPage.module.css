@@ -310,3 +310,138 @@
     gap: 16px;
   }
 }
+
+/* ── Mobile list view ── */
+.treeCard {
+  padding: 8px 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+}
+
+.tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Each level is indented along a guide line */
+.tree .tree {
+  margin-left: 4px;
+  padding-left: 14px;
+  border-left: 1px solid var(--border-default);
+}
+
+.treeRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 0;
+}
+
+.treeRow .legendDot {
+  flex-shrink: 0;
+}
+
+.treeIcon {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.treeText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.treeName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text-primary);
+}
+
+.treeMeta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.treeType {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.clientGroup {
+  margin: 2px 0 6px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.clientGroupSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.clientGroupSummary::-webkit-details-marker {
+  display: none;
+}
+
+.clientGroupSummary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--text-tertiary);
+  border-bottom: 1.5px solid var(--text-tertiary);
+  transform: rotate(-45deg);
+  transition: transform 120ms ease-out;
+  flex-shrink: 0;
+}
+
+.clientGroup[open] > .clientGroupSummary::before {
+  transform: rotate(45deg);
+}
+
+.clientGroupPort {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+}
+
+.clientGroupList {
+  list-style: none;
+  margin: 0;
+  padding: 0 12px 8px;
+}
+
+.clientGroupItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+}
+
+.clientGroupItem .treeName {
+  flex: 1;
+  font-weight: 450;
+  font-size: 13.5px;
+}

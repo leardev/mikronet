@@ -249,9 +249,10 @@ export function Tabs<T extends string>({
   /** Content aligned to the right end of the tab bar */
   trailing?: ReactNode;
 }) {
+  const listRef = useTabListOverflow(value);
   return (
     <div className={`${styles.tabs} ${size === 'small' ? styles.tabsSmall : ''}`}>
-      <div className={styles.tabList} role="tablist">
+      <div className={styles.tabList} role="tablist" ref={listRef}>
         {items.map(item => (
           <button
             key={item.id}
@@ -271,6 +272,40 @@ export function Tabs<T extends string>({
       {trailing && <div className={styles.tabsTrailing}>{trailing}</div>}
     </div>
   );
+}
+
+/**
+ * Marks a scrolling tab list whose last tabs are cut off (`data-overflow-end`, faded on mobile), and
+ * brings the active tab into view when it changes.
+ */
+function useTabListOverflow(active: unknown) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => {
+      el.dataset.overflowEnd = String(el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+    };
+    update();
+    el.addEventListener('scroll', update, { passive: true });
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => {
+      el.removeEventListener('scroll', update);
+      observer.disconnect();
+    };
+  }, []);
+  useEffect(() => {
+    const el = ref.current;
+    const tab = el?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!el || !tab || el.scrollWidth <= el.clientWidth) return;
+    // Scroll the list only, never the page
+    const left = tab.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft;
+    if (left < el.scrollLeft || left + tab.offsetWidth > el.scrollLeft + el.clientWidth) {
+      el.scrollTo({ left: Math.max(0, left - 16) });
+    }
+  }, [active]);
+  return ref;
 }
 
 /* ---- Segmented Control ---- */

@@ -63,8 +63,13 @@ export function LogsPage() {
   const [filter, setFilter] = useState('');
   const [topicFilter, setTopicFilter] = useUrlState('topic');
   const [autoScroll, setAutoScroll] = useState(true);
-  const logEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // Scrolls the log list only: scrollIntoView would also scroll the page, past its header on phones
+  const scrollLogToEnd = useCallback(() => {
+    const el = containerRef.current;
+    el?.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }, []);
 
   const { data } = useQuery({
     queryKey: ['router-logs'],
@@ -109,10 +114,10 @@ export function LogsPage() {
 
   // Auto-scroll to bottom when new entries arrive
   useEffect(() => {
-    if (autoScroll && logEndRef.current) {
-      logEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    if (autoScroll) {
+      scrollLogToEnd();
     }
-  }, [data?.entries?.length, autoScroll]);
+  }, [data?.entries?.length, autoScroll, scrollLogToEnd]);
 
   const handleScroll = useCallback(() => {
     if (!containerRef.current) return;
@@ -178,7 +183,7 @@ export function LogsPage() {
               className={connected ? styles.statusConnected : styles.statusDisconnected} />
             <span className={styles.statusText}>{connected ? 'Connected' : 'Disconnected'}</span>
             {!autoScroll && (
-              <Button variant="secondary" size="small" className={styles.scrollBtn} onClick={() => { setAutoScroll(true); logEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }}>
+              <Button variant="secondary" size="small" className={styles.scrollBtn} onClick={() => { setAutoScroll(true); scrollLogToEnd(); }}>
                 <MdiIcon path={mdiArrowDown} size={14} /> Scroll to bottom
               </Button>
             )}
@@ -197,7 +202,6 @@ export function LogsPage() {
               </div>
             ))
           )}
-          <div ref={logEndRef} />
         </div>
       </Card>
     </div>

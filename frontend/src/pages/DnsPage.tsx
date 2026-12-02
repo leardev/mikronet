@@ -233,7 +233,7 @@ export function DnsPage() {
       </PageHeader>
 
       {/* ── Stats ── */}
-      <div className={styles.stats}>
+      <div className={`${styles.stats} stat-strip`}>
         {statsLoading ? (
           <SkeletonStatRow count={4} />
         ) : (

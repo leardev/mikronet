@@ -13,6 +13,7 @@ import { mdiEarth, mdiChevronRight, mdiArrowBottomRight, mdiArrowTopRight, mdiFl
 import { TimeRangeSelector, ExternalTrafficToggle, useExternalOnly, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { numericToAlpha2 } from '../countryCodeMap';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { MobileList, MobileListRow, MobileSortBar, Facts } from '../components/MobileList';
 import { SortableHeader } from '../components/SortableHeader';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
@@ -473,7 +474,7 @@ export function MapPage() {
         <>
           {/* Summary stats */}
           {summary && (
-            <div className={styles.statsRow}>
+            <div className={`${styles.statsRow} stat-strip`}>
               <div className={styles.statCard}>
                 <div className={styles.statIcon}><MdiIcon path={mdiMapMarker} size={16} /></div>
                 <div>
@@ -561,6 +562,29 @@ export function MapPage() {
           </div>
 
           <Card title="Country Breakdown">
+            {isMobile ? (
+              <>
+                <MobileSortBar summary={`${sorted.length} countries`} options={GEO_SORT_OPTIONS} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
+                <MobileList label="Countries">
+                  {sorted.map((g) => {
+                    const total = g.txBytes + g.rxBytes;
+                    const isExpanded = selectedCountry === g.countryCode;
+                    return (
+                      <MobileCountryRow
+                        key={g.countryCode}
+                        g={g}
+                        total={total}
+                        pctOfTotal={summary ? ((total / summary.totalBytes) * 100).toFixed(1) : '0'}
+                        isExpanded={isExpanded}
+                        onToggle={() => setSelectedCountry(isExpanded ? null : g.countryCode)}
+                        totalBytes={summary?.totalBytes ?? 1}
+                        hours={hours}
+                      />
+                    );
+                  })}
+                </MobileList>
+              </>
+            ) : (
             <div className={styles.tableWrap}>
               <table className={styles.table}>
                 <colgroup>
@@ -608,10 +632,59 @@ export function MapPage() {
                 </tbody>
               </table>
             </div>
+            )}
           </Card>
         </>
       )}
     </div>
+  );
+}
+
+const GEO_SORT_OPTIONS: readonly { id: GeoSortKey; label: string }[] = [
+  { id: 'total', label: 'Total' },
+  { id: 'rxBytes', label: 'Download' },
+  { id: 'txBytes', label: 'Upload' },
+  { id: 'connectionCount', label: 'Connections' },
+  { id: 'country', label: 'Country' },
+];
+
+/** Mobile list item for a country; tapping it shows the same detail as the table's expanded row. */
+function MobileCountryRow({ g, total, pctOfTotal, isExpanded, onToggle, totalBytes, hours }: {
+  g: GeoTrafficCountryDto;
+  total: number;
+  pctOfTotal: string;
+  isExpanded: boolean;
+  onToggle: () => void;
+  totalBytes: number;
+  hours: number;
+}) {
+  const { data: detail, isLoading: detailLoading } = useQuery({
+    queryKey: ['geo-country-detail', g.countryCode],
+    queryFn: () => api.getGeoCountryDetail(g.countryCode, hours),
+    enabled: isExpanded,
+    staleTime: 30_000,
+  });
+  return (
+    <MobileListRow
+      onClick={onToggle}
+      active={isExpanded}
+      leading={<img src={`https://flagcdn.com/w20/${g.countryCode.toLowerCase()}.png`} alt={g.countryCode} width={20} height={14} className={styles.flag} />}
+      title={g.countryName ?? g.countryCode}
+      titleSuffix={`${pctOfTotal}%`}
+      subtitle={<Facts items={[
+        <span className={styles.dlValue}>↓ {formatBytes(g.rxBytes)}</span>,
+        <span className={styles.ulValue}>↑ {formatBytes(g.txBytes)}</span>,
+      ]} />}
+      value={formatBytes(total)}
+      subValue={`${g.connectionCount.toLocaleString()} conns`}
+      trailing={<MdiIcon path={mdiChevronRight} size={16} className={`${styles.expandIcon} ${isExpanded ? styles.expandIconOpen : ''}`} />}
+    >
+      {isExpanded && (detailLoading ? (
+        <div className={styles.detailLoading}><MdiIcon path={mdiLoading} size={16} className={styles.spinner} /> Loading details…</div>
+      ) : detail ? (
+        <CountryDetail detail={detail} totalBytes={totalBytes} />
+      ) : null)}
+    </MobileListRow>
   );
 }
 

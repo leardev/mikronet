@@ -368,6 +368,33 @@
   .page {
     gap: 16px;
   }
+
+  /* The count says it; the bar only takes room from the domain name */
+  .rankBar {
+    display: none;
+  }
+
+  /* Category chips in one row that scrolls sideways, edge to edge */
+  .categoryFilters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin-left: -16px;
+    margin-right: -16px;
+    padding: 0 16px;
+  }
+
+  .categoryFilters::-webkit-scrollbar {
+    display: none;
+  }
+
+  .categoryFilters > * {
+    flex-shrink: 0;
+  }
+
+  .rankItem {
+    min-height: 52px;
+  }
 }
 
 .inlineClientIcon {

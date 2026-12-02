@@ -6,24 +6,27 @@ import {
   expectAllFitViewport,
   expectFitsViewport,
   expectNoHorizontalOverflow,
+  listRows,
   navigateTo,
-  tableRows,
+  rowButton,
+  sheet,
 } from './fixtures';
 
 async function openFirstClient(page: Page) {
   await navigateTo(page, '/clients');
-  await tableRows(page).first().click();
+  await rowButton(listRows(page, 'Clients').first()).click();
+  await expect(sheet(page)).toBeVisible();
 }
 
 /** A detail tab, rendered either as a real tab or as a plain button. */
 const detailTab = (page: Page, name: string) =>
-  page.getByRole('tab', { name }).or(page.locator('button').filter({ hasText: name }));
+  sheet(page).getByRole('tab', { name }).or(sheet(page).locator('button').filter({ hasText: name }));
 
 test.describe('client detail', () => {
-  test('panel stacks above the table', async ({ page }) => {
+  test('opens as a full-screen sheet', async ({ page }) => {
     await openFirstClient(page);
-    const panel = page.locator("[class*='detail'], [class*='panel']");
-    if ((await panel.count()) > 0) await expectFitsViewport(page, panel.first(), 'Panel');
+    await expectFitsViewport(page, sheet(page), 'Sheet');
+    await expect(sheet(page).getByRole('button', { name: 'Back' })).toBeInViewport();
   });
 
   test('overview tab shows client info', async ({ page }) => {
@@ -71,30 +74,29 @@ test.describe('client detail', () => {
 });
 
 test.describe('traffic app detail', () => {
-  test('panel stacks', async ({ page }) => {
+  async function openFirstApp(page: Page) {
     await navigateTo(page, '/traffic');
-    if ((await tableRows(page).count()) > 0) {
-      await tableRows(page).first().click();
-      await page.waitForTimeout(500);
-      await expectNoHorizontalOverflow(page);
-    }
-  });
+    await rowButton(listRows(page, 'Applications').first()).click();
+    await expect(sheet(page)).toBeVisible();
+  }
 
-  test('ports section does not overflow', async ({ page }) => {
-    await navigateTo(page, '/traffic');
-    if ((await tableRows(page).count()) > 0) {
-      await tableRows(page).first().click();
-      await expectNoHorizontalOverflow(page);
-    }
+  test('opens as a full-screen sheet', async ({ page }) => {
+    await openFirstApp(page);
+    await expectFitsViewport(page, sheet(page), 'Sheet');
+    await expectNoHorizontalOverflow(page);
   });
 
   test('destinations fit the viewport', async ({ page }) => {
-    await navigateTo(page, '/traffic');
-    if ((await tableRows(page).count()) > 0) {
-      await tableRows(page).first().click();
-      const destinations = page.locator("[class*='destination']");
-      if ((await destinations.count()) > 0) await expectFitsViewport(page, destinations.first(), 'Destinations');
-    }
+    await openFirstApp(page);
+    const destinations = sheet(page).locator("[class*='destination']");
+    if ((await destinations.count()) > 0) await expectFitsViewport(page, destinations.first(), 'Destinations');
+  });
+
+  test("the phone's Back button closes it", async ({ page }) => {
+    await openFirstApp(page);
+    await page.goBack();
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/traffic$/);
   });
 });
 
@@ -142,19 +144,15 @@ test.describe('settings detail', () => {
 test.describe('map country detail', () => {
   test('columns stack', async ({ page }) => {
     await navigateTo(page, '/map');
-    if ((await tableRows(page).count()) > 0) {
-      await tableRows(page).first().click();
-      await page.waitForTimeout(300);
-      await expectAllFitViewport(page, page.locator("[class*='detail'] [class*='col'], [class*='detail'] > div"), 'Column', 3);
-    }
+    await rowButton(listRows(page, 'Countries').first()).click();
+    await page.waitForTimeout(300);
+    await expectAllFitViewport(page, page.locator("[class*='detail'] [class*='col'], [class*='detail'] > div"), 'Column', 3);
   });
 
   test('summary stats fit', async ({ page }) => {
     await navigateTo(page, '/map');
-    if ((await tableRows(page).count()) > 0) {
-      await tableRows(page).first().click();
-      await page.waitForTimeout(300);
-      await expectNoHorizontalOverflow(page);
-    }
+    await rowButton(listRows(page, 'Countries').first()).click();
+    await page.waitForTimeout(300);
+    await expectNoHorizontalOverflow(page);
   });
 });

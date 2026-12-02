@@ -6,7 +6,7 @@ import { Link } from 'react-router';
 import { api, type ActiveConnectionDto, type ClassificationExplainDto } from '../api';
 import { Card, EmptyState, SkeletonTable, NumberStepper, SearchInput, Button, Select } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiEarth, mdiFlagOffOutline, mdiBug, mdiAlert, mdiAlertOctagon, mdiInformationOutline } from '@mdi/js';
+import { mdiSwapHorizontal, mdiArrowDown, mdiArrowUp, mdiEarth, mdiFlagOffOutline, mdiBug, mdiAlert, mdiAlertOctagon, mdiInformationOutline, mdiClose } from '@mdi/js';
 import { AppIcon, FaviconImg, AsnIcon, isProtocolIcon } from '../components/AppIcons';
 import { ClientIcon, useClientDirectory, clientDisplayName, type ClientDirectory, type ClientRef } from '../components/ClientIcon';
 import { formatBytes, formatBitsPerSec, formatDuration, buildFaviconDomains, asnToFaviconDomain } from '../utils';
@@ -19,6 +19,8 @@ import { ColumnPicker } from '../components/ColumnPicker';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useUrlState, useUrlArrayState, useSetUrlState } from '../hooks/useUrlState';
 import { ConnectionInsights } from '../components/connections/ConnectionInsights';
+import { MobileList, MobileListRow, MobileSortBar, MobileFilters, Facts } from '../components/MobileList';
+import { useIsMobile } from '../hooks/useIsMobile';
 import {
   advanceTracking,
   clientKey,
@@ -151,7 +153,20 @@ function getSortValue(c: ActiveConnectionDto, key: SortKey): string | number {
   }
 }
 
+const MOBILE_SORT_OPTIONS: readonly { id: SortKey; label: string }[] = [
+  { id: 'rate', label: 'Rate' },
+  { id: 'totalBytes', label: 'Total' },
+  { id: 'rxBytes', label: 'Download' },
+  { id: 'txBytes', label: 'Upload' },
+  { id: 'connections', label: 'Connections' },
+  { id: 'idle', label: 'Idle' },
+  { id: 'client', label: 'Client' },
+  { id: 'destination', label: 'Destination' },
+  { id: 'application', label: 'Application' },
+];
+
 export function ConnectionsPage() {
+  const isMobile = useIsMobile();
   const [sortKey, setSortKey] = useState<SortKey>('rate');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [clientFilter, setClientFilter] = useUrlArrayState('client');
@@ -376,6 +391,20 @@ export function ConnectionsPage() {
     setUrlState(CLEARED_FILTERS);
   }
 
+  // Mobile: the filters live in a sheet, so the active ones are listed as chips that clear them
+  const activeFilterChips: { label: string; clear: () => void }[] = [
+    clientFilter.size > 0 && { label: clientFilter.size === 1 ? `Client: ${clients.find(o => clientFilter.has(o.value))?.label ?? [...clientFilter][0]}` : `${clientFilter.size} clients`, clear: () => setClientFilter(new Set()) },
+    protocolFilter.size > 0 && { label: `Protocol: ${[...protocolFilter].join(', ')}`, clear: () => setProtocolFilter(new Set()) },
+    applicationFilter.size > 0 && { label: applicationFilter.size === 1 ? `App: ${[...applicationFilter][0]}` : `${applicationFilter.size} apps`, clear: () => setApplicationFilter(new Set()) },
+    !!srcPortFilter && { label: `Src port ${srcPortFilter}`, clear: () => setSrcPortFilter(null) },
+    !!dstPortFilter && { label: `Dst port ${dstPortFilter}`, clear: () => setDstPortFilter(null) },
+    asnFilter.size > 0 && { label: asnFilter.size === 1 ? `ASN: ${[...asnFilter][0]}` : `${asnFilter.size} ASNs`, clear: () => setAsnFilter(new Set()) },
+    countryFilter.size > 0 && { label: countryFilter.size === 1 ? `Country: ${[...countryFilter][0]}` : `${countryFilter.size} countries`, clear: () => setCountryFilter(new Set()) },
+    !!hideIdle && { label: 'Only transferring', clear: () => setHideIdle(null) },
+    !!onlyNew && { label: 'Only new', clear: () => setOnlyNew(null) },
+    !!onlyFlagged && { label: 'Only flagged', clear: () => setOnlyFlagged(null) },
+  ].filter((x): x is { label: string; clear: () => void } => !!x);
+
   function toggleIn(current: Set<string>, value: string, set: (next: Set<string>) => void) {
     const next = new Set(current);
     if (next.has(value)) next.delete(value);
@@ -432,6 +461,15 @@ export function ConnectionsPage() {
     return visibleWidthIndexes.map(i => colWidths[i] + (FLEX_COLUMNS.includes(i) ? share : 0));
   }, [visibleWidthIndexes, colWidths, tableWidth, minTableWidth]);
 
+  const destinationSearch = (
+    <SearchInput
+      className={styles.destinationInput}
+      placeholder="Destination IP or host"
+      value={destinationFilter ?? ''}
+      onChange={v => setDestinationFilter(v || null)}
+    />
+  );
+
   return (
     <div className={styles.page}>
       <PageHeader
@@ -444,15 +482,12 @@ export function ConnectionsPage() {
       </PageHeader>
 
       <div className={styles.filters}>
+        {isMobile && destinationSearch}
+        <MobileFilters count={activeFilterChips.length} onReset={clearFilters}>
         <FilterCombobox label="Clients" options={clients} selected={clientFilter} onChange={setClientFilter} />
         <FilterCombobox label="Protocols" options={protocols} selected={protocolFilter} onChange={setProtocolFilter} />
         <FilterCombobox label="Applications" options={applications} selected={applicationFilter} onChange={setApplicationFilter} />
-        <SearchInput
-          className={styles.destinationInput}
-          placeholder="Destination IP or host"
-          value={destinationFilter ?? ''}
-          onChange={v => setDestinationFilter(v || null)}
-        />
+        {!isMobile && destinationSearch}
         <NumberStepper
           className={styles.portStepper}
           size="small"
@@ -493,21 +528,35 @@ export function ConnectionsPage() {
           <input type="checkbox" checked={!!onlyFlagged} onChange={e => setOnlyFlagged(e.target.checked ? '1' : null)} />
           Only flagged
         </label>
-        {hasFilters && (
+        {hasFilters && !isMobile && (
           <Button variant="secondary" size="small" onClick={clearFilters}>Clear filters</Button>
         )}
-        <ColumnPicker
-          columns={COLUMNS}
-          visible={visibleColumns}
-          onChange={next => {
-            // Sorting by a column you can no longer see is confusing — fall back to the default.
-            if (!next.has(sortKey)) { setSortKey('rate'); setSortDir('desc'); }
-            setVisibleColumns(next);
-          }}
-        />
+        {!isMobile && (
+          <ColumnPicker
+            columns={COLUMNS}
+            visible={visibleColumns}
+            onChange={next => {
+              // Sorting by a column you can no longer see is confusing — fall back to the default.
+              if (!next.has(sortKey)) { setSortKey('rate'); setSortDir('desc'); }
+              setVisibleColumns(next);
+            }}
+          />
+        )}
+        </MobileFilters>
       </div>
 
-      <div className={styles.stats}>
+      {isMobile && activeFilterChips.length > 0 && (
+        <div className={styles.activeChips}>
+          {activeFilterChips.map(chip => (
+            <button key={chip.label} type="button" className={styles.activeChip} onClick={chip.clear} aria-label={`Remove filter ${chip.label}`}>
+              <span>{chip.label}</span>
+              <MdiIcon path={mdiClose} size={14} />
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className={`${styles.stats} stat-strip`}>
         <div className={styles.statItem}>
           <span className={styles.statValue}>{totals.connections.toLocaleString()}</span>
           <span className={styles.statLabel}>Connections</span>
@@ -562,6 +611,21 @@ export function ConnectionsPage() {
                 ? 'Waiting for the first router poll to finish — this list fills in on its own.'
                 : `Connections appear once a RouterOS router is polled (every ${REFRESH_SECONDS}s).`}
           />
+        ) : isMobile ? (
+          <>
+            <MobileSortBar
+              summary={`${sorted.length.toLocaleString()} flows`}
+              options={MOBILE_SORT_OPTIONS}
+              sortKey={sortKey}
+              sortDir={sortDir}
+              onToggleSort={toggleSort}
+            />
+            <MobileList label="Connections">
+              {sorted.map(c => (
+                <ConnectionListRow key={c.id} conn={c} isNew={isNewFlow(tracking, c.id, now)} flag={flagsById.get(c.id)} sortKey={sortKey} />
+              ))}
+            </MobileList>
+          </>
         ) : (
           <div className={styles.tableWrap} ref={tableWrapRef}>
             <table className={styles.table} style={{ width: '100%', minWidth: minTableWidth }}>
@@ -611,6 +675,45 @@ export function ConnectionsPage() {
       </Card>
       </div>
     </div>
+  );
+}
+
+function connectionStatus(conn: ActiveConnectionDto): { className: string; label: string } {
+  if (!conn.isOpen) return { className: styles.statusClosed, label: `Closed ${formatDuration(conn.closedSeconds)} ago` };
+  return conn.isActive
+    ? { className: styles.statusActive, label: 'Transferring' }
+    : { className: styles.statusIdle, label: `Open · no traffic for ${formatDuration(conn.idleSeconds)}` };
+}
+
+/** Mobile list item: destination, then client · application · protocol and port; rate and volume on the right. */
+function ConnectionListRow({ conn, isNew, flag, sortKey }: { conn: ActiveConnectionDto; isNew: boolean; flag: RowFlag | undefined; sortKey: SortKey }) {
+  const status = connectionStatus(conn);
+  const byVolume = sortKey === 'totalBytes' || sortKey === 'rxBytes' || sortKey === 'txBytes';
+  const volume = sortKey === 'rxBytes' ? conn.rxBytes : sortKey === 'txBytes' ? conn.txBytes : conn.rxBytes + conn.txBytes;
+  return (
+    <MobileListRow
+      leading={<>
+        <span className={`${styles.statusDot} ${status.className}`} aria-label={status.label} title={status.label} />
+        <AppIcon name={conn.application} size={18} />
+      </>}
+      title={<span className={styles.mobileDest}>
+        {conn.countryCode && (
+          <img className={styles.flag} src={`https://flagcdn.com/w20/${conn.countryCode.toLowerCase()}.png`} alt={conn.countryCode} width={16} height={11} loading="lazy" />
+        )}
+        <span className={styles.cellText}>{conn.domain ?? conn.peerIp}</span>
+      </span>}
+      titleSuffix={<>
+        {isNew && <span className={styles.newBadge}>New</span>}
+        {flag && <FlagButton flag={flag} />}
+      </>}
+      subtitle={<Facts items={[
+        conn.clientName ?? conn.clientIp,
+        conn.application,
+        `${conn.protocol.toUpperCase()}${conn.port != null ? ` ${conn.port}` : ''}`,
+      ]} />}
+      value={byVolume ? formatBytes(volume) : formatBitsPerSec(conn.txRate + conn.rxRate)}
+      subValue={byVolume ? formatBitsPerSec(conn.txRate + conn.rxRate) : formatBytes(conn.rxBytes + conn.txBytes)}
+    />
   );
 }
 
