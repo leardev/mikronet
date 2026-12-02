@@ -17,7 +17,7 @@ import { useLivePaused } from '../hooks/useLivePause';
 import { ExternalTrafficToggle, useExternalOnly } from '../components/TimeRangeSelector';
 import { SortableHeader } from '../components/SortableHeader';
 import { FilterCombobox, type FilterComboboxOption } from '../components/FilterCombobox';
-import { EXCLUDE_PREFIX, filterMatcher, includedValues, mentionedValues, withFilterState } from '../components/filterSet';
+import { filterMatcher, includedValues, mentionedValues, withFilterState } from '../components/filterSet';
 import { ColumnPicker } from '../components/ColumnPicker';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useUrlState, useUrlArrayState, useSetUrlState } from '../hooks/useUrlState';
@@ -168,11 +168,14 @@ const MOBILE_SORT_OPTIONS: readonly { id: SortKey; label: string }[] = [
   { id: 'application', label: 'Application' },
 ];
 
-/** "App: Netflix", "App: not DNS", or "3 apps" once a filter holds several values. */
+/** "App: Netflix", "App: not DNS"; with several values "3 apps", "not 2 apps" or "3 apps, not 2". */
 function chipLabel(name: string, filter: Set<string>, plural: string, display: (value: string) => string = v => v): string {
-  if (filter.size > 1) return `${filter.size} ${plural}`;
-  const [value] = filter;
-  return value.startsWith(EXCLUDE_PREFIX) ? `${name}: not ${display(value.slice(EXCLUDE_PREFIX.length))}` : `${name}: ${display(value)}`;
+  const included = includedValues(filter);
+  const excludedCount = filter.size - included.length;
+  if (filter.size === 1) return `${name}: ${excludedCount ? 'not ' : ''}${display(mentionedValues(filter)[0])}`;
+  if (excludedCount === 0) return `${included.length} ${plural}`;
+  if (included.length === 0) return `not ${excludedCount} ${plural}`;
+  return `${included.length} ${plural}, not ${excludedCount}`;
 }
 
 export function ConnectionsPage() {

@@ -221,4 +221,7 @@ test('live updates pause and resume', async ({ page }) => {
 test('an excluded value reads as "not" in its chip', async ({ page }) => {
   await navigateTo(page, '/connections?protocol=!UDP');
   await expect(page.getByRole('button', { name: 'Remove filter Protocol: not UDP' })).toBeVisible();
+  // Several excluded values must not read like included ones
+  await navigateTo(page, '/connections?application=!DNS,!Steam');
+  await expect(page.getByRole('button', { name: 'Remove filter not 2 apps' })).toBeVisible();
 });
