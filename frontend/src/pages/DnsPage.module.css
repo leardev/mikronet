@@ -201,8 +201,9 @@
   letter-spacing: 0.04em;
 }
 
-.badgeA    { color: #4da6ff; border-color: color-mix(in srgb, #4da6ff 40%, transparent); }
-.badgeAAAA { color: #a78bfa; border-color: color-mix(in srgb, #a78bfa 40%, transparent); }
+.badgeA    { color: #38bdf8; border-color: color-mix(in srgb, #38bdf8 40%, transparent); }
+/* Not the download blue / upload purple: record types aren't traffic directions */
+.badgeAAAA { color: #f472b6; border-color: color-mix(in srgb, #f472b6 40%, transparent); }
 .badgeMX   { color: #f59e0b; border-color: color-mix(in srgb, #f59e0b 40%, transparent); }
 .badgeTXT  { color: #34d399; border-color: color-mix(in srgb, #34d399 40%, transparent); }
 

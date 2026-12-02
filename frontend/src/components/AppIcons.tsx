@@ -88,8 +88,8 @@ interface ProtocolIconEntry { icon: ReactNode; color: string }
 const SIZE = 16;
 
 const PROTOCOL_ICONS: Record<string, ProtocolIconEntry> = {
-  'TCP': { icon: <MdiIcon path={mdiLock} size={SIZE} />, color: '#9ca3af' },
-  'UDP': { icon: <MdiIcon path={mdiRadio} size={SIZE} />, color: '#9ca3af' },
+  'TCP': { icon: <MdiIcon path={mdiLock} size={SIZE} />, color: '#9aa3b2' },
+  'UDP': { icon: <MdiIcon path={mdiRadio} size={SIZE} />, color: '#9aa3b2' },
   'HTTPS': { icon: <MdiIcon path={mdiLock} size={SIZE} />, color: '#00b373' },
   'HTTPS (Alt)': { icon: <MdiIcon path={mdiLock} size={SIZE} />, color: '#00b373' },
   'HTTP': { icon: <MdiIcon path={mdiEarth} size={SIZE} />, color: '#4da6ff' },
@@ -100,7 +100,7 @@ const PROTOCOL_ICONS: Record<string, ProtocolIconEntry> = {
   'Email (SMTP)': { icon: <MdiIcon path={mdiEmail} size={SIZE} />, color: '#4da6ff' },
   'Email (POP3)': { icon: <MdiIcon path={mdiEmail} size={SIZE} />, color: '#4da6ff' },
   'Email (IMAP)': { icon: <MdiIcon path={mdiEmail} size={SIZE} />, color: '#4da6ff' },
-  'SSH': { icon: <MdiIcon path={mdiConsole} size={SIZE} />, color: '#9ea3ad' },
+  'SSH': { icon: <MdiIcon path={mdiConsole} size={SIZE} />, color: '#9aa3b2' },
   'Telnet': { icon: <MdiIcon path={mdiConsole} size={SIZE} />, color: '#6b7280' },
   'RDP': { icon: <MdiIcon path={mdiCellphone} size={SIZE} />, color: '#006fff' },
   'VNC': { icon: <MdiIcon path={mdiCellphone} size={SIZE} />, color: '#006fff' },
@@ -109,18 +109,18 @@ const PROTOCOL_ICONS: Record<string, ProtocolIconEntry> = {
   'L2TP VPN': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#f5a623' },
   'PPTP VPN': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#f5a623' },
   'GRE / VPN': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#f5a623' },
-  'ICMP': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9ca3af' },
-  'OSPF': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9ca3af' },
-  'IGMP': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9ca3af' },
-  'NTP': { icon: <MdiIcon path={mdiClock} size={SIZE} />, color: '#9ea3ad' },
-  'SNMP': { icon: <MdiIcon path={mdiEye} size={SIZE} />, color: '#9ea3ad' },
-  'Syslog': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#9ea3ad' },
+  'ICMP': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9aa3b2' },
+  'OSPF': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9aa3b2' },
+  'IGMP': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9aa3b2' },
+  'NTP': { icon: <MdiIcon path={mdiClock} size={SIZE} />, color: '#9aa3b2' },
+  'SNMP': { icon: <MdiIcon path={mdiEye} size={SIZE} />, color: '#9aa3b2' },
+  'Syslog': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#9aa3b2' },
   'DHCP': { icon: <MdiIcon path={mdiWifi} size={SIZE} />, color: '#00b4d8' },
   'DHCPv6': { icon: <MdiIcon path={mdiWifi} size={SIZE} />, color: '#00b4d8' },
-  'FTP': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#9ea3ad' },
-  'TFTP': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#9ea3ad' },
-  'SFTP': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#9ea3ad' },
-  'rsync': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#9ea3ad' },
+  'FTP': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#9aa3b2' },
+  'TFTP': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#9aa3b2' },
+  'SFTP': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#9aa3b2' },
+  'rsync': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#9aa3b2' },
   'NFS': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#c084fc' },
   'SMB / CIFS': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#4da6ff' },
   'NetBIOS / SMB': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#4da6ff' },
@@ -133,25 +133,25 @@ const PROTOCOL_ICONS: Record<string, ProtocolIconEntry> = {
   'MongoDB': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#47a248' },
   'Redis': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#dc382d' },
   'AMQP / RabbitMQ': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#ff6600' },
-  'Kafka': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#9ea3ad' },
+  'Kafka': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#9aa3b2' },
   'MQTT': { icon: <MdiIcon path={mdiWifi} size={SIZE} />, color: '#c084fc' },
   'iSCSI': { icon: <MdiIcon path={mdiHarddisk} size={SIZE} />, color: '#c084fc' },
-  'LDAP': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#9ea3ad' },
-  'Kerberos': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#9ea3ad' },
+  'LDAP': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#9aa3b2' },
+  'Kerberos': { icon: <MdiIcon path={mdiShieldOutline} size={SIZE} />, color: '#9aa3b2' },
   'SIP (VoIP)': { icon: <MdiIcon path={mdiMessageText} size={SIZE} />, color: '#00b4d8' },
   'RTP (VoIP)': { icon: <MdiIcon path={mdiMessageText} size={SIZE} />, color: '#00b4d8' },
-  'STUN / TURN': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9ea3ad' },
-  'BGP': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9ea3ad' },
-  'RIP': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9ea3ad' },
+  'STUN / TURN': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9aa3b2' },
+  'BGP': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9aa3b2' },
+  'RIP': { icon: <MdiIcon path={mdiLan} size={SIZE} />, color: '#9aa3b2' },
   'Kubernetes API': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#326ce5' },
   'Prometheus': { icon: <MdiIcon path={mdiEye} size={SIZE} />, color: '#e6522c' },
   'Grafana': { icon: <MdiIcon path={mdiEye} size={SIZE} />, color: '#f46800' },
-  'IPP (Printing)': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#9ea3ad' },
+  'IPP (Printing)': { icon: <MdiIcon path={mdiServer} size={SIZE} />, color: '#9aa3b2' },
   'RTMP (Streaming)': { icon: <MdiIcon path={mdiVideo} size={SIZE} />, color: '#f03d3d' },
   'RTSP (Streaming)': { icon: <MdiIcon path={mdiVideo} size={SIZE} />, color: '#f03d3d' },
   'TeamSpeak (Voice)': { icon: <MdiIcon path={mdiMessageText} size={SIZE} />, color: '#2580c3' },
-  'Mumble': { icon: <MdiIcon path={mdiMessageText} size={SIZE} />, color: '#9ea3ad' },
-  'XMPP / Game Chat': { icon: <MdiIcon path={mdiMessageText} size={SIZE} />, color: '#9ea3ad' },
+  'Mumble': { icon: <MdiIcon path={mdiMessageText} size={SIZE} />, color: '#9aa3b2' },
+  'XMPP / Game Chat': { icon: <MdiIcon path={mdiMessageText} size={SIZE} />, color: '#9aa3b2' },
 };
 
 /* Brand colors for chart fills (used by getAppColor) */
@@ -211,7 +211,7 @@ export function FaviconImg({ domain, fallbackDomain, fallbackDomains, size = 16,
     <span style={{ display: 'inline-flex', width: size, height: size, flexShrink: 0 }} className={className}>
       {icon.status === 'ok'
         ? <img src={icon.src} alt="" width={size} height={size} style={{ borderRadius: 3 }} />
-        : <MdiIcon path={mdiEarth} size={size} style={{ color: '#9ca3af' }} />}
+        : <MdiIcon path={mdiEarth} size={size} style={{ color: '#9aa3b2' }} />}
     </span>
   );
 }
@@ -254,7 +254,7 @@ export function AsnIcon({ asName, asDomain, size = 14, className }: { asName?: s
   }, [asName, asDomain]);
 
   if (domains.length === 0) {
-    return <MdiIcon path={mdiServerNetwork} size={size} className={className} style={{ color: '#9ca3af' }} />;
+    return <MdiIcon path={mdiServerNetwork} size={size} className={className} style={{ color: '#9aa3b2' }} />;
   }
   return <FaviconImg domain={domains[0]} fallbackDomains={domains.slice(1)} size={size} className={className} />;
 }
@@ -288,7 +288,7 @@ export function AppIcon({ name, size: iconSize = 16 }: { name: string; size?: nu
     <ResolveIcon
       name={name}
       size={iconSize}
-      fallback={<MdiIcon path={mdiEarth} size={iconSize} style={{ color: '#9ca3af' }} />}
+      fallback={<MdiIcon path={mdiEarth} size={iconSize} style={{ color: '#9aa3b2' }} />}
     />
   );
 }
@@ -300,7 +300,7 @@ export function AppIcon({ name, size: iconSize = 16 }: { name: string; size?: nu
 /* ------------------------------------------------------------------ */
 const faviconColorCache = new Map<string, string>();
 const pendingNames = new Set<string>();
-const FALLBACK_COLOR = '#9ca3af';
+const FALLBACK_COLOR = '#9aa3b2';
 
 function extractDominantFromPixels(data: Uint8ClampedArray): string {
   const counts = new Map<string, { count: number; rSum: number; gSum: number; bSum: number }>();

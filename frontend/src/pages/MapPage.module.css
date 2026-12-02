@@ -65,6 +65,16 @@
   flex-shrink: 0;
 }
 
+.statIconDownload {
+  background: color-mix(in srgb, var(--color-download) 14%, transparent);
+  color: var(--color-download);
+}
+
+.statIconUpload {
+  background: color-mix(in srgb, var(--color-upload) 14%, transparent);
+  color: var(--color-upload);
+}
+
 .statCard > div:last-child {
   min-width: 0;
   flex: 1;

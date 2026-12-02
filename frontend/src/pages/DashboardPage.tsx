@@ -166,7 +166,7 @@ function getLatencyColor(label: string, host: string): string {
   if (key.includes('google') || host === '8.8.8.8' || host === '8.8.4.4') return LATENCY_COLORS.google;
   if (key.includes('cloudflare') || host === '1.1.1.1' || host === '1.0.0.1') return LATENCY_COLORS.cloudflare;
   if (key.includes('facebook') || key.includes('meta')) return LATENCY_COLORS.facebook;
-  return '#006fff';
+  return 'var(--color-primary)';
 }
 
 /** One latency target. `compact` (phones) is a single row: name, a small sparkline, current value. */

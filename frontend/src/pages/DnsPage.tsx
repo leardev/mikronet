@@ -173,12 +173,12 @@ export function DnsPage() {
     const cfResult = cfCategories?.[domain.toLowerCase()];
     // A security verdict outranks what the site is about
     const risk = cfResult?.riskTypes?.[0];
-    if (risk) return { name: risk.name, color: '#f03d3d' }; // hex: badges append alpha
+    if (risk) return { name: risk.name, color: '#ef4444' }; // hex (badges append alpha): the theme's error red
     if (cfResult && cfResult.categories.length > 0) {
       const cat = cfResult.categories[0];
       // Map Cloudflare category to a local color if available, otherwise use a default
       const localMatch = Object.values(CATEGORIES).find(c => c.name === cat.name);
-      return { name: cat.name, color: localMatch?.color ?? '#006fff' };
+      return { name: cat.name, color: localMatch?.color ?? '#3b82f6' }; // hex: the theme's primary blue
     }
     // Fall back to local static map
     const local = getDomainCategory(domain);

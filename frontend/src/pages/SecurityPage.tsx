@@ -50,7 +50,8 @@ const SEVERITY_META: Record<IdsSeverity, { icon: string; label: string; classNam
 };
 
 /** Validated against both themes: red/amber/blue stay distinct under deuteranopia when stacked. */
-const SERIES = { critical: '#f03d3d', warning: '#f5a623', info: '#3b82f6' };
+// The same status colours as the severity badges and icons
+const SERIES = { critical: 'var(--color-error)', warning: 'var(--color-warning)', info: 'var(--color-info)' };
 
 const MUTE_DURATIONS: { label: string; hours: number | null }[] = [
   { label: '24 hours', hours: 24 },

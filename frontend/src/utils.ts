@@ -1,6 +1,13 @@
-// Keep in sync with --color-download / --color-upload in index.css (SVG charts need literal colors)
-export const DOWNLOAD_COLOR = '#4da6ff';
-export const UPLOAD_COLOR = '#a78bfa';
+// The theme's download and upload colours (index.css); chart strokes, fills and gradient stops resolve
+// them like any other CSS value, and they follow the light/dark theme.
+export const DOWNLOAD_COLOR = 'var(--color-download)';
+export const UPLOAD_COLOR = 'var(--color-upload)';
+
+/** A theme colour as a literal value, for renderers outside CSS (WebGL). Read when called. */
+export function themeColor(variable: string, fallback: string): string {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(variable).trim();
+  return value || fallback;
+}
 
 export function formatBytes(bytes: number): string {
   if (bytes < 0.5) return '0 B';

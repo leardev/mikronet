@@ -7,7 +7,7 @@ import type { Topology } from 'topojson-specification';
 import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto } from '../api';
 import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
 import { AppIcon, DestinationIcon, AsnIcon } from '../components/AppIcons';
-import { formatBytes, compareSortValues } from '../utils';
+import { formatBytes, compareSortValues, themeColor } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiEarth, mdiChevronRight, mdiArrowBottomRight, mdiArrowTopRight, mdiFlash, mdiMapMarker, mdiPulse, mdiLoading } from '@mdi/js';
 import { TimeRangeSelector, ExternalTrafficToggle, useExternalOnly, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
@@ -288,9 +288,9 @@ export function MapPage() {
     }
 
     const geometry = new THREE.SphereGeometry(0.6, 10, 10);
-    // Two materials: upload = blue, download = purple
-    const matTx = new THREE.MeshBasicMaterial({ color: 0x4da6ff }); // upload (away)
-    const matRx = new THREE.MeshBasicMaterial({ color: 0xa78bfa }); // download (toward us)
+    // Two materials, in the app's traffic colours: download = blue, upload = purple
+    const matTx = new THREE.MeshBasicMaterial({ color: themeColor('--color-upload', '#a78bfa') }); // upload (away)
+    const matRx = new THREE.MeshBasicMaterial({ color: themeColor('--color-download', '#60a5fa') }); // download (toward us)
 
     type SphereEntry = { mesh: THREE.Mesh; curve: THREE.CubicBezierCurve3; period: number; startTime: number; reverse: boolean };
     const entries: SphereEntry[] = [];
@@ -490,14 +490,14 @@ export function MapPage() {
                 </div>
               </div>
               <div className={styles.statCard}>
-                <div className={styles.statIcon}><MdiIcon path={mdiArrowBottomRight} size={16} /></div>
+                <div className={`${styles.statIcon} ${styles.statIconDownload}`}><MdiIcon path={mdiArrowBottomRight} size={16} /></div>
                 <div>
                   <div className={styles.statValue}>{formatBytes(summary.totalRx)}</div>
                   <div className={styles.statLabel}>Download</div>
                 </div>
               </div>
               <div className={styles.statCard}>
-                <div className={styles.statIcon}><MdiIcon path={mdiArrowTopRight} size={16} /></div>
+                <div className={`${styles.statIcon} ${styles.statIconUpload}`}><MdiIcon path={mdiArrowTopRight} size={16} /></div>
                 <div>
                   <div className={styles.statValue}>{formatBytes(summary.totalTx)}</div>
                   <div className={styles.statLabel}>Upload</div>
@@ -526,7 +526,7 @@ export function MapPage() {
                   ? '//unpkg.com/three-globe/example/img/earth-day.jpg'
                   : '//unpkg.com/three-globe/example/img/earth-night.jpg'}
                 showAtmosphere={true}
-                atmosphereColor="#006fff"
+                atmosphereColor={themeColor('--color-primary', '#3b82f6')}
                 atmosphereAltitude={0.15}
                 polygonsData={countries}
                 polygonCapColor={capColor}

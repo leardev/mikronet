@@ -20,9 +20,10 @@ import { MdiIcon } from './MdiIcon';
 import { Tabs } from './ui';
 import styles from './TrafficTimeline.module.css';
 
-// Distinct palette for talkers (clients by IP)
+// Distinct palette for talkers (clients by IP). It leaves out the download blue and upload purple, so a
+// client's line is never mistaken for a traffic direction.
 const TALKER_COLORS = [
-    '#4da6ff', '#a78bfa', '#f5a623', '#00b373', '#f03d3d',
+    '#2dd4bf', '#f472b6', '#f5a623', '#00b373', '#f03d3d',
     '#00b4d8', '#e879f9', '#facc15', '#34d399', '#f97316',
 ];
 

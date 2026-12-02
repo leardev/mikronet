@@ -23,10 +23,10 @@ interface LogsResponse {
 
 const TOPIC_COLORS: Record<string, string> = {
   system: '#00b4d8',
-  info: '#00b373',
-  warning: '#f5a623',
-  error: '#f03d3d',
-  critical: '#f03d3d',
+  info: 'var(--color-success)',
+  warning: 'var(--color-warning)',
+  error: 'var(--color-error)',
+  critical: 'var(--color-error)',
   firewall: '#9b59b6',
   dhcp: '#4da6ff',
   dns: '#006fff',

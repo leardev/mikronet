@@ -139,9 +139,10 @@
   color: #00cccc;
 }
 
+/* UniFi's own blue rather than the upload purple */
 .source-unifi {
-  background: rgba(140, 100, 255, 0.12);
-  color: #a78bfa;
+  background: rgba(56, 189, 248, 0.12);
+  color: #38bdf8;
 }
 
 .source-tplink {
