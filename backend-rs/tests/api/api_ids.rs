@@ -42,6 +42,22 @@ async fn acknowledged(app: &TestApp) -> Vec<(String, bool)> {
 }
 
 #[tokio::test]
+async fn acknowledged_incidents_leave_the_open_counts() {
+    let app = TestApp::new().await;
+    for k in ["a", "b"] {
+        incident(&app, k).await;
+    }
+    let open = async || app.get("/api/v1/ids/summary?hours=24").await.ok()["openWarning"].as_i64().unwrap();
+    assert_eq!(open().await, 2);
+    let list = app.get("/api/v1/ids/incidents").await.ok();
+    let id = list["items"][0]["id"].as_i64().unwrap();
+    app.post_empty(&format!("/api/v1/ids/incidents/{id}/acknowledge")).await.ok();
+    assert_eq!(open().await, 1);
+    app.delete(&format!("/api/v1/ids/incidents/{id}/acknowledge")).await;
+    assert_eq!(open().await, 2);
+}
+
+#[tokio::test]
 async fn undoing_a_bulk_acknowledgement_leaves_earlier_ones_alone() {
     let app = TestApp::new().await;
     for k in ["a", "b", "c"] {

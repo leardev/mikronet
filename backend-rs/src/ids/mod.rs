@@ -707,8 +707,11 @@ impl IdsService {
         if !updates.is_empty() {
             let mut tx = ctx.db.begin().await?;
             for (s, _, _) in &updates {
+                // An escalation needs a fresh look, so it takes back the acknowledgement (SET reads the old severity)
                 sqlx::query(
-                    r#"UPDATE "IdsIncidents" SET "Severity"=$2,"Title"=$3,"Detail"=$4,"ClientKey"=$5,"ClientIp"=$6,"ClientMac"=$7,"PeerIp"=$8,"PeerDomain"=$9,
+                    r#"UPDATE "IdsIncidents" SET "AcknowledgedAt"=CASE WHEN "Severity" < $2 THEN NULL ELSE "AcknowledgedAt" END,
+                         "AcknowledgedBy"=CASE WHEN "Severity" < $2 THEN NULL ELSE "AcknowledgedBy" END,
+                         "Severity"=$2,"Title"=$3,"Detail"=$4,"ClientKey"=$5,"ClientIp"=$6,"ClientMac"=$7,"PeerIp"=$8,"PeerDomain"=$9,
                          "Port"=$10,"SourcePort"=$11,"Inbound"=$12,"LastSeenAt"=$13,"HitCount"=$14,"PeakMetric"=$15,"EvidenceJson"=$16,"ResolvedAt"=$17 WHERE "Id"=$1"#,
                 )
                 .bind(s.id)

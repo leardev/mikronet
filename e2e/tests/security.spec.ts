@@ -77,7 +77,10 @@ test('incident detail: evidence, expand, acknowledge and close', async ({ page }
   await page.getByRole('button', { name: 'Expand panel' }).click();
   await page.getByRole('button', { name: 'Collapse panel' }).click();
   const ack = page.getByRole('button', { name: 'Acknowledge', exact: true });
+  // The cards and the sidebar badge are refetched right away
+  const summary = page.waitForResponse((r) => r.url().includes('/api/v1/ids/summary') && r.request().method() === 'GET');
   await ack.click();
+  await summary;
   await expect(ack).toHaveCount(0);
   await expect(page.locator('main')).toContainText(/Acknowledged.*by/);
   await page.getByRole('button', { name: 'Close', exact: true }).click();

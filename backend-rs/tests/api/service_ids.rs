@@ -86,6 +86,29 @@ async fn repeated_findings_fold_into_one_incident_keeping_peak_evidence_and_wors
 }
 
 #[tokio::test]
+async fn only_an_escalation_takes_back_an_acknowledgement() {
+    let app = TestApp::new().await;
+    let ids = &app.ctx.ext.ids;
+    let acknowledged = async || {
+        sqlx::query_scalar::<_, bool>(r#"SELECT "AcknowledgedAt" IS NOT NULL AND "AcknowledgedBy" IS NOT NULL FROM "IdsIncidents""#)
+            .fetch_one(&app.db)
+            .await
+            .unwrap()
+    };
+    ids.report(vec![scan()], Utc::now());
+    ids.flush(&app.ctx).await.unwrap();
+    app.sql(r#"UPDATE "IdsIncidents" SET "AcknowledgedAt" = now(), "AcknowledgedBy" = 'admin'"#).await;
+
+    ids.report(vec![finding("scan|AA|8.8.8.8", WARNING, 20.0, "more of the same")], Utc::now());
+    ids.flush(&app.ctx).await.unwrap();
+    assert!(acknowledged().await);
+
+    ids.report(vec![finding("scan|AA|8.8.8.8", CRITICAL, 30.0, "worse")], Utc::now());
+    ids.flush(&app.ctx).await.unwrap();
+    assert!(!acknowledged().await);
+}
+
+#[tokio::test]
 async fn quiet_incident_is_resolved_and_recurrence_opens_a_new_one() {
     let app = TestApp::new().await;
     let ids = &app.ctx.ext.ids;

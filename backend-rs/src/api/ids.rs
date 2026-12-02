@@ -225,8 +225,12 @@ async fn summary(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiResult<
     let hours = w.hours;
     let now = Utc::now();
     let since = w.since;
-    let open: Vec<(i32, i64)> =
-        sqlx::query_as(r#"SELECT "Severity", COUNT(*)::bigint FROM "IdsIncidents" WHERE "ResolvedAt" IS NULL GROUP BY "Severity""#).fetch_all(&ctx.db).await?;
+    // What still needs a look: an acknowledged incident can stay open for hours, but someone has seen it
+    let open: Vec<(i32, i64)> = sqlx::query_as(
+        r#"SELECT "Severity", COUNT(*)::bigint FROM "IdsIncidents" WHERE "ResolvedAt" IS NULL AND "AcknowledgedAt" IS NULL GROUP BY "Severity""#,
+    )
+    .fetch_all(&ctx.db)
+    .await?;
     let (count, unack): (i64, i64) = sqlx::query_as(
         r#"SELECT COUNT(*)::bigint, COUNT(*) FILTER (WHERE "AcknowledgedAt" IS NULL AND "Severity" >= 2)::bigint FROM "IdsIncidents" WHERE "LastSeenAt" >= $1"#,
     )

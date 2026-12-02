@@ -16,7 +16,7 @@ function devicesNeedingAttention(devices: DeviceDto[]): { count: number; critica
 }
 
 /**
- * Counts for the sidebar: devices needing attention and open security incidents. They share the
+ * Counts for the sidebar: devices needing attention and open, unacknowledged security incidents. They share the
  * Devices and Security pages' queries, so visiting those pages refreshes them too.
  */
 export function useNavBadges(enabled: boolean, securityEnabled: boolean): Record<string, NavBadge | undefined> {
@@ -43,7 +43,7 @@ export function useNavBadges(enabled: boolean, securityEnabled: boolean): Record
   if (ids) {
     const open = ids.openCritical + ids.openWarning;
     if (open > 0) {
-      badges['/security'] = { count: open, tone: ids.openCritical > 0 ? 'error' : 'warning', title: `${open} open incident${open === 1 ? '' : 's'} (critical or warning)` };
+      badges['/security'] = { count: open, tone: ids.openCritical > 0 ? 'error' : 'warning', title: `${open} open incident${open === 1 ? '' : 's'} (critical or warning, not acknowledged)` };
     }
   }
   return badges;

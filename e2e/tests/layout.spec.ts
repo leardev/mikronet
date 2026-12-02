@@ -26,10 +26,15 @@ test('every sidebar link opens its page', async ({ page }) => {
 });
 
 test('the sidebar is grouped and flags what needs attention', async ({ page }) => {
+  // The Security tests acknowledge incidents in parallel, which takes them off the badge
+  await page.route('**/api/v1/ids/summary*', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), openCritical: 1 } });
+  });
   await navigateTo(page, '/');
   const nav = page.getByRole('navigation');
   await expect(nav.locator('[class*="_sectionLabel_"]')).toHaveText(['Overview', 'Traffic', 'Monitoring', 'Admin']);
-  // Seeded devices with issues or down, and open critical incidents
+  // Seeded devices with issues or down, and an open critical incident
   await expect(nav.getByRole('link', { name: 'Devices', exact: true })).toHaveAttribute('title', /need attention/);
   await expect(nav.getByRole('link', { name: 'Security', exact: true })).toHaveAttribute('title', /open incident/);
 });
