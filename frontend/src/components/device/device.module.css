@@ -262,9 +262,10 @@
 }
 
 /* ---- Tiles (sensors, optics) ---- */
+/* Wide enough for sensor names like "Board temperature" next to the tile's menu button */
 .tileGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 10px;
 }
 
@@ -820,4 +821,21 @@ a.listRow:hover {
   padding: 0;
   cursor: pointer;
   min-height: 24px;
+}
+
+/* Ports summary: the same stat tiles as the other pages */
+.portStats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px;
+}
+
+.statOf {
+  font-size: 0.6em;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+
+.critText {
+  color: var(--color-error);
 }

@@ -83,6 +83,13 @@
   opacity: 0.6;
 }
 
+.flow .redundantLink {
+  stroke: var(--border-default);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+  opacity: 0.45;
+}
+
 .flow .vpnLink {
   stroke: var(--color-info);
   stroke-width: 1.5;
@@ -101,7 +108,7 @@
 }
 
 .linkLabel {
-  font-size: 8px;
+  font-size: 9px;
   fill: var(--text-tertiary);
   text-anchor: middle;
   pointer-events: none;
@@ -192,6 +199,10 @@
 
 .statusUnknown {
   background: var(--text-tertiary);
+}
+
+.statusError {
+  background: var(--color-warning);
 }
 
 .internetNode {

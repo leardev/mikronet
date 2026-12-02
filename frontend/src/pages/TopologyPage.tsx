@@ -34,7 +34,7 @@ const INTERNET_ID = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
 /** Long client names (e.g. appliance serial hostnames) are cut here; the full name shows on hover. */
 const CLIENT_LABEL_MAX = 20;
 /** Below this the labels stop being readable, so fit-to-view zooms out no further. */
-const MIN_FIT_ZOOM = 0.5;
+const MIN_FIT_ZOOM = 0.75;
 const MAX_FIT_ZOOM = 1.2;
 const RADIUS = { infra: 24, client: 16 };
 const CLUSTER_PAD = 12;
@@ -61,7 +61,7 @@ type DeviceNode = Node<DeviceData, 'device'>;
 type ClusterData = { count: number; noun: string[]; port: string; vlans: string | null; sections: { label: string; y: number }[] };
 type ClusterNode = Node<ClusterData, 'clients'>;
 type TopoNode = DeviceNode | ClusterNode;
-type LinkData = { localInterface: string; remoteInterface: string | null; toClients: boolean; vlans: string | null; vpn: boolean };
+type LinkData = { localInterface: string; remoteInterface: string | null; toClients: boolean; vlans: string | null; vpn: boolean; redundant?: boolean };
 type LinkEdge = Edge<LinkData, 'link'>;
 type TopologyGraphModel = { nodes: TopoNode[]; edges: LinkEdge[] };
 type LinkMeta = { localInterface: string; remoteInterface: string | null; tagged: number[]; untagged: number[]; vpn: boolean };
@@ -130,6 +130,8 @@ export function TopologyPage() {
           <div className={styles.legend}>
             <span className={styles.legendItem}><span className={`${styles.legendDot} ${styles.statusOnline}`} /> Online</span>
             <span className={styles.legendItem}><span className={`${styles.legendDot} ${styles.statusOffline}`} /> Offline</span>
+            <span className={styles.legendItem} title="Reachable but not polled, e.g. a changed certificate"><span className={`${styles.legendDot} ${styles.statusError}`} /> Error</span>
+            <span className={styles.legendItem}><span className={`${styles.legendDot} ${styles.statusUnknown}`} /> Unknown</span>
             <span className={styles.legendItem}><span className={`${styles.legendDot} ${styles.discoveredDot}`} /> Discovered</span>
             <span className={styles.legendItem}><span className={`${styles.legendDot} ${styles.clientDot}`} /> Client</span>
           </div>
@@ -211,6 +213,7 @@ function TreeBranch({ node, via, childrenOf, linkMeta, vlanNames }: {
     : node.isDiscovered ? styles.discoveredDot
     : status === 'online' ? styles.statusOnline
     : status === 'offline' ? styles.statusOffline
+    : status === 'error' ? styles.statusError
     : styles.statusUnknown;
   const vlan = node.vlanId != null ? `VLAN ${vlanLabel(node.vlanId, vlanNames)}` : null;
   const facts = [isInternet ? null : node.host, via ? `via ${via}` : null, vlan, node.isDiscovered ? 'Discovered' : null].filter(Boolean);
@@ -470,6 +473,8 @@ async function buildGraph({ nodes, links, vlans }: TopologyDto): Promise<Topolog
         toClients: false,
         vlans: portVlansText(linkMeta.get(`${link.sourceDeviceId}-${target}`), vlanNames),
         vpn: link.isVpn,
+        // A second path between devices: drawn faintly, so the tree reads first
+        redundant: true,
       },
     });
   }
@@ -494,6 +499,7 @@ function DeviceNodeView({ data }: NodeProps<DeviceNode>) {
     : device.isDiscovered ? styles.discoveredNode
     : status === 'online' ? styles.statusOnline
     : status === 'offline' ? styles.statusOffline
+    : status === 'error' ? styles.statusError
     : styles.statusUnknown;
 
   return (
@@ -558,10 +564,11 @@ function LinkEdgeView({ id, source, target, data }: EdgeProps<LinkEdge>) {
   const path = `M${sx},${sy}L${tx},${ty}`;
   const hover = [
     data.vpn ? 'VPN (WireGuard)' : null,
+    data.redundant ? 'Redundant link (not part of the tree)' : null,
     data.localInterface && data.remoteInterface ? `${data.localInterface} ↔ ${data.remoteInterface}` : data.localInterface,
     data.vlans,
   ].filter(Boolean).join('\n');
-  const lineCls = data.vpn ? styles.vpnLink : data.toClients ? styles.clientLink : styles.link;
+  const lineCls = data.vpn ? styles.vpnLink : data.toClients ? styles.clientLink : data.redundant ? styles.redundantLink : styles.link;
 
   return (
     <>

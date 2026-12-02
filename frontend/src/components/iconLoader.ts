@@ -137,6 +137,9 @@ export function iconUrl(domain: string): string {
   return `/api/v1/icons/${encodeURIComponent(domain)}`;
 }
 
+/** Bumped when the server's fallback icon changes, so browsers drop week-old cached copies */
+const RESOLVE_ICON_VERSION = 2;
+
 export function resolveIconUrl(name: string): string {
-  return `/api/v1/icons/resolve/${encodeURIComponent(name).replace(/%2F/gi, '/')}`;
+  return `/api/v1/icons/resolve/${encodeURIComponent(name).replace(/%2F/gi, '/')}?v=${RESOLVE_ICON_VERSION}`;
 }

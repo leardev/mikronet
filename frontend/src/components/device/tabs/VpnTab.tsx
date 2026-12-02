@@ -120,7 +120,7 @@ function WireGuardCard({ meta, peers, updatedAt }: { meta: AreaMeta; peers: Wire
             <thead>
               <tr>
                 <th style={{ width: 96 }}>State</th><th>Peer</th><th className={styles.hideMobile}>Interface</th><th className={styles.hideMobile}>Endpoint</th>
-                <th className={styles.hideMobile}>Allowed address</th><th>Last handshake</th><th className={`${styles.hideMobile} ${styles.right}`}>RX</th><th className={`${styles.hideMobile} ${styles.right}`}>TX</th>
+                <th className={styles.hideMobile}>Allowed address</th><th>Last handshake</th><th className={`${styles.hideMobile} ${styles.right}`} title="Received on this interface, as the router counts it">RX</th><th className={`${styles.hideMobile} ${styles.right}`} title="Sent from this interface, as the router counts it">TX</th>
               </tr>
             </thead>
             <tbody>
@@ -171,7 +171,7 @@ function IpsecCard({ meta, peers }: { meta: AreaMeta; peers: IpsecPeerDto[] }) {
     <Card title={`IPsec peers (${peers.length})`}>
       <div className={styles.tableWrap}>
         <table className={styles.table} aria-label="IPsec peers">
-          <thead><tr><th style={{ width: 130 }}>State</th><th>Peer</th><th className={styles.hideMobile}>Remote address</th><th className={styles.hideMobile}>Local address</th><th>Uptime</th><th className={`${styles.hideMobile} ${styles.right}`}>RX</th><th className={`${styles.hideMobile} ${styles.right}`}>TX</th></tr></thead>
+          <thead><tr><th style={{ width: 130 }}>State</th><th>Peer</th><th className={styles.hideMobile}>Remote address</th><th className={styles.hideMobile}>Local address</th><th>Uptime</th><th className={`${styles.hideMobile} ${styles.right}`} title="Received on this interface, as the router counts it">RX</th><th className={`${styles.hideMobile} ${styles.right}`} title="Sent from this interface, as the router counts it">TX</th></tr></thead>
           <tbody>
             {peers.map(p => (
               <Fragment key={p.id}>

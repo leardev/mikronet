@@ -7,7 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use chrono::{Duration, Utc};
+use chrono::{Duration, SubsecRound, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -28,9 +28,9 @@ use crate::state::AppCtx;
 pub fn routes() -> Router<AppCtx> {
     Router::new()
         .route("/api/v1/ids/incidents", get(incidents).delete(purge))
-        .route("/api/v1/ids/incidents/acknowledge", post(acknowledge_matching))
+        .route("/api/v1/ids/incidents/acknowledge", post(acknowledge_matching).delete(unacknowledge_batch))
         .route("/api/v1/ids/incidents/{id}", get(incident))
-        .route("/api/v1/ids/incidents/{id}/acknowledge", post(acknowledge))
+        .route("/api/v1/ids/incidents/{id}/acknowledge", post(acknowledge).delete(unacknowledge))
         .route("/api/v1/ids/summary", get(summary))
         .route("/api/v1/ids/live", get(live))
         .route("/api/v1/ids/rules", get(rules))
@@ -169,16 +169,49 @@ async fn acknowledge(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Pa
 
 async fn acknowledge_matching(State(ctx): State<AppCtx>, Admin(user): Admin, w: Window, Q(q): Q<FilterQ>) -> ApiResult<Response> {
     let f = filter_of(&w, &q, true);
+    // Identifies this batch for undo, so it has to survive the database's microsecond precision
+    let at = Utc::now().trunc_subsecs(6);
     let n = bind_filter!(
         sqlx::query(&format!(r#"UPDATE "IdsIncidents" SET "AcknowledgedAt" = $8, "AcknowledgedBy" = $9 WHERE {FILTER}"#)),
         f
     )
-    .bind(Utc::now())
+    .bind(at)
     .bind(current_user(&user))
     .execute(&ctx.db)
     .await?
     .rows_affected();
     audit(&ctx, &user, "Acknowledge", "IdsIncident", None, Some(format!("Acknowledged {n} incidents"))).await?;
+    ok(json!({ "count": n, "acknowledgedAt": at }))
+}
+
+/// Undoes one acknowledgement.
+async fn unacknowledge(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<i64>) -> ApiResult<Response> {
+    let Some(title) = sqlx::query_scalar::<_, String>(
+        r#"UPDATE "IdsIncidents" SET "AcknowledgedAt" = NULL, "AcknowledgedBy" = NULL WHERE "Id" = $1 RETURNING "Title""#,
+    )
+    .bind(id)
+    .fetch_optional(&ctx.db)
+    .await?
+    else {
+        return Err(ApiError::NotFound);
+    };
+    audit(&ctx, &user, "Unacknowledge", "IdsIncident", Some(id.to_string()), Some(title)).await?;
+    no_content()
+}
+
+#[derive(Deserialize)]
+struct BatchQ {
+    at: chrono::DateTime<Utc>,
+}
+
+/// Undoes a bulk acknowledgement: `at` is the `acknowledgedAt` it returned, which only its incidents carry.
+async fn unacknowledge_batch(State(ctx): State<AppCtx>, Admin(user): Admin, Q(q): Q<BatchQ>) -> ApiResult<Response> {
+    let n = sqlx::query(r#"UPDATE "IdsIncidents" SET "AcknowledgedAt" = NULL, "AcknowledgedBy" = NULL WHERE "AcknowledgedAt" = $1"#)
+        .bind(q.at)
+        .execute(&ctx.db)
+        .await?
+        .rows_affected();
+    audit(&ctx, &user, "Unacknowledge", "IdsIncident", None, Some(format!("Unacknowledged {n} incidents"))).await?;
     ok(n)
 }
 

@@ -17,7 +17,7 @@ import { SkeletonChart } from './ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useAuth } from '../hooks/useAuth';
-import { useTheme } from '../hooks/useTheme';
+import { useTheme, type Theme } from '../hooks/useTheme';
 import { useSignalR } from '../hooks/useSignalR';
 import { useModules } from '../hooks/useModules';
 import { useNewVersionAvailable } from '../hooks/useNewVersionAvailable';
@@ -80,7 +80,7 @@ export function Layout() {
   const isMobile = useIsMobile();
   const queryClient = useQueryClient();
   const { role, authEnabled, authenticated, loading: authLoading, username, fullName, email, signIn, signOut } = useAuth();
-  const { theme, toggle: toggleTheme } = useTheme();
+  const { theme, toggle: toggleTheme, setTheme } = useTheme();
   const newVersionAvailable = useNewVersionAvailable();
 
   // Real-time updates via SignalR
@@ -247,10 +247,13 @@ export function Layout() {
           })}
         </nav>
         <div className={styles.themeToggle}>
-          <button className={styles.navItem} onClick={toggleTheme} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
-            <MdiIcon path={theme === 'dark' ? mdiWeatherSunny : mdiWeatherNight} size={16} />
-            {!collapsed && <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>}
-          </button>
+          {collapsed ? (
+            <button className={styles.navItem} onClick={toggleTheme} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+              <MdiIcon path={theme === 'dark' ? mdiWeatherNight : mdiWeatherSunny} size={16} />
+            </button>
+          ) : (
+            <ThemeSwitch theme={theme} setTheme={setTheme} />
+          )}
         </div>
         <div className={styles.version} title={VERSION_TITLE}>
           {!collapsed && <span>{VERSION_LABEL}</span>}
@@ -396,10 +399,10 @@ export function Layout() {
             </div>
           )}
           <div className={styles.moreList}>
-            <button className={styles.moreRow} onClick={toggleTheme}>
-              <MdiIcon path={theme === 'dark' ? mdiWeatherSunny : mdiWeatherNight} size={18} />
-              <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
-            </button>
+            <div className={styles.moreRow}>
+              <span className={styles.moreRowText}>Theme</span>
+              <ThemeSwitch theme={theme} setTheme={setTheme} />
+            </div>
             {authEnabled && authenticated && (
               <button className={styles.moreRow} onClick={signOut}>
                 {gravatarUrl
@@ -421,6 +424,27 @@ export function Layout() {
           <div className={styles.moreVersion} title={VERSION_TITLE}>{VERSION_LABEL}</div>
         </BottomSheet>
       )}
+    </div>
+  );
+}
+
+/** Dark | Light, showing which one is active (rather than a button named after the other theme). */
+function ThemeSwitch({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void }) {
+  return (
+    <div className={styles.themeSwitch} role="radiogroup" aria-label="Theme">
+      {(['dark', 'light'] as const).map((t) => (
+        <button
+          key={t}
+          type="button"
+          role="radio"
+          aria-checked={theme === t}
+          className={`${styles.themeOption} ${theme === t ? styles.themeOptionActive : ''}`}
+          onClick={() => setTheme(t)}
+        >
+          <MdiIcon path={t === 'dark' ? mdiWeatherNight : mdiWeatherSunny} size={14} />
+          <span>{t === 'dark' ? 'Dark' : 'Light'}</span>
+        </button>
+      ))}
     </div>
   );
 }

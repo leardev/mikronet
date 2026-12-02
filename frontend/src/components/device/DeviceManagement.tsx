@@ -199,9 +199,13 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
     },
   });
 
+  const [deleting, setDeleting] = useState<DeviceDto | null>(null);
   const deleteMut = useMutation({
     mutationFn: (id: string) => api.deleteDevice(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['devices'] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['devices'] });
+      setDeleting(null);
+    },
   });
 
   const deleteUnifiMut = useMutation({
@@ -310,15 +314,32 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
     unifiCard,
     openEdit,
     // One click away in the main device list, so it asks first
-    remove: (d: DeviceDto) => {
-      if (window.confirm(`Delete ${d.name}? Its collected data is deleted too.`)) deleteMut.mutate(d.id);
-    },
+    remove: (d: DeviceDto) => setDeleting(d),
     reviewCertificate: setCertDevice,
   };
 
   return (
     <DeviceManagementContext.Provider value={value}>
       {children}
+      <Modal
+        open={deleting !== null}
+        onClose={() => setDeleting(null)}
+        title={`Delete ${deleting?.name ?? 'device'}?`}
+        footer={<>
+          <Button variant="secondary" onClick={() => setDeleting(null)}>Cancel</Button>
+          <Button variant="danger" disabled={deleteMut.isPending} onClick={() => deleting && deleteMut.mutate(deleting.id)}>
+            {deleteMut.isPending ? 'Deleting…' : 'Delete device'}
+          </Button>
+        </>}
+      >
+        <p className={styles.confirmText}>
+          MikroNet stops polling {deleting?.name} and deletes what it collected from it: metrics, traffic records,
+          health and port history, issues, events and its reports. Clients it discovered stay. Nothing is changed on
+          the device itself.
+        </p>
+        {deleteMut.isError && <p className={styles.error}>Couldn't delete the device: {String(deleteMut.error)}</p>}
+      </Modal>
+
       {/* RouterOS Add / Edit Modal */}
       <RouterOsDeviceModal
         open={rosModal !== null}

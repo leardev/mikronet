@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from './useToast';
+import { isLivePaused } from './useLivePause';
 
 /**
  * Connects to the SignalR hub and invalidates React Query caches on events.
@@ -30,11 +31,11 @@ export function useSignalR() {
       });
 
       connection.on('ClientConnected', () => {
-        queryClient.invalidateQueries({ queryKey: ['clients'] });
+        if (!isLivePaused()) queryClient.invalidateQueries({ queryKey: ['clients'] });
       });
 
       connection.on('ClientDisconnected', () => {
-        queryClient.invalidateQueries({ queryKey: ['clients'] });
+        if (!isLivePaused()) queryClient.invalidateQueries({ queryKey: ['clients'] });
       });
 
       connection.on('MetricsUpdated', () => {

@@ -87,9 +87,13 @@ test('devices: add, edit and delete a RouterOS device', async ({ page }) => {
 
   const edited = tableRows(page).filter({ hasText: `${name} edited` });
   await expect(edited).toBeVisible();
-  // Deleting asks for confirmation
-  page.once('dialog', d => void d.accept());
+  // Deleting asks for confirmation, and cancelling keeps the device
+  const confirm = dialog(page, `Delete ${name} edited?`);
   await edited.getByRole('button', { name: 'Delete' }).click();
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(edited).toBeVisible();
+  await edited.getByRole('button', { name: 'Delete' }).click();
+  await confirm.getByRole('button', { name: 'Delete device' }).click();
   await expect(edited).toHaveCount(0);
 });
 
@@ -106,8 +110,8 @@ test('devices: add and delete a SwitchOS and a TP-Link switch', async ({ page })
     await add.getByRole('button', { name: /^Add/ }).click();
     const row = tableRows(page).filter({ hasText: name });
     await expect(row).toBeVisible();
-    page.once('dialog', d => void d.accept());
     await row.getByRole('button', { name: 'Delete' }).click();
+    await dialog(page, `Delete ${name}?`).getByRole('button', { name: 'Delete device' }).click();
     await expect(row).toHaveCount(0);
   }
 });
@@ -158,6 +162,21 @@ test('authentication: the OIDC configuration saves while disabled', async ({ pag
   await clientId.fill('');
   await page.getByRole('button', { name: 'Save Configuration' }).click();
   await expect(page.locator('main')).toContainText('Configuration saved');
+});
+
+test('security: a bulk acknowledgement can be undone', async ({ page, request, authHeaders }) => {
+  // Earlier tests acknowledge everything: reopen one, so there is something to acknowledge
+  const headers = await authHeaders('admin');
+  const { items } = await (await request.get('/api/v1/ids/incidents', { headers })).json();
+  expect((await request.delete(`/api/v1/ids/incidents/${items[0].id}/acknowledge`, { headers })).ok()).toBe(true);
+  await navigateTo(page, '/security?unack=1');
+  await expect(tableRows(page).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Acknowledge all shown' }).click();
+  await expect(page.locator('main')).toContainText('No incidents match these filters');
+  const undo = apiRequest(page, '/api/v1/ids/incidents/acknowledge', 'DELETE');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await undo;
+  await expect(tableRows(page).first()).toBeVisible();
 });
 
 test('retention: purge, clear and reset everything', async ({ page }) => {

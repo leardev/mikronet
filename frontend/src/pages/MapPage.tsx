@@ -394,8 +394,9 @@ export function MapPage() {
     };
   }, [isGlobeReady, reducedMotion]);
 
-  // New polygons, arcs or colours have to be drawn (and transitioned) even while paused
-  useEffect(() => { wakeGlobeRef.current(); }, [countries, arcsData, effectiveGeoData, theme]);
+  // New polygons, arcs or colours have to be drawn (and transitioned) even while paused. So does a new
+  // size: resizing clears the WebGL canvas, which stayed blank while paused.
+  useEffect(() => { wakeGlobeRef.current(); }, [countries, arcsData, effectiveGeoData, theme, globeWidth, globeHeight]);
 
   // Polygon color — blue intensity by connection count
   const capColor = useCallback((feat: GlobeFeature) => {

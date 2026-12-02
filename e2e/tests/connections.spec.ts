@@ -44,6 +44,7 @@ test('each filter dropdown narrows the table and writes the URL; Clear all reset
 
 test('a filter option can be excluded instead of included, and un-excluded again', async ({ page }) => {
   const total = await rowCount(page);
+  await moreFilters(page);
   const panel = await openDropdown(page, 'Protocols');
   await panel.getByRole('button', { name: /^Exclude UDP/ }).click();
   // `!UDP` in the URL, percent-encoded or not
@@ -198,4 +199,26 @@ test('external-only and refresh', async ({ page }) => {
   const request = apiRequest(page, '/api/v1/connections/active');
   await page.getByRole('button', { name: 'Refresh data' }).click();
   await request;
+});
+
+test('live updates pause and resume', async ({ page }) => {
+  let requests = 0;
+  page.on('request', r => { if (r.url().includes('/api/v1/connections/active')) requests++; });
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(page.locator('main')).toContainText('Live updates paused');
+  // A request already on its way may still count; after that, longer than one 5 s interval stays quiet
+  await page.waitForTimeout(500);
+  const before = requests;
+  await page.waitForTimeout(6_500);
+  expect(requests).toBe(before);
+
+  const resumed = apiRequest(page, '/api/v1/connections/active');
+  await page.getByRole('button', { name: 'Resume updates' }).click();
+  await resumed;
+  await expect(page.locator('main')).not.toContainText('Live updates paused');
+});
+
+test('an excluded value reads as "not" in its chip', async ({ page }) => {
+  await navigateTo(page, '/connections?protocol=!UDP');
+  await expect(page.getByRole('button', { name: 'Remove filter Protocol: not UDP' })).toBeVisible();
 });

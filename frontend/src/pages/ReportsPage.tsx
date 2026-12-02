@@ -86,10 +86,8 @@ export function ReportsPage() {
         )}
       </PageHeader>
 
-      {isAdmin && <ReportSettingsCard />}
-
-      <div className={styles.columns}>
-        <Card title="Past Reports">
+      {/* The reports first; delivery settings are configured once, so they come last */}
+      <Card title="Past Reports">
           {reportsLoading ? (
             <SkeletonTable cols={4} rows={5} />
           ) : !reports?.length ? (
@@ -106,8 +104,7 @@ export function ReportsPage() {
               onDelete={isAdmin ? setPendingDelete : undefined}
             />
           )}
-        </Card>
-      </div>
+      </Card>
 
       <Modal
         open={pendingDelete !== null}
@@ -136,6 +133,8 @@ export function ReportsPage() {
       ) : detail ? (
         <ReportDetail detail={detail} />
       ) : null}
+
+      {isAdmin && <ReportSettingsCard />}
     </div>
   );
 }

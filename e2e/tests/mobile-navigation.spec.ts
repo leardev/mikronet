@@ -31,7 +31,7 @@ test('opens and closes the More sheet', async ({ page }) => {
   const more = sheet(page);
   await expect(more).toBeVisible();
   for (const name of IN_MORE) await expect(more.getByRole('link', { name, exact: true })).toBeVisible();
-  await expect(more.getByRole('button', { name: /mode$/ })).toBeVisible();
+  await expect(more.getByRole('radiogroup', { name: 'Theme' })).toBeVisible();
 
   await more.getByRole('button', { name: 'Close' }).click();
   await expect(more).toBeHidden();

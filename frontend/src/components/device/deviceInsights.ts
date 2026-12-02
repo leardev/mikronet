@@ -119,8 +119,11 @@ export function issueLink(deviceId: string, tab: string, itemParam: string | nul
   return `/devices/${deviceId}?tab=${tab}${itemParam ? `&${itemParam}` : ''}`;
 }
 
-/* Chart series colours avoid red/amber, which mark thresholds */
-export const SERIES_COLORS = ['var(--color-download)', 'var(--color-upload)', 'var(--color-info)', '#94a3b8', '#ec4899'];
+/*
+ * Chart series colours for sensors, optics and error counters. They avoid red/amber, which mark
+ * thresholds, and the download blue / upload purple, which mean traffic direction everywhere else.
+ */
+export const SERIES_COLORS = ['#2dd4bf', '#f472b6', '#a3e635', '#94a3b8', 'var(--color-info)'];
 
 /* ---- Formatting ---- */
 /** "45 s", "12 min", "3 h", "2 d" (single unit, for ages). */

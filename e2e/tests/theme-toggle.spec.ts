@@ -1,15 +1,18 @@
 import type { Page } from '@playwright/test';
 import { test, expect, expectNoHorizontalOverflow, navigateTo, waitForLoading } from './fixtures';
 
-const themeToggle = (page: Page) => page.getByRole('button', { name: /light mode|dark mode/i });
+// The Dark | Light switch in the sidebar: "toggling" picks the theme that isn't active
+const themeSwitch = (page: Page) => page.getByRole('radiogroup', { name: 'Theme' });
+const themeToggle = (page: Page) => themeSwitch(page).getByRole('radio', { checked: false });
 const dataTheme = (page: Page) => page.locator('html').getAttribute('data-theme');
 
 test.beforeEach(async ({ page }) => {
   await navigateTo(page, '/');
 });
 
-test('has a theme toggle button', async ({ page }) => {
-  await expect(themeToggle(page)).toBeVisible();
+test('has a theme switch that shows the active theme', async ({ page }) => {
+  await expect(themeSwitch(page)).toBeVisible();
+  await expect(themeSwitch(page).getByRole('radio', { name: 'Dark' })).toBeChecked();
 });
 
 test('toggling the theme changes the data-theme attribute', async ({ page }) => {

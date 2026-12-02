@@ -126,6 +126,20 @@ export function SecurityPage() {
 
 // ── Incidents ──
 
+/** Runs the reverse of an action from its "Undo" toast, then refreshes what it changed. */
+function useUndo(): (reverse: () => Promise<unknown>) => void {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  return (reverse) => {
+    reverse()
+      .then(() => {
+        void queryClient.invalidateQueries({ queryKey: ['ids'] });
+        void queryClient.invalidateQueries({ queryKey: ['ids-live'] });
+      })
+      .catch((e) => toast.error(`Undo failed: ${String(e)}`));
+  };
+}
+
 function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
   const [severity, setSeverity] = useUrlState<IdsSeverity>('severity');
   const [status, setStatus] = useUrlState<StatusFilter>('status', 'all');
@@ -146,6 +160,7 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
   const isMobile = useIsMobile();
   const queryClient = useQueryClient();
   const toast = useToast();
+  const undo = useUndo();
 
   const filter: IdsIncidentFilter = useMemo(() => ({
     hours,
@@ -182,8 +197,11 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
 
   const ackAll = useMutation({
     mutationFn: () => api.acknowledgeIdsIncidents(filter),
-    onSuccess: (n) => {
-      toast.success(`Acknowledged ${n} incident${n === 1 ? '' : 's'}`);
+    onSuccess: ({ count, acknowledgedAt }) => {
+      toast.success(`Acknowledged ${count} incident${count === 1 ? '' : 's'}`, count === 0 ? undefined : {
+        label: 'Undo',
+        onClick: () => undo(() => api.unacknowledgeIdsIncidents(acknowledgedAt)),
+      });
       void queryClient.invalidateQueries({ queryKey: ['ids'] });
     },
     onError: (e) => toast.error(String(e)),
@@ -434,6 +452,7 @@ function IncidentPanel({ id, rules, isAdmin, expanded, onToggleExpand, onClose }
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const undo = useUndo();
   const [muting, setMuting] = useState(false);
 
   const { data, isLoading, error } = useQuery({
@@ -444,7 +463,10 @@ function IncidentPanel({ id, rules, isAdmin, expanded, onToggleExpand, onClose }
 
   const ack = useMutation({
     mutationFn: () => api.acknowledgeIdsIncident(id),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['ids'] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['ids'] });
+      toast.success('Incident acknowledged', { label: 'Undo', onClick: () => undo(() => api.unacknowledgeIdsIncident(id)) });
+    },
     onError: (e) => toast.error(String(e)),
   });
 
@@ -703,16 +725,22 @@ function useMuteClients() {
 function MutesTab({ isAdmin }: { isAdmin: boolean }) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const undo = useUndo();
   const { data, isLoading, dataUpdatedAt } = useQuery({ queryKey: ['ids', 'suppressions'], queryFn: () => api.getIdsSuppressions() });
   const { data: rules } = useQuery({ queryKey: ['ids', 'rules'], queryFn: () => api.getIdsRules(), staleTime: 60_000 });
   const clients = useMuteClients();
   const [editing, setEditing] = useState<IdsSuppressionDto | 'new' | null>(null);
 
   const remove = useMutation({
-    mutationFn: (id: string) => api.deleteIdsSuppression(id),
-    onSuccess: () => {
+    mutationFn: (s: IdsSuppressionDto) => api.deleteIdsSuppression(s.id),
+    onSuccess: (_result, s) => {
       void queryClient.invalidateQueries({ queryKey: ['ids'] });
-      toast.success('Mute removed');
+      // Expiry is set in whole hours, so a restored mute may last up to an hour longer
+      const hoursLeft = s.expiresAt === null ? null : Math.ceil((Date.parse(s.expiresAt) - Date.now()) / 3_600_000);
+      toast.success('Mute removed', hoursLeft !== null && hoursLeft <= 0 ? undefined : {
+        label: 'Undo',
+        onClick: () => undo(() => api.createIdsSuppression({ ...toSaveDto(s), durationHours: hoursLeft, acknowledgeOpen: false })),
+      });
     },
     onError: (e) => toast.error(String(e)),
   });
@@ -785,7 +813,7 @@ function MutesTab({ isAdmin }: { isAdmin: boolean }) {
                     {isAdmin && (
                       <td className={styles.rowActions}>
                         <IconButton icon={mdiPencil} label="Edit mute" onClick={() => setEditing(s)} />
-                        <IconButton icon={mdiDelete} label="Remove mute" danger disabled={remove.isPending} onClick={() => remove.mutate(s.id)} />
+                        <IconButton icon={mdiDelete} label="Remove mute" danger disabled={remove.isPending} onClick={() => remove.mutate(s)} />
                       </td>
                     )}
                   </tr>

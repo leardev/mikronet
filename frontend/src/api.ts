@@ -1401,7 +1401,11 @@ export const api = {
     fetchJson<Page<IdsIncidentDto>>(`/ids/incidents${idsQuery(filter, { page, pageSize })}`),
   getIdsIncident: (id: number) => fetchJson<IdsIncidentDetailDto>(`/ids/incidents/${id}`),
   acknowledgeIdsIncident: (id: number) => postJson<IdsIncidentDto>(`/ids/incidents/${id}/acknowledge`, {}),
-  acknowledgeIdsIncidents: (filter: IdsIncidentFilter) => postJson<number>(`/ids/incidents/acknowledge${idsQuery(filter)}`, {}),
+  unacknowledgeIdsIncident: (id: number) => deleteReq(`/ids/incidents/${id}/acknowledge`),
+  acknowledgeIdsIncidents: (filter: IdsIncidentFilter) =>
+    postJson<{ count: number; acknowledgedAt: string }>(`/ids/incidents/acknowledge${idsQuery(filter)}`, {}),
+  /** Undoes a bulk acknowledgement, identified by the `acknowledgedAt` it returned. */
+  unacknowledgeIdsIncidents: (acknowledgedAt: string) => deleteReq(`/ids/incidents/acknowledge${qs({ at: acknowledgedAt })}`),
   purgeIdsIncidents: async (resolvedOnly: boolean) =>
     parseJsonBody<number>(await request('DELETE', `/ids/incidents${qs({ resolvedOnly })}`)),
   getIdsSummary: (hours: number) => fetchJson<IdsSummaryDto>(`/ids/summary${qs({ hours })}`),

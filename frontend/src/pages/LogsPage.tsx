@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card, SearchInput, FilterChip, Button } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
+import { LivePauseButton } from '../components/LivePauseButton';
+import { isLivePaused, useLivePaused } from '../hooks/useLivePause';
 import { useUrlState } from '../hooks/useUrlState';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiTextBoxMultiple, mdiConnection, mdiLanDisconnect, mdiArrowDown } from '@mdi/js';
@@ -60,6 +62,7 @@ async function fetchLogs(): Promise<LogsResponse> {
 
 export function LogsPage() {
   const queryClient = useQueryClient();
+  const paused = useLivePaused();
   const [filter, setFilter] = useState('');
   const [topicFilter, setTopicFilter] = useUrlState('topic');
   const [autoScroll, setAutoScroll] = useState(true);
@@ -74,7 +77,8 @@ export function LogsPage() {
   const { data } = useQuery({
     queryKey: ['router-logs'],
     queryFn: fetchLogs,
-    refetchInterval: 5000, // Fallback polling; SignalR handles real-time
+    refetchInterval: paused ? false : 5000, // Fallback polling; SignalR handles real-time
+    refetchOnWindowFocus: !paused,
   });
 
   // Listen for SignalR RouterLog events to prepend new entries
@@ -90,6 +94,8 @@ export function LogsPage() {
           .build();
 
         conn.on('RouterLog', (entry: RouterLogEntry) => {
+          // Entries that arrive while paused come with the refetch on resume
+          if (isLivePaused()) return;
           queryClient.setQueryData<LogsResponse>(['router-logs'], (old) => {
             if (!old) return { entries: [entry], connected: true };
             const entries = [entry, ...old.entries].slice(0, 500);
@@ -147,6 +153,7 @@ export function LogsPage() {
   return (
     <div className={styles.page}>
       <PageHeader title="Logs" icon={mdiTextBoxMultiple} subtitle="Live router log stream">
+        <LivePauseButton paused={paused} queryKeys={['router-logs']} />
         <RefreshButton queryKeys={['router-logs']} />
       </PageHeader>
 

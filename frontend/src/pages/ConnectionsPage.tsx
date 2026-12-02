@@ -12,10 +12,12 @@ import { ClientIcon, useClientDirectory, clientDisplayName, type ClientDirectory
 import { formatBytes, formatBitsPerSec, formatDuration, buildFaviconDomains, asnToFaviconDomain } from '../utils';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
+import { LivePauseButton } from '../components/LivePauseButton';
+import { useLivePaused } from '../hooks/useLivePause';
 import { ExternalTrafficToggle, useExternalOnly } from '../components/TimeRangeSelector';
 import { SortableHeader } from '../components/SortableHeader';
 import { FilterCombobox, type FilterComboboxOption } from '../components/FilterCombobox';
-import { filterMatcher, includedValues, mentionedValues, withFilterState } from '../components/filterSet';
+import { EXCLUDE_PREFIX, filterMatcher, includedValues, mentionedValues, withFilterState } from '../components/filterSet';
 import { ColumnPicker } from '../components/ColumnPicker';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { useUrlState, useUrlArrayState, useSetUrlState } from '../hooks/useUrlState';
@@ -166,8 +168,16 @@ const MOBILE_SORT_OPTIONS: readonly { id: SortKey; label: string }[] = [
   { id: 'application', label: 'Application' },
 ];
 
+/** "App: Netflix", "App: not DNS", or "3 apps" once a filter holds several values. */
+function chipLabel(name: string, filter: Set<string>, plural: string, display: (value: string) => string = v => v): string {
+  if (filter.size > 1) return `${filter.size} ${plural}`;
+  const [value] = filter;
+  return value.startsWith(EXCLUDE_PREFIX) ? `${name}: not ${display(value.slice(EXCLUDE_PREFIX.length))}` : `${name}: ${display(value)}`;
+}
+
 export function ConnectionsPage() {
   const isMobile = useIsMobile();
+  const paused = useLivePaused();
   // Desktop: the flow table and the insights are separate tabs, so the table isn't buried under the charts
   const [viewParam, setView] = useUrlState<'flows' | 'insights'>('view', 'flows');
   const view = isMobile ? 'flows' : viewParam ?? 'flows';
@@ -203,7 +213,8 @@ export function ConnectionsPage() {
   const { data, isLoading, isFetching, isPlaceholderData, dataUpdatedAt } = useQuery({
     queryKey: ['connections-active', closedLimit, clientFilterParam],
     queryFn: () => api.getActiveConnections(2000, Number(closedLimit ?? DEFAULT_CLOSED_LIMIT), false, clientFilterParam),
-    refetchInterval: REFRESH_SECONDS * 1000,
+    refetchInterval: paused ? false : REFRESH_SECONDS * 1000,
+    refetchOnWindowFocus: !paused,
     placeholderData: keepPreviousData,
   });
 
@@ -242,7 +253,8 @@ export function ConnectionsPage() {
   const { data: liveFindings } = useQuery({
     queryKey: ['ids-live'],
     queryFn: () => api.getIdsLive(),
-    refetchInterval: REFRESH_SECONDS * 1000,
+    refetchInterval: paused ? false : REFRESH_SECONDS * 1000,
+    refetchOnWindowFocus: !paused,
     placeholderData: keepPreviousData,
   });
   const detections = useMemo(() => fromLiveFindings(liveFindings ?? []), [liveFindings]);
@@ -403,13 +415,13 @@ export function ConnectionsPage() {
 
   // Mobile: the filters live in a sheet, so the active ones are listed as chips that clear them
   const activeFilterChips: { label: string; clear: () => void }[] = [
-    clientFilter.size > 0 && { label: clientFilter.size === 1 ? `Client: ${clients.find(o => clientFilter.has(o.value))?.label ?? [...clientFilter][0]}` : `${clientFilter.size} clients`, clear: () => setClientFilter(new Set()) },
-    protocolFilter.size > 0 && { label: `Protocol: ${[...protocolFilter].join(', ')}`, clear: () => setProtocolFilter(new Set()) },
-    applicationFilter.size > 0 && { label: applicationFilter.size === 1 ? `App: ${[...applicationFilter][0]}` : `${applicationFilter.size} apps`, clear: () => setApplicationFilter(new Set()) },
+    clientFilter.size > 0 && { label: chipLabel('Client', clientFilter, 'clients', v => clients.find(o => o.value === v)?.label ?? v), clear: () => setClientFilter(new Set()) },
+    protocolFilter.size > 0 && { label: chipLabel('Protocol', protocolFilter, 'protocols'), clear: () => setProtocolFilter(new Set()) },
+    applicationFilter.size > 0 && { label: chipLabel('App', applicationFilter, 'apps'), clear: () => setApplicationFilter(new Set()) },
     !!srcPortFilter && { label: `Src port ${srcPortFilter}`, clear: () => setSrcPortFilter(null) },
     !!dstPortFilter && { label: `Dst port ${dstPortFilter}`, clear: () => setDstPortFilter(null) },
-    asnFilter.size > 0 && { label: asnFilter.size === 1 ? `ASN: ${[...asnFilter][0]}` : `${asnFilter.size} ASNs`, clear: () => setAsnFilter(new Set()) },
-    countryFilter.size > 0 && { label: countryFilter.size === 1 ? `Country: ${[...countryFilter][0]}` : `${countryFilter.size} countries`, clear: () => setCountryFilter(new Set()) },
+    asnFilter.size > 0 && { label: chipLabel('ASN', asnFilter, 'ASNs'), clear: () => setAsnFilter(new Set()) },
+    countryFilter.size > 0 && { label: chipLabel('Country', countryFilter, 'countries', v => countries.find(o => o.value === v)?.label ?? v), clear: () => setCountryFilter(new Set()) },
     !!hideIdle && { label: 'Only transferring', clear: () => setHideIdle(null) },
     !!onlyNew && { label: 'Only new', clear: () => setOnlyNew(null) },
     !!onlyFlagged && { label: 'Only flagged', clear: () => setOnlyFlagged(null) },
@@ -535,9 +547,10 @@ export function ConnectionsPage() {
       <PageHeader
         title="Connections"
         icon={mdiSwapHorizontal}
-        subtitle={`Live connection tracking · updated every ${REFRESH_SECONDS}s`}
+        subtitle={paused ? 'Live updates paused' : `Live connection tracking · updated every ${REFRESH_SECONDS}s`}
       >
         <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
+        <LivePauseButton paused={paused} queryKeys={['connections-active', 'ids-live']} />
         <RefreshButton queryKeys={['connections-active']} />
       </PageHeader>
 

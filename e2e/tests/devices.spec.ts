@@ -145,7 +145,8 @@ test.describe('health', () => {
 test.describe('ports', () => {
   test('stats, filters and columns', async ({ page }) => {
     await openDevice(page, 'Main Router', 'tab=ports');
-    await expect(page.locator('main')).toContainText('12.3 W drawn · budget unknown');
+    await expect(page.locator('main')).toContainText('12.3 W drawn');
+    await expect(page.locator('main')).toContainText('Budget unknown');
     await expect(tableRows(page)).toHaveCount(11);
     await page.getByRole('button', { name: /^Issues \d/ }).click();
     await expect(tableRows(page)).toHaveCount(2);

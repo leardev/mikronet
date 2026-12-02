@@ -214,8 +214,26 @@ function buildCharts(h: HealthHistory | undefined): ChartDef[] {
   });
 }
 
+/**
+ * Y axis for a sensor chart. A nearly flat series (a steady 24.1 V) gets a minimum range around it, so
+ * the ticks are far enough apart to read differently at the precision shown.
+ */
+function sensorYAxis(chart: ChartDef): { domain: [number, number] | ['auto', 'auto']; decimals: number } {
+  const values = chart.points.flatMap(p => chart.series.map(s => p[s.key])).filter((v): v is number => typeof v === 'number');
+  if (values.length === 0) return { domain: ['auto', 'auto'], decimals: 0 };
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const minSpan = Math.max(Math.abs((min + max) / 2) * 0.04, 1);
+  const span = Math.max(max - min, minSpan);
+  const decimals = span < 5 ? 1 : 0;
+  if (max - min >= minSpan) return { domain: ['auto', 'auto'], decimals };
+  const pad = (minSpan - (max - min)) / 2;
+  return { domain: [min - pad, max + pad], decimals };
+}
+
 function SeriesChart({ chart, hours, thresholds }: { chart: ChartDef; hours: number; thresholds: { warn: number; crit: number } | null }) {
   const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const yAxis = useMemo(() => sensorYAxis(chart), [chart]);
   const summary = `${chart.title}: ${chart.series.map(s => s.label).join(', ')}${thresholds ? `, warning at ${thresholds.warn}, critical at ${thresholds.crit}` : ''}`;
   return (
     <div className={styles.chartBox}>
@@ -225,7 +243,7 @@ function SeriesChart({ chart, hours, thresholds }: { chart: ChartDef; hours: num
           <LineChart data={chart.points} margin={{ left: 4, right: 8, top: 8, bottom: 4 }}>
             <CartesianGrid horizontal vertical={false} stroke="var(--chart-grid)" strokeDasharray="3 3" />
             <XAxis dataKey="t" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={(t: number) => formatClock(t, hours)} fontSize={10} tick={{ fill: 'var(--chart-axis-tick)' }} axisLine={false} tickLine={false} minTickGap={40} />
-            <YAxis width={40} fontSize={10} tick={{ fill: 'var(--chart-axis-tick)' }} axisLine={false} tickLine={false} domain={['auto', 'auto']} tickFormatter={(v: number) => `${Math.round(v * 10) / 10}`} />
+            <YAxis width={40} fontSize={10} tick={{ fill: 'var(--chart-axis-tick)' }} axisLine={false} tickLine={false} domain={yAxis.domain} tickCount={5} tickFormatter={(v: number) => v.toFixed(yAxis.decimals)} />
             <Tooltip contentStyle={TOOLTIP_STYLE} labelFormatter={(t) => formatClock(Number(t), hours)} formatter={(v, name) => [`${Number(v).toFixed(1)} ${chart.unit}`, chart.series.find(s => s.key === name)?.label ?? String(name)]} isAnimationActive={false} />
             {thresholds && <ReferenceLine y={thresholds.crit} stroke="var(--color-error)" strokeDasharray="2 3" label={{ value: `critical ${thresholds.crit} (CPU)`, position: 'insideTopRight', fill: 'var(--color-error)', fontSize: 10 }} />}
             {thresholds && <ReferenceLine y={thresholds.warn} stroke="var(--color-warning)" strokeDasharray="6 4" label={{ value: `warning ${thresholds.warn} (CPU)`, position: 'insideTopRight', fill: 'var(--color-warning)', fontSize: 10 }} />}

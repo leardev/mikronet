@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ResponsiveContainer } from 'recharts';
 import { mdiArrowUpBold } from '@mdi/js';
 import { api, type DeviceDto, type DevicePort, type DevicePorts } from '../../../api';
-import { FilterChip, SearchInput, SkeletonStatRow, SkeletonTable, EmptyState, formatDeviceType } from '../../ui';
+import { FilterChip, StatCard, SearchInput, SkeletonStatRow, SkeletonTable, EmptyState, formatDeviceType } from '../../ui';
 import { MdiIcon } from '../../MdiIcon';
 import { DetailPanel } from '../../DetailPanel';
 import { TimeRangeSelector, useTimeRange, pollIntervalFor } from '../../TimeRangeSelector';
@@ -135,7 +135,7 @@ export function PortsTab({ device }: { device: DeviceDto }) {
                       {showOptics && <th className={styles.hideMobile}>Optics (RX)</th>}
                       <th className={`${styles.hideMobile} ${styles.right}`}>Errors (1 h)</th>
                       <th className={`${styles.hideMobile} ${styles.right}`}>Flaps (1 h)</th>
-                      <th className={styles.hideMobile}>Rate (avg 60 s)</th>
+                      <th className={styles.hideMobile} title="RX: received on the port · TX: sent from it (the router's view, so RX on a client port is that client's upload)">Rate RX · TX (avg 60 s)</th>
                       <th className={styles.phoneOnly}>Detail</th>
                     </tr>
                   </thead>
@@ -177,7 +177,7 @@ export function PortsTab({ device }: { device: DeviceDto }) {
                             </> : '—'}
                           </td>
                           <td className={`${styles.hideMobile} ${styles.right}`}>{p.physical ? formatCount(p.errors.linkDowns.lastHour) : '—'}</td>
-                          <td className={styles.hideMobile}>{p.running && p.rxBps != null ? `↓${formatBps(p.rxBps)} ↑${formatBps(p.txBps)}` : '—'}</td>
+                          <td className={styles.hideMobile}>{p.running && p.rxBps != null ? `${formatBps(p.rxBps)} · ${formatBps(p.txBps)}` : '—'}</td>
                           <td className={styles.phoneOnly}>{phoneDetail(p, activeFilter)}</td>
                         </tr>
                       );
@@ -222,27 +222,30 @@ function PortStats({ data }: { data: DevicePorts }) {
   const hasSfp = data.ports.some(p => p.hasSfpCage);
   const poe = data.poe;
   return (
-    <div className={`${styles.stats} stat-strip`}>
-      <div className={styles.statItem}><span className={styles.statLabel}>Links up</span><span className={styles.statValue}>{up}/{physical.length}</span></div>
+    <div className={`${styles.portStats} stat-strip`}>
+      <StatCard label="Links up" value={<>{up}<span className={styles.statOf}> / {physical.length}</span></>} />
       {poe.supported && (
-        <div className={styles.statItem}>
-          <span className={styles.statLabel}>PoE</span>
-          <span className={styles.statValue}>
-            {poe.budgetW
-              ? <UsageBar value={poe.totalW ?? 0} max={poe.budgetW} label="PoE budget used" text={`${(poe.totalW ?? 0).toFixed(1)} W of ${poe.budgetW} W`} />
-              : <>{(poe.totalW ?? 0).toFixed(1)} W drawn · budget unknown</>}
-          </span>
-        </div>
+        <StatCard
+          label="PoE"
+          value={poe.budgetW
+            ? <UsageBar value={poe.totalW ?? 0} max={poe.budgetW} label="PoE budget used" text={`${(poe.totalW ?? 0).toFixed(1)} W of ${poe.budgetW} W`} />
+            : `${(poe.totalW ?? 0).toFixed(1)} W drawn`}
+          hint={poe.budgetW ? undefined : 'Budget unknown'}
+        />
       )}
       {!poe.supported && poe.meta.status === 'unavailable' && (
-        <div className={styles.statItem} title={`PoE data isn't available: ${poe.meta.reason ?? ''}`}><span className={styles.statLabel}>PoE</span><span className={`${styles.statValue} ${styles.muted}`}>Not available</span></div>
+        <StatCard label="PoE" value={<span className={styles.muted}>Not available</span>} hint={poe.meta.reason ?? undefined} />
       )}
-      <div className={styles.statItem}><span className={styles.statLabel}>Errors (1 h)</span><span className={styles.statValue}>{errorPorts} port{errorPorts === 1 ? '' : 's'}</span></div>
+      <StatCard
+        label="Errors (1 h)"
+        value={<span className={errorPorts > 0 ? styles.warnText : undefined}>{errorPorts}</span>}
+        hint={`port${errorPorts === 1 ? '' : 's'} with errors`}
+      />
       {hasSfp && (
-        <div className={styles.statItem}>
-          <span className={styles.statLabel}>Optics</span>
-          <span className={styles.statValue}>{crit ? `${crit} critical` : optics.length ? `${optics.length} warning` : 'OK'}</span>
-        </div>
+        <StatCard
+          label="Optics"
+          value={<span className={crit ? styles.critText : optics.length ? styles.warnText : undefined}>{crit ? `${crit} critical` : optics.length ? `${optics.length} warning` : 'OK'}</span>}
+        />
       )}
     </div>
   );
@@ -265,7 +268,7 @@ function PortPanel({ deviceId, port: p }: { deviceId: string; port: DevicePort }
         <span className={styles.sectionTitle}>Link</span>
         <dl className={styles.kv}>
           <dt>Status</dt><dd>{p.disabled ? 'Disabled' : p.running ? `Up${p.rate ? ` · ${p.rate} ${p.fullDuplex === false ? 'half' : 'full'} duplex` : ''}` : 'No link'}</dd>
-          {p.running && p.rxBps != null && <><dt>Rate</dt><dd>↓ {formatBps(p.rxBps)} ↑ {formatBps(p.txBps)} (avg 60 s)</dd></>}
+          {p.running && p.rxBps != null && <><dt>Rate</dt><dd>RX {formatBps(p.rxBps)} · TX {formatBps(p.txBps)} (avg 60 s)</dd></>}
           <dt>Link downs</dt><dd>{p.errors.linkDowns.lastHour} last hour · {p.errors.linkDowns.last24h} last 24 h · {formatCount(p.errors.linkDowns.total)} total</dd>
           {p.lastLinkDown && <><dt>Last down</dt><dd>{p.lastLinkDown}</dd></>}
         </dl>

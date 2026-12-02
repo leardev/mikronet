@@ -18,6 +18,8 @@ import { ClientTimeline, type TimeWindow } from '../components/ClientTimeline';
 import { ExportButton } from '../components/ExportButton';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
+import { LivePauseButton } from '../components/LivePauseButton';
+import { useLivePaused } from '../hooks/useLivePause';
 import { useUrlState, useUrlNumberState, useDetailSelection } from '../hooks/useUrlState';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { MobileList, MobileListRow, MobileSortBar, MobileFilters, Facts } from '../components/MobileList';
@@ -164,11 +166,13 @@ export function ClientsPage() {
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [hours, setHours] = useTimeRange();
   const [externalOnly, setExternalOnly] = useExternalOnly();
+  const paused = useLivePaused();
 
   const { data: clients, isLoading } = useQuery({
     queryKey: ['clients', search, sourceFilter],
     queryFn: () => api.getClients(search || undefined, sourceFilter || undefined),
-    refetchInterval: 5_000,
+    refetchInterval: paused ? false : 5_000,
+    refetchOnWindowFocus: !paused,
   });
 
   const sorted = useMemo(() => {
@@ -225,6 +229,7 @@ export function ClientsPage() {
         <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
         <TimeRangeSelector value={hours} onChange={setHours} />
         <ExportButton csvUrl={api.exportClientsCsv()} jsonUrl={api.exportClientsJson()} />
+        <LivePauseButton paused={paused} queryKeys={['clients']} />
         <RefreshButton queryKeys={['clients', 'client-traffic', 'client-sessions', 'client-timeline']} />
       </PageHeader>
 

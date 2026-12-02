@@ -44,10 +44,10 @@ impl CachedIcon {
     }
 }
 
+// Transparent, with a mid-grey globe, so it reads on the dark and the light theme alike
 const BUILTIN_FALLBACK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="8" fill="#0f172a"/>
-  <circle cx="16" cy="16" r="9" fill="none" stroke="#9ca3af" stroke-width="2"/>
-  <path d="M7 16h18M16 7c3 3.2 3 14.8 0 18M16 7c-3 3.2-3 14.8 0 18" fill="none" stroke="#9ca3af" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="16" cy="16" r="11" fill="none" stroke="#8b94a3" stroke-width="2.2"/>
+  <path d="M5 16h22M16 5c3.8 3.9 3.8 18.1 0 22M16 5c-3.8 3.9-3.8 18.1 0 22" fill="none" stroke="#8b94a3" stroke-width="2.2" stroke-linecap="round"/>
 </svg>"##;
 
 static DEFAULT_GLOBE: LazyLock<RwLock<(bool, Option<Arc<Vec<u8>>>)>> = LazyLock::new(|| RwLock::new((false, None)));
