@@ -40,7 +40,7 @@ pub fn routes() -> Router<AppCtx> {
 }
 
 pub async fn load_device(ctx: &AppCtx, id: Uuid) -> anyhow::Result<Option<Device>> {
-    Ok(sqlx::query_as::<_, Device>(&format!(r#"SELECT {DEVICE_COLUMNS} FROM "Devices" WHERE "Id" = $1"#))
+    Ok(sqlx::query_as::<_, Device>(sqlx::AssertSqlSafe(format!(r#"SELECT {DEVICE_COLUMNS} FROM "Devices" WHERE "Id" = $1"#)))
         .bind(id)
         .fetch_optional(&ctx.db)
         .await?)
@@ -59,10 +59,10 @@ fn field_error(field: &str, message: &str) -> ApiError {
 }
 
 async fn get_all(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> {
-    let devices = sqlx::query_as::<_, Device>(&format!(
+    let devices = sqlx::query_as::<_, Device>(sqlx::AssertSqlSafe(format!(
         r#"SELECT {DEVICE_COLUMNS} FROM "Devices" ORDER BY CASE "DeviceType" WHEN 'RouterOsRouter' THEN 0 WHEN 'RouterOsSwitch' THEN 1
            WHEN 'SwitchOsSwitch' THEN 2 ELSE 3 END, "Name""#
-    ))
+    )))
     .fetch_all(&ctx.db)
     .await?;
     let mut all: Vec<DeviceDto> = devices.iter().map(DeviceDto::from).collect();

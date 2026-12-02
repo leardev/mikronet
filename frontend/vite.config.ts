@@ -11,7 +11,7 @@ const gitHash = process.env.GIT_HASH
 // MAJOR.MINOR come from APP_VERSION (a release tag such as "v1.2") or else the "version" in package.json
 // (its patch number is ignored); bump them with `npm version minor --no-git-tag-version`.
 // BUILD is BUILD_NUMBER (CI passes the GitLab pipeline number) and "dev" for local builds.
-const pkgVersion = (JSON.parse(readFileSync(resolve(__dirname, 'package.json'), 'utf8')) as { version: string }).version;
+const pkgVersion = (JSON.parse(readFileSync(resolve(import.meta.dirname, 'package.json'), 'utf8')) as { version: string }).version;
 const [major = '0', minor = '0'] = (process.env.APP_VERSION?.trim() || pkgVersion).replace(/^v/i, '').split('.');
 const buildNumber = process.env.BUILD_NUMBER?.trim() || 'dev';
 const appVersion = `${major}.${minor}.${buildNumber}`;
@@ -41,8 +41,8 @@ export default defineConfig({
     chunkSizeWarningLimit: 3000,
     rollupOptions: {
       input: {
-        main: resolve(__dirname, 'index.html'),
-        silentRenew: resolve(__dirname, 'silent-renew.html'),
+        main: resolve(import.meta.dirname, 'index.html'),
+        silentRenew: resolve(import.meta.dirname, 'silent-renew.html'),
       },
     },
   },

@@ -146,7 +146,7 @@ pub async fn generate_now(ctx: &AppCtx) -> anyhow::Result<Uuid> {
 async fn generate_for_period(ctx: &AppCtx, start: Ts, end: Ts, manual: bool) -> anyhow::Result<Uuid> {
     let network = build(ctx, None, start, end).await?;
     let id = Uuid::new_v4();
-    let devices = sqlx::query_as::<_, Device>(&format!(r#"SELECT {DEVICE_COLUMNS} FROM "Devices""#)).fetch_all(&ctx.db).await?;
+    let devices = sqlx::query_as::<_, Device>(sqlx::AssertSqlSafe(format!(r#"SELECT {DEVICE_COLUMNS} FROM "Devices""#))).fetch_all(&ctx.db).await?;
     let mut per_device = vec![];
     for d in &devices {
         per_device.push((d.clone(), build(ctx, Some(d), start, end).await?));

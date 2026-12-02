@@ -208,7 +208,7 @@ async fn sync(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
     let now = Utc::now();
     let mut tx = ctx.db.begin().await?;
     for t in ["UnifiDevices", "UnifiClients", "UnifiNetworks", "UnifiWifiBroadcasts"] {
-        sqlx::query(&format!(r#"DELETE FROM "{t}" WHERE "UnifiConfigId" = $1"#)).bind(c.id).execute(&mut *tx).await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(r#"DELETE FROM "{t}" WHERE "UnifiConfigId" = $1"#))).bind(c.id).execute(&mut *tx).await?;
     }
     for d in &devs {
         let dtype = d.features.as_ref().filter(|f| !f.is_empty()).map(|f| {

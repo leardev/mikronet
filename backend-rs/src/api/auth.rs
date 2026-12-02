@@ -143,6 +143,6 @@ async fn test_token(State(ctx): State<AppCtx>, Body(req): Body<Option<TestTokenR
     claims.insert("iat".into(), json!(now.timestamp()));
     claims.insert("iss".into(), json!("test-issuer"));
     claims.insert("aud".into(), json!("test-audience"));
-    let token = jsonwebtoken::encode(&Header::default(), &Value::Object(claims), &EncodingKey::from_secret(&padded_test_key(&key)))?;
+    let token = jsonwebtoken::encode(&Header::default(), &Value::Object(claims), &EncodingKey::from_secret(&padded_test_key(&key))?)?;
     ok(json!({ "token": token }))
 }

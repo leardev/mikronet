@@ -129,11 +129,8 @@ pub fn parse_server(v: &str) -> Option<SocketAddr> {
 }
 
 async fn query_once(server: SocketAddr, name: &Name, rt: RecordType) -> anyhow::Result<Message> {
-    let mut m = Message::new();
-    m.set_id(rand::random());
-    m.set_message_type(MessageType::Query);
-    m.set_op_code(OpCode::Query);
-    m.set_recursion_desired(true);
+    let mut m = Message::new(rand::random(), MessageType::Query, OpCode::Query);
+    m.metadata.recursion_desired = true;
     m.add_query(Query::query(name.clone(), rt).set_query_class(DNSClass::IN).clone());
     let bytes = m.to_vec()?;
     let bind: SocketAddr = if server.is_ipv6() { "[::]:0".parse()? } else { "0.0.0.0:0".parse()? };
@@ -178,20 +175,20 @@ pub async fn query_family(host: &str, rt: RecordType, server: Option<&str>) -> F
         for s in &servers {
             match query_once(*s, &name, rt).await {
                 Ok(resp) => {
-                    if matches!(resp.response_code(), ResponseCode::NoError | ResponseCode::NXDomain) {
+                    if matches!(resp.metadata.response_code, ResponseCode::NoError | ResponseCode::NXDomain) {
                         let mut addrs: Vec<String> = resp
-                            .answers()
+                            .answers
                             .iter()
-                            .filter_map(|r| match r.data() {
-                                Some(RData::A(a)) => Some(a.0.to_string()),
-                                Some(RData::AAAA(a)) => Some(a.0.to_string()),
+                            .filter_map(|r| match &r.data {
+                                RData::A(a) => Some(a.0.to_string()),
+                                RData::AAAA(a) => Some(a.0.to_string()),
                                 _ => None,
                             })
                             .collect();
                         addrs.sort();
                         return FamilyResult { addresses: addrs, conclusive: true, error: None };
                     }
-                    last_err = Some(format!("{rt} query returned {}", resp.response_code()));
+                    last_err = Some(format!("{rt} query returned {}", resp.metadata.response_code));
                 }
                 Err(e) => last_err = Some(e.to_string()),
             }

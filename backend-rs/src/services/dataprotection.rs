@@ -8,11 +8,11 @@ use aes::Aes256;
 use anyhow::{Context, anyhow, bail};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use cbc::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
+use cbc::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
 use chrono::{DateTime, Duration, Utc};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use parking_lot::RwLock;
-use rand::RngCore;
+use rand::Rng;
 use sha2::{Sha256, Sha512};
 use uuid::Uuid;
 
@@ -52,7 +52,7 @@ fn derive_keys(kdk: &[u8], label: &[u8], context: &[u8], out: &mut [u8]) {
     let mut i: u32 = 1;
     while offset < out.len() {
         input[..4].copy_from_slice(&i.to_be_bytes());
-        let mut mac = <HmacSha512 as Mac>::new_from_slice(kdk).expect("hmac accepts any key length");
+        let mut mac = <HmacSha512 as KeyInit>::new_from_slice(kdk).expect("hmac accepts any key length");
         mac.update(&input);
         let block = mac.finalize().into_bytes();
         let n = (out.len() - offset).min(block.len());
@@ -74,9 +74,9 @@ fn context_header() -> Vec<u8> {
     derive_keys(&[], &[], &[], &mut temp);
     let enc = cbc::Encryptor::<Aes256>::new_from_slices(&temp[..ENC_KEY_SIZE], &[0u8; BLOCK_SIZE])
         .expect("key sizes")
-        .encrypt_padded_vec_mut::<Pkcs7>(&[]);
+        .encrypt_padded_vec::<Pkcs7>(&[]);
     h.extend_from_slice(&enc);
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(&temp[ENC_KEY_SIZE..]).expect("hmac");
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&temp[ENC_KEY_SIZE..]).expect("hmac");
     mac.update(&[]);
     h.extend_from_slice(&mac.finalize().into_bytes());
     h
@@ -181,7 +181,7 @@ impl DataProtector {
 
     fn create_key(&self, now: DateTime<Utc>) -> anyhow::Result<Key> {
         let mut master = vec![0u8; 64];
-        rand::thread_rng().fill_bytes(&mut master);
+        rand::rng().fill_bytes(&mut master);
         let key = Key { id: Uuid::new_v4(), activation: now, expiration: now + Duration::days(90), master_key: master };
         let xml = format!(
             r#"<?xml version="1.0" encoding="utf-8"?>
@@ -218,16 +218,16 @@ impl DataProtector {
         let aad = aad(&key.id, &self.purposes);
         let mut key_modifier = [0u8; KEY_MODIFIER_SIZE];
         let mut iv = [0u8; BLOCK_SIZE];
-        rand::thread_rng().fill_bytes(&mut key_modifier);
-        rand::thread_rng().fill_bytes(&mut iv);
+        rand::rng().fill_bytes(&mut key_modifier);
+        rand::rng().fill_bytes(&mut iv);
         let mut ctx = context_header();
         ctx.extend_from_slice(&key_modifier);
         let mut derived = [0u8; ENC_KEY_SIZE + MAC_KEY_SIZE];
         derive_keys(&key.master_key, &aad, &ctx, &mut derived);
         let ciphertext = cbc::Encryptor::<Aes256>::new_from_slices(&derived[..ENC_KEY_SIZE], &iv)
             .map_err(|e| anyhow!("{e}"))?
-            .encrypt_padded_vec_mut::<Pkcs7>(plaintext);
-        let mut mac = <HmacSha256 as Mac>::new_from_slice(&derived[ENC_KEY_SIZE..]).expect("hmac");
+            .encrypt_padded_vec::<Pkcs7>(plaintext);
+        let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&derived[ENC_KEY_SIZE..]).expect("hmac");
         mac.update(&iv);
         mac.update(&ciphertext);
         let tag = mac.finalize().into_bytes();
@@ -272,13 +272,13 @@ impl DataProtector {
         ctx.extend_from_slice(key_modifier);
         let mut derived = [0u8; ENC_KEY_SIZE + MAC_KEY_SIZE];
         derive_keys(&key.master_key, &aad, &ctx, &mut derived);
-        let mut mac = <HmacSha256 as Mac>::new_from_slice(&derived[ENC_KEY_SIZE..]).expect("hmac");
+        let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&derived[ENC_KEY_SIZE..]).expect("hmac");
         mac.update(iv);
         mac.update(ciphertext);
         mac.verify_slice(tag).map_err(|_| anyhow!("the payload was invalid (MAC mismatch)"))?;
         let plain = cbc::Decryptor::<Aes256>::new_from_slices(&derived[..ENC_KEY_SIZE], iv)
             .map_err(|e| anyhow!("{e}"))?
-            .decrypt_padded_vec_mut::<Pkcs7>(ciphertext)
+            .decrypt_padded_vec::<Pkcs7>(ciphertext)
             .map_err(|_| anyhow!("padding error"))?;
         Ok(plain)
     }

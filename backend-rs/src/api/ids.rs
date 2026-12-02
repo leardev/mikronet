@@ -120,9 +120,9 @@ fn incident_dto(ctx: &AppCtx, i: &IdsIncident, names: &ClientDirectorySnapshot) 
 async fn incidents(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>, Q(q): Q<FilterQ>) -> ApiResult<Response> {
     let f = filter_of(&w, &q, q.unacknowledged);
     let total: i64 =
-        bind_filter!(sqlx::query_scalar(&format!(r#"SELECT COUNT(*)::bigint FROM "IdsIncidents" WHERE {FILTER}"#)), f).fetch_one(&ctx.db).await?;
+        bind_filter!(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(r#"SELECT COUNT(*)::bigint FROM "IdsIncidents" WHERE {FILTER}"#))), f).fetch_one(&ctx.db).await?;
     let rows = bind_filter!(
-        sqlx::query_as::<_, IdsIncident>(&format!(r#"SELECT * FROM "IdsIncidents" WHERE {FILTER} ORDER BY "FirstSeenAt" DESC, "Id" DESC OFFSET $8 LIMIT $9"#)),
+        sqlx::query_as::<_, IdsIncident>(sqlx::AssertSqlSafe(format!(r#"SELECT * FROM "IdsIncidents" WHERE {FILTER} ORDER BY "FirstSeenAt" DESC, "Id" DESC OFFSET $8 LIMIT $9"#))),
         f
     )
     .bind(p.offset())
@@ -172,7 +172,7 @@ async fn acknowledge_matching(State(ctx): State<AppCtx>, Admin(user): Admin, w: 
     // Identifies this batch for undo, so it has to survive the database's microsecond precision
     let at = Utc::now().trunc_subsecs(6);
     let n = bind_filter!(
-        sqlx::query(&format!(r#"UPDATE "IdsIncidents" SET "AcknowledgedAt" = $8, "AcknowledgedBy" = $9 WHERE {FILTER}"#)),
+        sqlx::query(sqlx::AssertSqlSafe(format!(r#"UPDATE "IdsIncidents" SET "AcknowledgedAt" = $8, "AcknowledgedBy" = $9 WHERE {FILTER}"#))),
         f
     )
     .bind(at)

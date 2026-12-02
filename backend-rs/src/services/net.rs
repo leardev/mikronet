@@ -153,6 +153,14 @@ where
 pub static ICON_FETCH_GATE: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(8));
 pub static PTR_LOOKUP_GATE: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(4));
 
+/// The host name of the first PTR record in a reverse lookup.
+pub fn first_ptr(lookup: &hickory_resolver::lookup::Lookup) -> Option<&hickory_proto::rr::Name> {
+    lookup.answers().iter().find_map(|r| match &r.data {
+        hickory_proto::rr::RData::PTR(ptr) => Some(&ptr.0),
+        _ => None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

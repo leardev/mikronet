@@ -42,15 +42,15 @@ async fn get_audit(State(ctx): State<AppCtx>, _a: Admin, p: Paging<50>, Q(q): Q<
     let action = q.action.filter(|a| !a.is_empty());
     let entity = q.entity_type.filter(|a| !a.is_empty());
     let filter = r#" WHERE ($1::text IS NULL OR "Action" = $1) AND ($2::text IS NULL OR "EntityType" = $2)"#;
-    let total: i64 = sqlx::query_scalar(&format!(r#"SELECT COUNT(*)::bigint FROM "AuditLogEntries"{filter}"#))
+    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(r#"SELECT COUNT(*)::bigint FROM "AuditLogEntries"{filter}"#)))
         .bind(&action)
         .bind(&entity)
         .fetch_one(&ctx.db)
         .await?;
-    let entries = sqlx::query_as::<_, AuditEntryDto>(&format!(
+    let entries = sqlx::query_as::<_, AuditEntryDto>(sqlx::AssertSqlSafe(format!(
         r#"SELECT "Id","Username","Action","EntityType","EntityId","Details","IpAddress","Timestamp" FROM "AuditLogEntries"{filter}
            ORDER BY "Timestamp" DESC OFFSET $3 LIMIT $4"#
-    ))
+    )))
     .bind(&action)
     .bind(&entity)
     .bind(p.offset())

@@ -236,7 +236,7 @@ impl PollingService {
 
     async fn poll_all(ctx: &AppCtx) -> anyhow::Result<()> {
         let me = &ctx.ext.polling;
-        let devices = sqlx::query_as::<_, Device>(&format!(r#"SELECT {DEVICE_COLUMNS} FROM "Devices""#)).fetch_all(&ctx.db).await?;
+        let devices = sqlx::query_as::<_, Device>(sqlx::AssertSqlSafe(format!(r#"SELECT {DEVICE_COLUMNS} FROM "Devices""#))).fetch_all(&ctx.db).await?;
         ctx.modules.get().await;
         me.prune_removed(ctx, &devices.iter().map(|d| d.id).collect());
 
@@ -992,7 +992,7 @@ impl PollingService {
                     .await;
                     match r {
                         Ok(Some(names)) => {
-                            if let Some(n) = names.iter().next() {
+                            if let Some(n) = crate::services::net::first_ptr(&names) {
                                 let name = n.to_utf8().trim_end_matches('.').to_lowercase();
                                 if !name.is_empty() && name != key {
                                     self.dns_reverse_map.entry(key.clone()).or_insert(DnsName { name, from_ptr: true });

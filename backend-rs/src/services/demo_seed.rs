@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Duration, Timelike, Utc};
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -125,12 +125,12 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
             )
             .bind(d.id)
             .bind(now - Duration::seconds(i * 30))
-            .bind(rng.r#gen::<f64>() * 30.0)
-            .bind((d.memory_total as f64 * (0.2 + rng.r#gen::<f64>() * 0.3)) as i64)
-            .bind(rng.gen_range(100_000i64..5_000_000))
-            .bind(rng.gen_range(500_000i64..20_000_000))
-            .bind(rng.gen_range(10_000i64..500_000))
-            .bind(rng.gen_range(50_000i64..2_000_000))
+            .bind(rng.random::<f64>() * 30.0)
+            .bind((d.memory_total as f64 * (0.2 + rng.random::<f64>() * 0.3)) as i64)
+            .bind(rng.random_range(100_000i64..5_000_000))
+            .bind(rng.random_range(500_000i64..20_000_000))
+            .bind(rng.random_range(10_000i64..500_000))
+            .bind(rng.random_range(50_000i64..2_000_000))
             .execute(&mut *tx)
             .await?;
         }
@@ -152,8 +152,8 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
             sqlx::query(r#"INSERT INTO "LatencyMeasurements" ("MonitoredHostId","Timestamp","LatencyMs","IsTimeout") VALUES ($1,$2,$3,$4)"#)
                 .bind(id)
                 .bind(now - Duration::seconds(i * 30))
-                .bind(base + rng.r#gen::<f64>() * 10.0 - 2.0)
-                .bind(rng.gen_range(0..100) < 2)
+                .bind(base + rng.random::<f64>() * 10.0 - 2.0)
+                .bind(rng.random_range(0..100) < 2)
                 .execute(&mut *tx)
                 .await?;
         }
@@ -200,8 +200,8 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
                 _ => 300,
             }
         };
-        let rssi = (!wired).then(|| rng.gen_range(-75..-30));
-        let signal = (!wired).then(|| rng.gen_range(-70..-25));
+        let rssi = (!wired).then(|| rng.random_range(-75..-30));
+        let signal = (!wired).then(|| rng.random_range(-70..-25));
         let id: i64 = sqlx::query_scalar(
             r#"INSERT INTO "Clients" ("MacAddress","IpAddress","Ipv6Address","Hostname","DisplayName","Icon","MacVendor","Source","Interface","IsWired",
                "WifiTechnology","WifiChannel","LinkSpeedMbps","Rssi","Signal","IsConnected","TxBytes","RxBytes","TxRate","RxRate","PrevTxBytes","PrevRxBytes",
@@ -222,11 +222,11 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
         .bind(speed)
         .bind(rssi)
         .bind(signal)
-        .bind(rng.gen_range(10_000_000i64..500_000_000))
-        .bind(rng.gen_range(50_000_000i64..2_000_000_000))
-        .bind(rng.gen_range(1000i64..500_000))
-        .bind(rng.gen_range(5000i64..2_000_000))
-        .bind(now - Duration::days(rng.gen_range(1..30)))
+        .bind(rng.random_range(10_000_000i64..500_000_000))
+        .bind(rng.random_range(50_000_000i64..2_000_000_000))
+        .bind(rng.random_range(1000i64..500_000))
+        .bind(rng.random_range(5000i64..2_000_000))
+        .bind(now - Duration::days(rng.random_range(1..30)))
         .bind(now)
         .fetch_one(&mut *tx)
         .await?;
@@ -264,11 +264,11 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
 
     // ── Client sessions (2-4 per client) ──
     for c in &clients {
-        let count = rng.gen_range(2..5);
+        let count = rng.random_range(2..5);
         let base = now - Duration::days(7);
         for i in 0..count {
-            let conn = base + Duration::hours(rng.gen_range(0..168));
-            let dur = rng.gen_range(1..48);
+            let conn = base + Duration::hours(rng.random_range(0..168));
+            let dur = rng.random_range(1..48);
             sqlx::query(
                 r#"INSERT INTO "ClientSessions" ("ClientId","ConnectedAt","DisconnectedAt","TxBytes","RxBytes","IpAddress","Interface","Signal","WifiChannel")
                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)"#,
@@ -276,11 +276,11 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
             .bind(c.id)
             .bind(conn)
             .bind((i < count - 1).then(|| conn + Duration::hours(dur)))
-            .bind(rng.gen_range(1_000_000i64..100_000_000))
-            .bind(rng.gen_range(5_000_000i64..500_000_000))
+            .bind(rng.random_range(1_000_000i64..100_000_000))
+            .bind(rng.random_range(5_000_000i64..500_000_000))
             .bind(c.ip)
             .bind(c.iface)
-            .bind((!c.wired).then(|| rng.gen_range(-70..-30)))
+            .bind((!c.wired).then(|| rng.random_range(-70..-30)))
             .bind(c.channel)
             .execute(&mut *tx)
             .await?;
@@ -307,9 +307,9 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
         ("HTTPS", "TCP", 443, Some("outlook.office365.com"), Some("AS8075 Microsoft Corporation"), Some("NL")),
     ];
     for i in 0..480 {
-        let (app, proto, port, domain, asn, country) = apps[rng.gen_range(0..apps.len())];
-        let c = &clients[rng.gen_range(0..clients.len())];
-        let dst = format!("{}.{}.{}.{}", rng.gen_range(1..255), rng.gen_range(0..255), rng.gen_range(0..255), rng.gen_range(1..255));
+        let (app, proto, port, domain, asn, country) = apps[rng.random_range(0..apps.len())];
+        let c = &clients[rng.random_range(0..clients.len())];
+        let dst = format!("{}.{}.{}.{}", rng.random_range(1..255), rng.random_range(0..255), rng.random_range(0..255), rng.random_range(1..255));
         sqlx::query(
             r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","SourceIp","DestinationIp",
                "DestinationDomain","DestinationAsn","DestinationCountry") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)"#,
@@ -319,8 +319,8 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
         .bind(app)
         .bind(proto)
         .bind(port)
-        .bind(rng.gen_range(1000i64..2_000_000))
-        .bind(rng.gen_range(5000i64..10_000_000))
+        .bind(rng.random_range(1000i64..2_000_000))
+        .bind(rng.random_range(5000i64..10_000_000))
         .bind(c.ip)
         .bind(dst)
         .bind(domain)
@@ -350,9 +350,9 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
             .bind(bucket)
             .bind(code)
             .bind(name)
-            .bind((rng.gen_range(100_000..5_000_000) as f64 * w) as i64)
-            .bind((rng.gen_range(500_000..20_000_000) as f64 * w) as i64)
-            .bind((rng.gen_range(10..200) as f64 * w) as i64)
+            .bind((rng.random_range(100_000..5_000_000) as f64 * w) as i64)
+            .bind((rng.random_range(500_000..20_000_000) as f64 * w) as i64)
+            .bind((rng.random_range(10..200) as f64 * w) as i64)
             .execute(&mut *tx)
             .await?;
         }

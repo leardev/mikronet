@@ -84,7 +84,7 @@ build-frontend:
 # Unit tests plus the API/database tests (backend-rs/tests/api), which get a throwaway TimescaleDB
 backend-tests:
   stage: test
-  image: rust:1.100-slim-bookworm
+  image: rust:1.100.1-slim-trixie
   needs: []
   services:
     - name: timescale/timescaledb:latest-pg18
@@ -108,7 +108,7 @@ backend-tests:
     # Compiled dependencies (~220 MB): about two thirds of a cold build on a small runner. The
     # project's own artifacts are removed in after_script, so the cache only changes with Cargo.lock.
     - key:
-        prefix: rust-1.100-deps-debug
+        prefix: rust-1.100.1-trixie-deps-debug
         files: [backend-rs/Cargo.lock]
       paths: [backend-rs/target]
   script:

@@ -191,7 +191,7 @@ pub async fn migrate(conn_str: &str) -> anyhow::Result<()> {
             tracing::info!("Applying migration {id}");
             for stmt in split_sql(script) {
                 // The first script re-creates the history table inside a DO block; harmless
-                if let Err(e) = sqlx::raw_sql(&stmt).execute(&mut conn).await {
+                if let Err(e) = sqlx::raw_sql(sqlx::AssertSqlSafe(stmt.as_str())).execute(&mut conn).await {
                     let _ = sqlx::raw_sql("ROLLBACK").execute(&mut conn).await;
                     return Err(anyhow::anyhow!("migration {id} failed: {e}\nstatement: {stmt}"));
                 }

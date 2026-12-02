@@ -49,7 +49,9 @@ test('increments the value with the up spinner', async ({ page }) => {
 
 test('persists the retention value after save', async ({ page }) => {
   await selectTab(page, 'Data Retention');
-  const input = await loadedRetentionInput(page);
+  // A field no other test writes: the stepper tests change theirs while this one runs in parallel
+  const input = page.getByRole('spinbutton', { name: 'Icon Cache' });
+  await expect(input).toHaveValue(/^\d+$/);
 
   await input.fill('45');
   await input.press('Tab');
@@ -59,7 +61,7 @@ test('persists the retention value after save', async ({ page }) => {
   await waitForLoading(page);
   await selectTab(page, 'Data Retention');
 
-  await expect(page.locator("input[type='number']").first()).toHaveValue('45');
+  await expect(input).toHaveValue('45');
 });
 
 test('shows the days label', async ({ page }) => {

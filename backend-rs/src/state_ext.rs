@@ -1,6 +1,8 @@
 //! Services wired up after the core state, startup tasks and background workers.
 
-use hickory_resolver::TokioAsyncResolver;
+use hickory_resolver::TokioResolver;
+use hickory_resolver::config::{GOOGLE, ResolverConfig};
+use hickory_resolver::net::runtime::TokioRuntimeProvider;
 
 use crate::ids::IdsService;
 use crate::polling::service::PollingService;
@@ -15,15 +17,18 @@ pub struct Ext {
     pub polling: PollingService,
     pub ids: IdsService,
     pub unifi: UnifiApi,
-    pub resolver: TokioAsyncResolver,
+    pub resolver: TokioResolver,
     pub cache: MemCache,
     pub router_logs: RouterLogStream,
 }
 
 impl Ext {
     pub fn new(config: &crate::config::Config) -> Self {
-        let resolver = TokioAsyncResolver::tokio_from_system_conf().unwrap_or_else(|_| {
-            TokioAsyncResolver::tokio(hickory_resolver::config::ResolverConfig::default(), hickory_resolver::config::ResolverOpts::default())
+        // Without a usable system configuration, fall back to Google's public resolvers
+        let resolver = TokioResolver::builder_tokio().and_then(|b| b.build()).unwrap_or_else(|_| {
+            TokioResolver::builder_with_config(ResolverConfig::udp_and_tcp(&GOOGLE), TokioRuntimeProvider::default())
+                .build()
+                .expect("default resolver configuration")
         });
         Ext {
             rate_limiter: RateLimiter::default(),

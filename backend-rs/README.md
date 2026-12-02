@@ -7,7 +7,7 @@ key ring.
 
 ## Build (Docker only)
 
-No local Rust toolchain is needed. Everything runs in `rust:1.100-slim-bookworm`:
+No local Rust toolchain is needed. Everything runs in `rust:1.100.1-slim-trixie`:
 
 ```bash
 ./build.sh check        # cargo check

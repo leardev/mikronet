@@ -98,7 +98,7 @@ impl GeoIpService {
         }
         let guard = self.reader.read();
         let reader = guard.as_ref()?;
-        let rec: Record = reader.lookup(addr).ok()?;
+        let rec: Record = reader.lookup(addr).ok()?.decode().ok()??;
         let cc = rec.country_code.filter(|c| !c.is_empty())?;
         Some(GeoIpResult {
             country_code: cc.chars().take(2).collect(),

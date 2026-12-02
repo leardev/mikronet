@@ -88,7 +88,7 @@ impl Retention {
         }
         let filter = if conds.is_empty() { String::new() } else { format!(" WHERE {}", conds.join(" AND ")) };
         let sql = format!(r#"DELETE FROM "{}"{filter}"#, t.table);
-        let q = sqlx::query(&sql);
+        let q = sqlx::query(sqlx::AssertSqlSafe(sql));
         let q = match cutoff {
             Some(c) => q.bind(c),
             None => q,
@@ -131,8 +131,8 @@ async fn sync_policy(db: &PgPool, table: &str, days: i32) -> anyhow::Result<()> 
     if current == days {
         return Ok(());
     }
-    sqlx::query(&format!(r#"SELECT remove_retention_policy('"{table}"', if_exists => true);"#)).execute(db).await?;
-    sqlx::query(&format!(r#"SELECT add_retention_policy('"{table}"', INTERVAL '{days} days', if_not_exists => true);"#)).execute(db).await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(r#"SELECT remove_retention_policy('"{table}"', if_exists => true);"#))).execute(db).await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(r#"SELECT add_retention_policy('"{table}"', INTERVAL '{days} days', if_not_exists => true);"#))).execute(db).await?;
     tracing::info!("Updated retention policy for {table}: {current}d → {days}d");
     Ok(())
 }

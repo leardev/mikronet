@@ -30,7 +30,7 @@ const OFFICE_PINNED: &str = "1f2e3d4c5b6a79880716253443526170819fa0b1c2d3e4f5a6b
 const OFFICE_PRESENTED: &str = "9a0b1c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f";
 
 async fn device(ctx: &AppCtx, name: &str) -> anyhow::Result<Option<Device>> {
-    Ok(sqlx::query_as::<_, Device>(&format!(r#"SELECT {DEVICE_COLUMNS} FROM "Devices" WHERE "Name" = $1"#)).bind(name).fetch_optional(&ctx.db).await?)
+    Ok(sqlx::query_as::<_, Device>(sqlx::AssertSqlSafe(format!(r#"SELECT {DEVICE_COLUMNS} FROM "Devices" WHERE "Name" = $1"#))).bind(name).fetch_optional(&ctx.db).await?)
 }
 
 fn num(name: &str, v: f64, unit: &str) -> HealthSensor {

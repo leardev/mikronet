@@ -128,7 +128,8 @@ async fn validate_token(ctx: &AppCtx, token: &str, settings: &HashMap<String, St
             v.set_audience(&["test-audience"]);
         }
         v.leeway = 300;
-        return decode::<Value>(token, &DecodingKey::from_secret(&padded_test_key(k)), &v).ok().map(|d| d.claims);
+        let secret = DecodingKey::from_secret(&padded_test_key(k)).ok()?;
+        return decode::<Value>(token, &secret, &v).ok().map(|d| d.claims);
     }
     if !(oidc_enabled && authority.is_some()) {
         return None;

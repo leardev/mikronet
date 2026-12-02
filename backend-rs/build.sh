@@ -4,7 +4,7 @@
 # `test` also starts a throwaway TimescaleDB for the API/database tests (tests/api) and removes it afterwards.
 set -euo pipefail
 cd "$(dirname "$0")"
-IMAGE=rust:1.100-slim-bookworm
+IMAGE=rust:1.100.1-slim-trixie
 DB_IMAGE=timescale/timescaledb:latest-pg18
 cmd=${1:-build}; shift || true
 

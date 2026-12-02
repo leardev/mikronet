@@ -77,7 +77,7 @@ pub fn unifi_device_dto(d: &UnifiDevice) -> DeviceDto {
 }
 
 async fn get_dashboard(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> {
-    let devices = sqlx::query_as::<_, Device>(&format!(r#"SELECT {DEVICE_COLUMNS} FROM "Devices""#)).fetch_all(&ctx.db).await?;
+    let devices = sqlx::query_as::<_, Device>(sqlx::AssertSqlSafe(format!(r#"SELECT {DEVICE_COLUMNS} FROM "Devices""#))).fetch_all(&ctx.db).await?;
     let (total_tx, total_rx, client_count): (i64, i64, i64) = sqlx::query_as(
         r#"SELECT COALESCE(SUM("TxRate"),0)::bigint, COALESCE(SUM("RxRate"),0)::bigint, COUNT(*)::bigint FROM "Clients""#,
     )

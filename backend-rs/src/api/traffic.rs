@@ -89,9 +89,9 @@ async fn classify(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<ClassifyQ>) -> 
             }
         }
         if hostname.is_none()
-            && let Ok(addr) = ip.parse()
+            && let Ok(addr) = ip.parse::<std::net::IpAddr>()
             && let Ok(Ok(names)) = tokio::time::timeout(std::time::Duration::from_secs(2), ctx.ext.resolver.reverse_lookup(addr)).await
-            && let Some(n) = names.iter().next()
+            && let Some(n) = crate::services::net::first_ptr(&names)
         {
             hostname = Some(n.to_utf8().trim_end_matches('.').to_string());
             from_ptr = true;
@@ -370,20 +370,20 @@ async fn search(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Search
     };
     let term = term.trim().to_lowercase();
     let since = w.since;
-    let by_app: Vec<(String, i64, i64)> = sqlx::query_as(&format!(
+    let by_app: Vec<(String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"SELECT "Application", COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
            WHERE {SEARCH_FILTER} GROUP BY "Application" ORDER BY COALESCE(SUM("TxBytes"),0) + COALESCE(SUM("RxBytes"),0) DESC LIMIT 20"#
-    ))
+    )))
     .bind(since)
     .bind(&term)
     .bind(q.external_only)
     .fetch_all(&ctx.db)
     .await?;
     let grand: i64 = by_app.iter().map(|a| a.1 + a.2).sum();
-    let client_data: Vec<(String, String, i64, i64)> = sqlx::query_as(&format!(
+    let client_data: Vec<(String, String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"SELECT "Application", "SourceIp", COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
            WHERE {SEARCH_FILTER} AND "SourceIp" IS NOT NULL GROUP BY "Application", "SourceIp""#
-    ))
+    )))
     .bind(since)
     .bind(&term)
     .bind(q.external_only)
@@ -396,12 +396,12 @@ async fn search(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Search
         clients_by_app.entry(app).or_default().push((ip, tx, rx));
     }
     let dest_data: Vec<(String, Option<String>, Option<String>, Option<String>, Option<i32>, String, Option<String>, i64, i64)> =
-        sqlx::query_as(&format!(
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
             r#"SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry",
                   COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
                WHERE {SEARCH_FILTER}
                GROUP BY "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry""#
-        ))
+        )))
         .bind(since)
         .bind(&term)
         .bind(q.external_only)
@@ -486,12 +486,12 @@ struct HoursExtQ {
 async fn destinations_by_app(State(ctx): State<AppCtx>, _v: Viewer, Path(app): Path<String>, w: Window, Q(q): Q<HoursExtQ>) -> ApiResult<Response> {
     let since = w.since;
     let (filter, bind) = merged_app_filter(&app);
-    let rows: Vec<(Option<String>, Option<String>, Option<String>, Option<i32>, String, Option<String>, i64, i64)> = sqlx::query_as(&format!(
+    let rows: Vec<(Option<String>, Option<String>, Option<String>, Option<i32>, String, Option<String>, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"SELECT "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry",
               COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
            WHERE "Timestamp" >= $1 AND NOT "IsRouterOriginated" AND {filter} AND ($3 = false OR "DestinationCountry" IS NOT NULL)
            GROUP BY "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry""#
-    ))
+    )))
     .bind(since)
     .bind(bind)
     .bind(q.external_only)
@@ -507,13 +507,13 @@ async fn destinations_by_app(State(ctx): State<AppCtx>, _v: Viewer, Path(app): P
 async fn clients_by_app(State(ctx): State<AppCtx>, _v: Viewer, Path(app): Path<String>, w: Window, Q(q): Q<HoursExtQ>) -> ApiResult<Response> {
     let since = w.since;
     let (filter, bind) = merged_app_filter(&app);
-    let rows: Vec<(String, Option<String>, i64, i64)> = sqlx::query_as(&format!(
+    let rows: Vec<(String, Option<String>, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"SELECT COALESCE("SourceMac", "SourceIp") AS k, (array_agg("SourceIp" ORDER BY "Timestamp" DESC, "Id" DESC))[1],
               COALESCE(SUM("TxBytes"),0)::bigint AS tx, COALESCE(SUM("RxBytes"),0)::bigint AS rx FROM "TrafficEntries"
            WHERE "Timestamp" >= $1 AND NOT "IsRouterOriginated" AND ("SourceMac" IS NOT NULL OR "SourceIp" IS NOT NULL)
              AND {filter} AND ($3 = false OR "DestinationCountry" IS NOT NULL)
            GROUP BY COALESCE("SourceMac", "SourceIp") ORDER BY 3 + 4 DESC"#
-    ))
+    )))
     .bind(since)
     .bind(bind)
     .bind(q.external_only)
@@ -565,10 +565,10 @@ async fn client_applications(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Pa
     let base = format!(
         r#""Timestamp" >= $1 AND ($4::timestamptz IS NULL OR "Timestamp" < $4) AND {CLIENT_MATCH} AND ($5 = false OR "DestinationCountry" IS NOT NULL)"#
     );
-    let grouped: Vec<(String, i64, i64)> = sqlx::query_as(&format!(
+    let grouped: Vec<(String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"SELECT "Application", COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries" WHERE {base}
            GROUP BY "Application" ORDER BY COALESCE(SUM("TxBytes"),0) + COALESCE(SUM("RxBytes"),0) DESC"#
-    ))
+    )))
     .bind(since)
     .bind(&mac)
     .bind(&ips)
@@ -580,12 +580,12 @@ async fn client_applications(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Pa
     let total_rx: i64 = grouped.iter().map(|g| g.2).sum();
     let grand = total_tx + total_rx;
     let app_names: Vec<String> = grouped.iter().map(|g| g.0.clone()).collect();
-    let dq: Vec<(String, Option<String>, Option<String>, Option<String>, Option<i32>, String, i64, i64)> = sqlx::query_as(&format!(
+    let dq: Vec<(String, Option<String>, Option<String>, Option<String>, Option<i32>, String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol",
               COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
            WHERE {base} AND "Application" = ANY($6)
            GROUP BY "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol""#
-    ))
+    )))
     .bind(since)
     .bind(&mac)
     .bind(&ips)
@@ -643,7 +643,7 @@ async fn client_timeseries(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path
         _ => 900,
     };
     let raw: Vec<(Ts, i64, i64)> =
-        sqlx::query_as(&format!(r#"SELECT "Timestamp","TxBytes","RxBytes" FROM "TrafficEntries" WHERE "Timestamp" >= $1 AND {CLIENT_MATCH}"#))
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(r#"SELECT "Timestamp","TxBytes","RxBytes" FROM "TrafficEntries" WHERE "Timestamp" >= $1 AND {CLIENT_MATCH}"#)))
             .bind(since)
             .bind(client.mac_address.to_uppercase())
             .bind(client_ips(&client))
@@ -698,11 +698,11 @@ async fn client_activity(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i
     let now_ms = Utc::now().timestamp_millis();
     let first = now_ms / slot_ms * slot_ms - (slots - 1) * slot_ms;
     let since = DateTime::from_timestamp_millis(first).unwrap();
-    let per_poll: Vec<(Ts, String, i64, i64)> = sqlx::query_as(&format!(
+    let per_poll: Vec<(Ts, String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"SELECT "Timestamp", "Application", COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
            WHERE "Timestamp" >= $1 AND {CLIENT_MATCH} AND ($4 = false OR "DestinationCountry" IS NOT NULL)
            GROUP BY "Timestamp", "Application""#
-    ))
+    )))
     .bind(since)
     .bind(client.mac_address.to_uppercase())
     .bind(client_ips(&client))
@@ -970,7 +970,7 @@ async fn timeline(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Time
                 GROUP BY bucket_num, "Application"
             ),"#
     };
-    let rows = sqlx::query_as::<_, TimelineRow>(&format!("{head}{TIMELINE_TAIL}"))
+    let rows = sqlx::query_as::<_, TimelineRow>(sqlx::AssertSqlSafe(format!("{head}{TIMELINE_TAIL}")))
         .bind(bucket)
         .bind(since)
         .bind(q.device_id.is_some())
@@ -1020,10 +1020,10 @@ async fn talkers(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Timel
     let bucket = timeline_bucket(w.hours);
     let filter = r#""Timestamp" >= $1 AND NOT "IsRouterOriginated" AND ("SourceMac" IS NOT NULL OR "SourceIp" IS NOT NULL)
         AND ($2::uuid IS NULL OR "DeviceId" = $2) AND ($3 = false OR "DestinationCountry" IS NOT NULL)"#;
-    let candidates: Vec<(String, Option<String>, i64)> = sqlx::query_as(&format!(
+    let candidates: Vec<(String, Option<String>, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"SELECT COALESCE("SourceMac","SourceIp"), (array_agg("SourceIp" ORDER BY "Timestamp" DESC, "Id" DESC))[1], COALESCE(SUM("TxBytes" + "RxBytes"),0)::bigint
            FROM "TrafficEntries" WHERE {filter} GROUP BY COALESCE("SourceMac","SourceIp") ORDER BY 3 DESC LIMIT $4"#
-    ))
+    )))
     .bind(since)
     .bind(q.device_id)
     .bind(q.external_only)
@@ -1072,9 +1072,9 @@ async fn talkers(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Timel
     merged.truncate(top_n.max(0) as usize);
     let all_keys: HashSet<String> = merged.iter().flat_map(|m| m.keys.iter().cloned()).collect();
 
-    let raw: Vec<(Ts, String, i64, i64)> = sqlx::query_as(&format!(
+    let raw: Vec<(Ts, String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"SELECT "Timestamp", COALESCE("SourceMac","SourceIp"), "TxBytes", "RxBytes" FROM "TrafficEntries" WHERE {filter}"#
-    ))
+    )))
     .bind(since)
     .bind(q.device_id)
     .bind(q.external_only)

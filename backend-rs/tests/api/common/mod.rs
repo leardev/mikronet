@@ -92,7 +92,7 @@ async fn admin() -> PgConnection {
 }
 
 async fn exec(conn: &mut PgConnection, sql: &str) -> Result<(), sqlx::Error> {
-    sqlx::raw_sql(sql).execute(conn).await.map(|_| ())
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned())).execute(conn).await.map(|_| ())
 }
 
 /// The migrated template database. Its name carries a hash of the migrations, so a server that is
@@ -322,6 +322,8 @@ impl Resp {
 
 impl TestApp {
     pub async fn new() -> TestApp {
+        // As server::run does: reqwest and rustls take their crypto from this provider
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let test_db = TestDb::new().await;
         let config = test_config(&test_db.name);
         let icons = mikrotik_network::services::geoip::IconService::from_json(
@@ -408,11 +410,11 @@ impl TestApp {
 
     /// Runs a statement against the test database.
     pub async fn sql(&self, sql: &str) {
-        sqlx::raw_sql(sql).execute(&self.db).await.unwrap_or_else(|e| panic!("{e}\n{sql}"));
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned())).execute(&self.db).await.unwrap_or_else(|e| panic!("{e}\n{sql}"));
     }
 
     pub async fn count(&self, table: &str) -> i64 {
-        sqlx::query_scalar(&format!(r#"SELECT COUNT(*) FROM "{table}""#)).fetch_one(&self.db).await.unwrap()
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(r#"SELECT COUNT(*) FROM "{table}""#))).fetch_one(&self.db).await.unwrap()
     }
 }
 

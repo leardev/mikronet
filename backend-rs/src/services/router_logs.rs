@@ -71,9 +71,9 @@ impl RouterLogStream {
 
     async fn stream(ctx: &AppCtx) -> anyhow::Result<()> {
         let me = &ctx.ext.router_logs;
-        let device = sqlx::query_as::<_, Device>(&format!(
+        let device = sqlx::query_as::<_, Device>(sqlx::AssertSqlSafe(format!(
             r#"SELECT {DEVICE_COLUMNS} FROM "Devices" WHERE "DeviceType" = 'RouterOsRouter' AND "Status" <> 'Error' ORDER BY "Name" LIMIT 1"#
-        ))
+        )))
         .fetch_optional(&ctx.db)
         .await?;
         let Some(device) = device else {

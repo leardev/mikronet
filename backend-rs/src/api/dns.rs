@@ -219,16 +219,16 @@ async fn queries(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>
     let qtype = q.type_.filter(|t| !t.trim().is_empty()).map(|t| t.to_uppercase());
     let filter = r#""Timestamp" >= $1 AND ($2::text[] IS NULL OR "ClientIp" = ANY($2)) AND ($3::text IS NULL OR "Domain" ILIKE $3)
         AND ($4::text IS NULL OR "QueryType" = $4)"#;
-    let total: i64 = sqlx::query_scalar(&format!(r#"SELECT COUNT(*)::bigint FROM "DnsQueries" WHERE {filter}"#))
+    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(r#"SELECT COUNT(*)::bigint FROM "DnsQueries" WHERE {filter}"#)))
         .bind(w.since)
         .bind(&clients)
         .bind(&domain)
         .bind(&qtype)
         .fetch_one(&ctx.db)
         .await?;
-    let items = sqlx::query_as::<_, DnsQueryDto>(&format!(
+    let items = sqlx::query_as::<_, DnsQueryDto>(sqlx::AssertSqlSafe(format!(
         r#"SELECT "Id","Timestamp","ClientIp","Domain","QueryType" FROM "DnsQueries" WHERE {filter} ORDER BY "Timestamp" DESC OFFSET $5 LIMIT $6"#
-    ))
+    )))
     .bind(w.since)
     .bind(&clients)
     .bind(&domain)
@@ -387,9 +387,9 @@ async fn live_neighbor_names(ctx: &AppCtx) -> Vec<(String, String)> {
             }
         }
     }
-    let devices: Vec<Device> = sqlx::query_as(&format!(
+    let devices: Vec<Device> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"SELECT {DEVICE_COLUMNS} FROM "Devices" WHERE "DeviceType" IN ('RouterOsRouter','RouterOsSwitch')"#
-    ))
+    )))
     .fetch_all(&ctx.db)
     .await
     .unwrap_or_default();
