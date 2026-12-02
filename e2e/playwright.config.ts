@@ -2,10 +2,17 @@ import { defineConfig } from '@playwright/test';
 
 const ci = !!process.env.CI;
 
+// E2E_WORKERS: a number ("4") or a share of the CPU cores ("75%"); Playwright's default is 50%
+const workersEnv = process.env.E2E_WORKERS?.trim();
+const workers = workersEnv ? (/^\d+$/.test(workersEnv) ? Number(workersEnv) : workersEnv) : undefined;
+
 export default defineConfig({
   testDir: './tests',
-  // Files run in parallel; tests within a file run in order
-  fullyParallel: false,
+  // Every test runs in parallel, also within a file, and CI shards split the suite test by test
+  // instead of file by file. Files whose tests build on each other say so with
+  // test.describe.configure({ mode: 'serial' }) and still run in order.
+  fullyParallel: true,
+  workers,
   forbidOnly: ci,
   retries: ci ? 1 : 0,
   timeout: 60_000,

@@ -63,6 +63,7 @@ services:
     environment:
       BASE_URL: http://frontend
       CI: ${CI:-}
+      E2E_WORKERS: ${E2E_WORKERS:-}
     networks: [web]
     depends_on:
       frontend:
