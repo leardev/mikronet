@@ -21,11 +21,13 @@ test('the device selector switches to per-device reports', async ({ page }) => {
   await expect(page).not.toHaveURL(/device=/);
 });
 
-test('a past report opens, and delete asks first', async ({ page }) => {
+test('a past report opens, and delete asks first', async ({ page, request, authHeaders }) => {
   await navigateTo(page, '/reports');
   const del = page.getByRole('button', { name: /^Delete report / }).first();
   await expect(del).toBeVisible();
-  const before = await page.getByRole('button', { name: /^Delete report / }).count();
+  // The backend adds the weekly report on its own two minutes after it starts, so counting rows races with it
+  const deletes: string[] = [];
+  page.on('request', r => { if (r.method() === 'DELETE' && r.url().includes('/api/v1/reports/')) deletes.push(r.url()); });
   const rows = page.locator('tbody tr').filter({ has: page.getByRole('button', { name: /^Delete report / }) });
   const last = rows.last();
   await last.locator('td').first().click();
@@ -35,11 +37,17 @@ test('a past report opens, and delete asks first', async ({ page }) => {
   const confirm = dialog(page, 'Delete report?');
   await confirm.getByRole('button', { name: 'Cancel' }).click();
   await expect(confirm).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^Delete report / })).toHaveCount(before);
+  expect(deletes).toEqual([]);
 
   await page.getByRole('button', { name: /^Delete report / }).first().click();
+  const deleted = page.waitForResponse(r => r.request().method() === 'DELETE' && r.url().includes('/api/v1/reports/'));
   await dialog(page, 'Delete report?').getByRole('button', { name: /Delete/ }).click();
-  await expect(page.getByRole('button', { name: /^Delete report / })).toHaveCount(before - 1);
+  const response = await deleted;
+  expect(response.status()).toBe(204);
+  await expect(page.getByText('Report deleted')).toBeVisible();
+  // Gone from the list the page shows
+  const list = await (await request.get('/api/v1/reports?limit=100', { headers: await authHeaders('admin') })).json();
+  expect(JSON.stringify(list)).not.toContain(response.url().split('/').pop()!);
 });
 
 test('email delivery settings save', async ({ page }) => {
