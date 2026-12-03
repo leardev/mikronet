@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { mdiAccountOffOutline, mdiAlert, mdiAlertOctagon, mdiBellAlertOutline, mdiCheck, mdiCheckCircleOutline, mdiWrenchClock } from '@mdi/js';
-import { api, type Incident, type IncidentStatus } from '../api';
+import { api, errorMessage, type Incident, type IncidentStatus } from '../api';
 import { ConfigChangeList } from '../components/ConfigChanges';
 import { DetailPanel } from '../components/DetailPanel';
 import { TAB_OF_AREA, formatDateTime } from '../components/device/deviceInsights';
@@ -168,14 +168,14 @@ function IncidentPanel({ id, now, expanded, onToggleExpand, onOpen, onClose }: {
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({ queryKey: ['incidents', 'detail', id], queryFn: () => api.getIncident(id), refetchInterval: 30_000 });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['incidents'] });
-  const undo = () => api.unacknowledgeIncident(id).then(refresh).catch(e => toast.error(`Undo failed: ${String(e)}`));
+  const undo = () => api.unacknowledgeIncident(id).then(refresh).catch(e => toast.error(`Undo failed: ${errorMessage(e)}`));
   const ack = useMutation({
     mutationFn: () => api.acknowledgeIncident(id),
     onSuccess: () => {
       void refresh();
       toast.success('Incident acknowledged', { label: 'Undo', onClick: () => void undo() });
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const i = data?.incident;

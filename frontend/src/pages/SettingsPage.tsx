@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type DataPurgeResultDto, type OidcConfigUpdateDto, type CloudflareConfigUpsertDto } from '../api';
+import { api, errorMessage, type DataPurgeResultDto, type OidcConfigUpdateDto, type CloudflareConfigUpsertDto } from '../api';
 
 import { Card, Button, Input, SkeletonChart, NumberStepper, Tabs, Toggle } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
@@ -62,7 +62,7 @@ function GeneralTab() {
       setDraft(null);
       toast.success('Instance name saved');
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   return (

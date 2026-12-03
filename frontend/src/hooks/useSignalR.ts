@@ -1,7 +1,9 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useToast } from './useToast';
+import { useToast, type ToastType } from './useToast';
 import { isLivePaused } from './useLivePause';
+
+const ALERT_TOASTS: Record<string, ToastType> = { success: 'success', info: 'info', warning: 'warning', critical: 'error' };
 
 /**
  * Connects to the SignalR hub and invalidates React Query caches on events.
@@ -9,7 +11,7 @@ import { isLivePaused } from './useLivePause';
  */
 export function useSignalR() {
   const queryClient = useQueryClient();
-  const { info, warning } = useToast();
+  const { toast, info, error } = useToast();
   const connectionRef = useRef<{ stop: () => Promise<void> } | null>(null);
   const mountedRef = useRef(true);
 
@@ -26,7 +28,7 @@ export function useSignalR() {
         queryClient.invalidateQueries({ queryKey: ['dashboard'] });
         queryClient.invalidateQueries({ queryKey: ['devices'] });
         if (data.status === 'Offline' || data.status === 'Error') {
-          warning(`Device ${data.name} is ${data.status.toLowerCase()}`);
+          error(`Device ${data.name} is ${data.status.toLowerCase()}`);
         }
       });
 
@@ -42,8 +44,8 @@ export function useSignalR() {
         queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       });
 
-      connection.on('AlertTriggered', (data: { eventType: string; message: string }) => {
-        info(data.message);
+      connection.on('AlertTriggered', (data: { eventType: string; severity: string; message: string }) => {
+        toast(ALERT_TOASTS[data.severity] ?? 'info', data.message);
         queryClient.invalidateQueries({ queryKey: ['alert-notifications'] });
       });
 
@@ -76,7 +78,7 @@ export function useSignalR() {
     } catch {
       // SignalR not available — fall back to polling (already configured)
     }
-  }, [queryClient, info, warning]);
+  }, [queryClient, toast, info, error]);
 
   useEffect(() => {
     mountedRef.current = true;

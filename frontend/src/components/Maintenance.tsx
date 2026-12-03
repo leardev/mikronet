@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { mdiDelete, mdiPencil, mdiPlus, mdiStopCircleOutline, mdiWrenchClock } from '@mdi/js';
-import { api, type MaintenanceSave, type MaintenanceWindow } from '../api';
+import { api, errorMessage, type MaintenanceSave, type MaintenanceWindow } from '../api';
 import { useToast } from '../hooks/useToast';
 import { useUrlState } from '../hooks/useUrlState';
 import { MdiIcon } from './MdiIcon';
@@ -42,7 +42,7 @@ function useMaintenanceMutation<T>(fn: (arg: T) => Promise<unknown>, done: strin
       toast.success(done);
       after?.();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 }
 

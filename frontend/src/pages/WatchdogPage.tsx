@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
     api,
+    errorMessage,
     type WatchdogTargetDto,
     type WatchdogTargetCreateDto,
     type WatchdogEventDto,
@@ -73,19 +74,19 @@ export function WatchdogPage() {
     const toggleMut = useMutation({
         mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api.updateWatchdogTarget(id, { enabled }),
         onSuccess: invalidate,
-        onError: (e) => toast.error(String(e)),
+        onError: (e) => toast.error(errorMessage(e)),
     });
 
     const deleteMut = useMutation({
         mutationFn: (id: string) => api.deleteWatchdogTarget(id),
         onSuccess: () => { invalidate(); toast.success('Watchdog target deleted'); },
-        onError: (e) => toast.error(String(e)),
+        onError: (e) => toast.error(errorMessage(e)),
     });
 
     const checkNowMut = useMutation({
         mutationFn: (id: string) => api.runWatchdogCheck(id),
         onSuccess: () => { invalidate(); toast.success('Check completed'); },
-        onError: (e) => toast.error(String(e)),
+        onError: (e) => toast.error(errorMessage(e)),
     });
 
     const targets = data?.targets ?? [];
@@ -445,7 +446,7 @@ function TargetModal({ open, target, onClose, onSaved }: {
             setForm(EMPTY_FORM);
             onClose();
         },
-        onError: (e) => toast.error(String(e)),
+        onError: (e) => toast.error(errorMessage(e)),
     });
 
     const valid = form.label.trim().length > 0 && form.hostname.trim().length > 0;

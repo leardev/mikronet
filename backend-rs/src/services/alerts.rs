@@ -12,6 +12,7 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use crate::hub::Hub;
+use crate::ids::models::severity_name;
 use crate::models::{ALERT_EVENT_TYPES, AlertRule, Ts};
 
 #[derive(Debug, Clone)]
@@ -34,6 +35,27 @@ impl AlertEvent {
 
     pub fn display_title(&self) -> String {
         self.title.clone().unwrap_or_else(|| humanize(self.event_type))
+    }
+
+    /// "success" | "info" | "warning" | "critical", ranked like the incidents about the same problems.
+    pub fn severity(&self) -> &'static str {
+        // Recoveries share the event type of the problem and differ in their target
+        if self.target_id.as_deref().is_some_and(|t| t.ends_with(":recovery")) {
+            return "success";
+        }
+        match self.event_type {
+            "DeviceOnline" | "WatchdogRecovered" => "success",
+            "NewClient" | "FirmwareAvailable" => "info",
+            "DeviceOffline" | "InternetDown" => "critical",
+            "IdsIncident" => severity_name(self.level.unwrap_or_default() as i32),
+            // Device insights: warning = 1, critical = 2. Other events' levels are measurements (ms, %).
+            "HardwareHealth" | "PoeFault" | "OpticsOutOfRange" | "VpnPeerDown" | "RoutingPeerDown" | "TlsCertificateChanged"
+                if self.level.is_some_and(|l| l >= 2.0) =>
+            {
+                "critical"
+            }
+            _ => "warning",
+        }
     }
 }
 
@@ -258,7 +280,7 @@ impl AlertService {
         tx.commit().await?;
         for key in keys {
             self.cooldowns.insert(key, Utc::now());
-            self.hub.alert_triggered(evt.event_type, &evt.message);
+            self.hub.alert_triggered(evt.event_type, evt.severity(), &evt.message);
         }
         Ok(())
     }
@@ -495,5 +517,33 @@ mod tests {
     #[test]
     fn humanize_splits_enum_names() {
         assert_eq!(super::humanize("DeviceOffline"), "Device Offline");
+    }
+
+    #[test]
+    fn severity() {
+        let of = |event_type, target: &str, level| {
+            super::AlertEvent {
+                event_type,
+                message: String::new(),
+                target_id: Some(target.into()),
+                timestamp: chrono::Utc::now(),
+                details: None,
+                title: None,
+                level,
+            }
+            .severity()
+        };
+        assert_eq!(of("DeviceOffline", "d", None), "critical");
+        assert_eq!(of("DeviceOnline", "d", None), "success");
+        assert_eq!(of("InternetDown", "internet", None), "critical");
+        assert_eq!(of("InternetDown", "internet:recovery", None), "success");
+        assert_eq!(of("HardwareHealth", "d:hardware:fan", Some(1.0)), "warning");
+        assert_eq!(of("HardwareHealth", "d:hardware:fan", Some(2.0)), "critical");
+        assert_eq!(of("IdsIncident", "k", Some(1.0)), "info");
+        assert_eq!(of("IdsIncident", "k", Some(2.0)), "warning");
+        assert_eq!(of("IdsIncident", "k", Some(3.0)), "critical");
+        // The level is in ms
+        assert_eq!(of("HighLatency", "latency:1", Some(250.0)), "warning");
+        assert_eq!(of("NewClient", "client:1", None), "info");
     }
 }

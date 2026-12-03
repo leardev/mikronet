@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type AlertRuleCreateDto, type AlertNotificationDto, type AlertRuleDto, type MonitoringThresholds, type Pair } from '../api';
+import { api, errorMessage, type AlertRuleCreateDto, type AlertNotificationDto, type AlertRuleDto, type MonitoringThresholds, type Pair } from '../api';
 import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, Toggle, IconButton, NumberStepper } from './ui';
 import { MdiIcon } from './MdiIcon';
 import { mdiPlus, mdiDelete, mdiPencil, mdiChevronDown, mdiChevronRight, mdiEmail, mdiWebhook, mdiSend, mdiBellOutline } from '@mdi/js';
@@ -109,7 +109,7 @@ function MonitoringThresholdsCard() {
       setDraft(null);
       toast.success('Thresholds saved');
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
   const setPair = (key: PairKey, side: keyof Pair, v: number | '') => {
     if (!current) return;
@@ -173,13 +173,13 @@ function AlertRulesSection() {
   const deleteMut = useMutation({
     mutationFn: (id: string) => api.deleteAlertRule(id),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['alert-rules'] }); toast.success('Rule deleted'); },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const toggleMut = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api.updateAlertRule(id, { enabled }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['alert-rules'] }),
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   return (
@@ -252,7 +252,7 @@ function RuleModal({ rule, onClose }: { rule?: AlertRuleDto; onClose: () => void
       toast.success(rule ? 'Rule updated' : 'Rule created');
       onClose();
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const handleSubmit = () => {
@@ -321,13 +321,13 @@ function ChannelSettingsSection() {
       setLocal({});
       toast.success('Channel settings saved');
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const testMut = useMutation({
     mutationFn: (channel: string) => api.testAlert(channel),
     onSuccess: (d) => toast.success(d.message),
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const toggle = (ch: string) => setExpanded(expanded === ch ? null : ch);

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
-import { api, type NetworkReportSummaryDto, type NetworkReportDetailDto, type ReportSettingsDto } from '../api';
+import { api, errorMessage, type NetworkReportSummaryDto, type NetworkReportDetailDto, type ReportSettingsDto } from '../api';
 import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, StatCard, IconButton } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { MdiIcon } from '../components/MdiIcon';
@@ -51,7 +51,7 @@ export function ReportsPage() {
       setUrlState({ report: r.id, device: null });
       toast.success('Report generated');
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const [pendingDelete, setPendingDelete] = useState<NetworkReportSummaryDto | null>(null);
@@ -63,7 +63,7 @@ export function ReportsPage() {
       setPendingDelete(null);
       toast.success('Report deleted');
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   return (
@@ -210,7 +210,7 @@ function ReportSettingsCard() {
       setLocal({});
       toast.success('Report settings saved');
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   if (isLoading) return <SkeletonChart height={80} />;

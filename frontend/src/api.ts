@@ -20,18 +20,40 @@ function authHeaders(): Record<string, string> {
   return {};
 }
 
+/** For responses that don't explain themselves. */
+function statusMessage(status: number): string {
+  if (status === 401) return 'Your session has expired. Sign in again.';
+  if (status === 403) return "You don't have permission to do this.";
+  if (status === 404) return 'Not found. It may have been deleted.';
+  if (status === 502 || status === 503 || status === 504) return "The server isn't available right now. Try again in a moment.";
+  if (status >= 500) return 'Something went wrong on the server. Try again, or check its logs.';
+  return `The request failed (HTTP ${status}).`;
+}
+
 async function extractError(res: Response): Promise<{ message: string; field?: string; code?: string }> {
+  const fallback = statusMessage(res.status);
+  const text = (await res.text().catch(() => '')).trim();
+  // The backend sends simple messages as plain text; a proxy's own error page is HTML
+  if (text && res.headers.get('Content-Type')?.startsWith('text/plain')) return { message: text };
   try {
-    const data = await res.clone().json();
+    const data = JSON.parse(text);
     const field = data && typeof data.field === 'string' ? data.field : undefined;
     const code = data && typeof data.code === 'string' ? data.code : undefined;
     if (data && typeof data.error === 'string') return { message: data.error, field, code };
     if (data && typeof data.message === 'string') return { message: data.message, field, code };
-    // RFC 7807 problem details
-    if (data && typeof data.title === 'string') return { message: typeof data.detail === 'string' ? `${data.title}: ${data.detail}` : data.title, field, code };
+    // RFC 7807 problem details; validation problems list their messages by field
+    if (data && typeof data.errors === 'object' && data.errors) {
+      const messages = Object.values(data.errors).flat().filter(m => typeof m === 'string');
+      if (messages.length > 0) return { message: messages.join(' '), field, code };
+    }
+    if (data && typeof data.title === 'string') {
+      if (typeof data.detail === 'string') return { message: `${data.title}: ${data.detail}`, field, code };
+      // Without a detail, the titles of 404 and 5xx only name the status
+      return { message: res.status === 404 || res.status >= 500 ? fallback : data.title, field, code };
+    }
     if (code) return { message: code, code };
   } catch { /* body wasn't JSON */ }
-  return { message: `API error: ${res.status}` };
+  return { message: fallback };
 }
 
 /** Non-2xx API response; `status` lets callers tell client errors (no point retrying) from outages. */
@@ -47,6 +69,20 @@ export class ApiError extends Error {
     this.status = status;
     this.field = field;
     this.code = code;
+  }
+}
+
+/** The text to show for a caught error, without the class name `String(e)` puts in front. */
+export function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** fetch() whose network failures read as a sentence instead of the browser's "Failed to fetch". */
+async function send(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (cause) {
+    throw new Error("Can't reach the server. Check your connection and try again.", { cause });
   }
 }
 
@@ -99,7 +135,7 @@ async function request(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, b
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
-  const res = await fetch(`${BASE}${url}`, init);
+  const res = await send(`${BASE}${url}`, init);
   await ensureOk(res);
   return res;
 }
@@ -134,7 +170,7 @@ function filenameFor(res: Response, url: string): string {
  * bearer token, so behind an auth proxy those links come back 401.
  */
 export async function downloadFile(url: string): Promise<void> {
-  const res = await fetch(url, { headers: authHeaders() });
+  const res = await send(url, { headers: authHeaders() });
   await ensureOk(res);
 
   const blob = await res.blob();

@@ -49,8 +49,8 @@ impl Hub {
     pub fn latency_alert(&self, host: &str, latency_ms: Option<f64>, is_timeout: bool) {
         self.send("LatencyAlert", json!({ "host": host, "latencyMs": latency_ms, "isTimeout": is_timeout, "timestamp": Utc::now() }));
     }
-    pub fn alert_triggered(&self, event_type: &str, message: &str) {
-        self.send("AlertTriggered", json!({ "eventType": event_type, "message": message, "timestamp": Utc::now() }));
+    pub fn alert_triggered(&self, event_type: &str, severity: &str, message: &str) {
+        self.send("AlertTriggered", json!({ "eventType": event_type, "severity": severity, "message": message, "timestamp": Utc::now() }));
     }
     pub fn firmware_available(&self, version: &str, channel: &str) {
         self.send("FirmwareAvailable", json!({ "version": version, "channel": channel, "timestamp": Utc::now() }));

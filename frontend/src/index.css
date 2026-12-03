@@ -74,6 +74,7 @@
   /* Layout */
   --sidebar-width: 232px;
   --topbar-height: 52px;
+  --bottom-nav-height: 58px; /* mobile only, without the system's inset */
 }
 
 /* ===== Light Theme ===== */
@@ -310,5 +311,6 @@ body.col-resizing * {
 @media (max-height: 500px) and (pointer: coarse) {
   :root {
     --topbar-height: 44px;
+    --bottom-nav-height: 44px;
   }
 }

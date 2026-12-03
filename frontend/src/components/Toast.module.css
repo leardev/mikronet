@@ -1,102 +1,60 @@
 .container {
   position: fixed;
-  top: 16px;
-  right: 16px;
+  right: max(20px, env(safe-area-inset-right, 0px));
+  bottom: max(20px, env(safe-area-inset-bottom, 0px));
   z-index: 10000;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: 420px;
+  width: 380px;
   pointer-events: none;
 }
 
+/* Same surface as modals and the search palette */
 .toast {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
-  padding: 12px 16px;
+  padding: 8px 8px 8px 14px;
   border-radius: var(--radius-lg);
-  background: var(--bg-elevated);
+  background: var(--card-sheen), var(--bg-elevated);
   border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-overlay);
   color: var(--text-primary);
   font-size: 13px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-  animation: slideIn 200ms ease-out;
+  animation: riseIn 200ms cubic-bezier(0.32, 0.72, 0, 1);
   pointer-events: auto;
 }
 
-.toast-success {
-  border-left: 3px solid var(--color-success);
+/* The icon and the first line of text are centred on the buttons (28px); longer messages grow downwards */
+.icon {
+  flex-shrink: 0;
+  margin-top: 5px;
 }
 
-.toast-error {
-  border-left: 3px solid var(--color-error);
-}
-
-.toast-info {
-  border-left: 3px solid var(--color-info);
-}
-
-.toast-warning {
-  border-left: 3px solid var(--color-warning);
-}
-
-.toast-success svg { color: var(--color-success); }
-.toast-error svg { color: var(--color-error); }
-.toast-info svg { color: var(--color-info); }
-.toast-warning svg { color: var(--color-warning); }
+.success { color: var(--color-success); }
+.error { color: var(--color-error); }
+.info { color: var(--color-blue-light); }
+.warning { color: var(--color-warning); }
 
 .message {
   flex: 1;
-  line-height: 1.4;
+  min-width: 0;
+  padding: 4px 0;
+  line-height: 20px;
+  overflow-wrap: anywhere;
 }
 
-.actionBtn {
-  min-height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  color: var(--text-link);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.actionBtn:hover {
-  background: var(--bg-hover);
-}
-
-.closeBtn {
-  background: none;
-  border: none;
-  color: var(--text-tertiary);
-  cursor: pointer;
-  padding: 2px;
-  min-width: 24px;
-  min-height: 24px;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.closeBtn:hover {
-  color: var(--text-primary);
-  background: var(--bg-hover);
-}
-
-/* Drops in from just above rather than sliding in from the right: a toast that starts
-   off-screen pushes past the viewport edge for the length of the animation, which narrow
-   screens (and the mobile overflow E2E check) see as horizontal overflow. */
-@keyframes slideIn {
+/* Rises in place rather than sliding in from the right: a toast that starts off-screen pushes past
+   the viewport edge for the length of the animation, which narrow screens (and the mobile overflow
+   E2E check) see as horizontal overflow. */
+@keyframes riseIn {
   from {
-    transform: translateY(-8px);
+    transform: translateY(8px);
     opacity: 0;
   }
   to {
-    transform: translateY(0);
+    transform: none;
     opacity: 1;
   }
 }
@@ -108,10 +66,25 @@
 }
 
 @media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  /* Above the bottom bar, whose own inset is the system's minus 8px (see .bottomNav) */
   .container {
-    left: 16px;
-    right: 16px;
-    max-width: none;
+    left: 12px;
+    right: 12px;
+    bottom: calc(var(--bottom-nav-height) + max(0px, env(safe-area-inset-bottom, 0px) - 8px) + 12px);
+    width: auto;
+  }
+
+  /* Buttons are 40px here */
+  .toast {
+    padding: 4px 4px 4px 14px;
+  }
+
+  .icon {
+    margin-top: 11px;
+  }
+
+  .message {
+    padding: 10px 0;
   }
 }
 
@@ -120,6 +93,6 @@
   .container {
     left: auto;
     right: max(16px, env(safe-area-inset-right, 0px));
-    max-width: 420px;
+    width: 380px;
   }
 }

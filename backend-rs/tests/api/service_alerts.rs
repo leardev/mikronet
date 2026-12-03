@@ -56,8 +56,11 @@ async fn matching_rule_delivers_webhook_and_records_notification() {
     rule(&app, "Device Down", "DeviceOffline", "Webhook", 0, true).await;
     webhook_to(&app, &hook).await;
 
+    let mut live = app.ctx.hub.subscribe();
     app.ctx.alerts.enqueue_simple("DeviceOffline", "Router went offline", None);
     app.ctx.alerts.process_queue().await.unwrap();
+    let pushed = live.try_recv().unwrap();
+    assert!(pushed.contains("AlertTriggered") && pushed.contains(r#""severity":"critical""#), "{pushed}");
 
     let n = notifications(&app).await;
     assert_eq!(n.len(), 1);

@@ -9,6 +9,7 @@ import {
 } from '@mdi/js';
 import {
   api,
+  errorMessage,
   type ClientDto,
   type IdsEvidenceDto,
   type IdsIncidentDto,
@@ -136,7 +137,7 @@ function useUndo(): (reverse: () => Promise<unknown>) => void {
         void queryClient.invalidateQueries({ queryKey: ['ids'] });
         void queryClient.invalidateQueries({ queryKey: ['ids-live'] });
       })
-      .catch((e) => toast.error(`Undo failed: ${String(e)}`));
+      .catch((e) => toast.error(`Undo failed: ${errorMessage(e)}`));
   };
 }
 
@@ -210,7 +211,7 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
       });
       void queryClient.invalidateQueries({ queryKey: ['ids'] });
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const ruleOptions = useMemo(
@@ -473,7 +474,7 @@ function IncidentPanel({ id, rules, isAdmin, expanded, onToggleExpand, onClose }
       void queryClient.invalidateQueries({ queryKey: ['ids'] });
       toast.success('Incident acknowledged', { label: 'Undo', onClick: () => undo(() => api.unacknowledgeIdsIncident(id)) });
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const incident = data?.incident;
@@ -644,7 +645,7 @@ function MuteDialog({ incident, onClose }: { incident: IdsIncidentDto; onClose: 
       void queryClient.invalidateQueries({ queryKey: ['ids-live'] });
       onClose();
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   return (
@@ -748,7 +749,7 @@ function MutesTab({ isAdmin }: { isAdmin: boolean }) {
         onClick: () => undo(() => api.createIdsSuppression({ ...toSaveDto(s), durationHours: hoursLeft, acknowledgeOpen: false })),
       });
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const setEnabled = useMutation({
@@ -758,7 +759,7 @@ function MutesTab({ isAdmin }: { isAdmin: boolean }) {
       void queryClient.invalidateQueries({ queryKey: ['ids'] });
       void queryClient.invalidateQueries({ queryKey: ['ids-live'] });
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const ruleTitle = (id: string) => rules?.find(r => r.id === id)?.title ?? id;
@@ -936,7 +937,7 @@ function MuteEditor({ mute, rules, clients, onClose }: {
       void queryClient.invalidateQueries({ queryKey: ['ids-live'] });
       onClose();
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const expiryOptions: { value: number | null | 'keep'; label: string }[] = [
@@ -1065,12 +1066,12 @@ function RulesTab({ isAdmin }: { isAdmin: boolean }) {
       if (next.error) toast.error('Rules file rejected — previous rules stay active');
       else toast.success(next.exists ? 'Rules reloaded' : 'No override file — using the built-in rules');
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const download = useMutation({
     mutationFn: () => api.downloadEffectiveIdsRules(),
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   return (
@@ -1171,7 +1172,7 @@ function FeedsTab({ isAdmin }: { isAdmin: boolean }) {
       setAuthKeyDraft('');
       toast.success(key ? 'Auth-Key saved — downloading URLhaus and ThreatFox' : 'Auth-Key removed');
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
   const needsAuthKey = feeds?.some(f => f.requiresAuthKey) ?? false;
   const hasAuthKey = feeds?.some(f => f.hasAuthKey) ?? false;
@@ -1179,13 +1180,13 @@ function FeedsTab({ isAdmin }: { isAdmin: boolean }) {
   const toggle = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api.setIdsFeedEnabled(id, enabled),
     onSuccess: (next) => queryClient.setQueryData(['ids', 'feeds'], next),
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const refresh = useMutation({
     mutationFn: () => api.refreshIdsFeeds(),
     onSuccess: () => toast.info('Downloading feeds in the background'),
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const savePatterns = useMutation({
@@ -1195,7 +1196,7 @@ function FeedsTab({ isAdmin }: { isAdmin: boolean }) {
       setPatternsDraft(null);
       toast.success('Saved');
     },
-    onError: (e) => toast.error(String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const patternsValue = patternsDraft ?? settings?.addressListPatterns.join(', ') ?? '';

@@ -5,7 +5,7 @@ import { Button } from './ui';
 import { OverflowMenuItem, useOverflowMenu } from './HeaderOverflow';
 import { createPortal } from 'react-dom';
 import { useToast } from '../hooks/useToast';
-import { downloadFile } from '../api';
+import { downloadFile, errorMessage } from '../api';
 import styles from './ExportButton.module.css';
 
 interface ExportButtonProps {
@@ -45,7 +45,7 @@ export function ExportButton({ csvUrl, jsonUrl, label = 'Export' }: ExportButton
     try {
       await downloadFile(url);
     } catch (err) {
-      toast.error(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Export failed: ${errorMessage(err)}`);
     } finally {
       setBusy(false);
     }

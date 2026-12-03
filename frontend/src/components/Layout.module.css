@@ -516,7 +516,7 @@ button.navItem {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  height: 58px;
+  height: var(--bottom-nav-height);
   border: none;
   background: none;
   font-family: inherit;
@@ -771,7 +771,6 @@ button.navItem {
   .bottomTab {
     flex-direction: row;
     gap: 7px;
-    height: 44px;
   }
 
   .moreGrid {

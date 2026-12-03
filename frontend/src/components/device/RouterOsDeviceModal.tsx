@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { mdiCheckCircle } from '@mdi/js';
-import { api, ApiError, type DeviceCreateDto, type DeviceDto, type TestConnectionResult, type TlsVerifyMode } from '../../api';
+import { api, errorMessage, ApiError, type DeviceCreateDto, type DeviceDto, type TestConnectionResult, type TlsVerifyMode } from '../../api';
 import { Button, Input, Modal, Notice, SegmentedControl, Textarea } from '../ui';
 import { MdiIcon } from '../MdiIcon';
 import { DeviceTypes } from '../../deviceTypes';
@@ -111,7 +111,7 @@ export function RouterOsDeviceModal({ open, device, preferTls, onClose, onSaved,
       tlsCaCertificate: form.tlsVerifyMode === 'Ca' ? form.tlsCaCertificate : null, username: form.username, password: form.password || undefined,
     }),
     onSuccess: setTest,
-    onError: (e) => setTest({ ok: false, error: { code: 'other', message: e instanceof Error ? e.message : String(e), detail: null }, certificate: null }),
+    onError: (e) => setTest({ ok: false, error: { code: 'other', message: errorMessage(e), detail: null }, certificate: null }),
   });
 
   const pinFromTest = form.useTls && form.tlsVerifyMode === 'Pinned' && test?.ok && test.certificate ? test.certificate.fingerprintSha256 : null;
@@ -142,7 +142,7 @@ export function RouterOsDeviceModal({ open, device, preferTls, onClose, onSaved,
         setErrors({ [e.field]: e.message });
         focusField(e.field);
       } else {
-        setApiError(e instanceof Error ? e.message : String(e));
+        setApiError(errorMessage(e));
         bodyRef.current?.closest('[role="dialog"]')?.querySelector('[data-modal-top]')?.scrollIntoView({ block: 'nearest' });
       }
     },

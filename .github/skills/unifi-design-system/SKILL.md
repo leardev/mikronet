@@ -271,7 +271,7 @@ Overlay: `rgba(0,0,0,0.6)`. Modal: `bg #1c1e21, border 1px #2e3035, border-radiu
 
 ### Toasts
 
-`bg #2a2d31, border 1px #2e3035, border-left 3px <status-color>, border-radius 6px, shadow 0 4px 20px rgba(0,0,0,0.4), bottom-right stack`
+Same surface as modals: `--bg-elevated, border 1px --border-default, --radius-lg, --shadow-overlay`. Status color on the icon only, no colored edge. Bottom-right stack, newest at the bottom; on mobile full width above the bottom bar. Actions use the small secondary `Button`.
 
 ### Tabs
 
@@ -287,7 +287,7 @@ Overlay: `rgba(0,0,0,0.6)`. Modal: `bg #1c1e21, border 1px #2e3035, border-radiu
 | 1 | Cards, panels | `#1c1e21 + border` |
 | 2 | Dropdowns | `#1c1e21 + shadow 0 8px 24px rgba(0,0,0,0.4)` |
 | 3 | Modals | `#1c1e21 + shadow 0 20px 60px rgba(0,0,0,0.5)` |
-| 4 | Toasts | `#2a2d31 + shadow 0 4px 20px rgba(0,0,0,0.4)` |
+| 4 | Toasts | Same surface as modals (`--bg-elevated` + `--shadow-overlay`) |
 
 ## Icons
 

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { mdiHistory } from '@mdi/js';
-import { api, type DeviceDto } from '../../../api';
+import { api, errorMessage, type DeviceDto } from '../../../api';
 import { useToast } from '../../../hooks/useToast';
 import { ConfigChangeList } from '../../ConfigChanges';
 import { MdiIcon } from '../../MdiIcon';
@@ -26,7 +26,7 @@ export function ChangesTab({ device }: { device: DeviceDto }) {
       void queryClient.invalidateQueries({ queryKey: ['config-changes'] });
       toast.success(changes === 0 ? 'No configuration changes' : `${changes} configuration change${changes === 1 ? '' : 's'} found`);
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   if (isLoading) return <SkeletonTable cols={3} rows={5} />;
