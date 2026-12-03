@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::models::{DEVICE_COLUMNS, Device, Ts};
 use crate::format::format_bytes;
+use crate::services::alerts::html_escape;
 use crate::state::AppCtx;
 
 /// Stored in NetworkReports.DataJson with .NET's default (PascalCase) property names.
@@ -448,7 +449,7 @@ async fn maybe_email(ctx: &AppCtx, net: &ReportData, per: &[(Device, ReportData)
         for a in net.top_applications.iter().take(5) {
             h.push_str(&format!(
                 "<tr><td style=\"padding:4px 8px\">{}</td><td style=\"text-align:right;padding:4px 8px\">{}</td></tr>",
-                a.application,
+                html_escape(&a.application),
                 format_bytes(a.tx_bytes + a.rx_bytes)
             ));
         }
@@ -459,8 +460,9 @@ async fn maybe_email(ctx: &AppCtx, net: &ReportData, per: &[(Device, ReportData)
         for n in net.new_devices.iter().take(10) {
             h.push_str(&format!(
                 "<tr><td style=\"padding:4px 8px\">{}</td><td style=\"padding:4px 8px\">{}</td><td style=\"padding:4px 8px\">{}</td></tr>",
-                n.display_name.clone().unwrap_or_else(|| n.mac_address.clone()),
-                n.ip_address.clone().unwrap_or_default(),
+                // Often the DHCP host name, which any device on the network picks itself
+                html_escape(n.display_name.as_deref().unwrap_or(&n.mac_address)),
+                html_escape(n.ip_address.as_deref().unwrap_or_default()),
                 n.first_seen_at.format("%b %-d, %H:%M")
             ));
         }
@@ -474,7 +476,7 @@ async fn maybe_email(ctx: &AppCtx, net: &ReportData, per: &[(Device, ReportData)
             let cpu = data.avg_cpu_usage.map(|c| format!("{c:.0}%")).unwrap_or_else(|| "-".into());
             h.push_str(&format!(
                 "<tr><td style=\"padding:4px 8px\">{}</td><td style=\"text-align:right;padding:4px 8px\">{}</td><td style=\"text-align:right;padding:4px 8px\">{up}</td><td style=\"text-align:right;padding:4px 8px\">{cpu}</td></tr>",
-                d.name,
+                html_escape(&d.name),
                 format_bytes(data.total_tx_bytes + data.total_rx_bytes)
             ));
         }

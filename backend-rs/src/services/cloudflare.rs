@@ -134,7 +134,7 @@ fn client() -> reqwest::Client {
 
 pub async fn test_connection(account: &str, token: &str) -> bool {
     match client()
-        .get(format!("https://api.cloudflare.com/client/v4/accounts/{account}/intel/domain?domain=cloudflare.com"))
+        .get(format!("https://api.cloudflare.com/client/v4/accounts/{}/intel/domain?domain=cloudflare.com", urlencoding::encode(account)))
         .bearer_auth(token)
         .header("Accept", "application/json")
         .send()
@@ -153,7 +153,7 @@ async fn fetch(ctx: &AppCtx, cfg: &CloudflareConfig, domain: &str) -> Option<Dom
     let r = client()
         .get(format!(
             "https://api.cloudflare.com/client/v4/accounts/{}/intel/domain?domain={}",
-            cfg.account_id,
+            urlencoding::encode(&cfg.account_id),
             urlencoding::encode(domain)
         ))
         .bearer_auth(token)

@@ -7,8 +7,8 @@ use axum::routing::get;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::api::{Body, Q};
-use crate::auth::Viewer;
+use crate::api::{Body, Q, audit};
+use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, ok};
 use crate::models::{Client, ClientSession, Ts};
 use crate::services::client_directory::is_placeholder_mac;
@@ -137,7 +137,7 @@ struct ClientUpdateDto {
     icon: Option<String>,
 }
 
-async fn update(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i64>, Body(d): Body<ClientUpdateDto>) -> ApiResult<Response> {
+async fn update(State(ctx): State<AppCtx>, _a: Admin, Path(id): Path<i64>, Body(d): Body<ClientUpdateDto>) -> ApiResult<Response> {
     let Some(mut c) = load(&ctx, id).await? else { return Err(ApiError::NotFound) };
     // Absent leaves the name alone; an empty name clears it, so the hostname shows again
     if let Some(n) = d.display_name {
@@ -214,8 +214,9 @@ async fn sessions(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i64>, Q(
         .collect::<Vec<_>>())
 }
 
-async fn reset_all(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> {
+async fn reset_all(State(ctx): State<AppCtx>, Admin(user): Admin) -> ApiResult<Response> {
     let n = sqlx::query(r#"DELETE FROM "Clients""#).execute(&ctx.db).await?.rows_affected();
     ctx.clients.invalidate();
+    audit(&ctx, &user, "Reset", "Client", None, Some(format!("Deleted all {n} clients"))).await?;
     ok(json!({ "deleted": n }))
 }

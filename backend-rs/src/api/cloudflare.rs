@@ -1,4 +1,4 @@
-//! /api/v1/cloudflare (no [Authorize] attribute in the .NET controller either)
+//! /api/v1/cloudflare: admins manage the integration, viewers look domains up
 
 use axum::Router;
 use axum::extract::State;
@@ -9,7 +9,8 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::api::{Body, Q};
+use crate::api::{Body, Q, audit};
+use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, no_content, ok};
 use crate::models::CloudflareConfig;
 use crate::services::cloudflare;
@@ -29,7 +30,7 @@ async fn load(ctx: &AppCtx) -> anyhow::Result<Option<CloudflareConfig>> {
     Ok(sqlx::query_as::<_, CloudflareConfig>(r#"SELECT * FROM "CloudflareConfigs" LIMIT 1"#).fetch_optional(&ctx.db).await?)
 }
 
-async fn get_config(State(ctx): State<AppCtx>) -> ApiResult<Response> {
+async fn get_config(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
     match load(&ctx).await? {
         None => ok(json!({ "configured": false })),
         Some(c) => ok(json!({ "configured": true, "accountId": c.account_id, "enabled": c.enabled, "createdAt": c.created_at })),
@@ -48,7 +49,7 @@ fn required() -> ApiError {
     ApiError::bad_request_json(json!({ "error": "AccountId and ApiToken are required" }))
 }
 
-async fn upsert(State(ctx): State<AppCtx>, Body(d): Body<ConfigDto>) -> ApiResult<Response> {
+async fn upsert(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<ConfigDto>) -> ApiResult<Response> {
     let (Some(acc), Some(tok)) = (d.account_id.filter(|s| !s.trim().is_empty()), d.api_token.filter(|s| !s.trim().is_empty())) else {
         return Err(required());
     };
@@ -78,17 +79,19 @@ async fn upsert(State(ctx): State<AppCtx>, Body(d): Body<ConfigDto>) -> ApiResul
             (acc.trim().to_string(), en)
         }
     };
+    audit(&ctx, &user, "Update", "CloudflareConfig", None, Some(format!("Saved the Cloudflare configuration for account {acc}"))).await?;
     ok(json!({ "configured": true, "accountId": acc, "enabled": enabled }))
 }
 
-async fn delete_config(State(ctx): State<AppCtx>) -> ApiResult<Response> {
+async fn delete_config(State(ctx): State<AppCtx>, Admin(user): Admin) -> ApiResult<Response> {
     let Some(c) = load(&ctx).await? else { return Err(ApiError::NotFound) };
     sqlx::query(r#"DELETE FROM "CloudflareConfigs" WHERE "Id" = $1"#).bind(c.id).execute(&ctx.db).await?;
     sqlx::query(r#"DELETE FROM "DomainCategoryCache""#).execute(&ctx.db).await?;
+    audit(&ctx, &user, "Delete", "CloudflareConfig", Some(c.id.to_string()), Some("Deleted the Cloudflare configuration".into())).await?;
     no_content()
 }
 
-async fn test(Body(d): Body<ConfigDto>) -> ApiResult<Response> {
+async fn test(_a: Admin, Body(d): Body<ConfigDto>) -> ApiResult<Response> {
     let (Some(acc), Some(tok)) = (d.account_id.filter(|s| !s.trim().is_empty()), d.api_token.filter(|s| !s.trim().is_empty())) else {
         return Err(required());
     };
@@ -100,7 +103,7 @@ struct DomainQ {
     domain: Option<String>,
 }
 
-async fn domain(State(ctx): State<AppCtx>, Q(q): Q<DomainQ>) -> ApiResult<Response> {
+async fn domain(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<DomainQ>) -> ApiResult<Response> {
     let Some(d) = q.domain.filter(|d| !d.trim().is_empty()) else {
         return Err(ApiError::bad_request_json(json!({ "error": "domain query parameter is required" })));
     };
@@ -117,7 +120,7 @@ struct BulkDto {
     domains: Option<Vec<String>>,
 }
 
-async fn domains(State(ctx): State<AppCtx>, Body(d): Body<BulkDto>) -> ApiResult<Response> {
+async fn domains(State(ctx): State<AppCtx>, _v: Viewer, Body(d): Body<BulkDto>) -> ApiResult<Response> {
     let Some(list) = d.domains.filter(|l| !l.is_empty()) else {
         return Err(ApiError::bad_request_json(json!({ "error": "domains array is required" })));
     };
@@ -129,12 +132,12 @@ async fn domains(State(ctx): State<AppCtx>, Body(d): Body<BulkDto>) -> ApiResult
     ok(m)
 }
 
-async fn clear_cache(State(ctx): State<AppCtx>) -> ApiResult<Response> {
+async fn clear_cache(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
     let n = sqlx::query(r#"DELETE FROM "DomainCategoryCache""#).execute(&ctx.db).await?.rows_affected();
     ok(json!({ "deleted": n }))
 }
 
-async fn cache_stats(State(ctx): State<AppCtx>) -> ApiResult<Response> {
+async fn cache_stats(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
     let (total, expired): (i64, i64) = sqlx::query_as(
         r#"SELECT COUNT(*)::bigint, COUNT(*) FILTER (WHERE "ExpiresAt" < now())::bigint FROM "DomainCategoryCache""#,
     )

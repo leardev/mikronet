@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::api::{Body, Q, audit};
+use crate::api::{Body, audit};
 use crate::auth::Admin;
 use crate::error::{ApiError, ApiResult, created, no_content, ok};
 use crate::models::{Ts, UnifiConfig};
@@ -18,7 +18,7 @@ use crate::state::AppCtx;
 pub fn routes() -> Router<AppCtx> {
     Router::new()
         .route("/api/v1/unifi/config", get(get_config).post(create).put(update).delete(delete))
-        .route("/api/v1/unifi/sites", get(sites))
+        .route("/api/v1/unifi/sites", get(sites).post(sites_with))
         .route("/api/v1/unifi/sync", post(sync))
         .route("/api/v1/unifi/devices", get(devices))
         .route("/api/v1/unifi/clients", get(clients))
@@ -166,21 +166,31 @@ async fn delete(State(ctx): State<AppCtx>, Admin(user): Admin) -> ApiResult<Resp
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SitesQ {
-    api_host: Option<String>,
-    api_key: Option<String>,
-    trust_self_signed_cert: Option<bool>,
+struct SitesDto {
+    #[serde(default)]
+    api_host: String,
+    #[serde(default)]
+    api_key: String,
+    #[serde(default)]
+    trust_self_signed_cert: bool,
 }
 
-async fn sites(State(ctx): State<AppCtx>, _a: Admin, Q(q): Q<SitesQ>) -> ApiResult<Response> {
-    let (host, key, trust) = match (q.api_host, q.api_key) {
-        (Some(h), Some(k)) => (h, k, q.trust_self_signed_cert.unwrap_or(false)),
-        _ => match load(&ctx).await? {
-            None => return Err(err("No UniFi config. Provide apiHost and apiKey query params.".into())),
-            Some(c) => (c.api_host.clone(), ctx.creds.unprotect(&c.encrypted_api_key), c.trust_self_signed_cert),
-        },
-    };
-    match ctx.ext.unifi.sites(&host, &key, trust).await {
+/// The sites of the saved controller.
+async fn sites(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
+    let Some(c) = load(&ctx).await? else { return Err(err("No UniFi config. POST apiHost and apiKey instead.".into())) };
+    list_sites(&ctx, &c.api_host, &ctx.creds.unprotect(&c.encrypted_api_key), c.trust_self_signed_cert).await
+}
+
+/// The sites of a controller that is not saved yet. A POST, so that the key stays out of access logs.
+async fn sites_with(State(ctx): State<AppCtx>, _a: Admin, Body(d): Body<SitesDto>) -> ApiResult<Response> {
+    if d.api_host.trim().is_empty() || d.api_key.is_empty() {
+        return Err(err("apiHost and apiKey are required".into()));
+    }
+    list_sites(&ctx, d.api_host.trim(), &d.api_key, d.trust_self_signed_cert).await
+}
+
+async fn list_sites(ctx: &AppCtx, host: &str, key: &str, trust: bool) -> ApiResult<Response> {
+    match ctx.ext.unifi.sites(host, key, trust).await {
         Ok(s) => ok(s.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>()),
         Err(e) => Err(err(format!("Failed to fetch sites: {e}"))),
     }

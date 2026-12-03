@@ -7,7 +7,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      # This host only; set POSTGRES_BIND=0.0.0.0 to reach the database from elsewhere
+      - "${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     restart: unless-stopped
     volumes:
       - pgdata:/var/lib/postgresql
@@ -25,15 +26,19 @@ services:
       context: ./backend-rs
       dockerfile: Dockerfile
     ports:
-      - "5130:8080"
+      # This host only: the frontend proxies the API. Set BACKEND_BIND=0.0.0.0 to publish it directly.
+      - "${BACKEND_BIND:-127.0.0.1}:5130:8080"
       - "5354:5353/udp"
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     environment:
       ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-mikrotik_network};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD}"
       GeoIp__Token: "${IPINFO_TOKEN}"
       DPAPI_KEYS_PATH: /data/dpkeys
       # Optional IDS rule overrides, merged onto the built-in rules and reloaded on save
       Ids__RulesFile: /data/ids/rules.json
+      # The frontend container (on Docker's default bridge range), whose X-Real-IP names the real client
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-172.16.0.0/12}"
     volumes:
       - geoip_data:/data/geoip
       - dpkeys:/data/dpkeys
@@ -55,6 +60,7 @@ services:
     ports:
       - "8080:80"
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     depends_on:
       - backend
 

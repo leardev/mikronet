@@ -20,6 +20,11 @@ function authHeaders(): Record<string, string> {
   return {};
 }
 
+/** The current access token, for connections that don't go through {@link request} (the live-updates hub). */
+export function accessToken(): string {
+  return authHeaders().Authorization?.slice('Bearer '.length) ?? '';
+}
+
 /** For responses that don't explain themselves. */
 function statusMessage(status: number): string {
   if (status === 401) return 'Your session has expired. Sign in again.';
@@ -1536,7 +1541,8 @@ export const api = {
   updateUnifiConfig: (dto: UnifiConfigUpdateDto) => putJson<UnifiConfigDto>('/unifi/config', dto),
   deleteUnifiConfig: () => deleteReq('/unifi/config'),
   getUnifiSites: (apiHost?: string, apiKey?: string) =>
-    fetchJson<UnifiSiteDto[]>(`/unifi/sites${qs({ apiHost, apiKey })}`),
+    // With a key it is a POST: URLs end up in access logs
+    apiHost && apiKey ? postJson<UnifiSiteDto[]>('/unifi/sites', { apiHost, apiKey }) : fetchJson<UnifiSiteDto[]>('/unifi/sites'),
   syncUnifi: () => postJson<{ devices: number; clients: number; networks: number; wifiBroadcasts: number }>('/unifi/sync', {}),
   getUnifiDevices: () => fetchJson<UnifiDeviceDto[]>('/unifi/devices'),
   getUnifiClients: () => fetchJson<UnifiClientDto[]>('/unifi/clients'),

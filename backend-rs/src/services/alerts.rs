@@ -391,7 +391,8 @@ impl AlertService {
             "source": "MikroNet",
             "timestamp": Utc::now(),
         });
-        let resp = self.http.post(url).json(&payload).send().await?;
+        // Webhook URLs carry their secret, and the error is shown to viewers
+        let resp = self.http.post(url).json(&payload).send().await.map_err(reqwest::Error::without_url)?;
         if !resp.status().is_success() {
             return Err(http_failure(resp.status(), format!("Response status code does not indicate success: {}", resp.status())));
         }
@@ -410,7 +411,9 @@ impl AlertService {
             .post(format!("{}/bot{token}/sendMessage", self.telegram_api))
             .json(&json!({ "chat_id": chat, "text": text, "parse_mode": "HTML" }))
             .send()
-            .await?;
+            .await
+            // The URL contains the bot token, and the error is shown to viewers
+            .map_err(reqwest::Error::without_url)?;
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
@@ -467,7 +470,7 @@ fn build_plain_body(evt: &AlertEvent) -> String {
 }
 
 pub fn html_escape(v: &str) -> String {
-    v.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    v.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
 /// "WatchdogDnsChanged" → "Watchdog DNS Changed"

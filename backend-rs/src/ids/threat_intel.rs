@@ -438,11 +438,12 @@ impl ThreatIntel {
             let mut body = String::new();
             for u in feed.urls {
                 let url = u.replace(AUTH_KEY_PLACEHOLDER, &urlencoding::encode(key.as_deref().unwrap_or("")));
-                let resp = http.get(&url).send().await?;
+                // The URL can contain the Auth-Key, and the error is shown to viewers
+                let resp = http.get(&url).send().await.map_err(reqwest::Error::without_url)?;
                 if !resp.status().is_success() {
                     anyhow::bail!("Response status code does not indicate success: {} ({}).", resp.status().as_u16(), resp.status().canonical_reason().unwrap_or(""));
                 }
-                body.push_str(&resp.text().await?);
+                body.push_str(&resp.text().await.map_err(reqwest::Error::without_url)?);
                 body.push('\n');
             }
             let fresh = parse(feed, &body, Utc::now());

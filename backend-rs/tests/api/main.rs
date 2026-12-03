@@ -18,6 +18,7 @@ mod api_latency;
 mod api_maintenance;
 mod api_modules;
 mod api_reports;
+mod api_security;
 mod api_settings;
 mod api_topology;
 mod api_traffic;

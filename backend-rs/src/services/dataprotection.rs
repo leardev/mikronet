@@ -128,6 +128,16 @@ fn dotnet_time(t: DateTime<Utc>) -> String {
     t.format("%Y-%m-%dT%H:%M:%S%.6f0Z").to_string()
 }
 
+/// Writes a new file only its owner can read: the master key in it decrypts every stored credential.
+fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(path)?.write_all(content.as_bytes())
+}
+
 impl DataProtector {
     /// `application` is the SetApplicationName discriminator, `purpose` the CreateProtector purpose.
     pub fn new(dir: impl AsRef<Path>, application: &str, purpose: &str) -> Self {
@@ -207,7 +217,7 @@ impl DataProtector {
         );
         std::fs::create_dir_all(&self.dir).ok();
         let path = self.dir.join(format!("key-{}.xml", key.id));
-        std::fs::write(&path, xml).with_context(|| format!("writing {}", path.display()))?;
+        write_private(&path, &xml).with_context(|| format!("writing {}", path.display()))?;
         tracing::info!("Data protection: created new key {} in {}", key.id, self.dir.display());
         self.keys.write().push(key.clone());
         Ok(key)
@@ -344,6 +354,11 @@ mod tests {
         let c2 = CredentialProtection::new(&dir);
         assert_eq!(c2.unprotect(&p), "hunter2");
         assert_eq!(c.unprotect(&STANDARD.encode("legacy")), "legacy");
+        #[cfg(unix)]
+        for f in std::fs::read_dir(&dir).unwrap() {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(f.unwrap().metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -9,7 +9,7 @@ use jsonwebtoken::{EncodingKey, Header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::api::Body;
+use crate::api::{Body, audit};
 use crate::services::settings;
 use crate::auth::{ADMIN_ROLE, Admin, AnyUser, VIEWER_ROLE, oidc_settings, padded_test_key};
 use crate::error::{ApiError, ApiResult, ok};
@@ -92,7 +92,7 @@ struct OidcConfigUpdateDto {
     groups_claim: Option<String>,
 }
 
-async fn update_oidc_config(State(ctx): State<AppCtx>, _a: Admin, Body(dto): Body<OidcConfigUpdateDto>) -> ApiResult<Response> {
+async fn update_oidc_config(State(ctx): State<AppCtx>, Admin(user): Admin, Body(dto): Body<OidcConfigUpdateDto>) -> ApiResult<Response> {
     let mut tx = ctx.db.begin().await?;
     if let Some(e) = dto.enabled {
         settings::upsert_bool(&mut *tx, "oidc.enabled", e).await?;
@@ -108,7 +108,18 @@ async fn update_oidc_config(State(ctx): State<AppCtx>, _a: Admin, Body(dto): Bod
             settings::upsert(&mut *tx, k, &v).await?;
         }
     }
+    // Turning it on without these would lock everyone out: no token can be validated
+    let (enabled, complete): (bool, bool) = sqlx::query_as(
+        r#"SELECT COUNT(*) FILTER (WHERE "Key" = 'oidc.enabled' AND "Value" = 'true') = 1,
+                  COUNT(*) FILTER (WHERE "Key" IN ('oidc.authority','oidc.clientId') AND btrim("Value") <> '') = 2 FROM "AppSettings""#,
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if enabled && !complete {
+        return Err(ApiError::bad_request_json(json!({ "error": "Enter the authority and the client ID before enabling authentication." })));
+    }
     tx.commit().await?;
+    audit(&ctx, &user, "Update", "OidcConfig", None, Some(format!("Updated the authentication settings ({})", if enabled { "enabled" } else { "disabled" }))).await?;
     ok(admin_dto(&oidc_settings(&ctx.db).await?))
 }
 

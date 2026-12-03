@@ -169,12 +169,12 @@ async fn update_settings(State(ctx): State<AppCtx>, _a: Admin, Body(d): Body<Set
 
 // ---------------------------------------------------------------- export
 
+/// A text field. Host names and domains are chosen by devices on the network, so a value a spreadsheet
+/// would run as a formula gets a leading apostrophe.
 fn csv(v: Option<&str>) -> String {
-    match v {
-        None | Some("") => String::new(),
-        Some(s) if s.contains(',') || s.contains('"') || s.contains('\n') => format!("\"{}\"", s.replace('"', "\"\"")),
-        Some(s) => s.to_string(),
-    }
+    let Some(s) = v.filter(|s| !s.is_empty()) else { return String::new() };
+    let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s.to_string() };
+    if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
 }
 
 /// DateTime.ToString("o") for UTC values: 7 fractional digits and a Z.

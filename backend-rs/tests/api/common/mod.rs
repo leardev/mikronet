@@ -268,6 +268,7 @@ pub fn test_config(db_name: &str) -> Config {
         ids_rules_file: None,
         test_jwt_key: Some(TEST_JWT_KEY.into()),
         cors_origins: vec!["http://localhost:5173".into()],
+        trusted_proxies: vec![],
         seed_demo_data: false,
         dns_syslog_port: 0,
         disable_background: true,
@@ -322,26 +323,32 @@ impl Resp {
 
 impl TestApp {
     pub async fn new() -> TestApp {
+        let mut app = Self::with_config(|_| {}).await;
+        app.admin_token = app.token("test-admin", "admin").await;
+        app.viewer_token = app.token("test-viewer", "viewer").await;
+        app
+    }
+
+    /// An app with a changed configuration and no tokens (e.g. without the test issuer: bootstrap mode).
+    pub async fn with_config(change: impl FnOnce(&mut Config)) -> TestApp {
         // As server::run does: reqwest and rustls take their crypto from this provider
         let _ = rustls::crypto::ring::default_provider().install_default();
         let test_db = TestDb::new().await;
-        let config = test_config(&test_db.name);
+        let mut config = test_config(&test_db.name);
+        change(&mut config);
         let icons = mikrotik_network::services::geoip::IconService::from_json(
             mikrotik_network::services::classifier::EMBEDDED_SIGNATURES,
         );
         let ctx = mikrotik_network::server::build_state(config, test_db.pool().clone(), icons).await.expect("build state");
         let router = mikrotik_network::server::build_router(ctx.clone());
-        let mut app = TestApp {
+        TestApp {
             db: test_db.pool().clone(),
             ctx,
             router,
             admin_token: String::new(),
             viewer_token: String::new(),
             _test_db: test_db,
-        };
-        app.admin_token = app.token("test-admin", "admin").await;
-        app.viewer_token = app.token("test-viewer", "viewer").await;
-        app
+        }
     }
 
     /// A JWT from the test-token endpoint for any user name and role.
@@ -363,7 +370,14 @@ impl TestApp {
 
     /// A request with an explicit bearer token (or none).
     pub async fn request_with(&self, method: Method, path: &str, body: Option<Value>, token: Option<&str>) -> Resp {
+        self.request_with_headers(method, path, body, token, &[]).await
+    }
+
+    pub async fn request_with_headers(&self, method: Method, path: &str, body: Option<Value>, token: Option<&str>, headers: &[(&str, &str)]) -> Resp {
         let mut b = Request::builder().method(method).uri(path);
+        for (k, v) in headers {
+            b = b.header(*k, *v);
+        }
         if let Some(t) = token {
             b = b.header("authorization", format!("Bearer {t}"));
         }

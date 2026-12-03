@@ -172,3 +172,20 @@ test('the signed-in user is shown, and sign out keeps a token session signed in'
   await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
   await expect(page.getByRole('complementary')).toContainText('e2e-admin');
 });
+
+test.describe('signed out with OIDC on', () => {
+  test.beforeEach(async ({ page }) => {
+    // An identity provider that is never reached: nobody is signed in
+    await page.route('**/api/v1/auth/oidc-config', (r) =>
+      r.fulfill({ json: { enabled: true, authority: 'https://id.invalid', clientId: 'mikronet' } }));
+    // Runs after the fixture's script, which seeds the admin token on every load
+    await page.addInitScript(() => localStorage.removeItem('test_jwt_token'));
+  });
+
+  test('the menu is empty and only sign-in is offered', async ({ page }) => {
+    await page.goto('/devices');
+    await expect(page.getByText('Sign in to access the network dashboard.')).toBeVisible();
+    await expect(page.getByRole('navigation').getByRole('link')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Sign In' }).first()).toBeVisible();
+  });
+});

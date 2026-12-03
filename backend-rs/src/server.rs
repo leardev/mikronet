@@ -1,12 +1,12 @@
 //! Startup (Program.cs): configuration, migrations, background services, HTTP pipeline.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::{ConnectInfo, Request, State, WebSocketUpgrade};
-use axum::http::{HeaderName, HeaderValue, Method, StatusCode};
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -29,6 +29,9 @@ pub async fn run() -> anyhow::Result<()> {
 
     let config = Config::from_env();
     tracing::info!("Starting MikroNet (Rust) on {}", config.listen);
+    if config.is_test_mode() {
+        tracing::warn!("TEST_JWT_KEY is set: anyone can get an admin token from /api/v1/auth/test-token. Never use this outside tests.");
+    }
 
     // Signature files (traffic classification + icon domains)
     let signatures = match std::env::var("APP_SIGNATURES_PATH").ok().and_then(|p| std::fs::read_to_string(p).ok()) {
@@ -113,7 +116,27 @@ async fn security_headers(req: Request, next: Next) -> Response {
         HeaderName::from_static("permissions-policy"),
         HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
     );
+    // Nothing the API returns is a page; opened directly, it must not run scripts (icons are third-party files)
+    h.insert(
+        HeaderName::from_static("content-security-policy"),
+        HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox"),
+    );
+    // Device and client data stays out of browser and proxy caches; icons set their own lifetime
+    h.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
     res
+}
+
+/// The address the request came from: the peer, or what a trusted proxy reports in `X-Real-IP`.
+/// From anyone else the header is ignored, since a client could use it to forge audit entries and
+/// dodge the rate limit.
+pub fn client_ip(ctx: &AppCtx, req: &Request) -> Option<IpAddr> {
+    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>()?.0.ip().to_canonical();
+    if ctx.config.trusted_proxies.iter().any(|n| n.contains(&peer))
+        && let Some(ip) = req.headers().get("x-real-ip").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<IpAddr>().ok())
+    {
+        return Some(ip.to_canonical());
+    }
+    Some(peer)
 }
 
 /// Global fixed-window limiter: 600 requests per minute per client IP (off in test mode).
@@ -126,12 +149,12 @@ async fn rate_limit(State(ctx): State<AppCtx>, req: Request, next: Next) -> Resp
     if ctx.config.is_test_mode() {
         return next.run(req).await;
     }
-    let ip = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|c| c.0.ip().to_string())
-        .unwrap_or_else(|| "unknown".into());
+    let ip = client_ip(&ctx, &req).map(|ip| ip.to_string()).unwrap_or_else(|| "unknown".into());
     {
+        // Forget callers whose window is over, so the table cannot grow without bound
+        if ctx.ext.rate_limiter.windows.len() > 10_000 {
+            ctx.ext.rate_limiter.windows.retain(|_, w| w.0.elapsed() < Duration::from_secs(60));
+        }
         let mut e = ctx.ext.rate_limiter.windows.entry(ip).or_insert((Instant::now(), 0));
         if e.0.elapsed() >= Duration::from_secs(60) {
             *e = (Instant::now(), 0);
@@ -157,7 +180,7 @@ pub fn build_router(state: AppCtx) -> Router {
         .route("/hubs/network/negotiate", post(crate::hub::negotiate))
         .route(
             "/hubs/network",
-            get(|State(ctx): State<AppCtx>, ws: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>| async move {
+            get(|State(ctx): State<AppCtx>, _v: crate::auth::Viewer, ws: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>| async move {
                 crate::hub::connect(ctx.hub.clone(), ws.ok()).await
             }),
         );

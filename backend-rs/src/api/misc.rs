@@ -11,8 +11,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::api::query::Window;
-use crate::api::{Body, Q};
-use crate::auth::Viewer;
+use crate::api::{Body, Q, audit};
+use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, created, no_content, ok};
 use crate::models::{MonitoredHost, Ts};
 use crate::services::routeros_version;
@@ -108,7 +108,7 @@ struct HostCreate {
     sort_order: i32,
 }
 
-async fn create_host(State(ctx): State<AppCtx>, _v: Viewer, Body(d): Body<HostCreate>) -> ApiResult<Response> {
+async fn create_host(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<HostCreate>) -> ApiResult<Response> {
     let id = Uuid::new_v4();
     sqlx::query(r#"INSERT INTO "MonitoredHosts" ("Id","Label","Host","Enabled","SortOrder") VALUES ($1,$2,$3,true,$4)"#)
         .bind(id)
@@ -117,14 +117,16 @@ async fn create_host(State(ctx): State<AppCtx>, _v: Viewer, Body(d): Body<HostCr
         .bind(d.sort_order)
         .execute(&ctx.db)
         .await?;
+    audit(&ctx, &user, "Create", "MonitoredHost", Some(id.to_string()), Some(format!("Created latency target '{}'", d.host))).await?;
     created(MonitoredHostDto { id, label: d.label, host: d.host, enabled: true, sort_order: d.sort_order, latest_latency_ms: None })
 }
 
-async fn delete_host(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<Uuid>) -> ApiResult<Response> {
+async fn delete_host(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uuid>) -> ApiResult<Response> {
     let n = sqlx::query(r#"DELETE FROM "MonitoredHosts" WHERE "Id" = $1"#).bind(id).execute(&ctx.db).await?.rows_affected();
     if n == 0 {
         return Err(ApiError::NotFound);
     }
+    audit(&ctx, &user, "Delete", "MonitoredHost", Some(id.to_string()), Some("Deleted latency target".into())).await?;
     no_content()
 }
 

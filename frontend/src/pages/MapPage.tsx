@@ -524,8 +524,8 @@ export function MapPage() {
                 height={globeHeight}
                 backgroundColor="rgba(0,0,0,0)"
                 globeImageUrl={theme === 'light'
-                  ? '//unpkg.com/three-globe/example/img/earth-day.jpg'
-                  : '//unpkg.com/three-globe/example/img/earth-night.jpg'}
+                  ? 'https://unpkg.com/three-globe/example/img/earth-day.jpg'
+                  : 'https://unpkg.com/three-globe/example/img/earth-night.jpg'}
                 showAtmosphere={true}
                 atmosphereColor={themeColor('--color-primary', '#3b82f6')}
                 atmosphereAltitude={0.15}

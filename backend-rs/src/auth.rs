@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use axum::extract::{FromRequestParts, Request, State};
 use axum::http::request::Parts;
+use axum::http::{HeaderMap, Uri, header};
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use parking_lot::RwLock;
 use serde_json::Value;
@@ -131,10 +132,9 @@ async fn validate_token(ctx: &AppCtx, token: &str, settings: &HashMap<String, St
         let secret = DecodingKey::from_secret(&padded_test_key(k)).ok()?;
         return decode::<Value>(token, &secret, &v).ok().map(|d| d.claims);
     }
-    if !(oidc_enabled && authority.is_some()) {
-        return None;
-    }
-    let authority = authority.unwrap();
+    // Without a client id the audience cannot be checked, and any token the provider issued (for any
+    // other application) would be accepted
+    let (true, Some(authority), Some(client_id)) = (oidc_enabled, authority, client_id) else { return None };
     for force in [false, true] {
         let keys = ctx.jwks.keys(&ctx.http, authority, force).await.ok()?;
         let candidates: Vec<_> = keys
@@ -147,10 +147,7 @@ async fn validate_token(ctx: &AppCtx, token: &str, settings: &HashMap<String, St
         for (_, dk, _) in candidates {
             let mut v = Validation::new(header.alg);
             v.set_issuer(&[authority.as_str()]);
-            match client_id {
-                Some(c) => v.set_audience(&[c.as_str()]),
-                None => v.validate_aud = false,
-            }
+            v.set_audience(&[client_id.as_str()]);
             v.leeway = 300;
             if let Ok(d) = decode::<Value>(token, dk, &v) {
                 return Some(d.claims);
@@ -196,26 +193,59 @@ fn principal_from_claims(claims: &Value, settings: &HashMap<String, String>) -> 
     Principal { authenticated: true, name, roles, remote_ip: None }
 }
 
-/// Middleware: authenticates the request and stores a [`Principal`] in the extensions.
-pub async fn authenticate(State(ctx): State<AppCtx>, mut req: Request, next: Next) -> Response {
-    let remote_ip = req
-        .extensions()
-        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-        .map(|c| match c.0.ip() {
-            std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map(|v4| v4.to_string()).unwrap_or_else(|| v6.to_string()),
-            ip => ip.to_string(),
-        });
-    let token = req
+/// Whether a browser sent this request on behalf of another website. Only matters in bootstrap mode, where
+/// requests carry no token a foreign site would have to know: without this check any page an administrator
+/// visits could change the configuration (form posts and WebSockets are not stopped by CORS).
+fn is_cross_site(headers: &HeaderMap, allowed_origins: &[String]) -> bool {
+    let text = |n: &str| headers.get(n).and_then(|v| v.to_str().ok());
+    let origin = text("origin");
+    if origin.is_some_and(|o| allowed_origins.iter().any(|a| a.trim_end_matches('/').eq_ignore_ascii_case(o))) {
+        return false;
+    }
+    // Browsers send this on https and localhost, and it is right behind proxies that rewrite Host too
+    if let Some(site) = text("sec-fetch-site") {
+        return !matches!(site, "same-origin" | "none");
+    }
+    let Some(origin) = origin else { return false };
+    // Ports are left out: nginx's $host drops them
+    let host_of = |u: &str| u.parse::<Uri>().ok().and_then(|u| u.host().map(str::to_ascii_lowercase));
+    let from = host_of(origin);
+    from.is_none() || from != text(header::HOST.as_str()).and_then(host_of)
+}
+
+/// The bearer token of the Authorization header. Browsers cannot set headers on WebSockets, so the hub
+/// also takes SignalR's `access_token` query parameter; no other path does, since URLs end up in logs.
+fn bearer_token(req: &Request) -> Option<String> {
+    let from_header = req
         .headers()
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
         .map(|t| t.trim().to_string());
+    let from_query = || {
+        (req.uri().path() == crate::hub::PATH)
+            .then(|| req.uri().query()?.split('&').find_map(|kv| kv.strip_prefix("access_token=")))
+            .flatten()
+            .and_then(|t| urlencoding::decode(t).ok().map(|t| t.into_owned()))
+    };
+    from_header.or_else(from_query).filter(|t| !t.is_empty())
+}
+
+/// Middleware: authenticates the request and stores a [`Principal`] in the extensions.
+///
+/// Fails closed: when the settings cannot be read, it is unknown whether authentication is on, so the
+/// request is refused instead of being treated as bootstrap mode (which grants the admin role).
+pub async fn authenticate(State(ctx): State<AppCtx>, mut req: Request, next: Next) -> Response {
+    let remote_ip = crate::server::client_ip(&ctx, &req).map(|ip| ip.to_string());
+    let token = bearer_token(&req);
 
     let mut principal = Principal::default();
     let mut settings: Option<HashMap<String, String>> = None;
-    if let Some(t) = token.filter(|t| !t.is_empty()) {
-        let s = oidc_settings(&ctx.db).await.unwrap_or_default();
+    if let Some(t) = token {
+        let s = match oidc_settings(&ctx.db).await {
+            Ok(s) => s,
+            Err(e) => return ApiError::Internal(e.context("reading the authentication settings")).into_response(),
+        };
         if let Some(claims) = validate_token(&ctx, &t, &s).await {
             principal = principal_from_claims(&claims, &s);
         }
@@ -224,9 +254,12 @@ pub async fn authenticate(State(ctx): State<AppCtx>, mut req: Request, next: Nex
     if !principal.authenticated && ctx.config.test_jwt_key.as_deref().unwrap_or("").is_empty() {
         let enabled = match &settings {
             Some(s) => s.get("oidc.enabled").cloned(),
-            None => crate::services::settings::get(&ctx.db, "oidc.enabled").await.ok().flatten(),
+            None => match crate::services::settings::get(&ctx.db, "oidc.enabled").await {
+                Ok(v) => v,
+                Err(e) => return ApiError::Internal(e.context("reading the authentication settings")).into_response(),
+            },
         };
-        if enabled.as_deref() != Some("true") {
+        if enabled.as_deref() != Some("true") && !is_cross_site(req.headers(), &ctx.config.cors_origins) {
             principal = Principal {
                 authenticated: true,
                 name: Some("bootstrap-user".into()),
@@ -283,5 +316,37 @@ impl<S: Send + Sync> FromRequestParts<S> for Admin {
             return Err(ApiError::Forbidden);
         }
         Ok(Admin(p))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cross_site(h: &[(&'static str, &str)]) -> bool {
+        let mut m = HeaderMap::new();
+        for (k, v) in h {
+            m.insert(*k, v.parse().unwrap());
+        }
+        is_cross_site(&m, &["http://localhost:5173".to_string()])
+    }
+
+    #[test]
+    fn cross_site_requests_are_recognised() {
+        // Scripts and other non-browser clients send neither header
+        assert!(!cross_site(&[("host", "10.0.0.5")]));
+        // The app itself, with and without the port nginx drops
+        assert!(!cross_site(&[("host", "10.0.0.5"), ("origin", "http://10.0.0.5:8080")]));
+        assert!(!cross_site(&[("host", "nas.lan:8080"), ("origin", "http://nas.lan:8080")]));
+        assert!(!cross_site(&[("host", "[fd00::1]:8080"), ("origin", "http://[fd00::1]:8080")]));
+        // A proxy that rewrites Host: the browser's own verdict counts
+        assert!(!cross_site(&[("host", "backend"), ("origin", "https://net.example.com"), ("sec-fetch-site", "same-origin")]));
+        // Configured origins
+        assert!(!cross_site(&[("host", "backend:8080"), ("origin", "http://localhost:5173"), ("sec-fetch-site", "cross-site")]));
+
+        assert!(cross_site(&[("host", "10.0.0.5"), ("origin", "https://evil.example")]));
+        assert!(cross_site(&[("host", "10.0.0.5"), ("origin", "null")]));
+        assert!(cross_site(&[("host", "localhost"), ("origin", "https://evil.example"), ("sec-fetch-site", "cross-site")]));
+        assert!(cross_site(&[("host", "localhost"), ("sec-fetch-site", "cross-site")]));
     }
 }

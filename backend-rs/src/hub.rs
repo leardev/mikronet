@@ -10,6 +10,9 @@ use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
+/// The hub's WebSocket endpoint.
+pub const PATH: &str = "/hubs/network";
+
 const RS: char = '\u{1e}';
 
 #[derive(Clone)]
@@ -65,7 +68,7 @@ impl Hub {
 }
 
 /// POST /hubs/network/negotiate
-pub async fn negotiate() -> Response {
+pub async fn negotiate(_v: crate::auth::Viewer) -> Response {
     let id = uuid::Uuid::new_v4().simple().to_string();
     let token = uuid::Uuid::new_v4().simple().to_string();
     axum::Json(json!({

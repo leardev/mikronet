@@ -208,15 +208,20 @@ async fn get_settings(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Respons
     ok(masked)
 }
 
-async fn update_settings(State(ctx): State<AppCtx>, _a: Admin, Body(s): Body<HashMap<String, String>>) -> ApiResult<Response> {
+async fn update_settings(State(ctx): State<AppCtx>, Admin(user): Admin, Body(s): Body<HashMap<String, String>>) -> ApiResult<Response> {
     let mut tx = ctx.db.begin().await?;
+    let mut keys = vec![];
     for (k, v) in s {
         if !k.starts_with("alert.") || v == "***" {
             continue;
         }
         settings::upsert(&mut *tx, &k, &v).await?;
+        keys.push(k);
     }
     tx.commit().await?;
+    keys.sort();
+    // Names only: the values include passwords and tokens
+    audit(&ctx, &user, "Update", "AlertSettings", None, Some(format!("Updated {}", keys.join(", ")))).await?;
     no_content()
 }
 

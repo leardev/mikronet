@@ -22,6 +22,7 @@ import { LivePauseButton } from '../components/LivePauseButton';
 import { useLivePaused } from '../hooks/useLivePause';
 import { useUrlState, useUrlNumberState, useDetailSelection } from '../hooks/useUrlState';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useAuth } from '../hooks/useAuth';
 import { MobileList, MobileListRow, MobileSortBar, MobileFilters, Facts } from '../components/MobileList';
 import { getDomainCategory } from '../domainCategories';
 import styles from './ClientsPage.module.css';
@@ -384,6 +385,7 @@ function DestCardSkeletons({ count }: { count: number }) {
 function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expanded, onToggleExpand }: { client: ClientDto; onClose: () => void; onSaved: () => void; hours: number; externalOnly: boolean; expanded: boolean; onToggleExpand: () => void }) {
   const name = client.displayName || client.hostname || client.macAddress;
   const macTailValue = macTail(client.macAddress);
+  const isAdmin = useAuth().role === 'admin';
   const [editName, setEditName] = useState(client.displayName ?? '');
   const [editIcon, setEditIcon] = useState(effectiveIcon(client));
   const [activeTab, setActiveTab] = useUrlState<DetailTab>('tab', 'overview');
@@ -640,7 +642,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
             </div>
           )}
 
-          <div className={styles.detailSectionEdit}>
+          {isAdmin && <div className={styles.detailSectionEdit}>
             <div className={styles.editSectionTitle}>Edit</div>
             <div className={styles.editField}>
               <label className={styles.editLabel}>Display Name</label>
@@ -675,7 +677,7 @@ function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnly, expa
             >
               {updateMut.isPending ? 'Saving...' : 'Save'}
             </Button>
-          </div>
+          </div>}
         </>
       )}
 

@@ -128,7 +128,15 @@ fn enc(s: &str) -> String {
 
 impl UnifiApi {
     pub fn new() -> Self {
-        let b = || reqwest::Client::builder().timeout(Duration::from_secs(10));
+        // reqwest drops Authorization when a redirect leaves the host, but not X-API-Key
+        let same_host = || {
+            reqwest::redirect::Policy::custom(|a| {
+                let (to, from) = (a.url(), a.previous().last());
+                let safe = from.is_some_and(|f| f.host_str() == to.host_str() && !(f.scheme() == "https" && to.scheme() != "https"));
+                if a.previous().len() > 5 || !safe { a.stop() } else { a.follow() }
+            })
+        };
+        let b = || reqwest::Client::builder().timeout(Duration::from_secs(10)).redirect(same_host());
         UnifiApi {
             client: b().build().unwrap_or_default(),
             insecure: b().danger_accept_invalid_certs(true).build().unwrap_or_default(),

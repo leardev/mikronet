@@ -71,6 +71,50 @@ test.describe('API authorization by role', () => {
   });
 });
 
+test.describe('hardening', () => {
+  test('viewers cannot change devices or clients', async ({ request, authHeaders }) => {
+    const headers = await authHeaders('viewer');
+    const devices = await (await request.get('/api/v1/devices', { headers })).json();
+    const path = `/api/v1/devices/${devices[0].id}`;
+    expect((await request.put(path, { headers, data: { host: '203.0.113.1' } })).status()).toBe(403);
+    expect((await request.delete(path, { headers })).status()).toBe(403);
+    expect((await request.delete('/api/v1/clients', { headers })).status()).toBe(403);
+  });
+
+  test('Cloudflare settings and the live-updates hub need a signed-in user', async ({ request, authHeaders }) => {
+    expect((await request.get('/api/v1/cloudflare/config')).status()).toBe(401);
+    expect((await request.put('/api/v1/cloudflare/config', { data: { accountId: 'a', apiToken: 'b' } })).status()).toBe(401);
+    expect((await request.post('/hubs/network/negotiate')).status()).toBe(401);
+    expect((await request.post('/hubs/network/negotiate', { headers: await authHeaders('viewer') })).status()).toBe(200);
+  });
+
+  test('the app is served with security headers', async ({ request }) => {
+    for (const path of ['/', '/clients', '/sw.js', '/version.json']) {
+      const headers = (await request.get(path)).headers();
+      expect(headers['content-security-policy'], path).toContain("script-src 'self'");
+      expect(headers['x-content-type-options'], path).toBe('nosniff');
+    }
+  });
+
+  test('live updates connect with the signed-in token', async ({ page }) => {
+    const socket = page.waitForEvent('websocket', (ws) => ws.url().includes('/hubs/network'));
+    await page.reload();
+    // The hub answers the handshake with an empty object once the user is accepted
+    await (await socket).waitForEvent('framereceived', (f) => String(f.payload).startsWith('{}'));
+  });
+
+  test('no page breaks the content security policy', async ({ page }) => {
+    const violations: string[] = [];
+    page.on('console', (m) => { if (/Content Security Policy/i.test(m.text())) violations.push(`${page.url()}: ${m.text()}`); });
+    for (const path of ['/', '/devices', '/clients', '/traffic', '/connections', '/security', '/incidents', '/map', '/topology', '/dns', '/watchdog', '/logs', '/reports', '/settings']) {
+      await page.goto(path);
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await page.waitForTimeout(1500);
+    }
+    expect(violations).toEqual([]);
+  });
+});
+
 test.describe('navigation by role', () => {
   test('admin sees Settings in nav', async ({ page }) => {
     await navigateTo(page, '/');

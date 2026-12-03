@@ -102,7 +102,7 @@ export function Layout() {
   const newVersionAvailable = useNewVersionAvailable();
 
   // Real-time updates via SignalR
-  useSignalR();
+  useSignalR(authenticated && !authLoading);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === '1');
   const [mobileOpen, setMobileOpen] = useState(false);
   // Avatar URL for the email it was computed from, so a stale one is never shown for another account
@@ -120,8 +120,13 @@ export function Layout() {
 
   const isAdmin = role === 'admin';
   const { isEnabled } = useModules();
-  const pages = ALL_NAV_ITEMS.filter((item) =>
-    (!item.adminOnly || isAdmin) && (!item.module || isEnabled(item.module) === true));
+  // No polling before sign-in: the requests would only be rejected
+  const authReady = !authLoading && (!authEnabled || authenticated);
+  // Signed out, or signed in without a role (in neither the admin nor the viewer groups): every page
+  // would only be refused, so the menu is empty and the main area asks to sign in
+  const canBrowse = authReady && role !== 'none';
+  const pages = canBrowse ? ALL_NAV_ITEMS.filter((item) =>
+    (!item.adminOnly || isAdmin) && (!item.module || isEnabled(item.module) === true)) : [];
   const NAV_ITEMS = groupTraffic(pages);
 
   // Mobile bottom bar: the preferred sections that are enabled, topped up from the rest in menu order
@@ -134,8 +139,6 @@ export function Layout() {
   const openPalette = useCallback(() => setPaletteOpen(true), []);
   usePaletteShortcut(openPalette);
 
-  // No polling before sign-in: the requests would only be rejected
-  const authReady = !authLoading && (!authEnabled || authenticated);
   const badges = useNavBadges(authReady, isEnabled('security') === true);
 
   const contentRef = useRef<HTMLElement>(null);
@@ -380,6 +383,18 @@ export function Layout() {
                 <MdiIcon path={mdiLogin} size={18} />
                 <span>Sign In</span>
               </button>
+            </div>
+          ) : !canBrowse ? (
+            <div className={styles.loginPrompt}>
+              <AppLogo size={56} />
+              <h2>{instanceName}</h2>
+              <p>{username ? `${username} has` : 'You have'} no access. Ask an administrator to add you to the viewer or admin group.</p>
+              {authEnabled && (
+                <button className={styles.loginBtn} onClick={signOut}>
+                  <MdiIcon path={mdiLogout} size={18} />
+                  <span>Sign Out</span>
+                </button>
+              )}
             </div>
           ) : (
             <Outlet />

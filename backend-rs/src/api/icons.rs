@@ -18,7 +18,7 @@ use serde_json::json;
 
 use crate::auth::Admin;
 use crate::error::{ApiResult, ok};
-use crate::services::net::ICON_FETCH_GATE;
+use crate::services::net::{ICON_FETCH_GATE, is_public_ip};
 use crate::state::AppCtx;
 
 pub fn routes() -> Router<AppCtx> {
@@ -56,8 +56,64 @@ static NOISE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(inc|corp|co|ltd|llc|gmbh|ag|sa|srl|bv|pty|plc|group|holding|solutions|technology|technologies|electronics|electric|communication|communications|networks|systems|industries|industrial|precision|international|company|server|computing|computer|semiconductor|devices|digital)\b").unwrap()
 });
 static EMBEDDED_IP_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{1,3}[-.]\d{1,3}[-.]\d{1,3}[-.]\d{1,3}").unwrap());
-static HTTP: LazyLock<reqwest::Client> =
-    LazyLock::new(|| reqwest::Client::builder().timeout(StdDuration::from_secs(5)).pool_max_idle_per_host(1).build().unwrap_or_default());
+/// These endpoints are open (an `<img>` cannot send a token) and fetch from whatever domain is named, so the
+/// client only ever connects to public addresses: names are checked after resolving them, which also covers
+/// redirects and DNS rebinding, and addresses in URLs are refused.
+static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(StdDuration::from_secs(5))
+        .pool_max_idle_per_host(1)
+        .dns_resolver(PublicDns)
+        .redirect(reqwest::redirect::Policy::custom(|a| {
+            if a.previous().len() > 5 || !is_fetchable(a.url()) { a.stop() } else { a.follow() }
+        }))
+        .build()
+        .expect("icon HTTP client")
+});
+
+/// Resolves names to their public addresses only.
+#[derive(Clone)]
+struct PublicDns;
+
+impl reqwest::dns::Resolve for PublicDns {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
+            let public: Vec<std::net::SocketAddr> = found.filter(|a| is_public_ip(&a.ip())).collect();
+            if public.is_empty() {
+                return Err(format!("{} has no public address", name.as_str()).into());
+            }
+            Ok(Box::new(public.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// HTTPS to a host name on the default port. Addresses (also the short forms like "127.1", which URL parsing
+/// expands) never reach the resolver above.
+fn is_fetchable(url: &reqwest::Url) -> bool {
+    url.scheme() == "https" && url.domain().is_some() && url.port().is_none()
+}
+
+/// Larger than any sensible favicon.
+const MAX_ICON_BYTES: usize = 512 * 1024;
+
+/// The media type to serve an icon with, or `None` for anything but an image: it comes from a third party
+/// and is served from our own origin, where an HTML page could act as the signed-in user.
+fn icon_type(content_type: &str) -> Option<String> {
+    let ct = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+    ct.starts_with("image/").then_some(ct)
+}
+
+async fn read_limited(mut r: reqwest::Response) -> Option<Vec<u8>> {
+    let mut out = vec![];
+    while let Some(chunk) = r.chunk().await.ok()? {
+        if out.len() + chunk.len() > MAX_ICON_BYTES {
+            return None;
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Some(out)
+}
 
 const NO_WEBSITE_SUFFIXES: &[&str] = &[
     ".loc", ".local", ".lan", ".internal", ".int", ".home", ".home.arpa", ".localdomain", ".arpa", ".invalid", ".compute.amazonaws.com",
@@ -169,7 +225,8 @@ async fn fetch_favicon(ctx: &AppCtx, domain: &str) -> Option<CachedIcon> {
             .flatten();
     if let Some((data, ct, exp)) = row {
         let now = Utc::now();
-        if exp > now {
+        // Rows cached before only images were accepted are fetched again
+        if exp > now && (data.is_empty() || icon_type(&ct).is_some()) {
             if data.is_empty() {
                 ctx.ext.cache.set(key, CachedIcon::missing(), (exp - now).to_std().unwrap_or_default());
                 return None;
@@ -218,22 +275,20 @@ async fn fetch_upstream(ctx: &AppCtx, domain: &str, key: &str) -> Option<CachedI
         if name == "direct" && !might_serve_own_favicon(domain) {
             continue;
         }
+        if !url.parse().is_ok_and(|u| is_fetchable(&u)) {
+            continue;
+        }
         let Ok(resp) = HTTP.get(&url).send().await else { continue };
         answered = true;
         if !resp.status().is_success() {
             continue;
         }
-        let ct = resp
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .map(|v| v.split(';').next().unwrap_or(v).trim().to_string())
-            .unwrap_or_else(|| "image/png".into());
-        let Ok(bytes) = resp.bytes().await else { continue };
+        let Some(ct) = icon_type(resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("image/png")) else { continue };
+        let Some(bytes) = read_limited(resp).await else { continue };
         if bytes.is_empty() || (check_default && is_default(&bytes)) {
             continue;
         }
-        let icon = CachedIcon { data: Arc::new(bytes.to_vec()), content_type: ct };
+        let icon = CachedIcon { data: Arc::new(bytes), content_type: ct };
         ctx.ext.cache.set(key, icon.clone(), StdDuration::from_secs(86400));
         upsert_db(ctx, key, &icon.data, &icon.content_type, false).await;
         return Some(icon);
@@ -283,6 +338,33 @@ async fn cache_stats(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_images_are_served() {
+        assert_eq!(icon_type("image/svg+xml; charset=utf-8").as_deref(), Some("image/svg+xml"));
+        assert_eq!(icon_type("Image/X-Icon").as_deref(), Some("image/x-icon"));
+        for ct in ["text/html", "text/html; x=image/png", "application/javascript", ""] {
+            assert_eq!(icon_type(ct), None, "{ct}");
+        }
+    }
+
+    #[test]
+    fn only_https_host_names_are_fetched() {
+        let ok = |u: &str| is_fetchable(&u.parse().unwrap());
+        assert!(ok("https://github.com/favicon.ico"));
+        for u in [
+            "http://github.com/favicon.ico", "https://127.0.0.1/favicon.ico", "https://127.1/favicon.ico", "https://0x7f.1/favicon.ico",
+            "https://2130706433/favicon.ico", "https://[::1]/favicon.ico", "https://github.com:8443/favicon.ico",
+        ] {
+            assert!(!ok(u), "{u}");
+        }
+    }
+
+    #[tokio::test]
+    async fn names_of_internal_hosts_do_not_resolve() {
+        use reqwest::dns::Resolve;
+        assert!(PublicDns.resolve("localhost".parse().unwrap()).await.is_err());
+    }
 
     #[test]
     fn might_serve_own_favicon_skips_infrastructure_hostnames() {

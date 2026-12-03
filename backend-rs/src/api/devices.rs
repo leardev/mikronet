@@ -170,7 +170,7 @@ fn trimmed(v: Option<String>) -> Option<String> {
     v.filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string())
 }
 
-async fn create(State(ctx): State<AppCtx>, Viewer(user): Viewer, Body(dto): Body<DeviceCreateDto>) -> ApiResult<Response> {
+async fn create(State(ctx): State<AppCtx>, Admin(user): Admin, Body(dto): Body<DeviceCreateDto>) -> ApiResult<Response> {
     let Some(dt) = parse_device_type(&dto.device_type) else {
         return Err(field_error("deviceType", &format!("Invalid device type: {}", dto.device_type)));
     };
@@ -264,7 +264,7 @@ struct DeviceUpdateDto {
     forget_pin: bool,
 }
 
-async fn update(State(ctx): State<AppCtx>, Viewer(user): Viewer, Path(id): Path<Uuid>, Body(dto): Body<DeviceUpdateDto>) -> ApiResult<Response> {
+async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uuid>, Body(dto): Body<DeviceUpdateDto>) -> ApiResult<Response> {
     let Some(mut d) = load_device(&ctx, id).await? else { return Err(ApiError::NotFound) };
     let before = (d.host.clone(), d.port, d.username.clone(), d.encrypted_password.clone(), TlsSettings::for_device(&d));
     if dto.use_tls.is_some() || dto.tls_verify_mode.is_some() || dto.tls_ca_certificate.is_some() {
@@ -403,7 +403,8 @@ struct ProbeDto {
     tls_ca_certificate: Option<String>,
 }
 
-async fn probe_interface_lists(_v: Viewer, Body(d): Body<ProbeDto>) -> ApiResult<Response> {
+async fn probe_interface_lists(_a: Admin, Body(d): Body<ProbeDto>) -> ApiResult<Response> {
+    validate_basics("x", &d.host, d.port)?;
     let (mode, ca) = tls_verify_input(d.tls_verify_mode.as_deref(), d.tls_ca_certificate.as_deref())?;
     let tls = TlsSettings::new(d.use_tls, mode, None, ca.as_deref());
     ok(list_interface_lists(&d.host, d.port, &d.username, &d.password, &tls).await.unwrap_or_default())
@@ -567,18 +568,17 @@ async fn tls_trust(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path
     no_content()
 }
 
-async fn reset_clients(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<Uuid>) -> ApiResult<Response> {
-    if load_device(&ctx, id).await?.is_none() {
-        return Err(ApiError::NotFound);
-    }
+async fn reset_clients(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    let Some(d) = load_device(&ctx, id).await? else { return Err(ApiError::NotFound) };
     sqlx::query(r#"DELETE FROM "ArpEntries" WHERE "DeviceId" = $1"#).bind(id).execute(&ctx.db).await?;
     sqlx::query(r#"UPDATE "Clients" SET "IsConnected" = false, "TxRate" = 0, "RxRate" = 0 WHERE "Source" IN ('Mikrotik','Multiple')"#)
         .execute(&ctx.db)
         .await?;
+    audit(&ctx, &user, "ResetClients", "Device", Some(id.to_string()), Some(format!("Reset the clients of '{}'", d.name))).await?;
     no_content()
 }
 
-async fn delete(State(ctx): State<AppCtx>, Viewer(user): Viewer, Path(id): Path<Uuid>) -> ApiResult<Response> {
+async fn delete(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uuid>) -> ApiResult<Response> {
     let Some(name) = sqlx::query_scalar::<_, String>(r#"DELETE FROM "Devices" WHERE "Id" = $1 RETURNING "Name""#)
         .bind(id)
         .fetch_optional(&ctx.db)

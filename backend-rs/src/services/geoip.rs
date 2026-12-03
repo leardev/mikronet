@@ -160,8 +160,9 @@ async fn try_download(geo: &GeoIpService, token: Option<&str>) {
         let host = if i == 0 { "v6.ipinfo.io" } else { "ipinfo.io" };
         tracing::info!("Downloading IPinfo Lite MMDB from {host}...");
         let res: anyhow::Result<()> = async {
-            let resp = http.get(url).send().await?.error_for_status()?;
-            let bytes = resp.bytes().await?;
+            // The URL contains the token
+            let resp = http.get(url).send().await.and_then(|r| r.error_for_status()).map_err(reqwest::Error::without_url)?;
+            let bytes = resp.bytes().await.map_err(reqwest::Error::without_url)?;
             let tmp = path.with_extension("mmdb.tmp");
             tokio::fs::write(&tmp, &bytes).await?;
             tokio::fs::rename(&tmp, &path).await?;

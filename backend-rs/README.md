@@ -55,6 +55,7 @@ variable names are the ones the .NET backend used, so existing `.env` files and 
 | `Ids__RulesFile` | optional IDS rule overrides (JSONC), hot-reloaded |
 | `TEST_JWT_KEY` / `TestJwtKey` | enables HS256 test tokens (`POST /api/v1/auth/test-token`) and turns off the rate limiter |
 | `CORS_ORIGIN`, `Cors__Origins__N` | allowed CORS origins |
+| `TRUSTED_PROXIES` | networks or addresses whose `X-Real-IP` header is used as the client address (rate limit, audit log); default none |
 | `SEED_DEMO_DATA=true` | seed demo data into an empty DB (E2E tests) |
 | `DNS_SYSLOG_PORT` | UDP port for RouterOS DNS syslog (default 5353) |
 | `LISTEN_ADDR` / `ASPNETCORE_URLS` | listen address (default `0.0.0.0:8080`) |
@@ -120,6 +121,10 @@ databases, key rings and API clients carried over from it.
 - **Data Protection**: AES-256-CBC + HMAC-SHA256 with the SP800-108 KDF and the purpose chain
   `MikrotikNetwork` → `MikrotikNetwork.Credentials.v1`, so passwords encrypted by the .NET backend
   still decrypt.
-- **Behaviour kept as-is**: the Cloudflare endpoints are unauthenticated, as in .NET. Some LINQ
+- **Stricter than .NET**: viewers only read; the Cloudflare endpoints and the hub need a signed-in user (the
+  hub also takes `?access_token=`); OIDC needs a client id, which is the expected audience; in bootstrap
+  mode, browser requests from other websites get no role (allow origins with `CORS_ORIGIN`);
+  `GET /unifi/sites` no longer takes a key in the URL (use `POST`).
+- **Behaviour kept as-is**: some LINQ
   queries are now hand-written SQL with the same semantics. Where .NET's result depended on an
   unspecified tie order ("latest source IP"), Rust breaks ties by newest row id.

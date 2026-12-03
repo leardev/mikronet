@@ -18,6 +18,9 @@ Edit `.env` and set your values:
 | `POSTGRES_USER`     | No       | PostgreSQL user (default: `postgres`)                 |
 | `POSTGRES_DB`       | No       | Database name (default: `mikrotik_network`)           |
 | `POSTGRES_PORT`     | No       | Host port for PostgreSQL (default: `5432`)            |
+| `POSTGRES_BIND`     | No       | Address PostgreSQL is published on (default: `127.0.0.1`) |
+| `BACKEND_BIND`      | No       | Address the API port 5130 is published on (default: `127.0.0.1`) |
+| `TRUSTED_PROXIES`   | No       | Networks whose `X-Real-IP` the backend believes (default: `172.16.0.0/12`, Docker's bridge range) |
 | `IPINFO_TOKEN`      | No       | Free token from [ipinfo.io](https://ipinfo.io/signup) for GeoIP lookups |
 
 ### 2. Run with Docker Compose
@@ -35,6 +38,9 @@ This starts three containers:
 | **postgres** | 5432  | TimescaleDB (PG 18)     |
 
 Open **http://localhost:8080** in your browser.
+
+> **Security:** until OIDC is enabled (Settings → Authentication), everyone who can reach the app is an
+> administrator. Keep it on a trusted network until then, and serve it over HTTPS.
 
 ### 3. Add a Mikrotik Device
 

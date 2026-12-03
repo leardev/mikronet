@@ -65,6 +65,11 @@ interface AuthStatus {
   clientId: string | null;
 }
 
+/** Drops the service worker's offline copies of API data, so the next person on this browser can't read them. */
+function clearOfflineData() {
+  if ('caches' in window) caches.delete('mikronet-api-v1').catch(() => { /* nothing cached */ });
+}
+
 // Module-level singleton so StrictMode double-effects share one callback
 let pendingCallback: Promise<User> | null = null;
 
@@ -265,6 +270,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (userManager) {
       // Remove user from store first to prevent redirect loops
       await userManager.removeUser();
+      clearOfflineData();
       setUser(null);
       setState(s => ({ ...s, authenticated: false, username: null, fullName: null, email: null, role: 'none' }));
       try {
@@ -292,6 +298,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => onUnauthorized(() => {
     const { state: s, userManager: mgr, reinitialize: reinit } = latest.current;
     if (s.loading || !s.authenticated) return;
+    clearOfflineData();
     if (mgr) {
       setState(prev => ({ ...prev, authEnabled: true, authenticated: false, role: 'none' }));
     } else {

@@ -2,14 +2,16 @@ import { useEffect, useRef, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useToast, type ToastType } from './useToast';
 import { isLivePaused } from './useLivePause';
+import { accessToken } from '../api';
 
 const ALERT_TOASTS: Record<string, ToastType> = { success: 'success', info: 'info', warning: 'warning', critical: 'error' };
 
 /**
  * Connects to the SignalR hub and invalidates React Query caches on events.
- * Falls back gracefully if the hub is unavailable.
+ * Falls back gracefully if the hub is unavailable. The hub needs a signed-in user, so nothing is
+ * connected until `enabled`.
  */
-export function useSignalR() {
+export function useSignalR(enabled: boolean) {
   const queryClient = useQueryClient();
   const { toast, info, error } = useToast();
   const connectionRef = useRef<{ stop: () => Promise<void> } | null>(null);
@@ -20,7 +22,7 @@ export function useSignalR() {
       // Dynamic import to avoid bundling @microsoft/signalr if not used
       const signalR = await import('@microsoft/signalr');
       const connection = new signalR.HubConnectionBuilder()
-        .withUrl('/hubs/network')
+        .withUrl('/hubs/network', { accessTokenFactory: accessToken })
         .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
         .build();
 
@@ -81,6 +83,7 @@ export function useSignalR() {
   }, [queryClient, toast, info, error]);
 
   useEffect(() => {
+    if (!enabled) return;
     mountedRef.current = true;
     connect();
 
@@ -88,5 +91,5 @@ export function useSignalR() {
       mountedRef.current = false;
       connectionRef.current?.stop().catch(() => {});
     };
-  }, [connect]);
+  }, [connect, enabled]);
 }

@@ -10,9 +10,26 @@ pub struct Config {
     pub ids_rules_file: Option<String>,
     pub test_jwt_key: Option<String>,
     pub cors_origins: Vec<String>,
+    /// Peers whose `X-Real-IP` header names the client (the nginx frontend).
+    pub trusted_proxies: Vec<ipnet::IpNet>,
     pub seed_demo_data: bool,
     pub dns_syslog_port: u16,
     pub disable_background: bool,
+}
+
+/// Comma-separated networks or single addresses; entries that are neither are reported and skipped.
+fn parse_networks(v: &str) -> Vec<ipnet::IpNet> {
+    v.split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .filter_map(|p| {
+            let net = p.parse::<ipnet::IpNet>().ok().or_else(|| p.parse::<std::net::IpAddr>().ok().map(Into::into));
+            if net.is_none() {
+                tracing::warn!("TRUSTED_PROXIES: '{p}' is not a network or address");
+            }
+            net
+        })
+        .collect()
 }
 
 fn env(k: &str) -> Option<String> {
@@ -45,6 +62,7 @@ impl Config {
             ids_rules_file: env("Ids__RulesFile"),
             test_jwt_key: env("TestJwtKey").or_else(|| env("TEST_JWT_KEY")),
             cors_origins: cors,
+            trusted_proxies: env("TRUSTED_PROXIES").map(|v| parse_networks(&v)).unwrap_or_default(),
             seed_demo_data: env("SEED_DEMO_DATA").is_some_and(|v| v.eq_ignore_ascii_case("true")),
             dns_syslog_port: env("DNS_SYSLOG_PORT").and_then(|p| p.parse().ok()).unwrap_or(5353),
             disable_background: env("DISABLE_BACKGROUND_SERVICES").is_some_and(|v| v.eq_ignore_ascii_case("true")),
