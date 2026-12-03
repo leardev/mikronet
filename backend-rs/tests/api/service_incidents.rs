@@ -212,3 +212,16 @@ async fn a_problem_that_outlives_its_maintenance_window_alerts_afterwards() {
     reconcile(&app.ctx, Utc::now()).await.unwrap();
     assert_eq!(sent(&app, &hook).await, ["DeviceOffline", "HardwareHealth", "IdsIncident"]);
 }
+
+#[tokio::test]
+async fn security_incidents_stay_on_the_security_page() {
+    let app = TestApp::new().await;
+    app.sql(
+        r#"INSERT INTO "IdsIncidents" ("Key","RuleId","Severity","Title","Detail","FirstSeenAt","LastSeenAt","HitCount","Inbound")
+           VALUES ('scan','test-rule',3,'Port scan','detail',now(),now(),1,false)"#,
+    )
+    .await;
+    assert_eq!(app.get("/api/v1/ids/incidents").await.ok()["total"], 1);
+    assert!(open(&app).await.is_empty());
+    assert_eq!(app.get("/api/v1/incidents/summary").await.ok(), json!({ "critical": 0, "warning": 0 }));
+}

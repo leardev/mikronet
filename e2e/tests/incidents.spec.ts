@@ -1,24 +1,45 @@
 import { expect, expectNoHorizontalOverflow, navigateTo, openDevice, openSettingsTab, selectTab, test, unique } from './fixtures';
 
-test('lists open problems of all kinds and opens their details', async ({ page }) => {
-  await navigateTo(page, '/incidents');
-  const list = page.getByRole('list', { name: 'Incidents' });
+test('lists open problems and opens their details', async ({ page }) => {
+  await navigateTo(page, '/problems');
+  const list = page.getByRole('list', { name: 'Problems' });
   const unreadable = list.getByRole('button', { name: /Office Switch cannot be read/ });
   // The first comparison runs 15 s after the backend starts
   await expect(unreadable).toBeVisible({ timeout: 30_000 });
-  await expect(list.getByRole('link', { name: /Security/ }).first()).toBeVisible();
+  // Security findings stay on the Security page
+  await expect(list.getByRole('link')).toHaveCount(0);
+  await expect(list).not.toContainText('Security');
   // Last seen well before the test started
   await expect(unreadable).toContainText(/for \d+[mhd]/);
   await unreadable.click();
-  await expect(page).toHaveURL(/incident=\d+/);
+  await expect(page).toHaveURL(/problem=\d+/);
   await expect(page.getByText('Configuration changes shortly before')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open Office Switch' })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
 
+test('points to Security when findings are waiting there', async ({ page }) => {
+  // The Security tests acknowledge incidents in parallel, so the count is fixed here
+  await page.route('**/api/v1/ids/summary*', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), openCritical: 1, openWarning: 1 } });
+  });
+  await navigateTo(page, '/problems');
+  // A critical one makes it an alert
+  const notice = page.getByRole('alert').filter({ hasText: '2 open security incidents not acknowledged' });
+  await notice.getByRole('link', { name: 'Open Security' }).click();
+  await expect(page).toHaveURL(/\/security$/);
+});
+
+test('the old Incidents address leads to Problems', async ({ page }) => {
+  await navigateTo(page, '/incidents?incident=7');
+  await expect(page).toHaveURL(/\/problems\?problem=7$/);
+  await expect(page.getByRole('heading', { name: 'Problems', level: 1 })).toBeVisible();
+});
+
 test('viewers cannot acknowledge', async ({ page, loginAsViewer }) => {
   await loginAsViewer();
-  await navigateTo(page, '/incidents');
+  await navigateTo(page, '/problems');
   await page.getByRole('button', { name: /Office Switch cannot be read/ }).click({ timeout: 30_000 });
   await expect(page.getByText('Configuration changes shortly before')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Acknowledge' })).toHaveCount(0);

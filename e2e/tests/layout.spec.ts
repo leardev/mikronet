@@ -112,7 +112,7 @@ test('search investigates an IP address', async ({ page }) => {
   await expect(field).toHaveValue('');
 });
 
-test('search finds domains, applications, incidents and settings', async ({ page }) => {
+test('search finds domains, applications, problems and settings', async ({ page }) => {
   await navigateTo(page, '/');
   let palette = await search(page, 'google');
   await palette.getByRole('option', { name: /google.* quer(y|ies)$/ }).first().click();
@@ -122,7 +122,7 @@ test('search finds domains, applications, incidents and settings', async ({ page
   await expect(page).toHaveURL(/\/traffic\?app=HTTPS/);
   palette = await search(page, 'psu failed');
   await palette.getByRole('option', { name: /PSU 2 failed/ }).click();
-  await expect(page).toHaveURL(/\/incidents\?incident=\d+/);
+  await expect(page).toHaveURL(/\/problems\?problem=\d+/);
   palette = await search(page, 'telegram');
   await palette.getByRole('option', { name: 'Alerts' }).click();
   await expect(page).toHaveURL(/\/settings\?tab=alerts/);

@@ -24,7 +24,10 @@ interface PalettePage {
   label: string;
 }
 
-type Group = 'Pages' | 'Devices' | 'Clients' | 'Investigate' | 'Incidents' | 'Applications' | 'Settings' | 'Actions' | 'Domains';
+/** Other words people search a page by */
+const PAGE_ALIASES: Record<string, string> = { '/traffic': 'Applications', '/problems': 'Incidents outages alerts' };
+
+type Group = 'Pages' | 'Devices' | 'Clients' | 'Investigate' | 'Problems' | 'Applications' | 'Settings' | 'Actions' | 'Domains';
 
 interface Result {
   key: string;
@@ -96,7 +99,7 @@ function useDebounced(value: string, ms: number): string {
 }
 
 /**
- * Finds pages, devices, clients, incidents, applications, settings and domains, runs common actions, and
+ * Finds pages, devices, clients, problems, applications, settings and domains, runs common actions, and
  * lists where to look into an IP address or domain. Everything but the domains comes from the queries the
  * pages use, so results are usually already cached. Full screen on mobile.
  */
@@ -140,7 +143,7 @@ export function CommandPalette({ pages, isAdmin, onSignOut, onClose }: {
 
   function find(): Result[] {
     const icon = (path: string) => <MdiIcon path={path} size={16} />;
-    const pageResults: Result[] = (q ? best(pages, q, p => [p.label, p.to === '/traffic' ? 'Applications' : null]) : pages)
+    const pageResults: Result[] = (q ? best(pages, q, p => [p.label, PAGE_ALIASES[p.to] ?? null]) : pages)
       .map(p => ({ key: `page:${p.to}`, group: 'Pages', label: p.label, icon: icon(p.icon), go: p.to }));
 
     const commands: { label: string; keywords: string; icon: string; go: Result['go'] }[] = [
@@ -186,9 +189,9 @@ export function CommandPalette({ pages, isAdmin, onSignOut, onClose }: {
 
     const incidentResults: Result[] = best((incidents?.items ?? []).flatMap(i => [i, ...i.children]), q, i => [i.title, i.detail, i.deviceName])
       .map(i => ({
-        key: `incident:${i.source}:${i.id}`, group: 'Incidents', label: i.title,
+        key: `problem:${i.id}`, group: 'Problems', label: i.title,
         detail: `${i.resolvedAt ? 'Resolved' : 'Open'} · ${formatDateTime(i.startedAt)}`, icon: icon(mdiBellAlertOutline),
-        go: i.source === 'security' ? `/security?incident=${i.id}` : `/incidents?incident=${i.id}`,
+        go: `/problems?problem=${i.id}`,
       }));
 
     const appResults: Result[] = best(traffic?.applications ?? [], q, a => [a.application])

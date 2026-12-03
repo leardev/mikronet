@@ -1,4 +1,5 @@
-//! /api/v1/incidents: operational and security incidents in one list, grouped by cause.
+//! /api/v1/incidents: operational incidents (outages, device issues, latency, watchdog, internet) grouped by cause.
+//! Security incidents have their own API and page (/api/v1/ids/incidents).
 
 use std::collections::HashMap;
 
@@ -36,8 +37,6 @@ const CHANGES_BEFORE_MINUTES: i64 = 60;
 #[sqlx(rename_all = "PascalCase")]
 struct IncidentDto {
     id: i64,
-    /// "operations" (this API) or "security" (acknowledge through /api/v1/ids/incidents)
-    source: String,
     #[serde(rename = "type")]
     #[sqlx(rename = "Type")]
     kind: String,
@@ -61,7 +60,7 @@ struct IncidentDto {
     children: Vec<IncidentDto>,
 }
 
-const OPERATIONS: &str = r#"SELECT i."Id", 'operations' AS "Source", i."Type", i."Area", i."Severity", i."Title", i."Detail", i."DeviceId",
+const OPERATIONS: &str = r#"SELECT i."Id", i."Type", i."Area", i."Severity", i."Title", i."Detail", i."DeviceId",
     d."Name" AS "DeviceName", i."ParentId", i."StartedAt", i."ResolvedAt", i."Occurrences", i."InMaintenance", i."AcknowledgedAt", i."AcknowledgedBy",
     CASE WHEN i."Type" = 'device-down' THEN (
         SELECT COUNT(DISTINCT c."Id") FROM "BridgeHostEntries" b
@@ -70,13 +69,6 @@ const OPERATIONS: &str = r#"SELECT i."Id", 'operations' AS "Source", i."Type", i
         WHERE b."DeviceId" = i."DeviceId" AND s."DisconnectedAt" BETWEEN i."StartedAt" - interval '5 minutes' AND COALESCE(i."ResolvedAt", now())
     ) ELSE 0 END AS "AffectedClients"
     FROM "Incidents" i LEFT JOIN "Devices" d ON d."Id" = i."DeviceId""#;
-
-/// Warning and critical IDS incidents (severity 2 and 3) in the same shape.
-const SECURITY: &str = r#"SELECT i."Id", 'security' AS "Source", 'security' AS "Type", NULL::text AS "Area",
-    CASE WHEN i."Severity" >= 3 THEN 'critical' ELSE 'warning' END AS "Severity", i."Title", i."Detail", i."DeviceId",
-    d."Name" AS "DeviceName", NULL::bigint AS "ParentId", i."FirstSeenAt" AS "StartedAt", i."ResolvedAt", 1 AS "Occurrences", FALSE AS "InMaintenance",
-    i."AcknowledgedAt", i."AcknowledgedBy", 0::bigint AS "AffectedClients"
-    FROM "IdsIncidents" i LEFT JOIN "Devices" d ON d."Id" = i."DeviceId" WHERE i."Severity" >= 2"#;
 
 #[derive(Deserialize)]
 struct ListQuery {
@@ -100,31 +92,20 @@ async fn list(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<ListQuery>) -> ApiR
         .bind(resolved)
         .fetch_all(&ctx.db)
         .await?;
-    let mut truncated = rows.len() as i64 > MAX_ITEMS;
+    let truncated = rows.len() as i64 > MAX_ITEMS;
     rows.truncate(MAX_ITEMS as usize);
-    if ctx.modules.get().await.security() {
-        let mut ids: Vec<IncidentDto> = sqlx::query_as(sqlx::AssertSqlSafe(format!(r#"{SECURITY} AND {filter}, i."FirstSeenAt" DESC LIMIT {}"#, MAX_ITEMS + 1)))
-            .bind(open)
-            .bind(since)
-            .bind(resolved)
-            .fetch_all(&ctx.db)
-            .await?;
-        truncated |= ids.len() as i64 > MAX_ITEMS;
-        ids.truncate(MAX_ITEMS as usize);
-        rows.extend(ids);
-    }
     ok(json!({ "items": group(rows), "truncated": truncated }))
 }
 
 /// Puts incidents below their cause when it is listed too; open ones first, then newest first.
 fn group(rows: Vec<IncidentDto>) -> Vec<IncidentDto> {
-    let listed: std::collections::HashSet<i64> = rows.iter().filter(|r| r.source == "operations").map(|r| r.id).collect();
+    let listed: std::collections::HashSet<i64> = rows.iter().map(|r| r.id).collect();
     let (children, mut top): (Vec<_>, Vec<_>) = rows.into_iter().partition(|r| r.parent_id.is_some_and(|p| listed.contains(&p)));
     let mut by_parent: HashMap<i64, Vec<IncidentDto>> = HashMap::new();
     for c in children {
         by_parent.entry(c.parent_id.unwrap_or_default()).or_default().push(c);
     }
-    for t in top.iter_mut().filter(|t| t.source == "operations") {
+    for t in top.iter_mut() {
         t.children = by_parent.remove(&t.id).unwrap_or_default();
     }
     top.sort_by_key(|t| (t.resolved_at.is_some(), std::cmp::Reverse(t.started_at)));
@@ -133,16 +114,11 @@ fn group(rows: Vec<IncidentDto>) -> Vec<IncidentDto> {
 
 /// Open incidents nobody acknowledged, without those explained by another open incident.
 async fn summary(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> {
-    let security = ctx.modules.get().await.security();
     let (critical, warning): (i64, i64) = sqlx::query_as(
-        r#"SELECT COUNT(*) FILTER (WHERE s = 'critical'), COUNT(*) FILTER (WHERE s = 'warning') FROM (
-             SELECT i."Severity" AS s FROM "Incidents" i LEFT JOIN "Incidents" p ON p."Id" = i."ParentId"
-               WHERE i."ResolvedAt" IS NULL AND i."AcknowledgedAt" IS NULL AND NOT i."AlertHeld" AND (p."Id" IS NULL OR p."ResolvedAt" IS NOT NULL)
-             UNION ALL
-             SELECT CASE WHEN "Severity" >= 3 THEN 'critical' ELSE 'warning' END FROM "IdsIncidents"
-               WHERE $1 AND "Severity" >= 2 AND "ResolvedAt" IS NULL AND "AcknowledgedAt" IS NULL) x"#,
+        r#"SELECT COUNT(*) FILTER (WHERE i."Severity" = 'critical'), COUNT(*) FILTER (WHERE i."Severity" = 'warning')
+             FROM "Incidents" i LEFT JOIN "Incidents" p ON p."Id" = i."ParentId"
+             WHERE i."ResolvedAt" IS NULL AND i."AcknowledgedAt" IS NULL AND NOT i."AlertHeld" AND (p."Id" IS NULL OR p."ResolvedAt" IS NOT NULL)"#,
     )
-    .bind(security)
     .fetch_one(&ctx.db)
     .await?;
     ok(json!({ "critical": critical, "warning": warning }))

@@ -6445,7 +6445,7 @@
         "tags": [
           "Incidents"
         ],
-        "summary": "Operational and security incidents grouped by cause",
+        "summary": "Operational incidents grouped by cause",
         "parameters": [
           {
             "name": "status",

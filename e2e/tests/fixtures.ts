@@ -175,6 +175,8 @@ export async function navigateMobile(page: Page, linkName: string): Promise<void
     await waitForLoading(page);
     return;
   }
+  // The bar renders after sign-in; counting its links any earlier finds none
+  await expect(bottomNav(page)).toBeVisible();
   const tab = bottomNav(page).getByRole('link', { name: BOTTOM_TAB_LABELS[linkName] ?? linkName, exact: true });
   if ((await tab.count()) > 0) {
     await tab.click();
@@ -317,7 +319,7 @@ export const PAGES: [name: string, path: string][] = [
   ['Clients', '/clients'],
   ['Traffic', '/traffic'],
   ['Connections', '/connections'],
-  ['Incidents', '/incidents'],
+  ['Problems', '/problems'],
   ['Security', '/security'],
   ['Map', '/map'],
   ['Topology', '/topology'],

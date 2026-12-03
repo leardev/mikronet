@@ -1821,8 +1821,7 @@ export type IncidentStatus = 'open' | 'resolved' | 'all';
 
 export interface Incident {
   id: number;
-  source: 'operations' | 'security';
-  type: 'device-down' | 'device-issue' | 'latency' | 'watchdog' | 'internet' | 'security';
+  type: 'device-down' | 'device-issue' | 'latency' | 'watchdog' | 'internet';
   area: IssueArea | null;
   severity: Severity;
   title: string;

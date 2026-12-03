@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { mdiAccountOffOutline, mdiAlert, mdiAlertOctagon, mdiBellAlertOutline, mdiCheck, mdiCheckCircleOutline, mdiWrenchClock } from '@mdi/js';
+import { mdiAccountOffOutline, mdiAlert, mdiAlertOctagon, mdiBellAlertOutline, mdiCheck, mdiCheckCircleOutline, mdiShieldAlertOutline, mdiWrenchClock } from '@mdi/js';
 import { api, errorMessage, type Incident, type IncidentStatus } from '../api';
 import { ConfigChangeList } from '../components/ConfigChanges';
 import { DetailPanel } from '../components/DetailPanel';
@@ -11,7 +11,8 @@ import { MdiIcon } from '../components/MdiIcon';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector';
-import { Button, Card, EmptyState, SegmentedControl, SkeletonTable, StatusBadge } from '../components/ui';
+import { Button, Card, EmptyState, Notice, SegmentedControl, SkeletonTable, StatusBadge } from '../components/ui';
+import { useModules } from '../hooks/useModules';
 import { useToast } from '../hooks/useToast';
 import { useDetailSelection, useUrlNumberState, useUrlState } from '../hooks/useUrlState';
 import { formatDurationBetween } from '../utils';
@@ -23,7 +24,6 @@ const TYPE_LABEL: Record<Incident['type'], string> = {
   latency: 'Latency',
   watchdog: 'Watchdog',
   internet: 'Internet',
-  security: 'Security',
 };
 
 const STATUSES: { value: IncidentStatus; label: string }[] = [
@@ -36,7 +36,6 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Where to look at what the incident is about. */
 function subjectLink(i: Incident): { to: string; label: string } | null {
-  if (i.source === 'security') return { to: `/security?incident=${i.id}`, label: 'Open in Security' };
   if (i.deviceId) return { to: `/devices/${i.deviceId}${i.area ? `?tab=${TAB_OF_AREA[i.area]}` : ''}`, label: `Open ${i.deviceName ?? 'device'}` };
   if (i.type === 'watchdog') return { to: '/watchdog', label: 'Open Watchdog' };
   return { to: '/', label: 'Show latency' };
@@ -52,12 +51,12 @@ function SeverityIcon({ incident: i }: { incident: Incident }) {
   );
 }
 
-/** Every problem of the network in one list; effects are folded into their cause. */
+/** Every operational problem of the network in one list; effects are folded into their cause. Security findings stay on the Security page. */
 export function IncidentsPage() {
   const [hours, setHours] = useTimeRange();
   const [statusParam, setStatus] = useUrlState<IncidentStatus>('status', 'open');
   const status = statusParam ?? 'open';
-  const [selectedId] = useUrlNumberState('incident');
+  const [selectedId] = useUrlNumberState('problem');
   const detail = useDetailSelection();
   const [expanded, setExpanded] = useState(false);
   const now = useTick(30_000);
@@ -71,40 +70,41 @@ export function IncidentsPage() {
 
   return (
     <div className={styles.page}>
-      <PageHeader title="Incidents" icon={mdiBellAlertOutline} subtitle="Every problem in one place, grouped by cause">
+      <PageHeader title="Problems" icon={mdiBellAlertOutline} subtitle="Outages, device issues and failing checks, grouped by cause">
         {status !== 'open' && <TimeRangeSelector value={hours} onChange={setHours} />}
         <RefreshButton queryKeys={['incidents']} />
       </PageHeader>
 
       <SegmentedControl aria-label="Status" options={STATUSES} value={status} onChange={setStatus} />
+      <SecurityNotice />
 
       <div className={`${styles.split} ${selectedId !== null ? (expanded ? styles.splitExpanded : styles.splitOpen) : ''}`}>
         <Card>
           {isLoading ? <SkeletonTable cols={4} rows={6} /> : error && !data ? (
-            <EmptyState icon={<MdiIcon path={mdiBellAlertOutline} size={32} />} title="Couldn't load incidents" description={error.message}>
+            <EmptyState icon={<MdiIcon path={mdiBellAlertOutline} size={32} />} title="Couldn't load problems" description={error.message}>
               <Button size="small" variant="secondary" onClick={() => refetch()}>Try again</Button>
             </EmptyState>
           ) : !data?.items.length ? (
             <EmptyState
               icon={<MdiIcon path={mdiCheckCircleOutline} size={32} />}
-              title={status === 'open' ? 'No open incidents' : 'No incidents in this time range'}
-              description="Outages, device issues, failing checks and security findings appear here."
+              title={status === 'open' ? 'No open problems' : 'No problems in this time range'}
+              description="Device outages and issues, latency, failing watchdog checks and internet outages appear here."
             />
           ) : (
-            <ul className={styles.list} aria-label="Incidents">
+            <ul className={styles.list} aria-label="Problems">
               {data.items.map(i => (
-                <li key={`${i.source}-${i.id}`}>
+                <li key={i.id}>
                   <IncidentRow
                     incident={i}
                     now={now}
-                    selected={i.source === 'operations' && i.id === selectedId}
-                    onOpen={id => detail.open({ incident: String(id) })}
+                    selected={i.id === selectedId}
+                    onOpen={id => detail.open({ problem: String(id) })}
                   />
                 </li>
               ))}
             </ul>
           )}
-          {data?.truncated && <p className={styles.muted}>Only the newest incidents are shown. Choose a shorter time range to see the rest.</p>}
+          {data?.truncated && <p className={styles.muted}>Only the newest problems are shown. Choose a shorter time range to see the rest.</p>}
         </Card>
 
         {selectedId !== null && (
@@ -114,12 +114,27 @@ export function IncidentsPage() {
             now={now}
             expanded={expanded}
             onToggleExpand={() => setExpanded(e => !e)}
-            onOpen={id => detail.open({ incident: String(id) })}
-            onClose={() => detail.close({ incident: null })}
+            onOpen={id => detail.open({ problem: String(id) })}
+            onClose={() => detail.close({ problem: null })}
           />
         )}
       </div>
     </div>
+  );
+}
+
+/** Security findings have their own page; this only says whether any are waiting there. */
+function SecurityNotice() {
+  const { isEnabled } = useModules();
+  const enabled = isEnabled('security') === true;
+  // Same query as the sidebar badge
+  const { data } = useQuery({ queryKey: ['ids', 'summary', 24], queryFn: () => api.getIdsSummary(24), enabled, refetchInterval: 60_000 });
+  const open = data ? data.openCritical + data.openWarning : 0;
+  if (!enabled || open === 0) return null;
+  return (
+    <Notice tone={data!.openCritical > 0 ? 'error' : 'warning'} icon={mdiShieldAlertOutline}>
+      {plural(open, 'open security incident')} not acknowledged. <Link className={styles.link} to="/security">Open Security</Link>
+    </Notice>
   );
 }
 
@@ -135,7 +150,7 @@ function IncidentRow({ incident: i, now, selected, onOpen }: { incident: Inciden
         <span className={styles.title}>{i.title}</span>
         <span className={styles.meta}>
           <span>{TYPE_LABEL[i.type]}</span>
-          {i.children.length > 0 && <span>caused {plural(i.children.length, 'other incident')}</span>}
+          {i.children.length > 0 && <span>caused {plural(i.children.length, 'other problem')}</span>}
           {i.affectedClients > 0 && <span>{plural(i.affectedClients, 'client')} disconnected</span>}
           {i.occurrences > 1 && <span>{i.occurrences}× in a row</span>}
           {i.acknowledgedAt && <span>acknowledged{i.acknowledgedBy && ` by ${i.acknowledgedBy}`}</span>}
@@ -149,10 +164,7 @@ function IncidentRow({ incident: i, now, selected, onOpen }: { incident: Inciden
     </>
   );
   const className = `${styles.row} ${selected ? styles.selected : ''} ${i.acknowledgedAt && !i.resolvedAt ? styles.acknowledged : ''}`;
-  // Security incidents have their own detail view with evidence and mutes
-  return i.source === 'security'
-    ? <Link className={className} to={`/security?incident=${i.id}`}>{body}</Link>
-    : <button type="button" className={className} onClick={() => onOpen(i.id)}>{body}</button>;
+  return <button type="button" className={className} onClick={() => onOpen(i.id)}>{body}</button>;
 }
 
 function IncidentPanel({ id, now, expanded, onToggleExpand, onOpen, onClose }: {
@@ -173,7 +185,7 @@ function IncidentPanel({ id, now, expanded, onToggleExpand, onOpen, onClose }: {
     mutationFn: () => api.acknowledgeIncident(id),
     onSuccess: () => {
       void refresh();
-      toast.success('Incident acknowledged', { label: 'Undo', onClick: () => void undo() });
+      toast.success('Problem acknowledged', { label: 'Undo', onClick: () => void undo() });
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
@@ -181,9 +193,9 @@ function IncidentPanel({ id, now, expanded, onToggleExpand, onOpen, onClose }: {
   const i = data?.incident;
   const link = i && subjectLink(i);
   return (
-    <DetailPanel title={i?.title ?? 'Incident'} expanded={expanded} onToggleExpand={onToggleExpand} onClose={onClose}>
+    <DetailPanel title={i?.title ?? 'Problem'} expanded={expanded} onToggleExpand={onToggleExpand} onClose={onClose}>
       {isLoading ? <SkeletonTable cols={2} rows={5} /> : !data || !i ? (
-        <p className={styles.muted}>This incident no longer exists.</p>
+        <p className={styles.muted}>This problem no longer exists.</p>
       ) : (
         <div className={styles.panel}>
           <p className={styles.detail}>{i.detail}</p>

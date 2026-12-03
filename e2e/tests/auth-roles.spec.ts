@@ -106,7 +106,7 @@ test.describe('hardening', () => {
   test('no page breaks the content security policy', async ({ page }) => {
     const violations: string[] = [];
     page.on('console', (m) => { if (/Content Security Policy/i.test(m.text())) violations.push(`${page.url()}: ${m.text()}`); });
-    for (const path of ['/', '/devices', '/clients', '/traffic', '/connections', '/security', '/incidents', '/map', '/topology', '/dns', '/watchdog', '/logs', '/reports', '/settings']) {
+    for (const path of ['/', '/devices', '/clients', '/traffic', '/connections', '/security', '/problems', '/map', '/topology', '/dns', '/watchdog', '/logs', '/reports', '/settings']) {
       await page.goto(path);
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
       await page.waitForTimeout(1500);

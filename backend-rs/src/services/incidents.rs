@@ -4,7 +4,7 @@
 //! [`reconcile`] compares what is wrong right now with the open incidents every few seconds. It only
 //! reads stored state, so it survives restarts and needs no hooks in the pollers. Problems caused by
 //! another one (a switch behind a switch that is down, a VPN peer during an internet outage) point to
-//! their cause through `ParentId`. Security incidents live in `IdsIncidents`; the API merges both.
+//! their cause through `ParentId`. Security incidents live apart, in `IdsIncidents`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
