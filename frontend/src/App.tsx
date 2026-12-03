@@ -30,6 +30,7 @@ const pageLoaders = definePages({
   traffic: () => import('./pages/TrafficPage').then(m => ({ default: m.TrafficPage })),
   connections: () => import('./pages/ConnectionsPage').then(m => ({ default: m.ConnectionsPage })),
   security: () => import('./pages/SecurityPage').then(m => ({ default: m.SecurityPage })),
+  incidents: () => import('./pages/IncidentsPage').then(m => ({ default: m.IncidentsPage })),
   map: () => import('./pages/MapPage').then(m => ({ default: m.MapPage })),
   topology: () => import('./pages/TopologyPage').then(m => ({ default: m.TopologyPage })),
   dns: () => import('./pages/DnsPage').then(m => ({ default: m.DnsPage })),
@@ -46,6 +47,7 @@ const ClientsPage = lazy(pageLoaders.clients);
 const TrafficPage = lazy(pageLoaders.traffic);
 const ConnectionsPage = lazy(pageLoaders.connections);
 const SecurityPage = lazy(pageLoaders.security);
+const IncidentsPage = lazy(pageLoaders.incidents);
 const MapPage = lazy(pageLoaders.map);
 const TopologyPage = lazy(pageLoaders.topology);
 const DnsPage = lazy(pageLoaders.dns);
@@ -117,6 +119,7 @@ export default function App() {
                   <Route path="traffic" element={<ModulePage module="traffic"><TrafficPage /></ModulePage>} />
                   <Route path="connections" element={<ModulePage module="connections"><ConnectionsPage /></ModulePage>} />
                   <Route path="security" element={<ModulePage module="security"><SecurityPage /></ModulePage>} />
+                  <Route path="incidents" element={<Page><IncidentsPage /></Page>} />
                   <Route path="map" element={<ModulePage module="map"><MapPage /></ModulePage>} />
                   <Route path="topology" element={<ModulePage module="topology"><TopologyPage /></ModulePage>} />
                   <Route path="dns" element={<ModulePage module="dns"><DnsPage /></ModulePage>} />

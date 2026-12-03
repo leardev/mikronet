@@ -1766,6 +1766,7 @@ impl PollingService {
         }
 
         // Persist clients: deletes, updates (changed rows only), inserts
+        let mut joined: Vec<Client> = vec![];
         let mut tx = ctx.db.begin().await?;
         if !deleted.is_empty() {
             sqlx::query(r#"DELETE FROM "Clients" WHERE "Id" = ANY($1)"#).bind(&deleted).execute(&mut *tx).await?;
@@ -1773,12 +1774,20 @@ impl PollingService {
         for mac in &order {
             let Some(c) = clients.get_mut(mac) else { continue };
             if c.id == 0 {
-                c.id = insert_client(&mut tx, c).await?;
+                let (id, new) = insert_client(&mut tx, c).await?;
+                c.id = id;
+                if new && !mac.starts_with(SYNTHETIC_MAC_PREFIX) && *mac != router_mac {
+                    joined.push(c.clone());
+                }
             } else if originals.get(&c.id).is_some_and(|o| !client_eq(o, c)) {
                 update_client(&mut tx, c).await?;
             }
         }
         tx.commit().await?;
+        // A device's first poll, or the first after clients were reset, finds the whole network "new"
+        if device.last_seen_at.is_some() && !originals.is_empty() {
+            alert_new_clients(ctx, &joined);
+        }
 
         if !clients_module {
             return Ok(vec![]);
@@ -2050,10 +2059,15 @@ impl PollingService {
             u.rx_rate = 0;
         }
         ctx.ext.polling.unifi_connected_macs.store(Arc::new(current));
+        let mut joined: Vec<Client> = vec![];
         for m in &order {
             let Some(c) = unified.get_mut(m) else { continue };
             if c.id == 0 {
-                c.id = insert_client(&mut tx, c).await?;
+                let (id, new) = insert_client(&mut tx, c).await?;
+                c.id = id;
+                if new && !m.starts_with(SYNTHETIC_MAC_PREFIX) {
+                    joined.push(c.clone());
+                }
             } else if originals.get(&c.id).is_some_and(|o| !client_eq(o, c)) {
                 update_client(&mut tx, c).await?;
             }
@@ -2079,6 +2093,9 @@ impl PollingService {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        if cfg.last_polled_at.is_some() && !originals.is_empty() {
+            alert_new_clients(ctx, &joined);
+        }
         Ok(())
     }
 
@@ -2177,13 +2194,32 @@ fn client_eq(a: &Client, b: &Client) -> bool {
         && a.last_seen_at == b.last_seen_at
 }
 
-async fn insert_client(tx: &mut sqlx::Transaction<'_, Postgres>, c: &Client) -> anyhow::Result<i64> {
-    Ok(sqlx::query_scalar(
+pub fn alert_new_clients(ctx: &AppCtx, joined: &[Client]) {
+    for c in joined {
+        let name = c.hostname.as_deref().unwrap_or(&c.mac_address);
+        let mut details = vec![format!("MAC: {}", c.mac_address)];
+        if crate::services::net::is_randomized_mac(&c.mac_address) {
+            details.push("Private address: may be a known device with a new random MAC".into());
+        } else if let Some(v) = &c.mac_vendor {
+            details.push(format!("Vendor: {v}"));
+        }
+        if let Some(i) = &c.interface {
+            details.push(format!("Interface: {i}"));
+        }
+        let at = c.ip_address.as_deref().map(|ip| format!(" ({ip})")).unwrap_or_default();
+        // A MAC can never parse as a device id, see AlertEvent::device_id
+        ctx.alerts.enqueue("NewClient", format!("New client on the network: {name}{at}"), Some(format!("client:{}", c.mac_address)), Some(details.join("\n")), None, None);
+    }
+}
+
+/// The client's id, and whether it was really new (another poller may have added it meanwhile).
+async fn insert_client(tx: &mut sqlx::Transaction<'_, Postgres>, c: &Client) -> anyhow::Result<(i64, bool)> {
+    Ok(sqlx::query_as(
         r#"INSERT INTO "Clients" ("MacAddress","IpAddress","Ipv6Address","LinkLocalIpv6","Hostname","DisplayName","Icon","MacVendor","DhcpVendorClass",
              "Source","Interface","IsWired","WifiTechnology","WifiChannel","LinkSpeedMbps","Rssi","Signal","IsConnected","TxRate","RxRate","TxBytes",
              "RxBytes","PrevTxBytes","PrevRxBytes","UptimeSeconds","UplinkDeviceMac","FirstSeenAt","LastSeenAt")
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
-           ON CONFLICT ("MacAddress") DO UPDATE SET "LastSeenAt" = EXCLUDED."LastSeenAt" RETURNING "Id""#,
+           ON CONFLICT ("MacAddress") DO UPDATE SET "LastSeenAt" = EXCLUDED."LastSeenAt" RETURNING "Id", xmax = 0"#,
     )
     .bind(truncate(&c.mac_address, 17))
     .bind(&c.ip_address)

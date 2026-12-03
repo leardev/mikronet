@@ -303,6 +303,7 @@ export const PAGES: [name: string, path: string][] = [
   ['Clients', '/clients'],
   ['Traffic', '/traffic'],
   ['Connections', '/connections'],
+  ['Incidents', '/incidents'],
   ['Security', '/security'],
   ['Map', '/map'],
   ['Topology', '/topology'],

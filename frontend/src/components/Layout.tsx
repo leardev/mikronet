@@ -6,7 +6,7 @@ import { mdiServerNetwork,
   mdiRefresh, mdiMagnify, mdiLogin, mdiLogout,
   mdiWeatherNight, mdiWeatherSunny,
   mdiLan, mdiDns, mdiTextBoxMultiple,
-  mdiSwapHorizontal, mdiChartBoxOutline, mdiRadar, mdiShieldAlertOutline,
+  mdiSwapHorizontal, mdiChartBoxOutline, mdiRadar, mdiShieldAlertOutline, mdiBellAlertOutline,
 } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import { BottomSheet } from './Sheet';
@@ -53,6 +53,7 @@ const ALL_NAV_ITEMS: NavItem[] = [
   { to: '/connections', icon: mdiSwapHorizontal, label: 'Connections', adminOnly: false, module: 'connections', group: 'Traffic' },
   { to: '/map', icon: mdiEarth, label: 'Map', adminOnly: false, module: 'map', group: 'Traffic' },
   { to: '/dns', icon: mdiDns, label: 'DNS', adminOnly: false, module: 'dns', group: 'Traffic' },
+  { to: '/incidents', icon: mdiBellAlertOutline, label: 'Incidents', adminOnly: false, group: 'Monitoring' },
   { to: '/security', icon: mdiShieldAlertOutline, label: 'Security', adminOnly: false, module: 'security', group: 'Monitoring' },
   { to: '/watchdog', icon: mdiRadar, label: 'Watchdog', adminOnly: false, module: 'watchdog', group: 'Monitoring' },
   { to: '/logs', icon: mdiTextBoxMultiple, label: 'Logs', adminOnly: false, module: 'logs', group: 'Monitoring' },

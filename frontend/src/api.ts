@@ -1525,6 +1525,25 @@ export const api = {
     fetchJson<AlertNotificationDto[]>(`/alerts/notifications${qs({ limit })}`),
   testAlert: (channel: string) => postJson<{ message: string }>('/alerts/test', { channel }),
 
+  // === Incidents ===
+  getIncidents: (status: IncidentStatus, hours: number) => fetchJson<IncidentList>(`/incidents${qs({ status, hours })}`),
+  getIncidentSummary: () => fetchJson<IncidentSummary>('/incidents/summary'),
+  getIncident: (id: number) => fetchJson<IncidentDetail>(`/incidents/${id}`),
+  acknowledgeIncident: (id: number) => request('POST', `/incidents/${id}/acknowledge`).then(() => undefined),
+  unacknowledgeIncident: (id: number) => deleteReq(`/incidents/${id}/acknowledge`),
+
+  // === Configuration history ===
+  getConfigChanges: (hours: number) => fetchJson<ConfigChangeSet[]>(`/config-changes${qs({ hours })}`),
+  getDeviceConfig: (id: string) => fetchJson<DeviceConfigHistory>(`/devices/${id}/config`),
+  checkDeviceConfig: (id: string) => postJson<{ changes: number }>(`/devices/${id}/config/check`, {}),
+
+  // === Maintenance ===
+  getMaintenance: () => fetchJson<MaintenanceWindow[]>('/maintenance'),
+  createMaintenance: (dto: MaintenanceSave) => postJson<MaintenanceWindow>('/maintenance', dto),
+  updateMaintenance: (id: string, dto: MaintenanceSave) => putJson<MaintenanceWindow>(`/maintenance/${id}`, dto),
+  endMaintenance: (id: string) => postJson<MaintenanceWindow>(`/maintenance/${id}/end`, {}),
+  deleteMaintenance: (id: string) => deleteReq(`/maintenance/${id}`),
+
   // === Audit ===
   getAuditLog: (page?: number, pageSize?: number) =>
     fetchJson<Page<AuditEntryDto>>(`/audit${qs({ page, pageSize })}`),
@@ -1749,6 +1768,88 @@ export interface AlertNotificationDto {
   message: string;
   delivered: boolean;
   error: string | null;
+  createdAt: string;
+  attempts: number;
+  /** Set while delivery is still being tried */
+  nextAttemptAt: string | null;
+  deliveredAt: string | null;
+}
+
+export type IncidentStatus = 'open' | 'resolved' | 'all';
+
+export interface Incident {
+  id: number;
+  source: 'operations' | 'security';
+  type: 'device-down' | 'device-issue' | 'latency' | 'watchdog' | 'internet' | 'security';
+  area: IssueArea | null;
+  severity: Severity;
+  title: string;
+  detail: string;
+  deviceId: string | null;
+  deviceName: string | null;
+  parentId: number | null;
+  startedAt: string;
+  resolvedAt: string | null;
+  occurrences: number;
+  inMaintenance: boolean;
+  acknowledgedAt: string | null;
+  acknowledgedBy: string | null;
+  affectedClients: number;
+  children: Incident[];
+}
+
+export interface IncidentList { items: Incident[]; truncated: boolean }
+/** Open, unacknowledged incidents that no other open incident explains */
+export interface IncidentSummary { critical: number; warning: number }
+
+export interface IncidentDetail {
+  incident: Incident;
+  cause: Incident | null;
+  affectedClients: { id: number; name: string }[];
+  /** Router configuration changes in the hour before the incident */
+  configChanges: ConfigChangeSet[];
+}
+
+export interface ConfigChange {
+  menu: string;
+  kind: 'added' | 'removed' | 'changed' | 'moved';
+  item: string;
+  fields: { name: string; from: string | null; to: string | null }[];
+}
+
+/** Changes found by one check, made between `after` and `detectedAt` */
+export interface ConfigChangeSet {
+  id: number;
+  deviceId: string;
+  deviceName: string;
+  after: string;
+  detectedAt: string;
+  changes: ConfigChange[];
+  /** Can exceed `changes.length`: only the first ones are kept */
+  changeCount: number;
+}
+
+export interface DeviceConfigHistory {
+  supported: boolean;
+  intervalSeconds: number;
+  firstReadAt: string | null;
+  checkedAt: string | null;
+  /** Menus the API user may not read */
+  unreadable: string[];
+  changeSets: ConfigChangeSet[];
+}
+
+export interface MaintenanceSave {
+  name: string;
+  startsAt: string;
+  endsAt: string;
+  allDevices: boolean;
+  deviceIds: string[];
+}
+
+export interface MaintenanceWindow extends MaintenanceSave {
+  id: string;
+  createdBy: string | null;
   createdAt: string;
 }
 

@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   mdiArrowLeft, mdiServerNetwork, mdiInformationOutline, mdiHeartPulse, mdiEthernet, mdiVpn, mdiSitemap, mdiSpeedometer,
-  mdiWallFire, mdiAlert, mdiAlertOctagon,
+  mdiWallFire, mdiHistory, mdiAlert, mdiAlertOctagon,
 } from '@mdi/js';
 import { api, ApiError, type DeviceDto, type InsightTab, type Issue } from '../api';
 import { Button, EmptyState, Notice, Skeleton, SkeletonChart, StatusBadge, Tabs, DeviceTypeIcon, type TabItem } from '../components/ui';
@@ -23,10 +23,12 @@ import { VpnTab } from '../components/device/tabs/VpnTab';
 import { RoutingTab } from '../components/device/tabs/RoutingTab';
 import { QueuesTab } from '../components/device/tabs/QueuesTab';
 import { FirewallTab } from '../components/device/tabs/FirewallTab';
+import { ChangesTab } from '../components/device/tabs/ChangesTab';
+import { MaintenanceBadge, MaintenanceButton } from '../components/Maintenance';
 import styles from '../components/device/device.module.css';
 import pageStyles from './DevicePage.module.css';
 
-type Tab = 'overview' | InsightTab;
+type Tab = 'overview' | InsightTab | 'changes';
 
 const TAB_META: Record<Tab, { label: string; icon: string }> = {
   overview: { label: 'Overview', icon: mdiInformationOutline },
@@ -36,15 +38,16 @@ const TAB_META: Record<Tab, { label: string; icon: string }> = {
   routing: { label: 'Routing', icon: mdiSitemap },
   queues: { label: 'Queues', icon: mdiSpeedometer },
   firewall: { label: 'Firewall', icon: mdiWallFire },
+  changes: { label: 'Changes', icon: mdiHistory },
 };
 
-const ALL_TABS: Tab[] = ['overview', 'health', 'ports', 'vpn', 'routing', 'queues', 'firewall'];
+const ALL_TABS: Tab[] = ['overview', 'health', 'ports', 'vpn', 'routing', 'queues', 'firewall', 'changes'];
 
 /** Tabs shown for a device: insight tabs only where they apply (§1.3). */
 function visibleTabs(d: DeviceDto): Tab[] {
   if (!isRouterOs(d.deviceType)) return ['overview'];
   return ALL_TABS.filter(t => {
-    if (t === 'overview') return true;
+    if (t === 'overview' || t === 'changes') return true;
     const a = d.areas[t];
     if (t === 'health' || t === 'ports') return a !== 'unsupported';
     return a === 'available' || a === 'unavailable' || a === 'waiting';
@@ -97,7 +100,7 @@ export function DevicePage() {
     return visibleTabs(device).map(t => {
       const tabIssues = byTab.get(t) ?? [];
       const critical = tabIssues.some(i => i.severity === 'critical');
-      const count = t === 'overview' ? undefined : device.areaCounts?.[t];
+      const count = t === 'overview' || t === 'changes' ? undefined : device.areaCounts?.[t];
       return {
         id: t,
         label: TAB_META[t].label,
@@ -163,6 +166,7 @@ export function DevicePage() {
           </div>
           <div className={pageStyles.badges}>
             <StatusBadge status={device.status} />
+            {device.source !== 'UniFi' && <MaintenanceBadge deviceId={device.id} />}
             {routerOs && device.insightsState === 'ok' && issueCount > 0 && worst && (
               <Link to={`/devices/${id}`} className={pageStyles.badgeLink}>
                 <StatusBadge status={`${issueCount} issue${issueCount === 1 ? '' : 's'}`} variant={worst === 'critical' ? 'error' : 'warning'} icon={worst === 'critical' ? mdiAlertOctagon : mdiAlert} />
@@ -179,13 +183,14 @@ export function DevicePage() {
           </div>
         </div>
         <div className={pageStyles.actions}>
+          {isAdmin && device.source !== 'UniFi' && <MaintenanceButton deviceId={device.id} />}
           {isAdmin && device.source !== 'UniFi' && (
             <Button variant="secondary" size="small" onClick={() => navigate(`/devices?edit=${device.id}`)}>Edit device</Button>
           )}
           {/* On mobile, Refresh goes into the top bar's menu */}
           <HeaderActions>
             <RefreshButton onRefresh={() => {
-              for (const k of ['device', 'device-issues', 'device-health', 'device-ports', 'device-vpn', 'device-routing', 'device-queues', 'device-firewall', 'device-events']) {
+              for (const k of ['device', 'device-issues', 'device-health', 'device-ports', 'device-vpn', 'device-routing', 'device-queues', 'device-firewall', 'device-events', 'device-config']) {
                 queryClient.invalidateQueries({ queryKey: [k, id] });
               }
             }} queryKeys={['device']} />
@@ -221,6 +226,7 @@ export function DevicePage() {
           : tab === 'routing' ? <RoutingTab device={device} />
           : tab === 'queues' ? <QueuesTab device={device} />
           : tab === 'firewall' ? <FirewallTab device={device} />
+          : tab === 'changes' ? <ChangesTab device={device} />
           : <OverviewTab device={device} issues={issues} onReviewCert={() => setCertOpen(true)} />}
       </div>
 

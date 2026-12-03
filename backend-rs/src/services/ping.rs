@@ -55,6 +55,11 @@ fn client(v6: bool) -> Result<&'static surge_ping::Client, String> {
     }
 }
 
+/// True while this process may not send IPv4 pings at all, so failed probes say nothing about the network.
+pub fn unavailable() -> bool {
+    V4.get().is_none() && LAST_FAILURE.lock().unwrap()[0].is_some()
+}
+
 /// One echo request; Ok(round trip in whole milliseconds) or Err(status text).
 pub async fn ping(addr: IpAddr, timeout: Duration) -> Result<f64, String> {
     let c = client(addr.is_ipv6())?;

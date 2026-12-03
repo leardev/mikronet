@@ -197,6 +197,25 @@ Download the effective rules (Security → Rules, or `GET /api/v1/ids/rules/effe
 conditions, `groupBy` / `aggregate` / `having`, `cases`, severity escalation and the template placeholders are
 documented in its `_rules` comment.
 
+## Incidents, Maintenance and Configuration History
+
+**Incidents** lists every problem in one place: devices that are down, device issues, silent latency and
+watchdog targets, internet outages and (from the IDS) security findings of severity warning and above.
+Effects are grouped under their cause: a switch behind a switch that is down, or a VPN peer during an
+internet outage. The grouping uses the topology seen while the devices were online. An internet outage
+needs at least two external latency targets, all of them silent.
+
+**Alerts** are saved before they are sent and retried for 24 hours while a channel is unreachable. An alert
+that arrives late says when the event happened.
+
+**Maintenance windows** (Settings → Alerts, or *Maintenance* on a device page) keep device alerts quiet
+during planned work. A problem that is still there when the window ends alerts then. Security and
+certificate alerts are never silenced.
+
+**Configuration history** (device page → *Changes*) compares the configuration of RouterOS devices every
+15 minutes. It works with the read-only API user. Passwords and keys are never read, so changes to them
+are not recorded; scripts are compared by fingerprint.
+
 ## Data & Encryption
 
 ### Credential Encryption

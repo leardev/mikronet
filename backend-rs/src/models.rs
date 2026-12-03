@@ -309,6 +309,7 @@ pub const ALERT_EVENT_TYPES: &[&str] = &[
     "VpnPeerDown",
     "RoutingPeerDown",
     "TlsCertificateChanged",
+    "InternetDown",
 ];
 pub const ALERT_CHANNELS: &[&str] = &["Email", "Webhook", "Telegram"];
 

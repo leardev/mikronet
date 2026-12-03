@@ -53,4 +53,5 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("20261023131008_AddClientSessionHostname", include_str!("../migrations/20261023131008_AddClientSessionHostname.sql")),
     ("20261023132825_AddDomainIntelRiskTypes", include_str!("../migrations/20261023132825_AddDomainIntelRiskTypes.sql")),
     ("20261201100000_AddDeviceInsightsAndTls", include_str!("../migrations/20261201100000_AddDeviceInsightsAndTls.sql")),
+    ("20261203120000_AddIncidentsMaintenanceAndConfigHistory", include_str!("../migrations/20261203120000_AddIncidentsMaintenanceAndConfigHistory.sql")),
 ];

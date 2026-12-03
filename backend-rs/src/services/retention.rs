@@ -52,6 +52,13 @@ pub const IDS: Retention = Retention {
     default_days: 90,
     target: Some(PurgeTarget { table: "IdsIncidents", column: "LastSeenAt", condition: r#""ResolvedAt" IS NOT NULL"# }),
 };
+/// Follows the device events setting: incidents are the same history, seen as whole problems.
+pub const INCIDENTS: Retention = Retention {
+    key: "retention.deviceEvents.days",
+    default_days: 90,
+    target: Some(PurgeTarget { table: "Incidents", column: "ResolvedAt", condition: "" }),
+};
+pub const CONFIG_CHANGES: Retention = retention("retention.deviceEvents.days", 90, "DeviceConfigChanges", "DetectedAt");
 /// Router log ring buffer (in memory).
 pub const LOGS: Retention = Retention { key: "retention.logs.days", default_days: 30, target: None };
 /// Lifetime given to a fetched icon (rows expire by their own `ExpiresAt`).
@@ -60,7 +67,8 @@ pub const ICON_CACHE: Retention = Retention { key: "retention.iconCache.days", d
 /// TimescaleDB drops old chunks of these itself; the hourly job only keeps the policy in sync.
 const HYPERTABLES: [&Retention; 7] = [&TRAFFIC, &DEVICE_METRICS, &DEVICE_HEALTH, &PORT_STATS, &COUNTERS, &LATENCY, &DNS_QUERIES];
 /// Purged row by row every hour.
-const HOURLY: [&Retention; 7] = [&GEO_TRAFFIC, &ARP_ENTRIES, &CLIENT_SESSIONS, &WATCHDOG_CHECKS, &WATCHDOG_EVENTS, &IDS, &DEVICE_EVENTS];
+const HOURLY: [&Retention; 9] =
+    [&GEO_TRAFFIC, &ARP_ENTRIES, &CLIENT_SESSIONS, &WATCHDOG_CHECKS, &WATCHDOG_EVENTS, &IDS, &DEVICE_EVENTS, &INCIDENTS, &CONFIG_CHANGES];
 
 impl Retention {
     /// Configured days from a settings map; missing, unparsable or non-positive values fall back to the default.
@@ -153,6 +161,7 @@ async fn purge(ctx: &AppCtx) -> anyhow::Result<()> {
             deleted.push(format!("{n} {}", t.table));
         }
     }
+    sqlx::query(r#"DELETE FROM "MaintenanceWindows" WHERE "EndsAt" < $1"#).bind(DEVICE_EVENTS.cutoff(&s, now)).execute(&ctx.db).await?;
     sqlx::query(r#"DELETE FROM "IdsSuppressions" WHERE "ExpiresAt" IS NOT NULL AND "ExpiresAt" < $1"#).bind(now).execute(&ctx.db).await?;
     let icons = sqlx::query(r#"DELETE FROM "IconCacheEntries" WHERE "ExpiresAt" < $1"#).bind(now).execute(&ctx.db).await?.rows_affected();
     if icons > 0 {

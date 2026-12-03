@@ -13,6 +13,9 @@ pub mod alerts;
 pub mod audit;
 pub mod auth;
 pub mod clients;
+pub mod config_changes;
+pub mod incidents;
+pub mod maintenance;
 pub mod dashboard;
 pub mod devices;
 pub mod dto;
@@ -120,6 +123,9 @@ pub fn router(ctx: AppCtx) -> axum::Router<AppCtx> {
         .merge(devices::routes())
         .merge(insights::routes())
         .merge(clients::routes())
+        .merge(config_changes::routes())
+        .merge(incidents::routes())
+        .merge(maintenance::routes())
         .merge(traffic::routes())
         .merge(cloudflare::routes())
         .merge(dns::routes())

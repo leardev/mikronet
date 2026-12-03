@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type AlertRuleCreateDto, type AlertRuleDto, type MonitoringThresholds, type Pair } from '../api';
+import { api, type AlertRuleCreateDto, type AlertNotificationDto, type AlertRuleDto, type MonitoringThresholds, type Pair } from '../api';
 import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, Toggle, IconButton, NumberStepper } from './ui';
 import { MdiIcon } from './MdiIcon';
 import { mdiPlus, mdiDelete, mdiPencil, mdiChevronDown, mdiChevronRight, mdiEmail, mdiWebhook, mdiSend, mdiBellOutline } from '@mdi/js';
+import { MaintenanceCard } from './Maintenance';
 import { useToast } from '../hooks/useToast';
 import styles from './AlertsTab.module.css';
 
@@ -12,7 +13,7 @@ const EVENT_GROUPS: { label: string; types: [string, string][] }[] = [
   { label: 'Devices', types: [['DeviceOffline', 'Device offline'], ['DeviceOnline', 'Device online'], ['HighCpu', 'High CPU'], ['HighMemory', 'High memory'], ['TlsCertificateChanged', 'TLS certificate changed'], ['FirmwareAvailable', 'Firmware available']] },
   { label: 'Hardware & ports', types: [['HardwareHealth', 'Hardware health'], ['PoeFault', 'PoE fault'], ['OpticsOutOfRange', 'Optics out of range']] },
   { label: 'VPN & routing', types: [['VpnPeerDown', 'VPN peer down'], ['RoutingPeerDown', 'Routing peer down']] },
-  { label: 'Latency', types: [['HighLatency', 'High latency'], ['LatencyTimeout', 'Latency timeout']] },
+  { label: 'Latency', types: [['HighLatency', 'High latency'], ['LatencyTimeout', 'Latency timeout'], ['InternetDown', 'Internet down']] },
   { label: 'Clients', types: [['NewClient', 'New client']] },
   { label: 'Watchdog', types: [['WatchdogDnsChanged', 'Watchdog DNS changed'], ['WatchdogLatencyChanged', 'Watchdog latency changed'], ['WatchdogUnreachable', 'Watchdog unreachable'], ['WatchdogRecovered', 'Watchdog recovered']] },
   { label: 'Security', types: [['IdsIncident', 'IDS incident']] },
@@ -24,8 +25,8 @@ const INSIGHT_SEVERITY_LEVELS = [
   { value: 2, label: 'Critical only' },
 ];
 const SEVERITY_EVENTS = ['HardwareHealth', 'OpticsOutOfRange'];
-const NO_THRESHOLD_EVENTS = ['PoeFault', 'VpnPeerDown', 'RoutingPeerDown', 'TlsCertificateChanged'];
-const RECOVERY_EVENTS = ['HardwareHealth', 'PoeFault', 'OpticsOutOfRange', 'VpnPeerDown', 'RoutingPeerDown'];
+const NO_THRESHOLD_EVENTS = ['PoeFault', 'VpnPeerDown', 'RoutingPeerDown', 'TlsCertificateChanged', 'LatencyTimeout', 'InternetDown', 'NewClient'];
+const RECOVERY_EVENTS = ['HardwareHealth', 'PoeFault', 'OpticsOutOfRange', 'VpnPeerDown', 'RoutingPeerDown', 'InternetDown'];
 const CHANNELS = ['Email', 'Webhook', 'Telegram'] as const;
 
 /** IDS incidents use the threshold as a minimum severity (IdsSeverity on the backend). */
@@ -48,6 +49,7 @@ export function AlertsTab() {
       <MonitoringThresholdsCard />
       <AlertRulesSection />
       <ChannelSettingsSection />
+      <MaintenanceCard />
       <NotificationHistorySection />
     </div>
   );
@@ -292,7 +294,7 @@ function RuleModal({ rule, onClose }: { rule?: AlertRuleDto; onClose: () => void
             {INSIGHT_SEVERITY_LEVELS.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}
           </Select>
         ) : NO_THRESHOLD_EVENTS.includes(form.eventType) ? null : (
-          <Input label="Threshold (optional)" type="number" value={form.threshold ?? ''} onChange={(e) => setForm(f => ({ ...f, threshold: e.target.value ? Number(e.target.value) : undefined }))} placeholder="e.g. 90" />
+          <Input label={form.eventType === 'HighLatency' ? 'Threshold in ms (default 100)' : 'Threshold (optional)'} type="number" value={form.threshold ?? ''} onChange={(e) => setForm(f => ({ ...f, threshold: e.target.value ? Number(e.target.value) : undefined }))} placeholder={form.eventType === 'HighLatency' ? '100' : 'e.g. 90'} />
         )}
         <Input label="Cooldown (minutes)" type="number" value={form.cooldownMinutes ?? 15} onChange={(e) => setForm(f => ({ ...f, cooldownMinutes: Number(e.target.value) || 15 }))} />
       </div>
@@ -398,6 +400,18 @@ function ChannelSettingsSection() {
   );
 }
 
+function DeliveryStatus({ n }: { n: AlertNotificationDto }) {
+  if (n.delivered) {
+    // Told apart from on-time ones: the message reached its reader after the fact
+    const late = n.deliveredAt !== null && Date.parse(n.deliveredAt) - Date.parse(n.createdAt) > 120_000;
+    return <span className={styles.delivered} title={n.deliveredAt ? `Delivered ${new Date(n.deliveredAt).toLocaleString()}` : undefined}>{late ? 'Delivered late' : 'Delivered'}</span>;
+  }
+  if (n.nextAttemptAt) {
+    return <span className={styles.retrying} title={`Next try ${new Date(n.nextAttemptAt).toLocaleTimeString()}`}>{n.attempts > 0 ? `Retrying (${n.attempts} failed)` : 'Sending'}</span>;
+  }
+  return <span className={styles.failed}>Failed</span>;
+}
+
 /* ────────────────── Notification History ────────────────── */
 
 function NotificationHistorySection() {
@@ -426,7 +440,7 @@ function NotificationHistorySection() {
                   <td>{n.eventType}</td>
                   <td>{n.channel}</td>
                   <td><span className={styles.truncated} title={n.message}>{n.message}</span></td>
-                  <td><span className={n.delivered ? styles.delivered : styles.failed}>{n.delivered ? 'Delivered' : 'Failed'}</span></td>
+                  <td><DeliveryStatus n={n} /></td>
                   <td><span className={styles.truncated} title={n.error ?? ''}>{n.error ?? '—'}</span></td>
                   <td>{new Date(n.createdAt).toLocaleString()}</td>
                 </tr>

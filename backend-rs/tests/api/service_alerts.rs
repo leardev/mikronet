@@ -201,3 +201,73 @@ async fn telegram_without_token_records_the_error() {
     assert!(!n[0].delivered);
     assert!(n[0].error.as_deref().unwrap().contains("Telegram bot token not configured"));
 }
+
+#[tokio::test]
+async fn undelivered_alerts_survive_a_restart_and_say_they_are_late() {
+    let app = TestApp::new().await;
+    rule(&app, "Webhook", "DeviceOffline", "Webhook", 60, true).await;
+    setting(&app, "alert.webhook.url", "http://127.0.0.1:1/hook").await;
+    app.ctx.alerts.enqueue_simple("DeviceOffline", "Router went offline", Some("r".into()));
+    app.ctx.alerts.process_queue().await.unwrap();
+    // Still down on the next poll: the cooldown keeps it to one notification
+    app.ctx.alerts.enqueue_simple("DeviceOffline", "Router went offline", Some("r".into()));
+    app.ctx.alerts.process_queue().await.unwrap();
+    assert_eq!(app.count("AlertNotifications").await, 1);
+    let pending = app.get("/api/v1/alerts/notifications").await.ok();
+    assert_eq!(pending[0]["attempts"], 1);
+    assert!(pending[0]["nextAttemptAt"].is_string());
+
+    let hook = sink(200).await;
+    app.sql(&format!(r#"UPDATE "AppSettings" SET "Value" = '{}/hook' WHERE "Key" = 'alert.webhook.url'"#, hook.url)).await;
+    app.sql(r#"UPDATE "AlertNotifications" SET "NextAttemptAt" = now() - interval '1 second', "CreatedAt" = now() - interval '10 minutes'"#).await;
+    let restarted = AlertService::new(app.db.clone(), reqwest::Client::new(), app.ctx.hub.clone());
+    restarted.process_queue().await.unwrap();
+    restarted.process_queue().await.unwrap();
+
+    let n = notifications(&app).await;
+    assert!(n[0].delivered, "{:?}", n[0].error);
+    let requests = hook.requests.lock();
+    assert_eq!(requests.len(), 1, "delivered exactly once");
+    assert_eq!(requests[0].2["message"], "Router went offline");
+    assert!(requests[0].2["details"].as_str().unwrap().starts_with("Delayed alert: this happened at "));
+}
+
+#[tokio::test]
+async fn missing_settings_and_rejected_requests_are_not_retried() {
+    let app = TestApp::new().await;
+    let hook = sink(400).await;
+    rule(&app, "Mail", "HighCpu", "Email", 0, true).await;
+    rule(&app, "Hook", "HighCpu", "Webhook", 0, true).await;
+    webhook_to(&app, &hook).await;
+    app.ctx.alerts.enqueue_simple("HighCpu", "CPU", None);
+    app.ctx.alerts.process_queue().await.unwrap();
+    let open: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "AlertNotifications" WHERE "NextAttemptAt" IS NOT NULL"#).fetch_one(&app.db).await.unwrap();
+    assert_eq!((app.count("AlertNotifications").await, open), (2, 0));
+}
+
+#[tokio::test]
+async fn high_latency_without_a_threshold_starts_at_100_ms() {
+    let app = TestApp::new().await;
+    let hook = sink(200).await;
+    rule(&app, "Slow", "HighLatency", "Webhook", 0, true).await;
+    webhook_to(&app, &hook).await;
+    for ms in [40.0, 140.0] {
+        app.ctx.alerts.enqueue("HighLatency", format!("{ms} ms"), None, None, None, Some(ms));
+    }
+    app.ctx.alerts.process_queue().await.unwrap();
+    assert_eq!(notifications(&app).await.iter().map(|n| n.message.as_str()).collect::<Vec<_>>(), ["140 ms"]);
+}
+
+#[tokio::test]
+async fn new_clients_alert_with_their_identity() {
+    let app = TestApp::new().await;
+    let hook = sink(200).await;
+    rule(&app, "New", "NewClient", "Webhook", 60, true).await;
+    webhook_to(&app, &hook).await;
+    let c = mikrotik_network::models::Client { mac_address: "3C:22:FB:00:00:01".into(), ip_address: Some("10.0.0.9".into()), hostname: Some("laptop".into()), ..Default::default() };
+    mikrotik_network::polling::service::alert_new_clients(&app.ctx, &[c]);
+    app.ctx.alerts.process_queue().await.unwrap();
+    let requests = hook.requests.lock();
+    assert_eq!(requests[0].2["message"], "New client on the network: laptop (10.0.0.9)");
+    assert!(requests[0].2["details"].as_str().unwrap().contains("MAC: 3C:22:FB:00:00:01"));
+}

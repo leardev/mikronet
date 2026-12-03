@@ -18,6 +18,7 @@ import {
 import { mdiTrendingUp, mdiAccountMultiple, mdiFlash } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import { Tabs } from './ui';
+import { useConfigChangeMarkers } from './ConfigChanges';
 import styles from './TrafficTimeline.module.css';
 
 // Distinct palette for talkers (clients by IP). It leaves out the download blue and upload purple, so a
@@ -227,6 +228,8 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [data, colorVersion]);
 
+    const configMarkers = useConfigChangeMarkers(hours);
+
     if (!data || chartData.length < 2) {
         return <div className={styles.noData}>Waiting for traffic data…</div>;
     }
@@ -279,6 +282,7 @@ function AppTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: AppChar
                             cursor={{ stroke: 'var(--border-default)', strokeWidth: 1 }}
                             isAnimationActive={false}
                         />
+                        {configMarkers}
                         {showTotal && (
                             <Line
                                 type="monotone"
@@ -402,6 +406,8 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
         return { chartData: series, talkerNames: names, colorMap: colors, nameMap: nm, refMap: refs, totalByKey: totals };
     }, [data]);
 
+    const configMarkers = useConfigChangeMarkers(hours);
+
     if (!data || chartData.length < 2) {
         return <div className={styles.noData}>Waiting for traffic data…</div>;
     }
@@ -454,6 +460,7 @@ function TalkerTimelineChart({ data, hours, hiddenSeries, onToggleSeries }: Talk
                             cursor={{ stroke: 'var(--border-default)', strokeWidth: 1 }}
                             isAnimationActive={false}
                         />
+                        {configMarkers}
                         {showTotal && (
                             <Line
                                 type="monotone"

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type DashboardLatencyDto, type DeviceDto } from '../api';
 import { StatCard, Card, StatusBadge, EmptyState, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonTable, SkeletonChart, LiveNumber } from '../components/ui';
@@ -16,12 +16,15 @@ import { Link, useNavigate } from 'react-router';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { MobileList, MobileListRow, Facts } from '../components/MobileList';
 import styles from './DashboardPage.module.css';
+import { ConfigMarkerLegend, useConfigChangeMarkers } from '../components/ConfigChanges';
 import { DeviceIssuesCard } from '../components/DeviceIssuesCard';
 
 export function DashboardPage() {
   const isMobile = useIsMobile();
   const [hours, setHours] = useTimeRange();
   const { data, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: api.getDashboard, refetchInterval: 5_000 });
+
+  const configMarkers = useConfigChangeMarkers(hours);
 
   const header = (
     <PageHeader title="Dashboard" icon={mdiViewDashboard} subtitle="Network overview">
@@ -49,9 +52,10 @@ export function DashboardPage() {
     <Card title="Latency" actions={<TimeRangeSelector value={hours} onChange={setHours} />}>
       <div className={styles.latencyGrid}>
         {data.latency.map((l) => (
-          <LatencyCard key={l.id} target={l} hours={hours} compact={isMobile} />
+          <LatencyCard key={l.id} target={l} hours={hours} compact={isMobile} markers={configMarkers} />
         ))}
       </div>
+      {!isMobile && <ConfigMarkerLegend count={configMarkers.length} />}
     </Card>
   );
 
@@ -170,7 +174,7 @@ function getLatencyColor(label: string, host: string): string {
 }
 
 /** One latency target. `compact` (phones) is a single row: name, a small sparkline, current value. */
-function LatencyCard({ target, hours, compact }: { target: DashboardLatencyDto; hours: number; compact?: boolean }) {
+function LatencyCard({ target, hours, compact, markers }: { target: DashboardLatencyDto; hours: number; compact?: boolean; markers?: ReactNode }) {
   const color = getLatencyColor(target.label, target.host);
 
   const { data } = useQuery({
@@ -270,6 +274,7 @@ function LatencyCard({ target, hours, compact }: { target: DashboardLatencyDto; 
                 formatter={(value) => [`${Number(value).toFixed(1)} ms`, 'Latency']}
                 isAnimationActive={false}
               />
+              {markers}
               <Line type="monotone" dataKey="ms" stroke={color} strokeWidth={1.5} dot={false} activeDot={{ r: 3, fill: color }} isAnimationActive={false} />
             </LineChart>
           </ResponsiveContainer>

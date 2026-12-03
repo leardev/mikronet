@@ -16,7 +16,7 @@ function devicesNeedingAttention(devices: DeviceDto[]): { count: number; critica
 }
 
 /**
- * Counts for the sidebar: devices needing attention and open, unacknowledged security incidents. They share the
+ * Counts for the sidebar: devices needing attention, open incidents of all kinds, and open, unacknowledged security incidents. They share the
  * Devices and Security pages' queries, so visiting those pages refreshes them too.
  */
 export function useNavBadges(enabled: boolean, securityEnabled: boolean): Record<string, NavBadge | undefined> {
@@ -33,11 +33,24 @@ export function useNavBadges(enabled: boolean, securityEnabled: boolean): Record
     refetchInterval: 60_000,
   });
 
+  const { data: incidents } = useQuery({
+    queryKey: ['incidents', 'summary'],
+    queryFn: api.getIncidentSummary,
+    enabled,
+    refetchInterval: 30_000,
+  });
+
   const badges: Record<string, NavBadge | undefined> = {};
   if (devices) {
     const { count, critical } = devicesNeedingAttention(devices);
     if (count > 0) {
       badges['/devices'] = { count, tone: critical ? 'error' : 'warning', title: `${count} device${count === 1 ? '' : 's'} need${count === 1 ? 's' : ''} attention` };
+    }
+  }
+  if (incidents) {
+    const count = incidents.critical + incidents.warning;
+    if (count > 0) {
+      badges['/incidents'] = { count, tone: incidents.critical > 0 ? 'error' : 'warning', title: `${count} open incident${count === 1 ? '' : 's'}, not acknowledged` };
     }
   }
   if (ids) {

@@ -1,0 +1,108 @@
+.sets,
+.changes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sets {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.set {
+  min-width: 0;
+}
+
+.setHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.when {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.changes > li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 8px 4px;
+  min-height: 36px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.summary:hover {
+  background: var(--bg-hover);
+}
+
+.menu {
+  color: var(--text-secondary);
+}
+
+.item {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fields {
+  margin: 0;
+  padding: 4px 4px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: minmax(90px, 160px) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.field dt {
+  color: var(--text-tertiary);
+}
+
+.field dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.field del {
+  color: var(--color-error);
+}
+
+.field ins {
+  color: var(--color-success);
+  text-decoration: none;
+}
+
+.legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.legendLine {
+  height: 12px;
+  border-left: 1px dashed var(--color-warning);
+}

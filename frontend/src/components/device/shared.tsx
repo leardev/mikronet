@@ -14,14 +14,14 @@ export function useIsAdmin(): boolean {
   return useAuth().role === 'admin';
 }
 
-/** Re-renders every `ms` so client-side ages keep ticking between polls. */
+/** The current time (ms since the epoch), re-rendering every `ms` so client-side ages keep ticking between polls. */
 export function useTick(ms = 10_000): number {
-  const [tick, setTick] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const id = setInterval(() => setTick(t => t + 1), ms);
+    const id = setInterval(() => setNow(Date.now()), ms);
     return () => clearInterval(id);
   }, [ms]);
-  return tick;
+  return now;
 }
 
 /** A polled value that fades in briefly when it changes (no counting through in-between values). */

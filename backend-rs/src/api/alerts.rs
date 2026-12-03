@@ -179,6 +179,11 @@ async fn update_rule(
 }
 
 async fn delete_rule(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    // Nothing more should arrive from a deleted rule
+    sqlx::query(r#"UPDATE "AlertNotifications" SET "NextAttemptAt" = NULL, "Payload" = NULL, "Error" = 'Alert rule deleted' WHERE "AlertRuleId" = $1 AND "NextAttemptAt" IS NOT NULL"#)
+        .bind(id)
+        .execute(&ctx.db)
+        .await?;
     let Some(name) = sqlx::query_scalar::<_, String>(r#"DELETE FROM "AlertRules" WHERE "Id" = $1 RETURNING "Name""#)
         .bind(id)
         .fetch_optional(&ctx.db)
@@ -231,12 +236,16 @@ struct AlertNotificationDto {
     delivered: bool,
     error: Option<String>,
     created_at: Ts,
+    attempts: i32,
+    /// Set while delivery is still being tried.
+    next_attempt_at: Option<Ts>,
+    delivered_at: Option<Ts>,
 }
 
 async fn notifications(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<LimitQuery>) -> ApiResult<Response> {
     let limit = q.limit.unwrap_or(50).clamp(0, 200);
     let rows = sqlx::query_as::<_, AlertNotificationDto>(
-        r#"SELECT "Id","EventType","Channel","Message","Delivered","Error","CreatedAt" FROM "AlertNotifications" ORDER BY "CreatedAt" DESC LIMIT $1"#,
+        r#"SELECT "Id","EventType","Channel","Message","Delivered","Error","CreatedAt","Attempts","NextAttemptAt","DeliveredAt" FROM "AlertNotifications" ORDER BY "CreatedAt" DESC LIMIT $1"#,
     )
     .bind(limit)
     .fetch_all(&ctx.db)

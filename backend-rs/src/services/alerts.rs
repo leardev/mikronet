@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, anyhow, bail};
+use anyhow::anyhow;
 use chrono::Utc;
 use dashmap::DashMap;
 use parking_lot::Mutex;
@@ -12,7 +12,7 @@ use serde_json::json;
 use sqlx::PgPool;
 
 use crate::hub::Hub;
-use crate::models::{AlertRule, Ts};
+use crate::models::{ALERT_EVENT_TYPES, AlertRule, Ts};
 
 #[derive(Debug, Clone)]
 pub struct AlertEvent {
@@ -26,6 +26,12 @@ pub struct AlertEvent {
 }
 
 impl AlertEvent {
+    /// The device the event is about: targets are "<device id>" or "<device id>:<area>:<item>". The ids of
+    /// watchdog targets look the same but never equal a device's.
+    pub fn device_id(&self) -> Option<uuid::Uuid> {
+        self.target_id.as_deref()?.split(':').next()?.parse().ok()
+    }
+
     pub fn display_title(&self) -> String {
         self.title.clone().unwrap_or_else(|| humanize(self.event_type))
     }
@@ -37,7 +43,85 @@ pub struct AlertService {
     hub: Hub,
     queue: Mutex<Vec<AlertEvent>>,
     cooldowns: DashMap<String, Ts>,
+    /// Channels that just failed, and when to try them again.
+    paused: DashMap<String, Ts>,
     telegram_api: String,
+}
+
+/// Retried failures are given up after this long.
+const RETRY_FOR_HOURS: i64 = 24;
+const CHANNEL_PAUSE_SECS: i64 = 15;
+/// Events kept in memory while the database is unavailable.
+const MAX_QUEUED: usize = 5000;
+/// A delivery this much later than the event says when the event happened.
+const LATE_AFTER_SECS: i64 = 120;
+
+/// Wait before the next try after `attempts` earlier ones: 30 s, 1 min, 2 min, then every 5 min.
+fn retry_delay(attempts: i32) -> chrono::Duration {
+    chrono::Duration::seconds([30, 60, 120].get(attempts.max(0) as usize).copied().unwrap_or(300))
+}
+
+/// Minimum level of rules saved without a threshold.
+pub fn default_threshold(event_type: &str) -> Option<f64> {
+    // ms
+    (event_type == "HighLatency").then_some(100.0)
+}
+
+/// A failure that trying again cannot fix (missing settings, rejected request).
+#[derive(Debug)]
+struct Permanent(String);
+
+impl std::fmt::Display for Permanent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Permanent {}
+
+fn permanent(msg: impl Into<String>) -> anyhow::Error {
+    Permanent(msg.into()).into()
+}
+
+/// An HTTP error response; only timeouts, rate limits and server errors are worth retrying.
+fn http_failure(status: reqwest::StatusCode, msg: String) -> anyhow::Error {
+    if status.is_server_error() || matches!(status.as_u16(), 408 | 429) { anyhow!(msg) } else { permanent(msg) }
+}
+
+/// A saved notification waiting for delivery.
+#[derive(sqlx::FromRow)]
+#[sqlx(rename_all = "PascalCase")]
+struct PendingNotification {
+    id: i64,
+    event_type: String,
+    channel: String,
+    message: String,
+    created_at: Ts,
+    payload: Option<serde_json::Value>,
+    attempts: i32,
+}
+
+impl PendingNotification {
+    fn event(&self) -> Option<AlertEvent> {
+        let text = |k: &str| self.payload.as_ref().and_then(|p| p[k].as_str()).map(str::to_string);
+        let mut details = text("details");
+        if Utc::now() - self.created_at > chrono::Duration::seconds(LATE_AFTER_SECS) {
+            let late = format!("Delayed alert: this happened at {}.", self.created_at.format("%Y-%m-%d %H:%M:%SZ"));
+            details = Some(match details.filter(|d| !d.trim().is_empty()) {
+                Some(d) => format!("{late}\n{d}"),
+                None => late,
+            });
+        }
+        Some(AlertEvent {
+            event_type: ALERT_EVENT_TYPES.iter().find(|t| **t == self.event_type)?,
+            message: text("message").unwrap_or_else(|| self.message.clone()),
+            target_id: None,
+            timestamp: self.created_at,
+            details,
+            title: text("title"),
+            level: None,
+        })
+    }
 }
 
 pub async fn alert_settings(db: &PgPool) -> anyhow::Result<HashMap<String, String>> {
@@ -57,6 +141,7 @@ impl AlertService {
             hub,
             queue: Mutex::new(vec![]),
             cooldowns: DashMap::new(),
+            paused: DashMap::new(),
             telegram_api: telegram_api.into(),
         })
     }
@@ -108,54 +193,152 @@ impl AlertService {
         }
     }
 
-    /// Evaluates and dispatches everything queued so far (one pass of [`AlertService::run`]).
+    /// One pass of [`AlertService::run`]: matches queued events against the rules, saves a notification
+    /// for each match, then delivers everything that is due (new ones and retries).
     pub async fn process_queue(&self) -> anyhow::Result<()> {
-        let events: Vec<AlertEvent> = std::mem::take(&mut *self.queue.lock());
-        if events.is_empty() {
+        let mut events = std::mem::take(&mut *self.queue.lock()).into_iter();
+        let accepted = async {
+            if events.len() == 0 {
+                return Ok(());
+            }
+            let rules = sqlx::query_as::<_, AlertRule>(r#"SELECT * FROM "AlertRules" WHERE "Enabled""#).fetch_all(&self.db).await?;
+            let maintenance = crate::services::maintenance::active(&self.db, Utc::now()).await?;
+            while let Some(evt) = events.as_slice().first() {
+                if !maintenance.silences(evt) {
+                    self.accept(evt, &rules).await?;
+                }
+                events.next();
+            }
+            Ok(())
+        }
+        .await;
+        if accepted.is_err() {
+            // The database is unavailable: keep what was not saved, in order, for the next pass
+            let mut q = self.queue.lock();
+            let newer = std::mem::take(&mut *q);
+            q.extend(events);
+            q.extend(newer);
+            let excess = q.len().saturating_sub(MAX_QUEUED);
+            q.drain(..excess);
+        }
+        accepted.and(self.deliver_due().await)
+    }
+
+    /// Saves a notification for every rule the event matches. The cooldown starts here rather than on
+    /// delivery, so a problem that persists while the channel is unreachable is queued once.
+    async fn accept(&self, evt: &AlertEvent, rules: &[AlertRule]) -> anyhow::Result<()> {
+        let mut keys = vec![];
+        let mut tx = self.db.begin().await?;
+        for rule in rules.iter().filter(|r| r.event_type == evt.event_type) {
+            if let (Some(level), Some(min)) = (evt.level, rule.threshold.or(default_threshold(evt.event_type)))
+                && level < min
+            {
+                continue;
+            }
+            let key = format!("{}:{}", rule.id, evt.target_id.as_deref().unwrap_or("global"));
+            if let Some(last) = self.cooldowns.get(&key)
+                && Utc::now() - *last < chrono::Duration::minutes(rule.cooldown_minutes as i64)
+            {
+                continue;
+            }
+            sqlx::query(
+                r#"INSERT INTO "AlertNotifications" ("AlertRuleId","EventType","Channel","Message","Delivered","CreatedAt","Payload","NextAttemptAt")
+                   VALUES ($1,$2,$3,$4,FALSE,$5,$6,$5)"#,
+            )
+            .bind(rule.id)
+            .bind(evt.event_type)
+            .bind(&rule.channel)
+            .bind(evt.message.chars().take(500).collect::<String>())
+            .bind(evt.timestamp)
+            .bind(json!({ "message": evt.message, "details": evt.details, "title": evt.title }))
+            .execute(&mut *tx)
+            .await?;
+            keys.push(key);
+        }
+        tx.commit().await?;
+        for key in keys {
+            self.cooldowns.insert(key, Utc::now());
+            self.hub.alert_triggered(evt.event_type, &evt.message);
+        }
+        Ok(())
+    }
+
+    async fn deliver_due(&self) -> anyhow::Result<()> {
+        let now = Utc::now();
+        let paused: Vec<String> = self.paused.iter().filter(|p| now < *p.value()).map(|p| p.key().clone()).collect();
+        // Fewest attempts first, so one message a server keeps rejecting cannot hold up the others
+        let due = sqlx::query_as::<_, PendingNotification>(
+            r#"SELECT "Id","EventType","Channel","Message","CreatedAt","Payload","Attempts" FROM "AlertNotifications"
+               WHERE "NextAttemptAt" <= $1 AND "Channel" <> ALL($2) ORDER BY "Attempts", "Id" LIMIT 100"#,
+        )
+        .bind(now)
+        .bind(paused)
+        .fetch_all(&self.db)
+        .await?;
+        if due.is_empty() {
             return Ok(());
         }
-        let rules = sqlx::query_as::<_, AlertRule>(r#"SELECT * FROM "AlertRules" WHERE "Enabled""#).fetch_all(&self.db).await?;
         let settings = alert_settings(&self.db).await?;
-        for evt in &events {
-            for rule in rules.iter().filter(|r| r.event_type == evt.event_type) {
-                if let (Some(level), Some(min)) = (evt.level, rule.threshold)
-                    && level < min
-                {
-                    continue;
+        let mut channels: HashMap<&str, Vec<&PendingNotification>> = HashMap::new();
+        for n in &due {
+            channels.entry(n.channel.as_str()).or_default().push(n);
+        }
+        // Channels are independent: a mail server that times out must not delay Telegram
+        let results = futures::future::join_all(channels.into_iter().map(|(c, list)| self.deliver_channel(c, list, &settings))).await;
+        results.into_iter().collect()
+    }
+
+    async fn deliver_channel(&self, channel: &str, list: Vec<&PendingNotification>, settings: &HashMap<String, String>) -> anyhow::Result<()> {
+        for n in list {
+            let Some(evt) = n.event() else {
+                self.finish(n.id, Some("Unknown event type")).await?;
+                continue;
+            };
+            let Err(e) = self.dispatch(channel, &evt, settings).await else {
+                self.finish(n.id, None).await?;
+                if n.attempts > 0 {
+                    // The channel is back: do not make the rest of the backlog wait out its backoff
+                    sqlx::query(r#"UPDATE "AlertNotifications" SET "NextAttemptAt" = $2 WHERE "Channel" = $1 AND "NextAttemptAt" > $2"#)
+                        .bind(channel)
+                        .bind(Utc::now())
+                        .execute(&self.db)
+                        .await?;
                 }
-                let key = format!("{}:{}", rule.id, evt.target_id.as_deref().unwrap_or("global"));
-                if let Some(last) = self.cooldowns.get(&key)
-                    && Utc::now() - *last < chrono::Duration::minutes(rule.cooldown_minutes as i64)
-                {
-                    continue;
-                }
-                let (delivered, error) = match self.dispatch(&rule.channel, evt, &settings).await {
-                    Ok(()) => {
-                        self.cooldowns.insert(key, Utc::now());
-                        (true, None)
-                    }
-                    Err(e) => {
-                        tracing::warn!("Failed to deliver alert via {}: {e:#}", rule.channel);
-                        let m = e.to_string();
-                        (false, Some(m.chars().take(500).collect::<String>()))
-                    }
-                };
-                sqlx::query(
-                    r#"INSERT INTO "AlertNotifications" ("AlertRuleId","EventType","Channel","Message","Delivered","Error","CreatedAt")
-                       VALUES ($1,$2,$3,$4,$5,$6,$7)"#,
-                )
-                .bind(rule.id)
-                .bind(evt.event_type)
-                .bind(&rule.channel)
-                .bind(evt.message.chars().take(500).collect::<String>())
-                .bind(delivered)
-                .bind(error)
-                .bind(Utc::now())
+                continue;
+            };
+            tracing::warn!("Failed to deliver alert via {channel}: {e:#}");
+            let text: String = e.to_string().chars().take(500).collect();
+            let give_up = e.downcast_ref::<Permanent>().is_some() || Utc::now() - n.created_at > chrono::Duration::hours(RETRY_FOR_HOURS);
+            if give_up {
+                self.finish(n.id, Some(&text)).await?;
+                continue;
+            }
+            let now = Utc::now();
+            sqlx::query(r#"UPDATE "AlertNotifications" SET "Attempts" = "Attempts" + 1, "Error" = $2, "NextAttemptAt" = $3 WHERE "Id" = $1"#)
+                .bind(n.id)
+                .bind(text)
+                .bind(now + retry_delay(n.attempts))
                 .execute(&self.db)
                 .await?;
-                self.hub.alert_triggered(evt.event_type, &evt.message);
-            }
+            // Probably unreachable for every message: give the channel a break instead of timing out on each
+            self.paused.insert(channel.to_string(), now + chrono::Duration::seconds(CHANNEL_PAUSE_SECS));
+            break;
         }
+        Ok(())
+    }
+
+    /// Ends a notification: delivered, or failed for good with `error`.
+    async fn finish(&self, id: i64, error: Option<&str>) -> anyhow::Result<()> {
+        sqlx::query(
+            r#"UPDATE "AlertNotifications" SET "Attempts" = "Attempts" + 1, "Delivered" = $2, "Error" = $3, "NextAttemptAt" = NULL,
+               "Payload" = NULL, "DeliveredAt" = CASE WHEN $2 THEN $4 END WHERE "Id" = $1"#,
+        )
+        .bind(id)
+        .bind(error.is_none())
+        .bind(error)
+        .bind(Utc::now())
+        .execute(&self.db)
+        .await?;
         Ok(())
     }
 
@@ -169,14 +352,14 @@ impl AlertService {
     }
 
     async fn send_email(&self, evt: &AlertEvent, s: &HashMap<String, String>) -> anyhow::Result<()> {
-        let host = s.get("alert.smtp.host").ok_or_else(|| anyhow!("SMTP host not configured"))?;
-        let from = s.get("alert.smtp.from").ok_or_else(|| anyhow!("SMTP from address not configured"))?;
-        let to = s.get("alert.email.to").ok_or_else(|| anyhow!("Email recipient not configured"))?;
+        let host = s.get("alert.smtp.host").ok_or_else(|| permanent("SMTP host not configured"))?;
+        let from = s.get("alert.smtp.from").ok_or_else(|| permanent("SMTP from address not configured"))?;
+        let to = s.get("alert.email.to").ok_or_else(|| permanent("Email recipient not configured"))?;
         send_mail(s, host, from, to, &format!("[MikroNet] {}", evt.display_title()), &build_plain_body(evt), false).await
     }
 
     async fn send_webhook(&self, evt: &AlertEvent, s: &HashMap<String, String>) -> anyhow::Result<()> {
-        let url = s.get("alert.webhook.url").ok_or_else(|| anyhow!("Webhook URL not configured"))?;
+        let url = s.get("alert.webhook.url").ok_or_else(|| permanent("Webhook URL not configured"))?;
         let payload = json!({
             "text": build_plain_body(evt),
             "title": evt.display_title(),
@@ -188,14 +371,14 @@ impl AlertService {
         });
         let resp = self.http.post(url).json(&payload).send().await?;
         if !resp.status().is_success() {
-            bail!("Response status code does not indicate success: {}", resp.status());
+            return Err(http_failure(resp.status(), format!("Response status code does not indicate success: {}", resp.status())));
         }
         Ok(())
     }
 
     async fn send_telegram(&self, evt: &AlertEvent, s: &HashMap<String, String>) -> anyhow::Result<()> {
-        let token = s.get("alert.telegram.botToken").ok_or_else(|| anyhow!("Telegram bot token not configured"))?;
-        let chat = s.get("alert.telegram.chatId").ok_or_else(|| anyhow!("Telegram chat ID not configured"))?;
+        let token = s.get("alert.telegram.botToken").ok_or_else(|| permanent("Telegram bot token not configured"))?;
+        let chat = s.get("alert.telegram.chatId").ok_or_else(|| permanent("Telegram chat ID not configured"))?;
         let mut text = format!("{} <b>{}</b>\n{}", emoji_for(evt.event_type), html_escape(&evt.display_title()), html_escape(&evt.message));
         if let Some(d) = evt.details.as_ref().filter(|d| !d.trim().is_empty()) {
             text.push_str(&format!("\n<pre>{}</pre>", html_escape(d)));
@@ -207,9 +390,9 @@ impl AlertService {
             .send()
             .await?;
         if !resp.status().is_success() {
-            let code = resp.status().as_u16();
+            let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
-            bail!("Telegram API error ({code}): {body}");
+            return Err(http_failure(status, format!("Telegram API error ({}): {body}", status.as_u16())));
         }
         Ok(())
     }
@@ -229,13 +412,13 @@ pub async fn send_mail(
     use lettre::transport::smtp::authentication::Credentials;
     use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
-    let port: u16 = s.get("alert.smtp.port").map(String::as_str).unwrap_or("587").parse().context("invalid SMTP port")?;
+    let port: u16 = s.get("alert.smtp.port").map(String::as_str).unwrap_or("587").parse().map_err(|_| permanent("invalid SMTP port"))?;
     let username = s.get("alert.smtp.username").cloned().unwrap_or_default();
     let password = s.get("alert.smtp.password").cloned().unwrap_or_default();
     let ssl = s.get("alert.smtp.ssl").map(String::as_str).unwrap_or("true") == "true";
-    let mut b = Message::builder().from(from.parse()?).subject(subject);
+    let mut b = Message::builder().from(from.parse().map_err(|e| permanent(format!("Invalid sender address: {e}")))?).subject(subject);
     for r in to.split([',', ';']).map(str::trim).filter(|r| !r.is_empty()) {
-        b = b.to(r.parse()?);
+        b = b.to(r.parse().map_err(|e| permanent(format!("Invalid recipient address {r}: {e}")))?);
     }
     let msg = b
         .header(if html { ContentType::TEXT_HTML } else { ContentType::TEXT_PLAIN })
@@ -250,7 +433,7 @@ pub async fn send_mail(
     if !username.is_empty() {
         t = t.credentials(Credentials::new(username, password));
     }
-    t.build().send(msg).await?;
+    t.build().send(msg).await.map_err(|e| if e.is_permanent() { permanent(e.to_string()) } else { e.into() })?;
     Ok(())
 }
 
@@ -295,6 +478,7 @@ fn emoji_for(t: &str) -> &'static str {
         "IdsIncident" => "🛡",
         "HardwareHealth" => "🌡",
         "TlsCertificateChanged" => "🔐",
+        "InternetDown" => "🌍",
         _ => "🔔",
     }
 }

@@ -173,6 +173,22 @@ fn is_physical(i: &str) -> bool {
 }
 
 async fn topology(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> {
+    let t = build(&ctx).await?;
+    ok(serde_json::json!({ "nodes": t.nodes, "links": t.links, "vlans": t.vlans }))
+}
+
+/// Every link of the graph that is not a VPN tunnel, as (device or node, device or node).
+pub async fn physical_links(ctx: &AppCtx) -> anyhow::Result<Vec<(Uuid, Uuid)>> {
+    Ok(build(ctx).await?.links.iter().filter(|l| !l.is_vpn).filter_map(|l| Some((l.source_device_id, l.eff()?))).collect())
+}
+
+struct Topology {
+    nodes: Vec<Node>,
+    links: Vec<Link>,
+    vlans: Vec<serde_json::Value>,
+}
+
+async fn build(ctx: &AppCtx) -> anyhow::Result<Topology> {
     let db = &ctx.db;
     let devices: Vec<(Uuid, String, String, String, String, Option<String>)> =
         sqlx::query_as(r#"SELECT "Id","Name","Host","DeviceType","Status","Model" FROM "Devices""#).fetch_all(db).await?;
@@ -544,7 +560,7 @@ async fn topology(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> 
             vlan_names.push(serde_json::json!({ "id": v.vlan_id, "name": v.name }));
         }
     }
-    ok(serde_json::json!({ "nodes": nodes, "links": links, "vlans": vlan_names }))
+    Ok(Topology { nodes, links, vlans: vlan_names })
 }
 
 #[cfg(test)]

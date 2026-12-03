@@ -7,7 +7,7 @@
 use chrono::{Duration, Utc};
 use uuid::Uuid;
 
-use crate::models::{DEVICE_COLUMNS, Device};
+use crate::models::{DEVICE_COLUMNS, Device, Ts};
 use crate::polling::health::HealthSensor;
 use crate::polling::insights::*;
 use crate::services::insights::persist;
@@ -113,6 +113,7 @@ pub async fn seed(ctx: &AppCtx) -> anyhow::Result<()> {
         .await?;
 
     let main = device(ctx, "Main Router").await?.unwrap_or(main);
+    seed_config_history(ctx, main.id, now).await?;
     seed_main(ctx, &main).await?;
     if let Some(core) = device(ctx, "Core Switch").await? {
         seed_core(ctx, &core).await?;
@@ -124,6 +125,21 @@ pub async fn seed(ctx: &AppCtx) -> anyhow::Result<()> {
         seed_office(ctx, &office).await?;
     }
     tracing::info!("[DemoSeed] Inserted device insights");
+    Ok(())
+}
+
+/// A baseline three days ago and one set of changes, found two hours ago.
+async fn seed_config_history(ctx: &AppCtx, device: Uuid, now: Ts) -> anyhow::Result<()> {
+    use crate::services::config_history::{Config, store};
+    let item = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let config = |dns: &str, rules: Vec<std::collections::BTreeMap<String, String>>| -> Config {
+        Config::from([("/ip/dns".to_string(), vec![item(&[("servers", dns), ("allow-remote-requests", "true")])]), ("/ip/firewall/filter".to_string(), rules)])
+    };
+    let accept = item(&[(".id", "*1"), ("chain", "input"), ("action", "accept"), ("connection-state", "established,related")]);
+    let guest = item(&[(".id", "*2"), ("chain", "forward"), ("action", "drop"), ("comment", "guest to LAN"), ("src-address-list", "guests")]);
+    store(ctx, device, config("1.1.1.1", vec![accept.clone()]), &[], now - Duration::days(3)).await?;
+    sqlx::query(r#"UPDATE "DeviceConfigs" SET "CheckedAt" = $2 WHERE "DeviceId" = $1"#).bind(device).bind(now - Duration::minutes(135)).execute(&ctx.db).await?;
+    store(ctx, device, config("1.1.1.1,9.9.9.9", vec![accept, guest]), &["PPP users".to_string()], now - Duration::hours(2)).await?;
     Ok(())
 }
 

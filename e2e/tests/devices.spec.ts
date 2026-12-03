@@ -65,16 +65,16 @@ test.describe('device page', () => {
   test('tabs only where they apply', async ({ page }) => {
     const tabs = async () => page.getByRole('tab').allInnerTexts();
     await openDevice(page, 'Main Router');
-    expect((await tabs()).map(t => t.split(/\s|\n/)[0])).toEqual(['Overview', 'Health', 'Ports', 'VPN', 'Routing', 'Queues', 'Firewall']);
+    expect((await tabs()).map(t => t.split(/\s|\n/)[0])).toEqual(['Overview', 'Health', 'Ports', 'VPN', 'Routing', 'Queues', 'Firewall', 'Changes']);
     // Issue icons: VPN and Routing are critical
     await expect(page.getByRole('tab', { name: /^VPN/ })).toContainText('issue');
 
     await openDevice(page, 'Core Switch');
-    expect((await tabs()).map(t => t.split(/\s|\n/)[0])).toEqual(['Overview', 'Health', 'Ports']);
+    expect((await tabs()).map(t => t.split(/\s|\n/)[0])).toEqual(['Overview', 'Health', 'Ports', 'Changes']);
     await expect(page.locator('main')).toContainText('aren\'t collected for devices added as Switch');
 
     await openDevice(page, 'Lab CHR');
-    expect((await tabs()).map(t => t.split(/\s|\n/)[0])).toEqual(['Overview', 'Health', 'Ports', 'Firewall']);
+    expect((await tabs()).map(t => t.split(/\s|\n/)[0])).toEqual(['Overview', 'Health', 'Ports', 'Firewall', 'Changes']);
 
     await openDevice(page, 'Desk SwOS');
     expect((await tabs()).map(t => t.split(/\s|\n/)[0])).toEqual(['Overview']);
