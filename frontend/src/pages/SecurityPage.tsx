@@ -157,6 +157,12 @@ function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
   const [page, setPage] = useState(1);
   const [expanded, setExpanded] = useState(false);
   const [searchDraft, setSearchDraft] = useState(search ?? '');
+  // A link can change the search while the page is open
+  const [prevSearch, setPrevSearch] = useState(search);
+  if (search !== prevSearch) {
+    setPrevSearch(search);
+    setSearchDraft(search ?? '');
+  }
   const isMobile = useIsMobile();
   const queryClient = useQueryClient();
   const toast = useToast();

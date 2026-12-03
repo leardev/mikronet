@@ -1,8 +1,8 @@
-import { PAGES, bottomNav, expect, navigateMobile, navigateTo, sheet, test } from './fixtures';
+import { PAGES, TRAFFIC_TABS, bottomNav, expect, navigateMobile, navigateTo, sheet, test, trafficViews, expectNoHorizontalOverflow } from './fixtures';
 
 // The four sections with a tab in the bottom bar; the rest are in the "More" sheet
 const TABS = ['Home', 'Devices', 'Clients', 'Security'];
-const IN_MORE = PAGES.map(([name]) => name).filter(name => !['Dashboard', 'Devices', 'Clients', 'Security'].includes(name));
+const IN_MORE = PAGES.map(([name]) => name).filter(name => !['Dashboard', 'Devices', 'Clients', 'Security', ...TRAFFIC_TABS].includes(name));
 
 test.beforeEach(async ({ page }) => {
   await navigateTo(page, '/');
@@ -84,6 +84,44 @@ test('navigates to all pages', async ({ page }) => {
     await navigateMobile(page, name);
     await expect(page).toHaveURL(new RegExp(`${path === '/' ? '/$' : path}`));
   }
+});
+
+test('traffic pages are tabs that fit the screen', async ({ page }) => {
+  await navigateTo(page, '/map');
+  const views = trafficViews(page);
+  await expect(views.getByRole('link')).toHaveText(['Applications', 'Connections', 'Map']);
+  await expect(views.getByRole('link', { name: 'Map' })).toHaveAttribute('aria-current', 'page');
+  for (const link of await views.getByRole('link').all()) {
+    const box = (await link.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  }
+  await bottomNav(page).getByRole('button', { name: 'More' }).click();
+  await expect(sheet(page).getByRole('link', { name: 'Traffic', exact: true })).toHaveAttribute('aria-current', 'page');
+});
+
+test('search opens full screen from the top bar', async ({ page }) => {
+  await page.getByRole('button', { name: 'Open search' }).click();
+  const palette = sheet(page, 'Search');
+  await expect(palette.getByRole('combobox')).toBeFocused();
+  const box = (await palette.boundingBox())!;
+  expect([box.x, box.y, box.width, box.height]).toEqual([0, 0, page.viewportSize()!.width, page.viewportSize()!.height]);
+  await palette.getByRole('combobox').fill('8.8.8.8');
+  const option = palette.getByRole('option', { name: /Live connections/ });
+  expect((await option.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  // Long labels are cut off instead of widening the list
+  await palette.getByRole('combobox').fill('main router');
+  await expect(palette.getByRole('option', { name: /BGP/ })).toBeVisible();
+  expect(await palette.getByRole('listbox').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await palette.getByRole('button', { name: 'Close search' }).click();
+  await expect(palette).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Open search' }).click();
+  await palette.getByRole('combobox').fill('8.8.8.8');
+  await option.tap();
+  await expect(page).toHaveURL(/\/connections\?destination=8\.8\.8\.8/);
+  await expect(palette).toHaveCount(0);
+  await expectNoHorizontalOverflow(page);
 });
 
 test('swiping tabs sideways does not move anything vertically', async ({ page }) => {

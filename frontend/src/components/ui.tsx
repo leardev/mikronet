@@ -287,6 +287,33 @@ export function Tabs<T extends string>({
   );
 }
 
+/** Pages that belong together, shown as tabs. Real links, so they open in a new tab and work with Back. */
+export function TabLinks({ items, value, 'aria-label': label }: {
+  items: readonly { to: string; label: string; icon?: string }[];
+  /** The `to` of the current page */
+  value: string | null;
+  'aria-label': string;
+}) {
+  const listRef = useTabListOverflow(value);
+  return (
+    <nav className={styles.tabs} aria-label={label}>
+      <div className={styles.tabList} ref={listRef}>
+        {items.map(item => (
+          <Link
+            key={item.to}
+            to={item.to}
+            aria-current={value === item.to ? 'page' : undefined}
+            className={`${styles.tab} ${styles.tabLink} ${value === item.to ? styles.tabActive : ''}`}
+          >
+            {item.icon && <MdiIcon path={item.icon} size={14} />}
+            {item.label}
+          </Link>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
 /**
  * Marks a scrolling tab list whose last tabs are cut off (`data-overflow-end`, faded on mobile), and
  * brings the active tab into view when it changes.
@@ -310,7 +337,7 @@ function useTabListOverflow(active: unknown) {
   }, []);
   useEffect(() => {
     const el = ref.current;
-    const tab = el?.querySelector<HTMLElement>('[aria-selected="true"]');
+    const tab = el?.querySelector<HTMLElement>('[aria-selected="true"], [aria-current="page"]');
     if (!el || !tab || el.scrollWidth <= el.clientWidth) return;
     // Scroll the list only, never the page
     const left = tab.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft;

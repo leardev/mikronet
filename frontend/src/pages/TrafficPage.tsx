@@ -141,8 +141,18 @@ export function TrafficPage() {
   const [detailExpanded, setDetailExpanded] = useState(false);
   // The bubble chart is another view of the same list, so the detail panel stays beside it
   const [appView, setAppView] = useState<'list' | 'bubbles'>('list');
-  const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  // ?q= starts a search (links from the command palette); typing then takes over from it
+  const [linkedSearch, setLinkedSearch] = useUrlState('q');
+  const [search, setSearch] = useState(linkedSearch ?? '');
+  const [debouncedSearch, setDebouncedSearch] = useState(linkedSearch ?? '');
+  const [prevLinkedSearch, setPrevLinkedSearch] = useState(linkedSearch);
+  if (linkedSearch !== prevLinkedSearch) {
+    setPrevLinkedSearch(linkedSearch);
+    if (linkedSearch) {
+      setSearch(linkedSearch);
+      setDebouncedSearch(linkedSearch);
+    }
+  }
   const [hours, setHours] = useTimeRange();
   const [externalOnly, setExternalOnly] = useExternalOnly();
 
@@ -394,7 +404,7 @@ export function TrafficPage() {
                   className={styles.searchInput}
                   placeholder="Search by app, domain, IP, ASN, or client…"
                   value={search}
-                  onChange={setSearch}
+                  onChange={v => { setSearch(v); if (linkedSearch) setLinkedSearch(null); }}
                   loading={isSearching}
                 />
                 {isMobile ? (

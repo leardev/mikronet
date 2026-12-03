@@ -467,6 +467,34 @@ button.navItem {
   flex-shrink: 0;
 }
 
+.topbarActions {
+  display: flex;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+/* Beside the "Update" button, which already takes the free space */
+.updateBtn + .topbarActions {
+  margin-left: 0;
+}
+
+.topbarBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.topbarBtn:active {
+  background: var(--bg-hover);
+}
+
 .bottomNav {
   display: flex;
   flex-shrink: 0;

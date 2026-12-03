@@ -1,0 +1,21 @@
+.area {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Wide tables scroll inside their page instead of widening the area */
+.area > * {
+  min-width: 0;
+}
+
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .area {
+    gap: 12px;
+  }
+
+  /* The content's own padding is enough space above the tabs */
+  .area > nav {
+    margin-top: -8px;
+  }
+}

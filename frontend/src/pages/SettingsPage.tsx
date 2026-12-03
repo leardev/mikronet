@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type DataPurgeResultDto, type OidcConfigUpdateDto, type CloudflareConfigUpsertDto } from '../api';
 
-import { Card, Button, Input, SkeletonChart, NumberStepper, Tabs, Toggle, type TabItem } from '../components/ui';
+import { Card, Button, Input, SkeletonChart, NumberStepper, Tabs, Toggle } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { PageHeader } from '../components/PageHeader';
 import { mdiRefresh, mdiDelete, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiPencil, mdiCloudSearch, mdiPuzzleOutline, mdiCog } from '@mdi/js';
@@ -14,19 +14,8 @@ import { useToast } from '../hooks/useToast';
 import { AlertsTab } from '../components/AlertsTab';
 import { AuditLogTab } from '../components/AuditLogTab';
 import { Navigate, useSearchParams } from 'react-router';
+import { SETTINGS_TABS, type SettingsTab } from '../settingsTabs';
 import styles from './SettingsPage.module.css';
-
-type SettingsTab = 'general' | 'modules' | 'traffic' | 'retention' | 'auth' | 'alerts' | 'audit';
-
-const SETTINGS_TABS: TabItem<SettingsTab>[] = [
-  { id: 'general', label: 'General' },
-  { id: 'modules', label: 'Modules' },
-  { id: 'traffic', label: 'Traffic' },
-  { id: 'retention', label: 'Data Retention' },
-  { id: 'auth', label: 'Authentication' },
-  { id: 'alerts', label: 'Alerts' },
-  { id: 'audit', label: 'Audit Log' },
-];
 
 export function SettingsPage() {
   const [tab, setTab] = useUrlState<SettingsTab>('tab', 'general');

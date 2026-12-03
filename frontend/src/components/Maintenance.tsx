@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { mdiDelete, mdiPencil, mdiPlus, mdiStopCircleOutline, mdiWrenchClock } from '@mdi/js';
 import { api, type MaintenanceSave, type MaintenanceWindow } from '../api';
 import { useToast } from '../hooks/useToast';
+import { useUrlState } from '../hooks/useUrlState';
 import { MdiIcon } from './MdiIcon';
 import { Button, Card, EmptyState, IconButton, Input, Modal, SegmentedControl, SkeletonTable, StatusBadge } from './ui';
 import { formatDateTime } from './device/deviceInsights';
@@ -49,7 +50,9 @@ function useMaintenanceMutation<T>(fn: (arg: T) => Promise<unknown>, done: strin
 export function MaintenanceCard() {
   const { data: windows, isLoading, now } = useMaintenance();
   const { data: devices } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices });
-  const [editing, setEditing] = useState<MaintenanceWindow | 'new' | null>(null);
+  const [editing, setEditing] = useState<MaintenanceWindow | null>(null);
+  // In the URL, so the command palette can open the form
+  const [planning, setPlanning] = useUrlState('maintenance');
   const end = useMaintenanceMutation((id: string) => api.endMaintenance(id), 'Maintenance ended');
   const remove = useMaintenanceMutation((id: string) => api.deleteMaintenance(id), 'Maintenance window deleted');
   const deviceNames = (w: MaintenanceWindow) => w.allDevices
@@ -57,7 +60,7 @@ export function MaintenanceCard() {
     : w.deviceIds.map(id => devices?.find(d => d.id === id)?.name ?? 'Deleted device').join(', ');
 
   return (
-    <Card title="Maintenance Windows" actions={<Button size="small" onClick={() => setEditing('new')}><MdiIcon path={mdiPlus} size={14} /> Plan maintenance</Button>}>
+    <Card title="Maintenance Windows" actions={<Button size="small" onClick={() => setPlanning('new')}><MdiIcon path={mdiPlus} size={14} /> Plan maintenance</Button>}>
       <p className={styles.hint}>
         Device alerts stay quiet during planned work. A problem that is still there when the window ends alerts then. Security and certificate alerts are never silenced.
       </p>
@@ -84,7 +87,8 @@ export function MaintenanceCard() {
           })}
         </ul>
       )}
-      {editing && <MaintenanceModal window={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
+      {editing && <MaintenanceModal window={editing} onClose={() => setEditing(null)} />}
+      {planning === 'new' && <MaintenanceModal onClose={() => setPlanning(null)} />}
     </Card>
   );
 }

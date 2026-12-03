@@ -169,6 +169,12 @@ const BOTTOM_TAB_LABELS: Record<string, string> = { Dashboard: 'Home' };
  * from the "More" sheet.
  */
 export async function navigateMobile(page: Page, linkName: string): Promise<void> {
+  if (TRAFFIC_TABS.includes(linkName)) {
+    await navigateMobile(page, 'Traffic');
+    await trafficViews(page).getByRole('link', { name: linkName, exact: true }).click();
+    await waitForLoading(page);
+    return;
+  }
   const tab = bottomNav(page).getByRole('link', { name: BOTTOM_TAB_LABELS[linkName] ?? linkName, exact: true });
   if ((await tab.count()) > 0) {
     await tab.click();
@@ -296,7 +302,15 @@ export function unique(prefix: string): string {
   return `${prefix} ${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 }
 
-/** Every page in the sidebar, in sidebar order. */
+/** Pages that are tabs of the Traffic section instead of having their own menu entry. */
+export const TRAFFIC_TABS = ['Connections', 'Map'];
+
+/** The tabs of the Traffic section. */
+export function trafficViews(page: Page): Locator {
+  return page.getByRole('navigation', { name: 'Traffic views' });
+}
+
+/** Every page: those in the menu and the tabs of the Traffic section. */
 export const PAGES: [name: string, path: string][] = [
   ['Dashboard', '/'],
   ['Devices', '/devices'],

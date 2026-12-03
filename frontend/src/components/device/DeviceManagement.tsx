@@ -118,7 +118,7 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
   }
 
   // RouterOS add/edit (one modal for both); `device: null` = add
-  const [rosModal, setRosModal] = useState<{ device: DeviceDto | null; preferTls: boolean } | null>(null);
+  const [openedRosModal, setRosModal] = useState<{ device: DeviceDto | null; preferTls: boolean } | null>(null);
   const [certDevice, setCertDevice] = useState<DeviceDto | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const editParam = searchParams.get('edit');
@@ -133,6 +133,13 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
     setSearchParams(prev => { const n = new URLSearchParams(prev); n.delete('edit'); n.delete('tls'); return n; }, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editParam, devices]);
+  // /devices?add=1: straight to the form for a new RouterOS device
+  const rosModal = openedRosModal ?? (searchParams.has('add') ? { device: null, preferTls: true } : null);
+  function closeRosModal() {
+    setRosModal(null);
+    setProbeKey(0);
+    if (searchParams.has('add')) setSearchParams(prev => { const n = new URLSearchParams(prev); n.delete('add'); return n; }, { replace: true });
+  }
   const certChanged = (devices ?? []).filter(d => connectionState(d) === 'cert_changed');
   const plaintextCount = (devices ?? []).filter(d => connectionState(d) === 'plaintext').length;
   const [plainDismissed, setPlainDismissed] = useState<number>(() => {
@@ -345,12 +352,11 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
         open={rosModal !== null}
         device={rosModal?.device ?? null}
         preferTls={rosModal?.preferTls}
-        onClose={() => { setRosModal(null); setProbeKey(0); }}
+        onClose={closeRosModal}
         onSaved={(saved, listsChanged) => {
           queryClient.invalidateQueries({ queryKey: ['devices'] });
           queryClient.invalidateQueries({ queryKey: ['device'] });
-          setRosModal(null);
-          setProbeKey(0);
+          closeRosModal();
           if (listsChanged) {
             setPendingResetId(saved.id);
             setShowResetPrompt(true);

@@ -63,11 +63,19 @@ async fn stats(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiResult<Re
     ok(r)
 }
 
-async fn top_domains(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>) -> ApiResult<Response> {
+#[derive(Deserialize)]
+struct TopDomainsQ {
+    /// Part of the domain name
+    search: Option<String>,
+}
+
+async fn top_domains(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>, Q(q): Q<TopDomainsQ>) -> ApiResult<Response> {
+    let search = q.search.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
     let rows: Vec<(String, i64, i32, Ts, i64)> = sqlx::query_as(
         r#"WITH pairs AS (
                 SELECT "Domain", "ClientIp", COUNT(*) AS cnt, MAX("Timestamp") AS last_seen
-                FROM "DnsQueries" WHERE "Timestamp" >= $1 GROUP BY "Domain", "ClientIp"
+                FROM "DnsQueries" WHERE "Timestamp" >= $1 AND ($4::text IS NULL OR strpos(lower("Domain"), $4) > 0)
+                GROUP BY "Domain", "ClientIp"
             ),
             per_domain AS (
                 SELECT "Domain", CAST(SUM(cnt) AS BIGINT) AS "QueryCount", CAST(COUNT(*) AS INTEGER) AS "ClientCount", MAX(last_seen) AS "LastSeen"
@@ -79,6 +87,7 @@ async fn top_domains(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging
     .bind(w.since)
     .bind(p.size)
     .bind(p.offset())
+    .bind(search)
     .fetch_all(&ctx.db)
     .await?;
     let total = rows.first().map(|r| r.4).unwrap_or(0);

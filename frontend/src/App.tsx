@@ -6,6 +6,7 @@ import { AuthProvider } from './hooks/useAuth';
 import { ThemeProvider } from './components/ThemeProvider';
 import { ToastProvider } from './components/Toast';
 import { Layout } from './components/Layout';
+import { TrafficArea } from './components/TrafficArea';
 import { SkeletonChart, EmptyState } from './components/ui';
 import { MdiIcon } from './components/MdiIcon';
 import { mdiPuzzleRemoveOutline } from '@mdi/js';
@@ -116,11 +117,13 @@ export default function App() {
                   <Route path="devices" element={<Page><DevicesPage /></Page>} />
                   <Route path="devices/:id" element={<Page><DevicePage /></Page>} />
                   <Route path="clients" element={<ModulePage module="clients"><ClientsPage /></ModulePage>} />
-                  <Route path="traffic" element={<ModulePage module="traffic"><TrafficPage /></ModulePage>} />
-                  <Route path="connections" element={<ModulePage module="connections"><ConnectionsPage /></ModulePage>} />
+                  <Route element={<TrafficArea />}>
+                    <Route path="traffic" element={<ModulePage module="traffic"><TrafficPage /></ModulePage>} />
+                    <Route path="connections" element={<ModulePage module="connections"><ConnectionsPage /></ModulePage>} />
+                    <Route path="map" element={<ModulePage module="map"><MapPage /></ModulePage>} />
+                  </Route>
                   <Route path="security" element={<ModulePage module="security"><SecurityPage /></ModulePage>} />
                   <Route path="incidents" element={<Page><IncidentsPage /></Page>} />
-                  <Route path="map" element={<ModulePage module="map"><MapPage /></ModulePage>} />
                   <Route path="topology" element={<ModulePage module="topology"><TopologyPage /></ModulePage>} />
                   <Route path="dns" element={<ModulePage module="dns"><DnsPage /></ModulePage>} />
                   <Route path="watchdog" element={<ModulePage module="watchdog"><WatchdogPage /></ModulePage>} />

@@ -1579,8 +1579,8 @@ export const api = {
   // === DNS Analytics ===
   getDnsStats: (hours?: number) =>
     fetchJson<DnsStatsDto>(`/dns/stats${qs({ hours })}`),
-  getDnsTopDomains: (hours?: number, page?: number, pageSize?: number) =>
-    fetchJson<Page<DnsTopDomainDto>>(`/dns/top-domains${qs({ hours, page, pageSize })}`),
+  getDnsTopDomains: (hours?: number, page?: number, pageSize?: number, search?: string) =>
+    fetchJson<Page<DnsTopDomainDto>>(`/dns/top-domains${qs({ hours, page, pageSize, search })}`),
   getDnsTopClients: (hours?: number) =>
     fetchJson<Page<DnsTopClientDto>>(`/dns/top-clients${qs({ hours })}`),
   getDnsQueries: (params: { hours?: number; page?: number; pageSize?: number; client?: string; domain?: string; type?: string }) =>

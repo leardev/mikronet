@@ -92,6 +92,11 @@ async fn top_domains_count_distinct_clients_and_totals() {
     assert_eq!((x["queryCount"].as_i64(), x["clientCount"].as_i64()), (Some(3), Some(2)));
     let y = item(&page, "domain", "y.example.com");
     assert_eq!((y["queryCount"].as_i64(), y["clientCount"].as_i64()), (Some(1), Some(1)));
+
+    // Any part of the name, in any case; "_" and "%" are no wildcards
+    let found = app.get("/api/v1/dns/top-domains?hours=1&search=Y.EXAMPLE").await.ok();
+    assert_eq!((found["total"].as_i64(), found["items"][0]["domain"].as_str()), (Some(1), Some("y.example.com")));
+    assert_eq!(app.get("/api/v1/dns/top-domains?hours=1&search=_").await.ok()["total"], 0);
 }
 
 #[tokio::test]

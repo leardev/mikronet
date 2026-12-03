@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, type TouchEvent } from 'react';
-import { Outlet, NavLink, useLocation } from 'react-router';
+import { Outlet, Link, useLocation } from 'react-router';
 import { mdiServerNetwork,
   mdiViewDashboard, mdiAccountMultiple, mdiSwapVertical, mdiEarth,
   mdiCog, mdiBackburger, mdiDotsHorizontal,
@@ -23,6 +23,7 @@ import { useModules } from '../hooks/useModules';
 import { useNewVersionAvailable } from '../hooks/useNewVersionAvailable';
 import { useInstanceName } from '../hooks/useBranding';
 import { AppLogo } from './AppLogo';
+import { TRAFFIC_VIEWS } from './TrafficArea';
 import type { ModuleId } from '../api';
 import styles from './Layout.module.css';
 import { usePageTitleOverride } from '../hooks/usePageTitle';
@@ -39,6 +40,8 @@ interface NavItem {
   module?: ModuleId;
   /** Sidebar section (desktop) */
   group: NavGroup;
+  /** Pages this entry stands for, when there are several */
+  views?: string[];
 }
 
 type NavGroup = 'Overview' | 'Traffic' | 'Monitoring' | 'Admin';
@@ -74,6 +77,20 @@ function isActivePath(to: string, pathname: string): boolean {
   return to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`);
 }
 
+function isCurrent(item: NavItem, pathname: string): boolean {
+  return (item.views ?? [item.to]).some((to) => isActivePath(to, pathname));
+}
+
+/** One menu entry for the traffic pages, leading to the first enabled one. A single one keeps its own name. */
+function groupTraffic(pages: NavItem[]): NavItem[] {
+  const views = pages.filter((p) => TRAFFIC_VIEWS.some((v) => v.to === p.to)).map((p) => p.to);
+  if (views.length < 2) return pages;
+  return pages.flatMap((p) => {
+    if (!views.includes(p.to)) return [p];
+    return p.to === views[0] ? [{ ...p, label: 'Traffic', icon: mdiSwapVertical, views }] : [];
+  });
+}
+
 const PULL_THRESHOLD = 60;
 
 export function Layout() {
@@ -103,14 +120,15 @@ export function Layout() {
 
   const isAdmin = role === 'admin';
   const { isEnabled } = useModules();
-  const NAV_ITEMS = ALL_NAV_ITEMS.filter((item) =>
+  const pages = ALL_NAV_ITEMS.filter((item) =>
     (!item.adminOnly || isAdmin) && (!item.module || isEnabled(item.module) === true));
+  const NAV_ITEMS = groupTraffic(pages);
 
   // Mobile bottom bar: the preferred sections that are enabled, topped up from the rest in menu order
   const preferredTabs = NAV_ITEMS.filter((item) => BOTTOM_TAB_PATHS.includes(item.to));
   const bottomTabs = [...preferredTabs, ...NAV_ITEMS.filter((item) => !preferredTabs.includes(item))].slice(0, BOTTOM_TAB_COUNT);
   const moreItems = NAV_ITEMS.filter((item) => !bottomTabs.includes(item));
-  const moreActive = moreItems.some((item) => isActivePath(item.to, location.pathname));
+  const moreActive = moreItems.some((item) => isCurrent(item, location.pathname));
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const openPalette = useCallback(() => setPaletteOpen(true), []);
@@ -231,14 +249,13 @@ export function Layout() {
                 {collapsed ? <div className={styles.navDivider} /> : <div className={styles.sectionLabel}>{group}</div>}
                 {items.map((item) => {
                   const badge = badges[item.to];
+                  const current = isCurrent(item, location.pathname);
                   return (
-                    <NavLink
+                    <Link
                       key={item.to}
                       to={item.to}
-                      end={item.to === '/'}
-                      className={({ isActive }) =>
-                        `${styles.navItem} ${isActive ? styles.navItemActive : ''}`
-                      }
+                      aria-current={current ? 'page' : undefined}
+                      className={`${styles.navItem} ${current ? styles.navItemActive : ''}`}
                       title={collapsed || badge ? `${item.label}${badge ? ` · ${badge.title}` : ''}` : undefined}
                     >
                       <MdiIcon path={item.icon} size={16} />
@@ -252,7 +269,7 @@ export function Layout() {
                           {!collapsed && badge.count}
                         </span>
                       )}
-                    </NavLink>
+                    </Link>
                   );
                 })}
               </div>
@@ -313,9 +330,9 @@ export function Layout() {
           {/* Desktop: the page shows its own title, so the bar holds search instead (the name stays for screen readers) */}
           <span className={isMobile ? styles.breadcrumb : 'sr-only'}>{pageTitle}</span>
           {!isMobile && (
-            <button type="button" className={styles.searchTrigger} onClick={openPalette} aria-label="Search pages, devices and clients">
+            <button type="button" className={styles.searchTrigger} onClick={openPalette} aria-label="Open search">
               <MdiIcon path={mdiMagnify} size={16} />
-              <span className={styles.searchTriggerText}>Search clients, devices, pages…</span>
+              <span className={styles.searchTriggerText}>Search or investigate an IP…</span>
               <kbd className={styles.searchKbd}>{PALETTE_SHORTCUT}</kbd>
             </button>
           )}
@@ -329,7 +346,14 @@ export function Layout() {
               <span>{isMobile ? 'Update' : 'New version available — Reload'}</span>
             </button>
           )}
-          {isMobile && overflowButton}
+          {isMobile && (
+            <div className={styles.topbarActions}>
+              <button type="button" className={styles.topbarBtn} onClick={openPalette} aria-label="Open search" title="Search">
+                <MdiIcon path={mdiMagnify} size={20} />
+              </button>
+              {overflowButton}
+            </div>
+          )}
         </header>
       )}>
         <main
@@ -366,15 +390,15 @@ export function Layout() {
         {isMobile && (
           <nav className={styles.bottomNav} aria-label="Sections">
             {bottomTabs.map((item) => (
-              <NavLink
+              <Link
                 key={item.to}
                 to={item.to}
-                end={item.to === '/'}
-                className={({ isActive }) => `${styles.bottomTab} ${isActive ? styles.bottomTabActive : ''}`}
+                aria-current={isCurrent(item, location.pathname) ? 'page' : undefined}
+                className={`${styles.bottomTab} ${isCurrent(item, location.pathname) ? styles.bottomTabActive : ''}`}
               >
                 <MdiIcon path={item.icon} size={22} />
                 <span>{SHORT_LABELS[item.to] ?? item.label}</span>
-              </NavLink>
+              </Link>
             ))}
             {(moreItems.length > 0 || authEnabled) && (
               <button
@@ -392,7 +416,7 @@ export function Layout() {
       </div>
 
       {paletteOpen && (
-        <CommandPalette sections={NAV_ITEMS.map(({ to, icon, label }) => ({ to, icon, label }))} onClose={() => setPaletteOpen(false)} />
+        <CommandPalette pages={pages} isAdmin={isAdmin} onSignOut={authEnabled && authenticated ? signOut : undefined} onClose={() => setPaletteOpen(false)} />
       )}
 
       {isMobile && mobileOpen && (
@@ -400,14 +424,15 @@ export function Layout() {
           {moreItems.length > 0 && (
             <div className={styles.moreGrid}>
               {moreItems.map((item) => (
-                <NavLink
+                <Link
                   key={item.to}
                   to={item.to}
-                  className={({ isActive }) => `${styles.moreItem} ${isActive ? styles.moreItemActive : ''}`}
+                  aria-current={isCurrent(item, location.pathname) ? 'page' : undefined}
+                  className={`${styles.moreItem} ${isCurrent(item, location.pathname) ? styles.moreItemActive : ''}`}
                 >
                   <MdiIcon path={item.icon} size={22} />
                   <span>{item.label}</span>
-                </NavLink>
+                </Link>
               ))}
             </div>
           )}

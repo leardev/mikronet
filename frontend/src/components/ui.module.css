@@ -414,6 +414,11 @@
   transition: color 120ms, border-color 120ms;
 }
 
+.tabLink,
+.tabLink:hover {
+  text-decoration: none;
+}
+
 .tabsSmall .tab {
   padding: 8px 12px;
   font-size: 13px;
