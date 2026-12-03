@@ -23,6 +23,7 @@ import {
   mdiHistory,
 } from '@mdi/js';
 import { Link } from 'react-router';
+import { MOBILE_QUERY } from '../../hooks/useIsMobile';
 import type { ActiveConnectionDto } from '../../api';
 import { MdiIcon } from '../MdiIcon';
 import { SegmentedControl, LiveNumber } from '../ui';
@@ -113,7 +114,7 @@ export interface ConnectionInsightsProps {
 export function ConnectionInsights(props: ConnectionInsightsProps) {
   const { rows, history, detections, newFlowCount } = props;
   // Collapsed by default on phones, where the charts would push the connection list far down
-  const [storedCollapsed, setCollapsed] = useState(() => loadBool(COLLAPSE_STORAGE_KEY, window.matchMedia('(max-width: 767px)').matches));
+  const [storedCollapsed, setCollapsed] = useState(() => loadBool(COLLAPSE_STORAGE_KEY, window.matchMedia(MOBILE_QUERY).matches));
   const collapsed = !props.alwaysOpen && storedCollapsed;
   const [metric, setMetric] = useState<InsightMetric>(loadMetric);
 

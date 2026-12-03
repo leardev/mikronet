@@ -58,7 +58,7 @@
   height: 18px;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .compare {
     grid-template-columns: minmax(0, 1fr);
   }

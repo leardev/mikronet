@@ -102,7 +102,7 @@
   font-size: 13px;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   /* Time and topics share the first line; the message gets the full width below */
   .logRow {
     flex-direction: row;
@@ -137,8 +137,16 @@
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .page {
     gap: 16px;
+  }
+}
+
+/* Phones held sideways: wide, but only about 400px tall */
+@media (max-height: 500px) and (pointer: coarse) {
+  .logContainer {
+    min-height: 0;
+    max-height: calc(100dvh - 120px);
   }
 }

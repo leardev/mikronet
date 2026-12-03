@@ -172,3 +172,17 @@
     animation: none;
   }
 }
+
+/* Phones held sideways: wide, but only about 400px tall */
+@media (max-height: 500px) and (pointer: coarse) {
+  .fullScreenBody {
+    padding-top: 12px;
+  }
+
+  /* Centred, so it stays clear of the notch and its controls don't stretch */
+  .bottomSheet {
+    align-self: center;
+    width: min(100%, 600px);
+    max-height: 94dvh;
+  }
+}

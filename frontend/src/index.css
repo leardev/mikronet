@@ -239,7 +239,7 @@ body.col-resizing * {
 }
 
 /* ── Mobile global helpers ─────────────────────────────────────────────── */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   /* Prevent horizontal overflow on mobile */
   html, body {
     overflow-x: hidden;
@@ -304,4 +304,11 @@ body.col-resizing * {
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
+}
+
+/* Phones held sideways: wide, but only about 400px tall */
+@media (max-height: 500px) and (pointer: coarse) {
+  :root {
+    --topbar-height: 44px;
+  }
 }

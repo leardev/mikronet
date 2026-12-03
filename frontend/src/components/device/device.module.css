@@ -698,7 +698,7 @@ a.listRow:hover {
 }
 
 /* ---- Mobile ---- */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .phoneOnly {
     display: revert !important;
   }
@@ -774,13 +774,13 @@ a.listRow:hover {
 }
 
 /* Phones: the port detail opens as a full-screen sheet (rendered outside the page) */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .splitSide {
     display: none;
   }
 }
 
-@media (max-width: 1023px) and (min-width: 768px) {
+@media (max-width: 1023px) and (min-width: 768px) and (not ((max-height: 500px) and (pointer: coarse))) {
   .hideTablet {
     display: none !important;
   }

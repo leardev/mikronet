@@ -142,7 +142,7 @@
 }
 
 /* ── Mobile ── */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .page {
     gap: 16px;
   }

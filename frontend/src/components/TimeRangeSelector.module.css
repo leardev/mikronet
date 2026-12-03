@@ -114,7 +114,7 @@
 }
 
 /* ── Mobile ── */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
     /* Its own full-width row, with finger-sized segments */
     .selector {
         display: flex;
@@ -170,7 +170,7 @@
     border-color: var(--color-primary);
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
     .externalToggle {
         height: 26px;
         font-size: 11px;

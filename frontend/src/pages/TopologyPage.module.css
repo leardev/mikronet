@@ -316,7 +316,7 @@
   font-style: italic;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .page {
     gap: 16px;
   }
@@ -455,4 +455,13 @@
   flex: 1;
   font-weight: 450;
   font-size: 13.5px;
+}
+
+/* Phones held sideways: wide, but only about 400px tall */
+@media (max-height: 500px) and (pointer: coarse) {
+  /* Leaves room around the map: it takes the touches, so the page couldn't be scrolled past a taller one */
+  .flowWrap {
+    height: calc(100dvh - 150px);
+    min-height: 200px;
+  }
 }

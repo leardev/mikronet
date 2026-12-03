@@ -69,7 +69,7 @@
 }
 
 /* Desktop: the table scrolls inside a viewport-high box, so its header row stays in view */
-@media (min-width: 768px) {
+@media not ((max-width: 767px) or ((max-height: 500px) and (pointer: coarse))) {
   .tableWrap {
     max-height: max(360px, calc(100dvh - 330px));
     overflow-y: auto;
@@ -386,7 +386,7 @@ tr:hover .debugBtn,
 }
 
 /* ── Mobile ── */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   /* Destination search and the Filters button share one row; the rest is in the Filters sheet */
   .filters {
     flex-wrap: nowrap;
@@ -554,7 +554,7 @@ tr:hover .debugBtn,
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .page {
     gap: 16px;
   }

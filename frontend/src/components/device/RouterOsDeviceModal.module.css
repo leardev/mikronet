@@ -197,7 +197,7 @@
   white-space: pre;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .row2,
   .portRow {
     grid-template-columns: minmax(0, 1fr);

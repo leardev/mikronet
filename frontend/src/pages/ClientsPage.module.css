@@ -1193,7 +1193,7 @@
 }
 
 /* ── Mobile ── */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .page {
     gap: 16px;
   }
@@ -1518,7 +1518,7 @@
   display: none;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .sessionMetaGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1530,5 +1530,56 @@
 
   .mobileOnly {
     display: flex;
+  }
+}
+
+/* Phones held sideways: wide, but only about 400px tall */
+@media (max-height: 500px) and (pointer: coarse) {
+  /* The sheet's top bar has the name already */
+  .detailHeader {
+    display: none;
+  }
+
+  .connectionStatus {
+    padding-top: 0;
+  }
+
+  .identityStrip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .identityCard {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 4px;
+  }
+
+  .identityCard + .identityCard {
+    border-top: none;
+  }
+
+  .identityValuePrimary,
+  .identityValueMuted {
+    max-width: 100%;
+  }
+
+  .summaryStrip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .detailGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 24px;
+  }
+
+  .trafficServiceGrid,
+  .destCards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .iconGrid {
+    grid-template-columns: repeat(12, 1fr);
   }
 }

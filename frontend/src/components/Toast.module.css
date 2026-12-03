@@ -107,10 +107,19 @@
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .container {
     left: 16px;
     right: 16px;
     max-width: none;
+  }
+}
+
+/* Phones held sideways: wide, but only about 400px tall */
+@media (max-height: 500px) and (pointer: coarse) {
+  .container {
+    left: auto;
+    right: max(16px, env(safe-area-inset-right, 0px));
+    max-width: 420px;
   }
 }

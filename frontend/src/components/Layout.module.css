@@ -434,7 +434,7 @@ button.navItem {
 }
 
 /* ── Mobile media queries ── */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .topbar {
     padding-left: max(16px, env(safe-area-inset-left, 0px));
     padding-right: max(16px, env(safe-area-inset-right, 0px));
@@ -730,4 +730,27 @@ button.navItem {
 
 .moreRow .themeOption {
   height: 34px;
+}
+
+/* Phones held sideways: wide, but only about 400px tall */
+@media (max-height: 500px) and (pointer: coarse) {
+  .content {
+    padding-top: 12px;
+    padding-bottom: 16px;
+  }
+
+  /* Icon beside its label keeps the bar low */
+  .bottomTab {
+    flex-direction: row;
+    gap: 7px;
+    height: 44px;
+  }
+
+  .moreGrid {
+    grid-template-columns: repeat(5, 1fr);
+  }
+
+  .moreItem {
+    min-height: 60px;
+  }
 }

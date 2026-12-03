@@ -896,7 +896,7 @@
 }
 
 /* ── Mobile ── */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .statCard {
     padding: 10px 12px;
   }
@@ -1036,4 +1036,23 @@
 
 @media (prefers-reduced-motion: reduce) {
   .liveNumberChanged { animation: none; }
+}
+
+/* Phones held sideways: wide, but only about 400px tall */
+@media (max-height: 500px) and (pointer: coarse) {
+  .modal {
+    max-width: min(480px, calc(100vw - 32px));
+  }
+
+  .modalWide {
+    max-width: min(640px, calc(100vw - 32px));
+  }
+
+  .modalFooter {
+    flex-direction: row;
+  }
+
+  .modalFooter .btn {
+    width: auto;
+  }
 }
