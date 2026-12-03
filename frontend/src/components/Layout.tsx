@@ -429,6 +429,8 @@ export function Layout() {
                   to={item.to}
                   aria-current={isCurrent(item, location.pathname) ? 'page' : undefined}
                   className={`${styles.moreItem} ${isCurrent(item, location.pathname) ? styles.moreItemActive : ''}`}
+                  // Also for the page that is already open, which is no navigation
+                  onClick={() => setMobileOpen(false)}
                 >
                   <MdiIcon path={item.icon} size={22} />
                   <span>{item.label}</span>
