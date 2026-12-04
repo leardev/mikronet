@@ -2,6 +2,7 @@
 name: senior-developer
 description: "Senior software engineer (Rust/axum/sqlx + React/TypeScript) who reviews every code change for correctness, design, maintainability and performance. One of the four mandatory reviewers in the review gate. Use proactively after any code change, and whenever the review-change skill runs. Read-only: reports findings, never edits."
 disallowedTools: Edit, Write, NotebookEdit, Agent
+model: opus
 skills:
   - backend-rust
   - frontend-react

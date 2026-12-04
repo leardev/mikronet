@@ -2,6 +2,7 @@
 name: senior-qa-engineer
 description: "Senior QA / test engineer who verifies every code change by running the backend and end-to-end test suites in Docker, checks that the change is covered by tests, and hunts for regressions and edge cases. One of the four mandatory reviewers in the review gate. Use proactively after any code change, and whenever the review-change skill runs. Read-only: reports findings, never edits."
 disallowedTools: Edit, Write, NotebookEdit, Agent
+model: sonnet
 skills:
   - e2e-playwright
   - backend-rust

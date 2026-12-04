@@ -10,7 +10,9 @@
       "Bash(frontend/check.sh:*)",
       "Bash(e2e/run.sh:*)",
       "Bash(scripts/security-scan.sh:*)",
-      "Bash(.claude/hooks/review-gate.sh:*)",
+      "Bash(.claude/hooks/review-gate.sh tree)",
+      "Bash(.claude/hooks/review-gate.sh status)",
+      "Bash(.claude/hooks/review-gate.sh reviewing)",
       "Bash(git status:*)",
       "Bash(git diff:*)",
       "Bash(git log:*)",
@@ -27,7 +29,15 @@
       "Read(./.env)",
       "Read(./.env.*)",
       "Bash(git push --force:*)",
-      "Bash(git push -f:*)"
+      "Bash(git push -f:*)",
+      "Bash(git diff --no-index:*)",
+      "Bash(git diff * --no-index*)",
+      "Bash(git diff * --output*)",
+      "Bash(git diff --output*)",
+      "Bash(git log * --output*)",
+      "Bash(git log --output*)",
+      "Bash(git show * --output*)",
+      "Bash(git show --output*)"
     ]
   },
   "hooks": {
@@ -35,7 +45,10 @@
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/review-gate.sh hook-pre-commit" }
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/review-gate.sh hook-pre-commit"
+          }
         ]
       }
     ],
@@ -43,20 +56,22 @@
       {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit",
         "hooks": [
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/review-gate.sh hook-mark-dirty" }
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/review-gate.sh hook-mark-dirty"
+          }
         ]
       }
     ],
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/review-gate.sh hook-stop" }
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/review-gate.sh hook-stop"
+          }
         ]
       }
     ]
-  },
-  "enabledPlugins": {
-    "playwright@claude-plugins-official": true,
-    "context7@claude-plugins-official": true
   }
 }

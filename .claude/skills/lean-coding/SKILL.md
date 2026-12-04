@@ -20,7 +20,7 @@ description: "Write better code with fewer tokens in this repository — targete
 | Time window / paging params | `api/query.rs`: `Window`, `Paging`, `Page` |
 | Responses and errors | `error.rs`: `ApiResult`, `ok`, `created`, `no_content`, `ApiError` |
 | Audit entry | `api/mod.rs`: `audit` |
-| Formatting in the UI | `utils.ts`: `format*`, `getStatusColor`, `compareSortValues` |
+| Formatting in the UI | `utils.ts`: `format*`, `compareSortValues` |
 | UI primitives and hooks | see the `ux-design` skill |
 
 Not listed? Grep for it, then copy the nearest sibling's structure.

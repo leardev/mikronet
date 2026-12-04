@@ -126,23 +126,6 @@ export function buildFaviconDomains(domain: string | null | undefined, asn: stri
   return [...new Map(list.map(d => [d.toLowerCase(), d])).values()];
 }
 
-export function getStatusColor(status: string): string {
-  switch (status.toLowerCase()) {
-    case 'online':
-    case 'connected':
-      return 'var(--color-success)';
-    case 'pending':
-      return 'var(--color-warning)';
-    case 'error':
-    case 'offline':
-      return 'var(--color-error)';
-    case 'updating':
-      return 'var(--color-primary)';
-    default:
-      return 'var(--text-tertiary)';
-  }
-}
-
 /**
  * Formats a traffic share percentage. Shares that are tiny but non-zero
  * (including ones the backend already rounded down to 0) show as "<0.1%"

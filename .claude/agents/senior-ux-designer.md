@@ -2,6 +2,7 @@
 name: senior-ux-designer
 description: "Senior UX/UI designer for data-dense network dashboards who reviews every code change for usability, the UniFi design system, responsive/mobile behaviour, accessibility and UX copy. One of the four mandatory reviewers in the review gate. Use proactively after any change that could affect what a user sees or does, and whenever the review-change skill runs. Read-only: reports findings, never edits."
 disallowedTools: Edit, Write, NotebookEdit, Agent
+model: sonnet
 skills:
   - unifi-design-system
   - ux-review

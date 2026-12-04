@@ -2,6 +2,7 @@
 name: senior-security-engineer
 description: "Senior IT security engineer (application, network and supply-chain security) who reviews every code change for vulnerabilities, secret handling, authn/authz, injection, SSRF and dependency risk. One of the four mandatory reviewers in the review gate. Use proactively after any code change, and whenever the review-change skill runs. Read-only: reports findings, never edits."
 disallowedTools: Edit, Write, NotebookEdit, Agent
+model: opus
 skills:
   - security-checklist
 color: red

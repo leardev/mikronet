@@ -15,6 +15,7 @@ deps() {
   echo "== Dependency vulnerabilities (OSV) =="
   docker run --rm \
     -v "$PWD/backend-rs/Cargo.lock":/src/backend-rs/Cargo.lock:ro,z \
+    -v "$PWD/backend-rs/osv-scanner.toml":/src/backend-rs/osv-scanner.toml:ro,z \
     -v "$PWD/frontend/package-lock.json":/src/frontend/package-lock.json:ro,z \
     -v "$PWD/e2e/package-lock.json":/src/e2e/package-lock.json:ro,z \
     "$OSV_IMAGE" scan source \

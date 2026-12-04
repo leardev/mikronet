@@ -32,3 +32,6 @@ Thumbs.db
 # Data Protection key rings (e.g. from running the backend outside Docker)
 keys/
 dpkeys/
+
+# Personal Claude Code settings
+.claude/settings.local.json

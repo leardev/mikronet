@@ -1,0 +1,10 @@
+# Accepted advisories, with the reason. They expire so they get looked at again.
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0459"
+effectiveUntil = 2027-06-01
+reason = "libsqlite3-sys is only listed in Cargo.lock (optional sqlx driver); it is never compiled"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+effectiveUntil = 2027-06-01
+reason = "chrono is reported unmaintained, not vulnerable; moving to jiff or time is a separate task"
