@@ -27,6 +27,15 @@
             "before 5am on monday"
         ]
     },
+    "customManagers": [
+        {
+            "description": "Scanner images pinned in scripts/security-scan.sh",
+            "customType": "regex",
+            "managerFilePatterns": ["/^scripts/security-scan\\.sh$/"],
+            "matchStrings": ["_IMAGE=(?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)"],
+            "datasourceTemplate": "docker"
+        }
+    ],
     "packageRules": [
         {
             "description": "Batch every non-major update into a single MR",

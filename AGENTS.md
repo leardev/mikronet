@@ -1,0 +1,69 @@
+# AGENTS.md
+
+Guidance for AI coding agents (Claude Code, Copilot, Codex, Cursor …) working in this repository.
+Product scope, architecture and domain rules are in
+[.github/copilot-instructions.md](.github/copilot-instructions.md); read it too.
+
+## What this is
+
+A UniFi-Network-style dashboard for MikroTik equipment: Rust backend (`backend-rs/`, axum + sqlx),
+TimescaleDB, React 19 + TypeScript frontend (`frontend/`, Vite), Playwright e2e suite (`e2e/`),
+GitLab CI (`.gitlab-ci.yml`). The work happens on `main`.
+
+## Commands — everything runs in Docker
+
+Builds and tests never use a local Rust or Node toolchain. Never run `cargo`, `npm` or
+`npx playwright` on the host; use these scripts:
+
+| Task                                   | Command                                    |
+| -------------------------------------- | ------------------------------------------ |
+| Backend type-check / lint              | `backend-rs/build.sh check` / `backend-rs/build.sh clippy` |
+| Backend tests (unit + API, own DB)     | `backend-rs/build.sh test [filter]`        |
+| Frontend lint + type-check             | `frontend/check.sh` (`lint`, `types`, `build`, `audit`) |
+| End-to-end tests                       | `e2e/run.sh [playwright args]` — one run at a time |
+| Dependency + secret scans              | `scripts/security-scan.sh` (`deps`, `secrets`, `history`) |
+
+## Hard rules
+
+- **Never contact real devices.** The sample DB and `.env` point at the user's real router; demo devices
+  use 192.168.1.x. Rewrite `Devices.Host/Port` to 127.x / port 1 on any DB copy before a backend runs
+  against it; keep the e2e backend on its `internal` network. Never commit data from the sample DB.
+- Don't read or print `.env` or other secrets; never commit them.
+- Schema changes only as new migrations (`backend-rs/migrations/` + `src/migrations_list.rs`).
+- Endpoint changes update `backend-rs/data/openapi.json` and get a test in `backend-rs/tests/api`.
+- Traffic classification rules go in `backend-rs/data/app-signatures.json`, never in code.
+- Frontend follows the UniFi design system ([.github/skills/unifi-design-system/SKILL.md](.github/skills/unifi-design-system/SKILL.md)).
+- IPv4 and IPv6 in every network feature.
+
+## Skills for writing code
+
+In `.claude/skills/`: `lean-coding` (every task), `ux-design` and `ux-writing-a11y` (anything a user sees).
+
+## Every change is reviewed by four senior reviewers
+
+No code change is committed until a senior **UX designer**, **developer**, **IT security engineer** and
+**QA engineer** have each reviewed it and approved it, and their findings are fixed. Each runs its
+own checks (developer: clippy + frontend lint/tsc; security: `scripts/security-scan.sh`; QA:
+`backend-rs/build.sh test` and `e2e/run.sh`).
+
+- **Claude Code** enforces this: the reviewers are subagents in `.claude/agents/`, the `/review-change`
+  skill runs them, and a hook blocks `git commit` until all four have approved the exact tree being
+  committed.
+- **Other agents**: apply the four checklists yourself before proposing a commit. They are in
+  `.claude/agents/senior-*.md` and the skills in `.claude/skills/` (`security-checklist`,
+  `ux-review`, `backend-rust`, `frontend-react`, `e2e-playwright`). Report each verdict.
+
+## Where things are
+
+- `backend-rs/src/api/` handlers + routes per area · `src/services/` logic · `src/polling/` device
+  pollers · `src/ids/` intrusion detection · `src/auth.rs` JWT/OIDC + `AnyUser`/`Viewer`/`Admin`
+  extractors · `data/` embedded JSON (signatures, IDS rules, OpenAPI) · `tests/api/` API tests.
+- `frontend/src/pages/` routes · `components/` · `hooks/` · `api.ts` client · `utils.ts` formatters ·
+  `index.css` design tokens.
+- `e2e/tests/` specs (`mobile-*.spec.ts` for the mobile project, `destructive.spec.ts` last) ·
+  `fixtures.ts` roles and auth.
+
+## Commits
+
+Small, focused commits with conventional prefixes (`feat:`, `fix:`, `chore:` …), as in `git log`.
+Commit and push only when asked.

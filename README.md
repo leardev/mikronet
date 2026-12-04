@@ -72,6 +72,20 @@ e2e/run.sh
 e2e/run.sh tests/mobile-responsive.spec.ts --project=mobile
 ```
 
+The frontend checks and the security scans run in Docker too:
+
+```bash
+frontend/check.sh              # ESLint + TypeScript (also: lint, types, build, audit)
+scripts/security-scan.sh       # OSV scan of all lockfiles + gitleaks on pending changes
+```
+
+### AI coding agents
+
+[`AGENTS.md`](AGENTS.md) holds the rules for coding agents; Claude Code also reads
+[`CLAUDE.md`](CLAUDE.md) and `.claude/`. Every code change is reviewed by four senior reviewer
+subagents (UX, developer, IT security, QA) through the `/review-change` skill, and a hook blocks
+`git commit` from Claude until all four have approved the exact change being committed.
+
 ## Architecture
 
 - **Frontend:** React + TypeScript + Vite

@@ -11,6 +11,7 @@ cmd=${1:-build}; shift || true
 run() {
   docker run --rm \
     -v "$PWD":/src:z \
+    -v "$PWD/build.sh":/src/build.sh:ro,z \
     -v mnrs-cargo-registry:/usr/local/cargo/registry \
     -v mnrs-target:/src/target \
     -w /src -e CARGO_TERM_COLOR=never \
@@ -20,7 +21,7 @@ run() {
 case "$cmd" in
   check)  run "$IMAGE" cargo check --all-targets "$@" ;;
   build)  run "$IMAGE" cargo build --release "$@" ;;
-  clippy) run "$IMAGE" sh -c "rustup component add clippy >/dev/null 2>&1; cargo clippy --all-targets $*" ;;
+  clippy) run "$IMAGE" sh -c 'rustup component add clippy >/dev/null 2>&1; exec cargo clippy --all-targets "$@"' sh "$@" ;;
   bench)  run "$IMAGE" cargo bench --features bench "$@" ;;
   test)
     net=mnrs-test-$$

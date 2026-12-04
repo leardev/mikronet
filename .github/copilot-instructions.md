@@ -147,3 +147,4 @@ This application recreates the **Ubiquiti UniFi Network Server** experience for 
 - Backend layout: HTTP handlers in `src/api/`, logic in `src/services/`, device polling in `src/polling/`
 - All database changes via migrations in `backend-rs/migrations/` (never ad-hoc schema changes)
 - Use environment variables for connection strings and secrets
+- Every change is reviewed against the senior UX, developer, security and QA checklists before it is committed — see `AGENTS.md`
