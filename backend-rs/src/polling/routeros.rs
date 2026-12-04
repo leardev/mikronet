@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dashmap::DashMap;
+use ipnet::IpNet;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -119,7 +120,7 @@ impl RouterOsPoller {
         let mut r = DevicePollResult { tls_certificate: c.tls_certificate.clone(), tls_version: c.tls_version.clone(), ..Default::default() };
         poll_system_info(c, device, &mut r).await?;
         let lan = fetch_lan_interfaces(c, device).await;
-        let own = fetch_own_ips(c).await;
+        let own = fetch_own_addresses(c).await;
         let (arp, unresolved) = poll_arp_entries(c, device, &lan, &own, ctx.known_mac_ips).await;
         let dhcp = match c.execute("/ip/dhcp-server/lease/print", &[]).await {
             Ok(rows) => parse_dhcp_leases(&rows),
@@ -164,7 +165,7 @@ impl RouterOsPoller {
         r.dhcp_vendor_classes = dhcp.vendor_classes;
         r.dhcp_bound_macs = dhcp.bound_macs;
         r.lan_interfaces = lan;
-        r.own_ip_addresses = own;
+        r.own_ip_addresses = own.ips;
         Ok(r)
     }
 }
@@ -336,15 +337,54 @@ pub fn detect_wan_interfaces(routes: &[Row], routes6: &[Row], dhcp_clients: &[Ro
     wan
 }
 
-async fn fetch_own_ips(c: &mut RouterOsClient) -> CiSet {
-    let mut own = CiSet::new();
+/// The router's own addresses and the networks they sit on.
+#[derive(Default)]
+struct OwnAddresses {
+    ips: CiSet,
+    nets: Vec<IpNet>,
+}
+
+impl OwnAddresses {
+    fn add_rows(&mut self, rows: &[Row]) {
+        for a in rows {
+            let Some(cidr) = get(a, "address") else { continue };
+            self.ips.insert(&strip_prefix_len(cidr));
+            if is_true(a, "disabled") || is_true(a, "invalid") {
+                continue;
+            }
+            let Ok(net) = cidr.parse::<IpNet>() else { continue };
+            if is_link_local_ip(&net.addr().to_string()) {
+                continue;
+            }
+            if net.prefix_len() < net.max_prefix_len() {
+                self.nets.push(net.trunc());
+            } else if let Some(peer) = get(a, "network").and_then(|p| p.parse::<IpAddr>().ok())
+                && peer != net.addr()
+            {
+                // Point-to-point address (10.0.0.1/32 network=10.0.0.2): only the peer is on-link.
+                self.nets.push(peer.into());
+            }
+        }
+    }
+
+    /// Whether a neighbour address lies in one of the router's connected networks. Hosts with
+    /// container bridges (Docker's 172.17.0.1 on every machine) answer ARP for those addresses
+    /// too; they are not where the client is reachable. A family the router has no network in
+    /// is not filtered (a pure L2 switch, or IPv6 not configured).
+    fn is_on_link(&self, ip: &str) -> bool {
+        let Ok(addr) = ip.parse::<IpAddr>() else { return false };
+        let same_family = |n: &&IpNet| n.addr().is_ipv4() == addr.is_ipv4();
+        let has_family = self.nets.iter().any(|n| same_family(&n));
+        !has_family || self.nets.iter().filter(same_family).any(|n| n.contains(&addr))
+    }
+
+}
+
+async fn fetch_own_addresses(c: &mut RouterOsClient) -> OwnAddresses {
+    let mut own = OwnAddresses::default();
     for cmd in ["/ip/address/print", "/ipv6/address/print"] {
         if let Ok(rows) = c.execute_cached(cmd, read_age::DYNAMIC, &[]).await {
-            for a in rows.iter() {
-                if let Some(cidr) = a.get("address") {
-                    own.insert(&strip_prefix_len(cidr));
-                }
-            }
+            own.add_rows(&rows);
         }
     }
     own
@@ -362,7 +402,7 @@ async fn poll_arp_entries(
     c: &mut RouterOsClient,
     device: &Device,
     lan: &CiSet,
-    own: &CiSet,
+    own: &OwnAddresses,
     known: Option<&CiMap<KnownMacInfo>>,
 ) -> (Vec<PolledArpEntry>, CiSet) {
     let mut unresolved = CiSet::new();
@@ -379,10 +419,15 @@ async fn poll_arp_entries(
     let mut order: Vec<String> = vec![];
     let mut cands: CiMap<Candidate> = CiMap::new();
     let mut link_local: CiMap<String> = CiMap::new();
+    let mut off_link = 0usize;
 
     for arp in &arp_list {
         let Some(ip) = arp.get("address") else { continue };
-        if is_link_local_ip(ip) || own.contains(ip) {
+        if is_link_local_ip(ip) || own.ips.contains(ip) {
+            continue;
+        }
+        if !own.is_on_link(ip) {
+            off_link += 1;
             continue;
         }
         let iface = arp.get("interface").cloned();
@@ -425,7 +470,11 @@ async fn poll_arp_entries(
             }
             continue;
         }
-        if own.contains(ip) {
+        if own.ips.contains(ip) {
+            continue;
+        }
+        if !own.is_on_link(ip) {
+            off_link += 1;
             continue;
         }
         let iface = nd.get("interface").cloned();
@@ -451,6 +500,10 @@ async fn poll_arp_entries(
                 }
             }
         }
+    }
+
+    if off_link > 0 {
+        tracing::debug!("{}: ignored {off_link} neighbour addresses outside the connected networks", device.name);
     }
 
     let mut bridge_hostnames: CiMap<String> = CiMap::new();
@@ -984,6 +1037,51 @@ mod tests {
     use super::*;
     fn row(kv: &[(&str, &str)]) -> Row {
         kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+    fn own(rows: &[&[(&str, &str)]]) -> OwnAddresses {
+        let mut o = OwnAddresses::default();
+        o.add_rows(&rows.iter().map(|r| row(r)).collect::<Vec<_>>());
+        o
+    }
+    #[test]
+    fn on_link_drops_container_bridge_addresses() {
+        let o = own(&[
+            &[("address", "10.8.1.1/24"), ("interface", "vlan1")],
+            &[("address", "10.8.3.1/24"), ("interface", "vlan3")],
+            &[("address", "2001:db8:8:1::1/64"), ("interface", "vlan1")],
+            &[("address", "fe80::1/64"), ("interface", "vlan1")],
+            &[("address", "192.168.50.1/24"), ("disabled", "true")],
+        ]);
+        assert!(o.ips.contains("10.8.1.1") && o.ips.contains("192.168.50.1"));
+        assert!(o.is_on_link("10.8.1.20") && o.is_on_link("10.8.3.254"));
+        assert!(!o.is_on_link("172.17.0.1"), "Docker bridge");
+        assert!(!o.is_on_link("10.8.2.5"), "not a connected network");
+        assert!(!o.is_on_link("192.168.50.7"), "disabled address");
+        assert!(o.is_on_link("2001:db8:8:1::abcd"));
+        assert!(!o.is_on_link("fd00:dead::1"), "container ULA");
+        assert!(!o.is_on_link("not-an-ip"));
+    }
+    #[test]
+    fn on_link_host_and_point_to_point_addresses() {
+        let o = own(&[
+            &[("address", "10.8.1.1/24")],
+            &[("address", "10.0.0.1/32"), ("network", "10.0.0.2")],
+            &[("address", "10.8.0.1/32"), ("network", "10.8.0.1")],
+            &[("address", "10.9.9.1/24"), ("invalid", "true")],
+            &[("address", "2001:db8::1/128")],
+        ]);
+        assert!(o.is_on_link("10.0.0.2"), "point-to-point peer");
+        assert!(!o.is_on_link("10.0.0.3"));
+        assert!(!o.is_on_link("10.9.9.5"), "invalid address");
+        assert!(o.is_on_link("2001:db8:1::5"), "a /128 loopback alone does not filter IPv6");
+    }
+    #[test]
+    fn on_link_skips_families_without_addresses() {
+        let none = own(&[]);
+        assert!(none.is_on_link("172.17.0.1") && none.is_on_link("2001:db8::1"));
+        let v4_only = own(&[&[("address", "10.8.1.1/24")], &[("address", "fe80::1/64")]]);
+        assert!(!v4_only.is_on_link("172.17.0.1"));
+        assert!(v4_only.is_on_link("2001:db8::1"), "only link-local IPv6 on the router");
     }
     #[test]
     fn uptime() {
