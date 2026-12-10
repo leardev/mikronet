@@ -378,9 +378,9 @@ fn real_world_samples() {
         ("TCP", 8000, None, None, Some("cmk01.int.leardev.de"), "CheckMK Agent"),
         ("TCP", 443, Some("Cloudflare, Inc."), Some("cloudflare.com"), Some("speed.cloudflare.com"), "Cloudflare Speed Test"),
         ("UDP", 443, Some("Apple Inc."), Some("apple.com"), Some("mask.apple-dns.net"), "iCloud Private Relay"),
-        // A router's DynDNS name (MyFRITZ!) is not an application: the port label stays
-        ("UDP", 61792, Some("EWE TEL GmbH"), None, Some("14wfaz6q0fzha8zt.myfritz.net"), "UDP/61792"),
-        ("UDP", 5102, Some("EWE TEL GmbH"), None, Some("hg309gq06nz.sn.mynetname.net"), "MikroTik"),
+        // A router's DynDNS name (MyFRITZ!, MikroTik IP Cloud) is not an application: the port label stays
+        ("UDP", 61792, Some("EWE TEL GmbH"), None, Some("router1.myfritz.net"), "UDP/61792"),
+        ("UDP", 5102, Some("EWE TEL GmbH"), None, Some("router1.sn.mynetname.net"), "UDP/5102"),
         ("TCP", 8876, Some("Google LLC"), Some("google.com"), Some("push.myteamspeak.com"), "TeamSpeak"),
         ("TCP", 443, Some("Google LLC"), Some("google.com"), Some("us5.datadoghq.com"), "Datadog"),
         ("TCP", 443, Some("Microsoft Corporation"), Some("microsoft.com"), Some("zne1-ib.adnxs.com"), "Xandr (Microsoft Advertising)"),
@@ -580,4 +580,44 @@ fn classification_is_thread_safe() {
         .map(|h| h.join().unwrap())
         .collect();
     assert!(results.iter().all(|r| r == &results[0]));
+}
+
+// ── CNAME aliases: the name the client asked for vs. the address record's (CDN) name ──
+
+#[test]
+fn queried_name_with_a_signature_beats_the_cname_target() {
+    // (proto, port, as_name, as_domain, queried name, cname target, expected app, name it is based on)
+    let cases = [
+        ("TCP", 443, "Microsoft Corporation", "microsoft.com", "teams.microsoft.com", "s-0005.dual-s-msedge.net", "Microsoft Teams", "teams.microsoft.com"),
+        ("TCP", 443, "Amazon.com, Inc.", "amazon.com", "registry-1.docker.io", "ec2-3-94-224-37.compute-1.amazonaws.com", "Docker Hub", "registry-1.docker.io"),
+        ("TCP", 443, "Fastly, Inc.", "fastly.com", "formulae.brew.sh", "homebrew.github.io", "Homebrew", "formulae.brew.sh"),
+        // no signature for the queried name: the target decides, exactly as before
+        ("UDP", 5102, "", "", "gw.example.test", "router1.sn.mynetname.net", "UDP/5102", "router1.sn.mynetname.net"),
+        ("TCP", 443, "Fastly, Inc.", "fastly.com", "www.schemastore.org", "schemastore.github.io", "GitHub", "schemastore.github.io"),
+    ];
+    let c = cls();
+    for (proto, port, as_name, as_domain, host, target, want, based_on) in cases {
+        let as_name = Some(as_name).filter(|s| !s.is_empty());
+        let as_domain = Some(as_domain).filter(|s| !s.is_empty());
+        let got = c.classify_named(proto, Some(port), as_name, as_domain, Some(host), Some(target), false, None);
+        assert_eq!(got, want, "{host} via {target}");
+        let (r, matched) = c.explain_named(proto, Some(port), as_name, as_domain, Some(host), Some(target), 5, false, None);
+        assert_eq!((r.app.as_str(), matched), (want, Some(based_on)), "explain {host} via {target}");
+    }
+}
+
+#[test]
+fn classify_named_without_a_target_is_classify() {
+    let c = cls();
+    for host in [Some("www.netflix.com"), None] {
+        assert_eq!(
+            c.classify_named("TCP", Some(443), None, None, host, None, false, None),
+            c.classify("TCP", Some(443), None, None, host, false, None)
+        );
+    }
+    // a PTR target keeps its penalty; the queried name is forward DNS
+    assert_eq!(
+        c.classify_named("TCP", Some(443), None, None, Some("example.test"), Some("example.test"), true, None),
+        c.classify("TCP", Some(443), None, None, Some("example.test"), true, None)
+    );
 }

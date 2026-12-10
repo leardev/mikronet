@@ -13,6 +13,7 @@ use regex::Regex;
 use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
 
+use super::dns_names::{CnameAliases, DnsName};
 use super::dns_schedule::DnsCacheSchedule;
 use super::dto::{ActiveConnectionDto, ActiveGeoCountryDto};
 use super::routeros::RouterOsPoller;
@@ -42,7 +43,7 @@ const MAX_LIVE_CONNECTIONS: usize = 2000;
 const MAX_FLAGGED_BEYOND_CAP: usize = 500;
 const SYNTHETIC_MAC_PREFIX: &str = "02:00:";
 const CONNECTION_PROPLIST: &str = "=.proplist=protocol,src-address,dst-address,src-port,dst-port,reply-src-address,orig-bytes,repl-bytes,orig-fasttrack-bytes,repl-fasttrack-bytes,tcp-state,timeout";
-const DNS_PROPLIST: &str = "=.proplist=name,type,data,address";
+const DNS_PROPLIST: &str = "=.proplist=name,type,data,address,cname";
 
 /// Why a device poll failed, stored in `Devices.LastErrorKind` for the UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,12 +122,6 @@ fn synthetic_client_lifetime() -> Duration {
     Duration::hours(24)
 }
 
-#[derive(Clone, Debug)]
-pub struct DnsName {
-    pub name: String,
-    pub from_ptr: bool,
-}
-
 #[derive(Default)]
 struct WanCache {
     last_lookup: Option<Instant>,
@@ -147,6 +142,7 @@ pub struct PollingService {
     last_poll_start: DashMap<Uuid, Instant>,
     prev_connection_bytes: DashMap<Uuid, HashMap<String, i64>>,
     pub dns_reverse_map: DashMap<String, DnsName>,
+    cname_aliases: CnameAliases,
     ptr_attempted: DashMap<String, Ts>,
     last_ping_time: DashMap<String, Ts>,
     ping_misses: DashMap<String, i32>,
@@ -621,22 +617,23 @@ impl PollingService {
     }
 
     async fn poll_dns_cache(&self, c: &mut RouterOsClient) {
-        for (cmd, label) in [("/ip/dns/cache/print", "cache"), ("/ip/dns/static/print", "static")] {
-            match c.execute_words(cmd, &[DNS_PROPLIST]).await {
-                Ok(rows) => {
-                    for e in rows {
-                        let Some(name) = e.get("name") else { continue };
-                        let Some(ip) = e.get("data").or(e.get("address")) else { continue };
-                        if let Some(t) = e.get("type")
-                            && t != "A" && t != "AAAA"
-                        {
-                            continue;
-                        }
-                        self.dns_reverse_map.insert(ip.to_lowercase(), DnsName { name: name.to_lowercase(), from_ptr: false });
-                    }
-                }
-                Err(err) => tracing::debug!("Failed to poll DNS {label} (non-critical): {err}"),
+        // `cache/all` also lists the CNAME records; older RouterOS versions only have `cache`.
+        let mut rows = match c.execute_words("/ip/dns/cache/all/print", &[DNS_PROPLIST]).await {
+            Ok(r) => r,
+            Err(err) => {
+                tracing::debug!("Failed to poll DNS cache/all, falling back to cache (non-critical): {err}");
+                c.execute_words("/ip/dns/cache/print", &[DNS_PROPLIST]).await.unwrap_or_else(|err| {
+                    tracing::debug!("Failed to poll DNS cache (non-critical): {err}");
+                    Vec::new()
+                })
             }
+        };
+        match c.execute_words("/ip/dns/static/print", &[DNS_PROPLIST]).await {
+            Ok(r) => rows.extend(r),
+            Err(err) => tracing::debug!("Failed to poll DNS static (non-critical): {err}"),
+        }
+        for (ip, name) in self.cname_aliases.resolve_dump(&rows, Instant::now()) {
+            self.dns_reverse_map.insert(ip, name);
         }
     }
 

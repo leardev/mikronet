@@ -217,3 +217,27 @@ async fn out_of_range_hours_are_clamped() {
     }
     assert_eq!(app.get("/api/v1/traffic/applications?hours=abc").await.status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn classify_prefers_the_queried_name_and_falls_back_to_the_cname_target() {
+    let app = TestApp::new().await;
+    // The queried name has its own signature: it names the service, the target only the hoster.
+    let r = app.get("/api/v1/traffic/classify?protocol=TCP&port=443&hostname=formulae.brew.sh&cnameTarget=homebrew.github.io").await.ok();
+    assert_eq!(r["app"], "Homebrew");
+    assert_eq!(r["matchedName"], "formulae.brew.sh");
+    assert_eq!(r["cnameTarget"], "homebrew.github.io");
+    // No signature for the queried name: the CNAME target decides, as without CNAME resolution.
+    let r = app.get("/api/v1/traffic/classify?protocol=TCP&port=443&hostname=www.schemastore.org&cnameTarget=schemastore.github.io").await.ok();
+    assert_eq!(r["app"], "GitHub");
+    assert_eq!(r["matchedName"], "schemastore.github.io");
+    // Without a CNAME target, or a blank one, nothing changes.
+    for q in ["", "&cnameTarget=", "&cnameTarget=%20"] {
+        let r = app.get(&format!("/api/v1/traffic/classify?protocol=TCP&port=443&hostname=homebrew.github.io{q}")).await.ok();
+        assert_eq!(r["app"], "GitHub", "{q}");
+        assert_eq!(r["matchedName"], "homebrew.github.io", "{q}");
+        assert_eq!(r["cnameTarget"], Value::Null, "{q}");
+    }
+    // IPv6 peer: the queried name still decides.
+    let r = app.get("/api/v1/traffic/classify?protocol=TCP&port=443&ip=2001:db8::1&hostname=formulae.brew.sh&cnameTarget=homebrew.github.io").await.ok();
+    assert_eq!(r["app"], "Homebrew");
+}

@@ -74,6 +74,7 @@ impl PollingService {
             struct Live {
                 mac: Option<String>,
                 domain: Option<String>,
+                cname_target: Option<String>,
                 app: String,
                 as_name: Option<String>,
                 as_domain: Option<String>,
@@ -165,13 +166,15 @@ impl PollingService {
                     geo = ctx.geo.lookup(&peer_ip);
                     let dns = self.dns_name(&peer_ip);
                     dst_domain = dns.as_ref().map(|d| d.name.clone());
+                    let cname_target = dns.as_ref().and_then(|d| d.cname_target.clone());
                     src_port = src_port_str.and_then(|v| v.parse().ok());
-                    app = classifier::classify(
+                    app = classifier::classify_named(
                         &proto,
                         dst_port,
                         geo.as_ref().and_then(|g| g.as_name.as_deref()),
                         geo.as_ref().and_then(|g| g.as_domain.as_deref()),
                         dst_domain.as_deref(),
+                        cname_target.as_deref(),
                         dns.as_ref().is_some_and(|d| d.from_ptr),
                         src_port,
                     );
@@ -186,6 +189,7 @@ impl PollingService {
                             }
                             if lc.domain.is_none() {
                                 lc.domain = dst_domain.clone();
+                                lc.cname_target = cname_target.clone();
                             }
                             if lc.as_name.is_none() {
                                 lc.as_name = geo.as_ref().and_then(|g| g.as_name.clone());
@@ -216,6 +220,7 @@ impl PollingService {
                                 Live {
                                     mac: client_mac,
                                     domain: dst_domain.clone(),
+                                    cname_target: cname_target.clone(),
                                     app: app.clone(),
                                     as_name: geo.as_ref().and_then(|g| g.as_name.clone()),
                                     as_domain: geo.as_ref().and_then(|g| g.as_domain.clone()),
@@ -329,7 +334,7 @@ impl PollingService {
                             if let Some(n) = crate::services::net::first_ptr(&names) {
                                 let name = n.to_utf8().trim_end_matches('.').to_lowercase();
                                 if !name.is_empty() && name != key {
-                                    self.dns_reverse_map.entry(key.clone()).or_insert(DnsName { name, from_ptr: true });
+                                    self.dns_reverse_map.entry(key.clone()).or_insert(DnsName { name, cname_target: None, from_ptr: true });
                                     self.ptr_attempted.remove(&key);
                                 }
                             }
@@ -345,17 +350,19 @@ impl PollingService {
 
             for ((_, peer, port, proto), lc) in live.iter_mut() {
                 let Some(dns) = self.dns_name(peer) else { continue };
-                if Some(&dns.name) == lc.domain.as_ref() {
+                if Some(&dns.name) == lc.domain.as_ref() && dns.cname_target == lc.cname_target {
                     continue;
                 }
                 let geo = ctx.geo.lookup(peer);
                 lc.domain = Some(dns.name.clone());
-                lc.app = classifier::classify(
+                lc.cname_target = dns.cname_target.clone();
+                lc.app = classifier::classify_named(
                     proto,
                     if *port == 0 { None } else { Some(*port) },
                     geo.as_ref().and_then(|g| g.as_name.as_deref()),
                     geo.as_ref().and_then(|g| g.as_domain.as_deref()),
                     Some(&dns.name),
+                    dns.cname_target.as_deref(),
                     dns.from_ptr,
                     lc.src_port,
                 );
@@ -420,6 +427,7 @@ impl PollingService {
                             port: if *port == 0 { None } else { Some(*port) },
                             source_port: l.src_port,
                             domain: l.domain.clone(),
+                            cname_target: l.cname_target.clone(),
                             application: l.app.clone(),
                             as_name: l.as_name.clone(),
                             as_domain: l.as_domain.clone(),
@@ -467,20 +475,23 @@ impl PollingService {
             let mut remove: HashSet<usize> = HashSet::new();
             for (i, ((app, src, domain), data)) in traffic.iter().enumerate() {
                 let mut new_domain = None;
+                let mut cname_target = None;
                 let mut from_ptr = false;
                 if let Some(d) = data.dst_ip.as_ref().and_then(|ip| self.dns_name(ip)) {
                     new_domain = Some(d.name);
+                    cname_target = d.cname_target;
                     from_ptr = d.from_ptr;
                 }
                 let new_domain = new_domain.or(domain.clone());
                 let Some(nd) = new_domain else { continue };
                 let geo = data.dst_ip.as_ref().and_then(|ip| ctx.geo.lookup(ip));
-                let fresh = classifier::classify(
+                let fresh = classifier::classify_named(
                     &data.protocol,
                     Some(data.port),
                     geo.as_ref().and_then(|g| g.as_name.as_deref()),
                     geo.as_ref().and_then(|g| g.as_domain.as_deref()),
                     Some(&nd),
+                    cname_target.as_deref(),
                     from_ptr,
                     Some(data.src_port),
                 );

@@ -230,6 +230,7 @@ async fn evaluate_connections_returns_flagged_flows_and_publishes_live_findings(
             port: Some(p),
             source_port: None,
             domain: None,
+            cname_target: None,
             application: "HTTPS".into(),
             as_name: None,
             as_domain: None,

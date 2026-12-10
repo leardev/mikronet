@@ -4283,6 +4283,15 @@
           {
             "name": "hostname",
             "in": "query",
+            "description": "The name the client looked up.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cnameTarget",
+            "in": "query",
+            "description": "The address record's name when hostname reached it through CNAME records. A hostname signature for hostname wins; otherwise cnameTarget is classified.",
             "schema": {
               "type": "string"
             }
@@ -6942,6 +6951,7 @@
           "port",
           "sourcePort",
           "domain",
+          "cnameTarget",
           "application",
           "asName",
           "asDomain",
@@ -7028,6 +7038,13 @@
             "format": "int32"
           },
           "domain": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "cnameTarget": {
+            "description": "The address record's name when domain reached it through CNAME records (often a CDN).",
             "type": [
               "null",
               "string"
@@ -7845,6 +7862,8 @@
           "srcPort",
           "ip",
           "hostname",
+          "cnameTarget",
+          "matchedName",
           "asName",
           "asDomain",
           "candidates"
@@ -7885,6 +7904,19 @@
             ]
           },
           "hostname": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "cnameTarget": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "matchedName": {
+            "description": "The name the result is based on: hostname or cnameTarget.",
             "type": [
               "null",
               "string"

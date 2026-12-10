@@ -334,9 +334,10 @@ function ClassifyPopoverBody({ conn, open }: { conn: ActiveConnectionDto; open: 
     srcPort: conn.sourcePort,
     ip: conn.peerIp,
     hostname: conn.domain,
+    cnameTarget: conn.cnameTarget,
     asName: conn.asName,
     asDomain: conn.asDomain,
-  }), [conn.protocol, conn.port, conn.sourcePort, conn.peerIp, conn.domain, conn.asName, conn.asDomain]);
+  }), [conn.protocol, conn.port, conn.sourcePort, conn.peerIp, conn.domain, conn.cnameTarget, conn.asName, conn.asDomain]);
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ['classify', classifyParams],
@@ -368,8 +369,12 @@ function ClassifyPopoverContent({ result }: { result: ClassificationExplainDto }
         {result.port != null ? ` · port ${result.port}` : ''}
         {result.srcPort != null ? ` · srcPort ${result.srcPort}` : ''}
         {result.hostname ? ` · ${result.hostname}` : ''}
+        {result.hostname && result.cnameTarget ? ` via ${result.cnameTarget}` : ''}
         {result.asName ? ` · ${result.asName}` : ''}
       </div>
+      {result.matchedName && result.matchedName !== result.hostname && (
+        <div className={styles.classifyMeta}>Classified by {result.matchedName}</div>
+      )}
       {sorted.length > 0 ? (
         <div className={styles.classifyCandidates}>
           {sorted.map((c, i) => (

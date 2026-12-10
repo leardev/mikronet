@@ -44,6 +44,8 @@ pub struct ExplainResult {
     pub app: String,
     pub source: String,
     pub candidates: Vec<Candidate>,
+    /// The winning rule matched on the hostname (domain or keyword), not only on port or ASN.
+    pub host_match: bool,
 }
 
 #[derive(Debug, Default)]
@@ -69,6 +71,9 @@ impl Rule {
     }
     fn has_src_ports(&self) -> bool {
         !self.src_ports.is_empty()
+    }
+    fn matches_host(&self) -> bool {
+        !self.domains.is_empty() || !self.host_contains.is_empty()
     }
     fn has_any_condition(&self) -> bool {
         self.has_ports()
@@ -192,7 +197,7 @@ fn key_hash(proto: &str, port: i32, src_port: i32, as_name: Option<&str>, as_dom
     (x ^ (x >> 29)).wrapping_mul(0xbf58_476d_1ce4_e5b9) ^ (x >> 32)
 }
 
-type CacheMap = DashMap<u64, (CacheKey, Arc<str>), std::hash::BuildHasherDefault<IdentityHasher>>;
+type CacheMap = DashMap<u64, (CacheKey, Arc<str>, bool), std::hash::BuildHasherDefault<IdentityHasher>>;
 
 #[derive(Default)]
 pub struct Classifier {
@@ -235,6 +240,21 @@ pub fn classify(
     source_port: Option<i32>,
 ) -> String {
     GLOBAL.load().classify(protocol, port, as_name, as_domain, hostname, host_from_ptr, source_port)
+}
+
+/// Shorthand for `global().classify_named(...)`.
+#[allow(clippy::too_many_arguments)]
+pub fn classify_named(
+    protocol: &str,
+    port: Option<i32>,
+    as_name: Option<&str>,
+    as_domain: Option<&str>,
+    hostname: Option<&str>,
+    cname_target: Option<&str>,
+    host_from_ptr: bool,
+    source_port: Option<i32>,
+) -> String {
+    GLOBAL.load().classify_named(protocol, port, as_name, as_domain, hostname, cname_target, host_from_ptr, source_port)
 }
 
 pub fn classify_port(protocol: &str, port: Option<i32>) -> String {
@@ -439,15 +459,58 @@ impl Classifier {
         host_from_ptr: bool,
         source_port: Option<i32>,
     ) -> String {
+        self.classify_cached(protocol, port, as_name, as_domain, hostname, host_from_ptr, source_port).0
+    }
+
+    /// Classifies a connection whose `hostname` (the name the client looked up) is a CNAME alias of
+    /// `cname_target` (the name the address record belongs to, often a CDN). The name the client
+    /// asked for identifies the service, the target only the hoster, so a hostname signature for
+    /// `hostname` wins; without one the target is classified exactly as before.
+    #[allow(clippy::too_many_arguments)]
+    pub fn classify_named(
+        &self,
+        protocol: &str,
+        port: Option<i32>,
+        as_name: Option<&str>,
+        as_domain: Option<&str>,
+        hostname: Option<&str>,
+        cname_target: Option<&str>,
+        host_from_ptr: bool,
+        source_port: Option<i32>,
+    ) -> String {
+        if let (Some(h), Some(t)) = (hostname, cname_target)
+            && h != t
+        {
+            let (app, host_match) = self.classify_cached(protocol, port, as_name, as_domain, Some(h), false, source_port);
+            if host_match {
+                return app;
+            }
+            return self.classify(protocol, port, as_name, as_domain, Some(t), host_from_ptr, source_port);
+        }
+        self.classify(protocol, port, as_name, as_domain, hostname.or(cname_target), host_from_ptr, source_port)
+    }
+
+    /// The app, and whether the winning rule matched on the hostname.
+    #[allow(clippy::too_many_arguments)]
+    fn classify_cached(
+        &self,
+        protocol: &str,
+        port: Option<i32>,
+        as_name: Option<&str>,
+        as_domain: Option<&str>,
+        hostname: Option<&str>,
+        host_from_ptr: bool,
+        source_port: Option<i32>,
+    ) -> (String, bool) {
         let proto: std::borrow::Cow<str> =
             if protocol.bytes().any(|c| c.is_ascii_lowercase()) || !protocol.is_ascii() { upper_if_needed(protocol).into() } else { protocol.into() };
         let p = port.filter(|p| *p > 0).unwrap_or(0);
         let sp = source_port.filter(|p| *p > 0).unwrap_or(0);
         let hash = key_hash(&proto, p, sp, as_name, as_domain, hostname, host_from_ptr);
         if let Some(hit) = self.cache.get(&hash) {
-            let (k, app) = hit.value();
+            let (k, app, host_match) = hit.value();
             if k.matches(&proto, p, sp, as_name, as_domain, hostname, host_from_ptr) {
-                return app.to_string();
+                return (app.to_string(), *host_match);
             }
         }
         let proto = proto.into_owned();
@@ -460,23 +523,51 @@ impl Classifier {
             host: hostname.map(str::to_string),
             host_from_ptr,
         };
-        let app = if is_diagnostic(&proto) {
-            self.fallback(&proto, 0)
+        let (app, host_match) = if is_diagnostic(&proto) {
+            (self.fallback(&proto, 0), false)
         } else {
             let ctx = self.build_ctx(&proto, p, sp, as_name, as_domain, hostname, host_from_ptr);
             match self.select_best(&ctx, None).rule {
-                Some(i) => self.rules[i].app.clone(),
-                None => self.fallback(&proto, p),
+                Some(i) => (self.rules[i].app.clone(), self.rules[i].matches_host()),
+                None => (self.fallback(&proto, p), false),
             }
         };
         if self.cache_size.load(Ordering::Relaxed) >= MAX_CACHE_ENTRIES {
             self.cache.clear();
             self.cache_size.store(0, Ordering::Relaxed);
         }
-        if self.cache.insert(hash, (key, Arc::from(app.as_str()))).is_none() {
+        if self.cache.insert(hash, (key, Arc::from(app.as_str()), host_match)).is_none() {
             self.cache_size.fetch_add(1, Ordering::Relaxed);
         }
-        app
+        (app, host_match)
+    }
+
+    /// [`Self::explain`] with the same choice between hostname and CNAME target as
+    /// [`Self::classify_named`]. Also returns the name the result is based on.
+    #[allow(clippy::too_many_arguments)]
+    pub fn explain_named<'a>(
+        &self,
+        protocol: &str,
+        port: Option<i32>,
+        as_name: Option<&str>,
+        as_domain: Option<&str>,
+        hostname: Option<&'a str>,
+        cname_target: Option<&'a str>,
+        max_candidates: usize,
+        host_from_ptr: bool,
+        source_port: Option<i32>,
+    ) -> (ExplainResult, Option<&'a str>) {
+        if let (Some(h), Some(t)) = (hostname, cname_target)
+            && h != t
+        {
+            let r = self.explain(protocol, port, as_name, as_domain, Some(h), max_candidates, false, source_port);
+            if r.host_match {
+                return (r, Some(h));
+            }
+            return (self.explain(protocol, port, as_name, as_domain, Some(t), max_candidates, host_from_ptr, source_port), Some(t));
+        }
+        let name = hostname.or(cname_target);
+        (self.explain(protocol, port, as_name, as_domain, name, max_candidates, host_from_ptr, source_port), name)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -495,7 +586,7 @@ impl Classifier {
         let p = port.filter(|p| *p > 0).unwrap_or(0);
         let sp = source_port.filter(|p| *p > 0).unwrap_or(0);
         if is_diagnostic(&proto) {
-            return ExplainResult { app: self.fallback(&proto, 0), source: "diagnostic".into(), candidates: vec![] };
+            return ExplainResult { app: self.fallback(&proto, 0), source: "diagnostic".into(), candidates: vec![], host_match: false };
         }
         let ctx = self.build_ctx(&proto, p, sp, as_name, as_domain, hostname, host_from_ptr);
         let mut candidates = Vec::new();
@@ -504,11 +595,12 @@ impl Classifier {
         candidates.sort_by_key(|a| std::cmp::Reverse(a.score));
         candidates.truncate(max_candidates.max(1));
         match best.rule {
-            None => ExplainResult { app: self.fallback(&proto, p), source: "fallback".into(), candidates },
+            None => ExplainResult { app: self.fallback(&proto, p), source: "fallback".into(), candidates, host_match: false },
             Some(i) => ExplainResult {
                 app: self.rules[i].app.clone(),
                 source: self.rules[i].source.to_string(),
                 candidates,
+                host_match: self.rules[i].matches_host(),
             },
         }
     }

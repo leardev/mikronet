@@ -1,3 +1,4 @@
+pub mod dns_names;
 pub mod dns_schedule;
 pub mod dto;
 pub mod health;

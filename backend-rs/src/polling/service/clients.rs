@@ -8,11 +8,11 @@ impl PollingService {
             return Some(l.to_string());
         }
         if let Some(n) = ipv4.and_then(|ip| self.dns_name(ip)) {
-            return Some(n.name);
+            return Some(n.record_name());
         }
         for ip in ipv6s {
             if let Some(n) = self.dns_name(ip.trim()) {
-                return Some(n.name);
+                return Some(n.record_name());
             }
         }
         None
@@ -246,7 +246,7 @@ impl PollingService {
             }
             let syn = synthetic_mac_from_ip(ip);
             let mac = syn.to_uppercase();
-            let hostname = self.dns_name(ip).map(|d| d.name);
+            let hostname = self.dns_name(ip).map(DnsName::record_name);
             match clients.get_mut(&mac) {
                 Some(c) => {
                     c.ip_address = Some((*ip).clone());

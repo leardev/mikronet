@@ -129,6 +129,7 @@ This application recreates the **Ubiquiti UniFi Network Server** experience for 
   - `GET /api/v1/traffic/applications?hours=N` — see all classified applications
   - `GET /api/v1/traffic/applications/destinations/{appName}?hours=N` — see destinations for a specific app
   - Query the database directly for `TrafficEntries` to see raw DestinationIp, DestinationDomain, DestinationAsn, Port
+  - `DestinationDomain` is the name the client looked up; when it is a CNAME alias, pass the address record's name as `cnameTarget` to `/traffic/classify` to reproduce the stored application
 - This provides justification for changes and helps identify the root cause (port vs ASN vs domain mismatch)
 - See `.github/instructions/traffic-classification.instructions.md` for the scoring model and where each kind of signature belongs
 

@@ -107,12 +107,21 @@ test.describe('hardening', () => {
   });
 
   test('no page breaks the content security policy', async ({ page }) => {
+    // 14 full page loads: on a busy CI runner the default 60 s budget is not enough.
+    test.slow();
+    // The live-updates stream never ends, so with it the page never reaches 'networkidle'
+    await page.route('**/api/v1/events', (route) => route.abort());
     const violations: string[] = [];
     page.on('console', (m) => { if (/Content Security Policy/i.test(m.text())) violations.push(`${page.url()}: ${m.text()}`); });
     for (const path of ['/', '/devices', '/clients', '/traffic', '/connections', '/security', '/problems', '/map', '/topology', '/dns', '/watchdog', '/logs', '/reports', '/settings']) {
-      await page.goto(path);
-      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-      await page.waitForTimeout(1500);
+      await test.step(path, async () => {
+        await page.goto(path);
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 15_000 });
+        // Violations are reported while chunks, fonts, images and tiles load: wait until they have.
+        await page.waitForLoadState('networkidle', { timeout: 10_000 });
+        // Observation window, not a sync wait: also catch violations from timers after loading.
+        await page.waitForTimeout(500);
+      });
     }
     expect(violations).toEqual([]);
   });

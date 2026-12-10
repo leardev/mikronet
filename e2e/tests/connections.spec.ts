@@ -150,6 +150,21 @@ test('hovering the classification and flag buttons explains them', async ({ page
   await expect(page.locator('[class*="_classifyPopover_"]').last()).toContainText(/[a-z]+-[a-z]+.*Open incident/);
 });
 
+test('the classification popover names the CNAME target and which name decided', async ({ page }) => {
+  const popover = page.locator('[class*="_classifyPopover_"]').last();
+  const why = (domain: string) =>
+    tableRows(page).filter({ hasText: domain }).first().getByRole('button', { name: /^Why was this classified as/ });
+  // The queried name has its own signature: it decides
+  await why('api.spotify.com').hover();
+  await expect(popover).toContainText('api.spotify.com via edge-web.dual-gslb.spotify.com');
+  await expect(popover).not.toContainText('Classified by');
+  await page.locator('main h1').hover();
+  // No signature for the queried name: the CNAME target decides
+  await why('ntp.example.test').hover();
+  await expect(popover).toContainText('ntp.example.test via time.cloudflare.com');
+  await expect(popover).toContainText('Classified by time.cloudflare.com');
+});
+
 test('insights tab: ranking metric, breakdown filters and detections', async ({ page }) => {
   await page.getByRole('tab', { name: /^Insights/ }).click();
   await expect(page).toHaveURL(/view=insights/);

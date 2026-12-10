@@ -234,6 +234,7 @@ export const api = {
     srcPort?: number | null;
     ip?: string | null;
     hostname?: string | null;
+    cnameTarget?: string | null;
     asName?: string | null;
     asDomain?: string | null;
   }) => fetchJson<ClassificationExplainDto>(`/traffic/classify${qs(params)}`),

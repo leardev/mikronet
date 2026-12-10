@@ -45,6 +45,7 @@ struct C<'a> {
     state: Option<&'a str>,
     app: &'a str,
     domain: Option<&'a str>,
+    cname_target: Option<&'a str>,
     count: i32,
     inbound: bool,
     rate: i64,
@@ -63,6 +64,7 @@ fn c(peer: &str, port: Option<i32>) -> C<'_> {
         state: Some("established"),
         app: "HTTPS",
         domain: None,
+        cname_target: None,
         count: 1,
         inbound: false,
         rate: 0,
@@ -85,6 +87,7 @@ impl C<'_> {
             port: self.port,
             source_port: None,
             domain: self.domain.map(str::to_string),
+            cname_target: self.cname_target.map(str::to_string),
             application: self.app.into(),
             as_name: None,
             as_domain: None,
@@ -417,6 +420,39 @@ fn threat_intel_outbound_match_is_critical_inbound_is_capped_at_warning() {
     let inb = evaluate_full(&defaults(), &[C { inbound: true, ..c("45.9.148.50", Some(22)) }.dto()], &intel, None);
     assert_eq!(only(&out, rule_ids::THREAT_INTEL).severity, CRITICAL);
     assert_eq!(only(&inb, rule_ids::THREAT_INTEL).severity, WARNING);
+}
+
+#[test]
+fn an_unlisted_cname_alias_does_not_hide_a_listed_target() {
+    // The client looked up an unlisted name that is a CNAME of a listed C2 host.
+    let intel = FakeIntel {
+        domains: HashMap::from([("c2.evil.example".to_string(), vec![threat("threatfox", "ThreatFox", CRITICAL, "botnet-c2")])]),
+        ..Default::default()
+    };
+    let row = C { domain: Some("update.innocuous.example"), cname_target: Some("c2.evil.example"), ..c("203.0.113.7", Some(443)) }.dto();
+    assert_eq!(only(&evaluate_full(&defaults(), &[row], &intel, None), rule_ids::THREAT_INTEL).severity, CRITICAL);
+    // and the domain rules see the target too
+    let pool = C { domain: Some("cdn.innocuous.example"), cname_target: Some("xmr.nanopool.org"), ..c("51.15.1.1", Some(3333)) }.dto();
+    assert!(fires(&evaluate(&[pool]), rule_ids::MINING));
+}
+
+#[test]
+fn a_chosen_cname_alias_does_not_create_an_exception() {
+    // `ntp` in the alias would satisfy the time-server exception of crypto-mining; the target doesn't.
+    let evading = C { domain: Some("ntp.attacker.test"), cname_target: Some("stratum.pool.test"), ..c("51.15.1.1", Some(3333)) }.dto();
+    assert!(fires(&evaluate(&[evading]), rule_ids::MINING));
+    // When every name is a time server, the exception still holds.
+    let ntp = C { domain: Some("ntp.example.test"), cname_target: Some("stratum1.time.example.org"), ..c("129.70.132.34", Some(123)) }.dto();
+    assert!(!fires(&evaluate(&[ntp]), rule_ids::MINING));
+    // An `exclude` is an exception too.
+    let set = with_override(
+        r#"{ "rules": [{ "id": "custom-cdn", "title": "CDN", "severity": "info", "match": { "domain": { "suffix": "cdn.test" } }, "exclude": { "domain": { "label": "trusted" } }, "detail": "{client} reached {host}" }] }"#,
+    )
+    .unwrap();
+    let chosen = C { domain: Some("trusted.attacker.test"), cname_target: Some("edge.cdn.test"), ..c("192.0.2.80", Some(443)) }.dto();
+    assert!(fires(&evaluate_with(&set, &[chosen]), "custom-cdn"));
+    let both = C { domain: Some("trusted.cdn.test"), cname_target: Some("trusted.edge.cdn.test"), ..c("192.0.2.80", Some(443)) }.dto();
+    assert!(!fires(&evaluate_with(&set, &[both]), "custom-cdn"));
 }
 
 #[test]
