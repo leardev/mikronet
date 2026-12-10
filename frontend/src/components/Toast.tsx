@@ -26,7 +26,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setToasts(prev => prev.filter(t => t.id !== id));
   }, []);
 
-  // Stable, so showing a toast doesn't re-run effects that depend on it (useSignalR would reconnect)
+  // Stable, so showing a toast doesn't re-run effects that depend on it (useLiveEvents would reconnect)
   const ctx = useMemo<ToastContextType>(() => ({
     toast: addToast,
     success: (msg, action) => addToast('success', msg, action),

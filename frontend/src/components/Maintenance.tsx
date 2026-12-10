@@ -38,7 +38,7 @@ function useMaintenanceMutation<T>(fn: (arg: T) => Promise<unknown>, done: strin
     mutationFn: fn,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['maintenance'] });
-      void queryClient.invalidateQueries({ queryKey: ['incidents'] });
+      void queryClient.invalidateQueries({ queryKey: ['problems'] });
       toast.success(done);
       after?.();
     },

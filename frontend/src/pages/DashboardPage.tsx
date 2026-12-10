@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type DashboardLatencyDto, type DeviceDto } from '../api';
+import { LIVE_FALLBACK_MS } from '../liveEvents';
 import { StatCard, Card, StatusBadge, EmptyState, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonTable, SkeletonChart, LiveNumber } from '../components/ui';
 import { formatBitsPerSec, formatClock, formatUptime, formatLatency, compareSortValues } from '../utils';
 import { mdiServer, mdiArrowDown, mdiArrowUp, mdiViewDashboard } from '@mdi/js';
@@ -22,7 +23,7 @@ import { DeviceIssuesCard } from '../components/DeviceIssuesCard';
 export function DashboardPage() {
   const isMobile = useIsMobile();
   const [hours, setHours] = useTimeRange();
-  const { data, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: api.getDashboard, refetchInterval: 5_000 });
+  const { data, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: api.getDashboard, refetchInterval: LIVE_FALLBACK_MS });
 
   const configMarkers = useConfigChangeMarkers(hours);
 

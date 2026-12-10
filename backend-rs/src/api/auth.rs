@@ -136,6 +136,7 @@ async fn test_token(State(ctx): State<AppCtx>, Body(req): Body<Option<TestTokenR
     let req = req.unwrap_or(TestTokenRequestDto { username: None, role: None, groups: None });
     let user = req.username.unwrap_or_else(|| "test-user".into());
     let mut claims = serde_json::Map::new();
+    claims.insert("sub".into(), json!(user));
     claims.insert("unique_name".into(), json!(user));
     claims.insert("preferred_username".into(), json!(user));
     if let Some(g) = req.groups {

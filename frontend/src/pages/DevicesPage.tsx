@@ -17,6 +17,7 @@ import { useIsAdmin } from '../components/device/shared';
 import { ConnectionCell, IssuesCell } from '../components/device/DeviceCells';
 import { DeviceManagementProvider, useDeviceManagement } from '../components/device/DeviceManagement';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useTableSort } from '../hooks/useTableSort';
 import { MobileList, MobileListRow, MobileSortBar, Facts } from '../components/MobileList';
 import styles from '../components/device/device.module.css';
 
@@ -63,8 +64,7 @@ function DevicesView() {
   const { data: devices, isLoading, error, refetch } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices, refetchInterval: 5_000 });
   const [filter, setFilter] = useUrlState<Filter>('filter', 'all');
   const [search, setSearch] = useState('');
-  const [sortKey, setSortKey] = useState<SortKey>('issues');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const { sortKey, sortDir, toggleSort } = useTableSort<SortKey>('issues', 'asc', () => 'asc');
 
   const counts = useMemo(() => ({
     all: devices?.length ?? 0,
@@ -81,11 +81,6 @@ function DevicesView() {
       .filter(d => !q || [d.name, d.host, d.model ?? '', d.firmwareVersion ?? ''].some(v => v.toLowerCase().includes(q)))
       .sort((a, b) => compareSortValues(sortValue(a, sortKey), sortValue(b, sortKey), sortDir) || a.name.localeCompare(b.name));
   }, [devices, filter, search, sortKey, sortDir]);
-
-  function toggleSort(key: SortKey) {
-    if (sortKey === key) setSortDir(d => (d === 'asc' ? 'desc' : 'asc'));
-    else { setSortKey(key); setSortDir('asc'); }
-  }
 
   const header = (label: string, id: SortKey, className?: string, align?: 'right') => (
     <SortableHeader label={label} sortId={id} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} className={className} align={align} />

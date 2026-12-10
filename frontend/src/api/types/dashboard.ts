@@ -1,0 +1,60 @@
+import type { DeviceDto } from './devices';
+
+export interface WanInfoDto {
+  ipAddress: string | null;
+  gateway: string | null;
+  dns1: string | null;
+  dns2: string | null;
+  dns3: string | null;
+  dns4: string | null;
+  ispName: string | null;
+  interface: string | null;
+  uptimeSeconds: number | null;
+  publicIpv4: string | null;
+  publicIpv6: string | null;
+  ipv6Address: string | null;
+  ipv6Gateway: string | null;
+}
+
+export interface DashboardDto {
+  totalDevices: number;
+  onlineDevices: number;
+  totalClients: number;
+  totalThroughputTx: number;
+  totalThroughputRx: number;
+  alertCount: number;
+  wanInfo: WanInfoDto | null;
+  devices: DeviceDto[];
+  latency: DashboardLatencyDto[];
+}
+
+export interface DashboardLatencyDto {
+  id: string;
+  label: string;
+  host: string;
+  latencyMs: number | null;
+}
+
+export interface MonitoredHostDto {
+  id: string;
+  label: string;
+  host: string;
+  enabled: boolean;
+  sortOrder: number;
+  latestLatencyMs: number | null;
+}
+
+export interface LatencyDataPointDto {
+  timestamp: string;
+  latencyMs: number | null;
+  isTimeout: boolean;
+}
+
+export interface LatencyHostDetailDto {
+  host: MonitoredHostDto;
+  measurements: LatencyDataPointDto[];
+}
+
+export interface DashboardLayoutDto {
+  layoutJson: string;
+}

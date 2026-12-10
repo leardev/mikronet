@@ -6,6 +6,7 @@ import {
   mdiWallFire, mdiHistory, mdiAlert, mdiAlertOctagon,
 } from '@mdi/js';
 import { api, ApiError, type DeviceDto, type InsightTab, type Issue } from '../api';
+import { LIVE_FALLBACK_MS } from '../liveEvents';
 import { Button, EmptyState, Notice, Skeleton, SkeletonChart, StatusBadge, Tabs, DeviceTypeIcon, type TabItem } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { HeaderActions } from '../components/HeaderOverflow';
@@ -67,7 +68,7 @@ export function DevicePage() {
   const { data: device, isLoading, error, refetch } = useQuery({
     queryKey: ['device', id],
     queryFn: () => api.getDevice(id),
-    refetchInterval: 5_000,
+    refetchInterval: LIVE_FALLBACK_MS,
     retry: (count, e) => !(e instanceof ApiError && e.status === 404) && count < 2,
   });
   const routerOs = device ? isRouterOs(device.deviceType) : false;

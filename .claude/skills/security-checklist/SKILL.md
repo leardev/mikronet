@@ -30,7 +30,8 @@ critical.
   `Viewer`; anything that writes, purges, triggers outbound traffic, reveals configuration or reaches a
   device is `Admin`.
 - Keep: bootstrap mode (OIDC off) rejects cross-site requests and fails closed when settings can't be
-  read; `access_token` in the query is accepted for the live-updates hub only; client addresses are
+  read; no route takes a token from the URL (live updates, `/api/v1/events`, use the Authorization header
+  and end when the token expires); client addresses are
   taken from proxies only as configured by `TRUSTED_PROXIES`.
 - The `TEST_JWT_KEY` HS256 test issuer and `/api/v1/auth/test-token` must stay unusable unless that key
   is explicitly configured (e2e only); never enabled by default or in `docker-compose.yml`.

@@ -27,8 +27,10 @@ case "$cmd" in
     net=mnrs-test-$$
     db=mnrs-test-db-$$
     cleanup() {
+      local rc=$?
       docker rm -f "$db" >/dev/null 2>&1 || true
       docker network rm "$net" >/dev/null 2>&1 || true
+      exit "$rc"
     }
     trap cleanup EXIT
     docker network create "$net" >/dev/null
@@ -39,7 +41,8 @@ case "$cmd" in
     # Compile while the database starts (cargo options only: everything before a `--`)
     build_args=()
     for a in "$@"; do [ "$a" = "--" ] && break; build_args+=("$a"); done
-    run "$IMAGE" cargo test --no-run -q "${build_args[@]}"
+    # (the +-form: an empty array is "unbound" for macOS's bash 3.2 under set -u)
+    run "$IMAGE" cargo test --no-run -q ${build_args[@]+"${build_args[@]}"}
     until docker exec "$db" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do sleep 0.5; done
     run --network "$net" -e TEST_DATABASE_URL="Host=$db;Username=postgres;Password=postgres" "$IMAGE" cargo test "$@"
     ;;

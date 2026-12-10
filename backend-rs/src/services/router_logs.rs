@@ -1,4 +1,4 @@
-//! Streams /log/listen from the first RouterOS router into a ring buffer (+ SignalR, IDS).
+//! Streams /log/listen from the first RouterOS router into a ring buffer (+ live-updates stream, IDS).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};

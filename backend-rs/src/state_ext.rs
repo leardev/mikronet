@@ -105,7 +105,7 @@ pub fn spawn_background(ctx: &AppCtx) {
     tokio::spawn(crate::services::watchdog::run(ctx.clone()));
     tokio::spawn(RouterLogStream::run(ctx.clone()));
     tokio::spawn(crate::services::reports::run(ctx.clone()));
-    tokio::spawn(crate::services::incidents::run(ctx.clone()));
+    tokio::spawn(crate::services::problems::run(ctx.clone()));
     tokio::spawn(crate::services::config_history::run(ctx.clone()));
     tokio::spawn(crate::ids::threat_intel::ThreatIntel::run(ctx.clone()));
     tokio::spawn(crate::ids::IdsService::run(ctx.clone()));

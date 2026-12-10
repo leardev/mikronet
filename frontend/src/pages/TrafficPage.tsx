@@ -20,6 +20,7 @@ import { ExportButton } from '../components/ExportButton';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { useUrlState, useDetailSelection } from '../hooks/useUrlState';
+import { useTableSort } from '../hooks/useTableSort';
 import styles from './TrafficPage.module.css';
 
 /* ------------------------------------------------------------------ */
@@ -103,7 +104,6 @@ const CLOUD_HEIGHT = 460;
 const CLOUD_HEIGHT_MOBILE = 280;
 
 type SortKey = 'application' | 'txBytes' | 'rxBytes' | 'totalBytes' | 'percentage';
-type SortDir = 'asc' | 'desc';
 type AppDetailTab = 'overview' | 'destinations' | 'clients';
 
 interface AppSummary { txBytes: number; rxBytes: number; totalBytes: number; percentage: number }
@@ -129,8 +129,7 @@ const APP_SORT_OPTIONS: readonly { id: SortKey; label: string }[] = [
 
 export function TrafficPage() {
   const isMobile = useIsMobile();
-  const [sortKey, setSortKey] = useState<SortKey>('totalBytes');
-  const [sortDir, setSortDir] = useState<SortDir>('desc');
+  const { sortKey, sortDir, toggleSort } = useTableSort<SortKey>('totalBytes', 'desc', key => (key === 'application' ? 'asc' : 'desc'));
   const [selectedApp] = useUrlState('app');
   const detail = useDetailSelection();
   // Selecting a different app resets the detail panel back to its first tab.
@@ -263,11 +262,6 @@ export function TrafficPage() {
     }
     return [...map.values()].sort((a, b) => b.totalBytes - a.totalBytes).slice(0, 12);
   }, [selectedDestinations, selectedPortBreakdown]);
-
-  function toggleSort(key: SortKey) {
-    if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
-    else { setSortKey(key); setSortDir(key === 'application' ? 'asc' : 'desc'); }
-  }
 
   const { widths: colWidths, startResize, activeCol } = useResizableColumns('traffic-cols', [280, 130, 130, 130, 70]);
 

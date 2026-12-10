@@ -2,8 +2,8 @@
 
 The Rust backend (axum + sqlx). It replaced the original .NET backend and stays compatible with
 existing installations: it runs on the same TimescaleDB database and migration history, serves the
-same REST API and SignalR hub, and reads credentials encrypted with the same ASP.NET Data Protection
-key ring.
+same REST API, and reads credentials encrypted with the same ASP.NET Data Protection key ring. Live
+updates are a Server-Sent Events stream at `/api/v1/events`.
 
 ## Build (Docker only)
 
@@ -71,7 +71,7 @@ src/
   config.rs, db.rs     env config, connection-string parser, EF migration runner
   error.rs, json.rs    ASP.NET-compatible responses (problem+json, text/plain strings, .NET timestamps)
   auth.rs              bootstrap / test-JWT / OIDC (JWKS) auth, role extractors
-  hub.rs               SignalR JSON protocol over WebSocket (/hubs/network)
+  hub.rs               live-updates broadcaster; streamed by api/events.rs (/api/v1/events, SSE)
   api/                 one module per API area (former .NET controller)
   polling/             RouterOS API client + poller, SwOS, TP-Link, DevicePollingService
   ids/                 IDS rules engine, analyzers, threat-intel feeds, incident store
@@ -94,15 +94,11 @@ the routes registered in `src/api` and fails until both agree.
 
 Add `migrations/<yyyyMMddHHmmss>_<Name>.sql` and list it at the end of `src/migrations_list.rs`. The
 runner applies every script whose id is missing from `__EFMigrationsHistory`, statement by statement
-on one connection under an advisory lock. It does not record the id itself, so follow the existing
-scripts: wrap the changes in `START TRANSACTION;` … `COMMIT;` (leave it out for statements that cannot
-run in a transaction, such as TimescaleDB continuous aggregates), end **every** statement with `;`,
-and finish with
-
-```sql
-INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
-VALUES ('<yyyyMMddHHmmss>_<Name>', '11.0.0');
-```
+on one connection under an advisory lock, and records the id itself: just before the script's closing
+`COMMIT;`, so the changes and the record commit together. Wrap the changes in `START TRANSACTION;` …
+`COMMIT;` (leave it out for statements that cannot run in a transaction, such as TimescaleDB continuous
+aggregates; the id is then recorded after the last statement) and end **every** statement with `;`.
+The older scripts insert their own history row; the runner leaves those alone.
 
 `db::tests::migrations_split_into_single_commands` catches a missing `;`, which would otherwise only
 fail on a fresh database.
@@ -121,8 +117,8 @@ databases, key rings and API clients carried over from it.
 - **Data Protection**: AES-256-CBC + HMAC-SHA256 with the SP800-108 KDF and the purpose chain
   `MikrotikNetwork` → `MikrotikNetwork.Credentials.v1`, so passwords encrypted by the .NET backend
   still decrypt.
-- **Stricter than .NET**: viewers only read; the Cloudflare endpoints and the hub need a signed-in user (the
-  hub also takes `?access_token=`); OIDC needs a client id, which is the expected audience; in bootstrap
+- **Stricter than .NET**: viewers only read; the Cloudflare endpoints and live updates need a signed-in user,
+  and no route takes a token from the URL; OIDC needs a client id, which is the expected audience; in bootstrap
   mode, browser requests from other websites get no role (allow origins with `CORS_ORIGIN`);
   `GET /unifi/sites` no longer takes a key in the URL (use `POST`).
 - **Behaviour kept as-is**: some LINQ

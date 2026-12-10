@@ -368,6 +368,23 @@ impl TestApp {
         self.request_with(method, path, body, token).await
     }
 
+    /// A GET whose response body is left open, for streams that never end on their own.
+    pub async fn open_stream(&self, path: &str, who: As) -> (StatusCode, HeaderMap, Body) {
+        let mut b = Request::builder().method(Method::GET).uri(path);
+        let token = match who {
+            As::Admin => Some(self.admin_token.as_str()),
+            As::Viewer => Some(self.viewer_token.as_str()),
+            As::Anonymous => None,
+        };
+        if let Some(t) = token {
+            b = b.header("authorization", format!("Bearer {t}"));
+        }
+        let mut req = b.body(Body::empty()).unwrap();
+        req.extensions_mut().insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40000))));
+        let res = self.router.clone().oneshot(req).await.unwrap();
+        (res.status(), res.headers().clone(), res.into_body())
+    }
+
     /// A request with an explicit bearer token (or none).
     pub async fn request_with(&self, method: Method, path: &str, body: Option<Value>, token: Option<&str>) -> Resp {
         self.request_with_headers(method, path, body, token, &[]).await

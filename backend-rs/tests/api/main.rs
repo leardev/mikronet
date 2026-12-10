@@ -27,5 +27,5 @@ mod api_watchdog;
 mod service_alerts;
 mod service_demo_seed;
 mod service_ids;
-mod service_incidents;
+mod service_problems;
 mod service_reports;

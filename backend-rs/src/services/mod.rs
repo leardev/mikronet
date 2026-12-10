@@ -11,7 +11,7 @@ pub mod dns_syslog;
 pub mod firmware;
 pub mod geoip;
 pub mod health;
-pub mod incidents;
+pub mod problems;
 pub mod insights;
 pub mod mac_vendor;
 pub mod maintenance;

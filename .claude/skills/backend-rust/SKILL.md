@@ -52,8 +52,8 @@ data — never commit it.
   time range + LIMIT on `TrafficEntries` and `DnsQueries` (hypertables, very large).
 - **Migrations**: add `migrations/<yyyyMMddHHmmss>_<Name>.sql`, list it at the end of
   `src/migrations_list.rs`, wrap in `START TRANSACTION;` … `COMMIT;` (except continuous aggregates),
-  end every statement with `;`, finish with the `INSERT INTO "__EFMigrationsHistory"` line (see
-  "Adding a migration" in `backend-rs/README.md`). Never edit an applied migration.
+  end every statement with `;`; the runner records the id itself (see "Adding a migration" in
+  `backend-rs/README.md`). Never edit an applied migration.
 - **IPv4 + IPv6** everywhere: parse with `str::parse::<IpAddr>()`, query `/ip/...` and `/ipv6/...` with
   graceful fallback, `varchar(45)` columns.
 - **Secrets**: device/UniFi/Cloudflare credentials are encrypted with `services::dataprotection` before

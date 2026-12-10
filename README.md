@@ -89,7 +89,7 @@ subagents (UX, developer, IT security, QA) through the `/review-change` skill, a
 ## Architecture
 
 - **Frontend:** React + TypeScript + Vite
-- **Backend:** Rust (axum + sqlx), REST API under `/api/v1` and a SignalR hub for live updates
+- **Backend:** Rust (axum + sqlx), REST API under `/api/v1`, with live updates as a Server-Sent Events stream (`/api/v1/events`)
 - **Database:** TimescaleDB / PostgreSQL 18 (auto-migrated on startup)
 
 ## Traffic Classification

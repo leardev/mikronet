@@ -9,7 +9,7 @@ This application recreates the **Ubiquiti UniFi Network Server** experience for 
 - **Frontend:** React (TypeScript) with Vite, styled-components or CSS modules following the UniFi design system
 - **Backend:** Rust (axum + sqlx) in `backend-rs/` — built and tested in Docker only (`backend-rs/build.sh`)
 - **Database:** TimescaleDB (PostgreSQL) with SQL migrations in `backend-rs/migrations/`
-- **Communication:** REST API (JSON), with potential for SignalR for real-time updates
+- **Communication:** REST API (JSON); live updates as Server-Sent Events from `/api/v1/events`
 - **Device Communication:** Mikrotik RouterOS API (port 8728/8729) and SwitchOS API
 
 ## Supported Mikrotik Device Types

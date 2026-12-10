@@ -24,8 +24,12 @@ pub const VIEWER_ROLE: &str = "viewer";
 pub struct Principal {
     pub authenticated: bool,
     pub name: Option<String>,
+    /// The token's issuer and subject (`iss` + `sub`): a stable id, unlike the display name. `None` without a token.
+    pub subject: Option<String>,
     pub roles: HashSet<String>,
     pub remote_ip: Option<String>,
+    /// When the bearer token stops being valid (its `exp`); `None` without a token.
+    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl Principal {
@@ -190,7 +194,9 @@ fn principal_from_claims(claims: &Value, settings: &HashMap<String, String>) -> 
         .chain(claim_values(claims, "preferred_username"))
         .chain(claim_values(claims, "name"))
         .next();
-    Principal { authenticated: true, name, roles, remote_ip: None }
+    let expires_at = claims.get("exp").and_then(Value::as_i64).and_then(|s| chrono::DateTime::from_timestamp(s, 0));
+    let subject = claims.get("sub").and_then(Value::as_str).map(|sub| format!("{} {sub}", claims.get("iss").and_then(Value::as_str).unwrap_or_default()));
+    Principal { authenticated: true, name, subject, roles, remote_ip: None, expires_at }
 }
 
 /// Whether a browser sent this request on behalf of another website. Only matters in bootstrap mode, where
@@ -213,22 +219,14 @@ fn is_cross_site(headers: &HeaderMap, allowed_origins: &[String]) -> bool {
     from.is_none() || from != text(header::HOST.as_str()).and_then(host_of)
 }
 
-/// The bearer token of the Authorization header. Browsers cannot set headers on WebSockets, so the hub
-/// also takes SignalR's `access_token` query parameter; no other path does, since URLs end up in logs.
+/// The bearer token of the Authorization header. Never taken from the URL, since URLs end up in logs.
 fn bearer_token(req: &Request) -> Option<String> {
-    let from_header = req
-        .headers()
+    req.headers()
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
-        .map(|t| t.trim().to_string());
-    let from_query = || {
-        (req.uri().path() == crate::hub::PATH)
-            .then(|| req.uri().query()?.split('&').find_map(|kv| kv.strip_prefix("access_token=")))
-            .flatten()
-            .and_then(|t| urlencoding::decode(t).ok().map(|t| t.into_owned()))
-    };
-    from_header.or_else(from_query).filter(|t| !t.is_empty())
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
 }
 
 /// Middleware: authenticates the request and stores a [`Principal`] in the extensions.
@@ -263,8 +261,10 @@ pub async fn authenticate(State(ctx): State<AppCtx>, mut req: Request, next: Nex
             principal = Principal {
                 authenticated: true,
                 name: Some("bootstrap-user".into()),
+                subject: None,
                 roles: [ADMIN_ROLE.to_string(), VIEWER_ROLE.to_string()].into_iter().collect(),
                 remote_ip: None,
+                expires_at: None,
             };
         }
     }

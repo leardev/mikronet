@@ -14,7 +14,7 @@ path = "src/lib.rs"
 
 [dependencies]
 tokio = { version = "1.54.1", features = ["full"] }
-axum = { version = "0.8.9", features = ["ws", "macros"] }
+axum = { version = "0.8.9", features = ["macros"] }
 tower = "0.5.3"
 tower-http = { version = "0.7.1", features = ["cors", "set-header"] }
 hyper = "1.13.0"

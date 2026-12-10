@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { api, type DeviceDto } from '../api';
+import { LIVE_FALLBACK_MS } from '../liveEvents';
 
 export interface NavBadge {
   count: number;
@@ -33,11 +34,11 @@ export function useNavBadges(enabled: boolean, securityEnabled: boolean): Record
     refetchInterval: 60_000,
   });
 
-  const { data: incidents } = useQuery({
-    queryKey: ['incidents', 'summary'],
-    queryFn: api.getIncidentSummary,
+  const { data: problems } = useQuery({
+    queryKey: ['problems', 'summary'],
+    queryFn: api.getProblemSummary,
     enabled,
-    refetchInterval: 30_000,
+    refetchInterval: LIVE_FALLBACK_MS,
   });
 
   const badges: Record<string, NavBadge | undefined> = {};
@@ -47,10 +48,10 @@ export function useNavBadges(enabled: boolean, securityEnabled: boolean): Record
       badges['/devices'] = { count, tone: critical ? 'error' : 'warning', title: `${count} device${count === 1 ? '' : 's'} need${count === 1 ? 's' : ''} attention` };
     }
   }
-  if (incidents) {
-    const count = incidents.critical + incidents.warning;
+  if (problems) {
+    const count = problems.critical + problems.warning;
     if (count > 0) {
-      badges['/problems'] = { count, tone: incidents.critical > 0 ? 'error' : 'warning', title: `${count} open problem${count === 1 ? '' : 's'}, not acknowledged` };
+      badges['/problems'] = { count, tone: problems.critical > 0 ? 'error' : 'warning', title: `${count} open problem${count === 1 ? '' : 's'}, not acknowledged` };
     }
   }
   if (ids) {

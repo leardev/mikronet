@@ -24,18 +24,18 @@ suite (`e2e-playwright` skill).
 ## Structure
 
 - `src/pages/<Name>Page.tsx` + `.module.css` — one per route; `src/components/` shared components
-  with CSS modules; `src/hooks/` (`useLiveWindow`, `useLivePaused`, `useSignalR`, `useUrlState`, `useAuth`,
-  `useIsMobile`, `useTheme`, `useToast`, `usePrefersReducedMotion` …); `src/api.ts` — the typed API
-  client; `src/utils.ts` — formatting helpers (bytes, rates, durations, dates); `src/index.css` —
+  with CSS modules; `src/hooks/` (`useLiveWindow`, `useLivePaused`, `useLiveEvents`, `useUrlState`, `useAuth`,
+  `useIsMobile`, `useTheme`, `useToast`, `usePrefersReducedMotion` …); `src/api/` — the typed API
+  client (`client.ts` endpoints, `http.ts` request helpers, `types/<area>.ts` DTOs; import from `../api`); `src/utils.ts` — formatting helpers (bytes, rates, durations, dates); `src/index.css` —
   design tokens (CSS variables) for both themes.
-- Data fetching with TanStack Query; live updates over SignalR (`useSignalR`/`useLiveWindow`) and pausable
+- Data fetching with TanStack Query; live updates over Server-Sent Events (`useLiveEvents`, `liveEvents.ts`; `useLiveWindow`) and pausable
   (`useLivePaused`). Filters, tabs and selections live in the URL (`useUrlState`) so views are
   shareable and survive reloads.
 - Charts: recharts; topology: @xyflow/react + elkjs; map: react-globe.gl; icons: `@mdi/js`.
 
 ## Conventions
 
-- TypeScript strict; no `any` without a comment saying why; types for API responses in `api.ts`
+- TypeScript strict; no `any` without a comment saying why; types for API responses in `src/api/types/`
   match the backend DTOs (camelCase JSON).
 - Styling follows the `unifi-design-system` skill: CSS variables only, no hard-coded colours, both
   themes, mobile layout at the documented breakpoints.

@@ -29,9 +29,9 @@ async fn the_first_reading_is_the_baseline_and_later_differences_are_recorded() 
     assert_eq!((c["menu"].as_str(), c["kind"].as_str(), c["item"].as_str()), (Some("IP pools"), Some("changed"), Some("lan")));
     assert_eq!(c["fields"][0]["to"], "10.0.0.2-10.0.0.99");
 
-    // An incident right after it shows the change
+    // A problem right after it shows the change
     app.sql(&format!(r#"UPDATE "Devices" SET "Status" = 'Offline', "LastSeenAt" = now() WHERE "Id" = '{d}'"#)).await;
-    mikrotik_network::services::incidents::reconcile(&app.ctx, Utc::now()).await.unwrap();
+    mikrotik_network::services::problems::reconcile(&app.ctx, Utc::now()).await.unwrap();
     let id = app.get("/api/v1/incidents").await.ok()["items"][0]["id"].as_i64().unwrap();
     assert_eq!(app.get(&format!("/api/v1/incidents/{id}")).await.ok()["configChanges"][0]["changeCount"], 1);
 }

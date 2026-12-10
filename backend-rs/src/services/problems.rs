@@ -1,7 +1,7 @@
-//! Operational incidents: one record per problem (device down, device issue, unreachable latency or
+//! Problems: one record per operational problem (device down, device issue, unreachable latency or
 //! watchdog target, internet outage) from start to end.
 //!
-//! [`reconcile`] compares what is wrong right now with the open incidents every few seconds. It only
+//! [`reconcile`] compares what is wrong right now with the open problems every few seconds. It only
 //! reads stored state, so it survives restarts and needs no hooks in the pollers. Problems caused by
 //! another one (a switch behind a switch that is down, a VPN peer during an internet outage) point to
 //! their cause through `ParentId`. Security incidents live apart, in `IdsIncidents`.
@@ -13,7 +13,7 @@ use std::time::Duration as StdDuration;
 use chrono::{Duration, Utc};
 use uuid::Uuid;
 
-use crate::models::Ts;
+use crate::models::{DeviceType, Ts};
 use crate::services::alerts::default_threshold;
 use crate::services::insights::{AREA_HARDWARE, AREA_OPTICS, AREA_POE, AREA_ROUTING, AREA_VPN};
 use crate::services::maintenance;
@@ -31,7 +31,7 @@ const UPLINK_INTERVAL: StdDuration = StdDuration::from_secs(300);
 /// Consecutive timeouts before a latency target counts as unreachable.
 const TIMEOUTS_FOR_DOWN: usize = 3;
 
-/// A problem that returns this soon continues its last incident instead of opening a new one.
+/// A problem that returns this soon continues its last record instead of opening a new one.
 fn reopen_within() -> Duration {
     Duration::minutes(5)
 }
@@ -59,7 +59,7 @@ pub struct Condition {
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 #[sqlx(rename_all = "PascalCase")]
-struct OpenIncident {
+struct OpenProblem {
     id: i64,
     key: String,
     #[sqlx(rename = "Type")]
@@ -86,7 +86,7 @@ pub async fn run(ctx: AppCtx) {
             }
         }
         if let Err(e) = reconcile(&ctx, Utc::now()).await {
-            tracing::warn!("Updating incidents failed: {e:#}");
+            tracing::warn!("Updating problems failed: {e:#}");
         }
         tokio::time::sleep(INTERVAL).await;
     }
@@ -253,9 +253,9 @@ async fn latency(ctx: &AppCtx, now: Ts, out: &mut Now) -> anyhow::Result<()> {
 pub async fn reconcile(ctx: &AppCtx, now: Ts) -> anyhow::Result<()> {
     let state = collect(ctx, now).await?;
     let maintenance = maintenance::active(&ctx.db, now).await?;
-    let open: Vec<OpenIncident> =
+    let open: Vec<OpenProblem> =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(r#"SELECT {OPEN_COLUMNS} FROM "Incidents" WHERE "ResolvedAt" IS NULL"#))).fetch_all(&ctx.db).await?;
-    let by_key: HashMap<&str, &OpenIncident> = open.iter().map(|i| (i.key.as_str(), i)).collect();
+    let by_key: HashMap<&str, &OpenProblem> = open.iter().map(|i| (i.key.as_str(), i)).collect();
     let current: HashMap<&str, &Condition> = state.conditions.iter().map(|c| (c.key.as_str(), c)).collect();
 
     let mut alerts: Vec<Alert> = vec![];
@@ -357,7 +357,7 @@ pub async fn reconcile(ctx: &AppCtx, now: Ts) -> anyhow::Result<()> {
         }
     }
     if changed {
-        ctx.hub.send("IncidentsChanged", serde_json::json!({ "timestamp": now }));
+        ctx.hub.send("ProblemsChanged", serde_json::json!({ "timestamp": now }));
     }
     Ok(())
 }
@@ -424,7 +424,7 @@ async fn held_alert(ctx: &AppCtx, c: &Condition) -> anyhow::Result<Option<Alert>
 
 async fn assign_parents(tx: &mut sqlx::PgConnection, current: &HashMap<&str, &Condition>, now: Ts) -> anyhow::Result<bool> {
     // Causes that ended moments ago still explain what is recovering from them
-    let rows: Vec<OpenIncident> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+    let rows: Vec<OpenProblem> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"SELECT {OPEN_COLUMNS} FROM "Incidents" WHERE "ResolvedAt" IS NULL OR ("ResolvedAt" > $1 AND "Type" IN ('device-down','internet'))"#
     )))
     .bind(now - cause_slack())
@@ -458,7 +458,7 @@ pub struct Node<'a> {
     pub external: bool,
 }
 
-/// The root cause of every incident that has one. Results never point at an incident that itself has a
+/// The root cause of every problem that has one. Results never point at a problem that itself has a
 /// parent, so groups are one level deep.
 pub fn find_parents(nodes: &[Node], uplinks: &HashMap<Uuid, Uuid>, wan: &HashSet<Uuid>) -> HashMap<i64, i64> {
     let explains = |cause: &Node, n: &Node| cause.id != n.id && cause.started <= n.started + cause_slack();
@@ -535,14 +535,14 @@ pub fn uplinks_from(links: &[(Uuid, Uuid)], roots: &[Uuid], managed: &HashSet<Uu
 /// Remembers each online device's uplink. A device that is down loses its links in the live topology,
 /// which is exactly when they are needed.
 pub async fn refresh_uplinks(ctx: &AppCtx) -> anyhow::Result<()> {
-    let devices: Vec<(Uuid, String, String, bool)> = sqlx::query_as(
+    let devices: Vec<(Uuid, DeviceType, String, bool)> = sqlx::query_as(
         r#"SELECT d."Id", d."DeviceType", d."Status", EXISTS(SELECT 1 FROM "WanInfos" w WHERE w."DeviceId" = d."Id") FROM "Devices" d ORDER BY d."Name""#,
     )
     .fetch_all(&ctx.db)
     .await?;
-    let mut roots: Vec<Uuid> = devices.iter().filter(|d| d.1 == "RouterOsRouter" && d.3).map(|d| d.0).collect();
+    let mut roots: Vec<Uuid> = devices.iter().filter(|d| d.1 == DeviceType::RouterOsRouter && d.3).map(|d| d.0).collect();
     if roots.is_empty() {
-        roots = devices.iter().filter(|d| d.1 == "RouterOsRouter").map(|d| d.0).collect();
+        roots = devices.iter().filter(|d| d.1 == DeviceType::RouterOsRouter).map(|d| d.0).collect();
     }
     if roots.is_empty() || devices.len() < 2 {
         return Ok(());

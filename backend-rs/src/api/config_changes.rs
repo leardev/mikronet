@@ -70,7 +70,7 @@ async fn device_config(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<Uui
         sqlx::query_as(r#"SELECT "Unreadable","FirstReadAt","CheckedAt" FROM "DeviceConfigs" WHERE "DeviceId" = $1"#).bind(id).fetch_optional(&ctx.db).await?;
     let now = Utc::now();
     ok(json!({
-        "supported": crate::polling::routeros::can_poll(&device.device_type),
+        "supported": device.device_type.is_routeros(),
         "intervalSeconds": INTERVAL_SECS,
         "firstReadAt": row.as_ref().map(|r| r.1),
         "checkedAt": row.as_ref().map(|r| r.2),
@@ -82,7 +82,7 @@ async fn device_config(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<Uui
 /// Reads the configuration now instead of waiting for the next check.
 async fn check(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uuid>) -> ApiResult<Response> {
     let device = load_device(&ctx, id).await?.ok_or(ApiError::NotFound)?;
-    if !crate::polling::routeros::can_poll(&device.device_type) {
+    if !device.device_type.is_routeros() {
         return Err(ApiError::bad_request_json(json!({ "error": "Configuration history is available for RouterOS devices only" })));
     }
     let found = config_history::check(&ctx, &device)

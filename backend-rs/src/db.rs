@@ -189,12 +189,23 @@ pub async fn migrate(conn_str: &str) -> anyhow::Result<()> {
                 continue;
             }
             tracing::info!("Applying migration {id}");
-            for stmt in split_sql(script) {
+            let stmts = split_sql(script);
+            let record_at = record_position(&stmts);
+            for (i, stmt) in stmts.iter().enumerate() {
+                if record_at == Some(i)
+                    && let Err(e) = record_migration(&mut conn, id).await
+                {
+                    let _ = sqlx::raw_sql("ROLLBACK").execute(&mut conn).await;
+                    return Err(e);
+                }
                 // The first script re-creates the history table inside a DO block; harmless
                 if let Err(e) = sqlx::raw_sql(sqlx::AssertSqlSafe(stmt.as_str())).execute(&mut conn).await {
                     let _ = sqlx::raw_sql("ROLLBACK").execute(&mut conn).await;
                     return Err(anyhow::anyhow!("migration {id} failed: {e}\nstatement: {stmt}"));
                 }
+            }
+            if record_at == Some(stmts.len()) {
+                record_migration(&mut conn, id).await?;
             }
             count += 1;
         }
@@ -209,9 +220,41 @@ pub async fn migrate(conn_str: &str) -> anyhow::Result<()> {
     result
 }
 
+/// Where the runner records a script in the history table: `None` when the script records itself
+/// (the EF-generated ones), otherwise just before its closing `COMMIT`, so the changes and the record
+/// commit together, or after its last statement when it runs outside a transaction.
+fn record_position(stmts: &[String]) -> Option<usize> {
+    if stmts.iter().any(|s| s.starts_with("INSERT INTO \"__EFMigrationsHistory\"")) {
+        return None;
+    }
+    match stmts.last() {
+        Some(last) if last.eq_ignore_ascii_case("COMMIT") => Some(stmts.len() - 1),
+        _ => Some(stmts.len()),
+    }
+}
+
+async fn record_migration(conn: &mut sqlx::PgConnection, id: &str) -> anyhow::Result<()> {
+    sqlx::query(r#"INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion") VALUES ($1, 'rust') ON CONFLICT DO NOTHING"#)
+        .bind(id)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| anyhow::anyhow!("recording migration {id} failed: {e}"))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::split_sql;
+    use super::{record_position, split_sql};
+
+    #[test]
+    fn records_new_scripts_before_their_commit() {
+        let own = split_sql("START TRANSACTION;\nCREATE TABLE a (x int);\nINSERT INTO \"__EFMigrationsHistory\" (\"MigrationId\", \"ProductVersion\")\nVALUES ('1_A', '11.0.0');\nCOMMIT;");
+        assert_eq!(record_position(&own), None);
+        let tx = split_sql("START TRANSACTION;\nCREATE TABLE a (x int);\nCOMMIT;");
+        assert_eq!(record_position(&tx), Some(2));
+        let bare = split_sql("CREATE MATERIALIZED VIEW v AS SELECT 1;");
+        assert_eq!(record_position(&bare), Some(1));
+    }
 
     #[test]
     fn splits_dollar_quotes() {

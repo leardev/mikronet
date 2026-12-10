@@ -626,7 +626,7 @@ async fn persist_inner(ctx: &AppCtx, device: &Device, health: Option<&Area<Vec<H
         }
         apply(ctx, device, &[AREA_ROUTING], f, now).await?;
     }
-    ctx.hub.metrics_updated();
+    ctx.hub.metrics_updated(device.id);
     Ok(())
 }
 

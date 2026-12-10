@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { useTableSort } from '../../../hooks/useTableSort';
 import { api, type DeviceDto, type FirewallRuleDto } from '../../../api';
 import { Card, Notice, SearchInput, SegmentedControl, SkeletonTable, formatDeviceType } from '../../ui';
 import { SortableHeader } from '../../SortableHeader';
@@ -25,8 +26,7 @@ export function FirewallTab({ device }: { device: DeviceDto }) {
   });
   const [view, setView] = useState<View>('order');
   const [q, setQ] = useState('');
-  const [sortKey, setSortKey] = useState<SortKey>('hits');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const { sortKey, sortDir, toggleSort } = useTableSort<SortKey>('hits', 'desc', () => 'asc');
   const [open, toggle] = useExpanded();
   const range = formatTimeRange(hours);
   const rules = useMemo(() => data?.rules ?? [], [data]);
@@ -50,10 +50,6 @@ export function FirewallTab({ device }: { device: DeviceDto }) {
   const days = Math.floor((secondsSince(data?.watchingSince) ?? 0) / 86_400);
   const sortable = view === 'never';
 
-  function toggleSort(k: SortKey) {
-    if (sortKey === k) setSortDir(d => (d === 'asc' ? 'desc' : 'asc'));
-    else { setSortKey(k); setSortDir('asc'); }
-  }
   const header = (label: string, id: SortKey, className?: string, align?: 'right') => (
     <SortableHeader label={label} sortId={id} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} className={className} align={align} disabled={!sortable} />
   );

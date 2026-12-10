@@ -15,7 +15,7 @@ pub struct Device {
     pub port: i32,
     pub username: String,
     pub encrypted_password: String,
-    pub device_type: String,
+    pub device_type: DeviceType,
     pub status: String,
     pub model: Option<String>,
     pub firmware_version: Option<String>,
@@ -56,25 +56,85 @@ pub struct Device {
 
 pub const DEVICE_COLUMNS: &str = r#""Id","Name","Host","Port","Username","EncryptedPassword","DeviceType","Status","Model","FirmwareVersion","MacAddress","SerialNumber","LanInterfaceList","WanInterfaceList","PollingIntervalSeconds","CpuUsage","MemoryUsed","MemoryTotal","UptimeSeconds","CreatedAt","LastSeenAt","UseTls","TlsVerifyMode","TlsFingerprint","TlsPinnedAt","TlsPinnedBy","TlsCertificate","TlsPresentedFingerprint","TlsPresentedCertificate","TlsPresentedAt","TlsVersion","TlsCaCertificate","LastError","LastErrorKind""#;
 
-impl Device {
+/// A managed device's kind, stored by name in `Devices.DeviceType`. Every write goes through
+/// [`DeviceType::parse`], so the column only holds these names; reading any other value fails the query
+/// (with the value in the error) rather than polling a device of unknown kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceType {
+    RouterOsRouter,
+    RouterOsSwitch,
+    TpLinkSwitch,
+    SwitchOsSwitch,
+}
+
+impl DeviceType {
+    /// In the order of the numeric values the API accepts (the .NET enum's).
+    pub const ALL: [DeviceType; 4] = [Self::RouterOsRouter, Self::RouterOsSwitch, Self::TpLinkSwitch, Self::SwitchOsSwitch];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RouterOsRouter => "RouterOsRouter",
+            Self::RouterOsSwitch => "RouterOsSwitch",
+            Self::TpLinkSwitch => "TpLinkSwitch",
+            Self::SwitchOsSwitch => "SwitchOsSwitch",
+        }
+    }
+
+    /// The name (any case) or the numeric value, like .NET's `Enum.TryParse(ignoreCase)`.
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.trim();
+        if let Ok(n) = s.parse::<usize>() {
+            return Self::ALL.get(n).copied();
+        }
+        Self::ALL.into_iter().find(|t| t.as_str().eq_ignore_ascii_case(s))
+    }
+
+    /// Polled over the RouterOS API (and so has insights, config history and TLS).
+    pub fn is_routeros(self) -> bool {
+        matches!(self, Self::RouterOsRouter | Self::RouterOsSwitch)
+    }
+
+    /// A switch whose clients are learned from the router's ARP table rather than its own.
+    pub fn is_switch_without_arp(self) -> bool {
+        matches!(self, Self::RouterOsSwitch | Self::SwitchOsSwitch)
+    }
+
     /// "Mikrotik", "TP-Link", ...
-    pub fn source_label(&self) -> &'static str {
-        source_label(&self.device_type)
+    pub fn source_label(self) -> &'static str {
+        if self == Self::TpLinkSwitch { "TP-Link" } else { "Mikrotik" }
+    }
+
+    /// Lists show routers first, then switches.
+    pub fn sort_rank(self) -> i32 {
+        match self {
+            Self::RouterOsRouter => 0,
+            Self::RouterOsSwitch => 1,
+            Self::SwitchOsSwitch => 2,
+            Self::TpLinkSwitch => 3,
+        }
     }
 }
 
-pub fn source_label(device_type: &str) -> &'static str {
-    if device_type == "TpLinkSwitch" { "TP-Link" } else { "Mikrotik" }
+impl std::fmt::Display for DeviceType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
-pub const DEVICE_TYPES: &[&str] = &["RouterOsRouter", "RouterOsSwitch", "TpLinkSwitch", "SwitchOsSwitch"];
-
-/// Enum.TryParse(ignoreCase) for DeviceType.
-pub fn parse_device_type(s: &str) -> Option<&'static str> {
-    if let Ok(n) = s.trim().parse::<usize>() {
-        return DEVICE_TYPES.get(n).copied();
+impl sqlx::Type<sqlx::Postgres> for DeviceType {
+    fn type_info() -> sqlx::postgres::PgTypeInfo {
+        <String as sqlx::Type<sqlx::Postgres>>::type_info()
     }
-    DEVICE_TYPES.iter().copied().find(|t| t.eq_ignore_ascii_case(s.trim()))
+    fn compatible(ty: &sqlx::postgres::PgTypeInfo) -> bool {
+        <String as sqlx::Type<sqlx::Postgres>>::compatible(ty)
+    }
+}
+
+impl<'r> sqlx::Decode<'r, sqlx::Postgres> for DeviceType {
+    fn decode(value: sqlx::postgres::PgValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
+        let s = <&str as sqlx::Decode<sqlx::Postgres>>::decode(value)?;
+        Self::parse(s).ok_or_else(|| format!("unknown device type {s:?}").into())
+    }
 }
 
 pub fn map_unifi_state(state: &str) -> String {
@@ -512,4 +572,21 @@ pub struct IdsSuppression {
     pub created_by: Option<String>,
     pub created_at: Ts,
     pub expires_at: Option<Ts>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DeviceType;
+
+    #[test]
+    fn device_type_parses_names_and_numbers() {
+        assert_eq!(DeviceType::parse(" routerosswitch "), Some(DeviceType::RouterOsSwitch));
+        assert_eq!(DeviceType::parse("2"), Some(DeviceType::TpLinkSwitch));
+        assert_eq!(DeviceType::parse("3"), Some(DeviceType::SwitchOsSwitch));
+        assert_eq!(DeviceType::parse("4"), None);
+        assert_eq!(DeviceType::parse("SwitchOsLite"), None);
+        for t in DeviceType::ALL {
+            assert_eq!(DeviceType::parse(t.as_str()), Some(t));
+        }
+    }
 }
