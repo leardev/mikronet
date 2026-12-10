@@ -169,8 +169,57 @@ function TrafficSettingsTab() {
         </div>
       </Card>
 
+      <LocalDomainsSection />
       <CloudflareConfigSection />
     </>
+  );
+}
+
+/** Splits what the admin typed (commas, spaces or new lines) into domain names. */
+const splitDomains = (text: string) => text.split(/[\s,]+/).filter(Boolean);
+
+function LocalDomainsSection() {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const { data: settings } = useQuery({ queryKey: ['app-settings'], queryFn: api.getAppSettings });
+  const saved = settings?.dnsLocalDomains.join(', ') ?? '';
+  const [draft, setDraft] = useState<string | null>(null);
+  const value = draft ?? saved;
+  const saveMut = useMutation({
+    mutationFn: (text: string) => api.updateAppSettings({ dnsLocalDomains: splitDomains(text) }),
+    onSuccess: (next) => {
+      queryClient.setQueryData(['app-settings'], next);
+      for (const key of ['dns-stats', 'dns-top-domains', 'dns-all-domains-categories', 'dns-top-clients', 'dns-queries', 'dns-client-domains']) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
+      setDraft(null);
+      toast.success('Local domains saved');
+    },
+  });
+
+  return (
+    <Card title="Local domains">
+      <p className={`${styles.settingDesc} ${styles.cardIntro}`}>
+        Your own domains, such as the one your servers use. The DNS page counts these domains and all their
+        subdomains as local network lookups, together with single-label names and names ending in .lan, .local or .arpa.
+        Separate several domains with commas.
+      </p>
+      <div className={styles.instanceRow}>
+        <Input
+          label="Domains"
+          value={value}
+          placeholder="example.com, home.example.net"
+          onChange={(e) => setDraft(e.target.value)}
+          error={saveMut.isError ? errorMessage(saveMut.error) : undefined}
+        />
+        <Button
+          disabled={!settings || draft === null || splitDomains(draft).join(', ').toLowerCase() === saved || saveMut.isPending}
+          onClick={() => saveMut.mutate(value)}
+        >
+          Save local domains
+        </Button>
+      </div>
+    </Card>
   );
 }
 

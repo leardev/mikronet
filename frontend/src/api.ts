@@ -705,6 +705,7 @@ export interface TrafficSearchResultDto {
 
 export interface AppSettingsDto {
   dnsEnrichment: boolean;
+  dnsLocalDomains: string[];
   retentionDeviceMetricsDays: number;
   retentionLatencyDays: number;
   retentionTrafficDays: number;
@@ -732,6 +733,7 @@ export interface ModuleStateDto {
 
 export interface AppSettingsUpdateDto {
   dnsEnrichment?: boolean;
+  dnsLocalDomains?: string[];
   retentionDeviceMetricsDays?: number;
   retentionLatencyDays?: number;
   retentionTrafficDays?: number;
@@ -1619,22 +1621,23 @@ export const api = {
   clearCloudflareCache: () => deleteReq('/cloudflare/cache'),
 
   // === DNS Analytics ===
-  getDnsStats: (hours?: number) =>
-    fetchJson<DnsStatsDto>(`/dns/stats${qs({ hours })}`),
-  getDnsTopDomains: (hours?: number, page?: number, pageSize?: number, search?: string) =>
-    fetchJson<Page<DnsTopDomainDto>>(`/dns/top-domains${qs({ hours, page, pageSize, search })}`),
-  getDnsTopClients: (hours?: number) =>
-    fetchJson<Page<DnsTopClientDto>>(`/dns/top-clients${qs({ hours })}`),
-  getDnsQueries: (params: { hours?: number; page?: number; pageSize?: number; client?: string; domain?: string; type?: string }) =>
+  getDnsStats: (hours?: number, scope?: DnsScope) =>
+    fetchJson<DnsStatsDto>(`/dns/stats${qs({ hours, scope })}`),
+  getDnsTopDomains: (hours?: number, page?: number, pageSize?: number, search?: string, scope?: DnsScope) =>
+    fetchJson<Page<DnsTopDomainDto>>(`/dns/top-domains${qs({ hours, page, pageSize, search, scope })}`),
+  getDnsTopClients: (hours?: number, scope?: DnsScope) =>
+    fetchJson<Page<DnsTopClientDto>>(`/dns/top-clients${qs({ hours, scope })}`),
+  getDnsQueries: (params: { hours?: number; page?: number; pageSize?: number; client?: string; domain?: string; type?: string; scope?: DnsScope }) =>
     fetchJson<Page<DnsQueryDto>>(`/dns/queries${qs(params)}`),
   getDnsDomainClients: (domain: string, hours?: number) =>
     fetchJson<DnsDomainClientDto[]>(`/dns/domain-clients${qs({ domain, hours })}`),
-  getDnsClientDomains: (client: string, hours?: number) =>
-    fetchJson<DnsClientDomainDto[]>(`/dns/client-domains${qs({ client, hours })}`),
+  getDnsClientDomains: (client: string, hours?: number, scope?: DnsScope) =>
+    fetchJson<DnsClientDomainDto[]>(`/dns/client-domains${qs({ client, hours, scope })}`),
   getDnsQueryTypes: (hours?: number) =>
     fetchJson<{ type: string; count: number }[]>(`/dns/query-types${qs({ hours })}`),
   getDnsDomainInfo: (domain: string) =>
-    fetchJson<DnsDomainInfoDto | null>(`/dns/domain-info${qs({ domain })}`),
+    // 204 (no location known) parses as undefined, which React Query rejects as a result
+    fetchJson<DnsDomainInfoDto | undefined>(`/dns/domain-info${qs({ domain })}`).then(r => r ?? null),
   getDnsClientNames: () =>
     fetchJson<Record<string, string>>('/dns/client-names'),
 
@@ -1653,6 +1656,9 @@ export const api = {
 // === New Types ===
 
 // DNS Analytics
+/** Which names a DNS view covers: internet names, names of the local network, or both. */
+export type DnsScope = 'internet' | 'local' | 'all';
+
 export interface DnsStatsDto {
   totalQueries: number;
   uniqueClients: number;

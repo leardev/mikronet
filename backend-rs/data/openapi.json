@@ -1628,6 +1628,20 @@
               "format": "double",
               "default": 24
             }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "internet: names outside the local network; local: single-label names, private-use suffixes (.lan, .local, .arpa …) and the configured local domains; all (default): both.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "internet",
+                "local"
+              ],
+              "default": "all"
+            }
           }
         ],
         "responses": {
@@ -1705,6 +1719,20 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "internet: names outside the local network; local: single-label names, private-use suffixes (.lan, .local, .arpa …) and the configured local domains; all (default): both.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "internet",
+                "local"
+              ],
+              "default": "all"
+            }
           }
         ],
         "responses": {
@@ -1774,6 +1802,20 @@
               ],
               "format": "int32",
               "default": 20
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "internet: names outside the local network; local: single-label names, private-use suffixes (.lan, .local, .arpa …) and the configured local domains; all (default): both.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "internet",
+                "local"
+              ],
+              "default": "all"
             }
           }
         ],
@@ -1865,6 +1907,20 @@
             "in": "query",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "internet: names outside the local network; local: single-label names, private-use suffixes (.lan, .local, .arpa …) and the configured local domains; all (default): both.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "internet",
+                "local"
+              ],
+              "default": "all"
             }
           }
         ],
@@ -1989,6 +2045,20 @@
               ],
               "format": "int32",
               "default": 50
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "internet: names outside the local network; local: single-label names, private-use suffixes (.lan, .local, .arpa …) and the configured local domains; all (default): both.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "internet",
+                "local"
+              ],
+              "default": "all"
             }
           }
         ],
@@ -7312,7 +7382,8 @@
           "retentionClientSessionsDays",
           "retentionDnsQueriesDays",
           "retentionLogsDays",
-          "retentionIconCacheDays"
+          "retentionIconCacheDays",
+          "dnsLocalDomains"
         ],
         "type": "object",
         "properties": {
@@ -7399,6 +7470,13 @@
             ],
             "format": "int32",
             "default": 90
+          },
+          "dnsLocalDomains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Domains of the local network; the DNS page counts names under them as local."
           }
         }
       },
@@ -7512,6 +7590,17 @@
               "string"
             ],
             "format": "int32"
+          },
+          "dnsLocalDomains": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "description": "Replaces the local domain list (example.com; at most 50 distinct domains after lower-casing); an empty list clears it."
           }
         }
       },

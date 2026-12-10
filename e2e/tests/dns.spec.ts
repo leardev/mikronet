@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('category chips filter domains and write the URL', async ({ page }) => {
-  const gaming = page.getByRole('button', { name: 'Gaming', exact: true });
+  const gaming = page.getByRole('group', { name: 'Category' }).getByRole('button', { name: /^Gaming, / });
   await gaming.click();
   await expect(gaming).toHaveAttribute('aria-pressed', 'true');
   await expect(page).toHaveURL(/category=/);
@@ -20,11 +20,27 @@ test('category chips filter domains and write the URL', async ({ page }) => {
   await expect(rankItem(page, 'github.com')).toBeVisible();
 });
 
-test('a top domain shows its clients; picking a client switches to that client', async ({ page }) => {
+test('a top domain shows its clients; a client of it shows its domains as well', async ({ page }) => {
   await rankItem(page, 'www.netflix.com').click();
   await expect(page).toHaveURL(/domain=www\.netflix\.com/);
-  await expect(page.locator('main')).toContainText('Clients querying');
-  await page.locator('[class*="_rankItem_"]').filter({ hasText: /^192\.168\.1\./ }).first().click();
+  // The clients card on the right turns into the domain's clients
+  await expect(page.locator('main')).toContainText('Clients querying www.netflix.com');
+  await expect(page.getByText('Top Clients', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show top clients' }).click();
+  await expect(page).not.toHaveURL(/domain=/);
+  await expect(page.getByText('Top Clients', { exact: true })).toBeVisible();
+  await rankItem(page, 'www.netflix.com').click();
+  const clientsOfDomain = page.locator('[class*="_columns_"] > *').nth(1).locator('[class*="_rankItem_"]');
+  await clientsOfDomain.first().click();
+  await expect(page).toHaveURL(/client=/);
+  // Both stay selected: the domain's clients on the right, the client's domains on the left
+  await expect(page.locator('main')).toContainText('Domains queried by');
+  await expect(page).toHaveURL(/domain=www\.netflix\.com/);
+  await page.getByRole('button', { name: 'Show top domains' }).click();
+  await expect(page).not.toHaveURL(/client=/);
+  await page.getByRole('button', { name: 'Show top clients' }).click();
+  await expect(page).not.toHaveURL(/domain=/);
+  await rankItem(page, '192.168.1.100').click();
   await expect(page).toHaveURL(/client=192\.168\.1\./);
   // Clicking the selected domain again deselects it
   await page.getByRole('button', { name: /^×/ }).click();
@@ -70,4 +86,30 @@ test('time range and refresh', async ({ page }) => {
   const request = apiRequest(page, '/api/v1/dns/');
   await page.getByRole('button', { name: 'Refresh data' }).click();
   await request;
+});
+
+test('scope switch: internet by default, local and all in the URL', async ({ page }) => {
+  const scope = page.getByRole('radiogroup', { name: 'Lookups' });
+  await expect(scope.getByRole('radio', { name: 'Internet' })).toHaveAttribute('aria-checked', 'true');
+  await expect(rankItem(page, 'github.com')).toBeVisible();
+  await scope.getByRole('radio', { name: 'Local network' }).click();
+  await expect(page).toHaveURL(/scope=local/);
+  await expect(rankItem(page, 'github.com')).toHaveCount(0);
+  await scope.getByRole('radio', { name: 'All' }).click();
+  await expect(page).toHaveURL(/scope=all/);
+  await expect(rankItem(page, 'github.com')).toBeVisible();
+  await scope.getByRole('radio', { name: 'Internet' }).click();
+  await expect(page).not.toHaveURL(/scope=/);
+});
+
+test('category chips show their domain counts and are keyboard operable', async ({ page }) => {
+  const chip = page.getByRole('group', { name: 'Category' }).getByRole('button', { name: /^Gaming, \d+ domains?$/ });
+  await expect(chip).toBeVisible();
+  await chip.focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/category=gaming/);
+  await expect(rankItem(page, 'github.com')).toHaveCount(0);
+  await rankItem(page, 'steamcommunity.com').focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/domain=steamcommunity\.com/);
 });

@@ -828,3 +828,8 @@
   line-height: 1.6;
   color: var(--text-secondary);
 }
+
+/* Introductory text at the top of a card */
+.cardIntro {
+  padding: 0 0 12px;
+}

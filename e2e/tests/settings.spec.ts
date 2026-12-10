@@ -113,6 +113,25 @@ test('modules and traffic: every module and DNS enrichment has a switch', async 
   await expect(page.getByRole('switch', { name: 'DNS enrichment' })).toBeVisible();
 });
 
+test('traffic: local domains validate, save and clear', async ({ page }) => {
+  await openSettingsTab(page, 'Traffic');
+  const field = page.getByLabel('Domains', { exact: true });
+  const save = page.getByRole('button', { name: 'Save local domains' });
+  await expect(save).toBeDisabled();
+  await field.fill('bad_name.example.net');
+  await save.click();
+  await expect(page.locator('main')).toContainText("isn't a domain name");
+  // A domain no demo lookup uses, so other specs see the same DNS data
+  await field.fill('Home.Example.NET,  *.lab.example.net');
+  await save.click();
+  await expect(page.getByText('Local domains saved')).toBeVisible();
+  await expect(field).toHaveValue('home.example.net, lab.example.net');
+  await expect(save).toBeDisabled();
+  await field.fill('');
+  await save.click();
+  await expect(field).toHaveValue('');
+});
+
 test('traffic: Cloudflare form validates and tests the connection', async ({ page }) => {
   await openSettingsTab(page, 'Traffic');
   const test_ = page.getByRole('button', { name: 'Test Connection' });

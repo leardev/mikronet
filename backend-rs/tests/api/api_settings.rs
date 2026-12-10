@@ -66,3 +66,20 @@ async fn purge_all_deletes_the_time_series() {
     assert_eq!(r["trafficDeleted"], 1);
     assert_eq!(app.count("TrafficEntries").await, 0);
 }
+
+#[tokio::test]
+async fn local_domains_are_normalised_and_validated() {
+    let app = TestApp::new().await;
+    assert_eq!(app.get("/api/v1/settings").await.ok()["dnsLocalDomains"], json!([]));
+    let s = update(&app, json!({ "dnsLocalDomains": [" Example.ORG ", "*.home.example.net", "example.org", ""] })).await;
+    assert_eq!(s["dnsLocalDomains"], json!(["example.org", "home.example.net"]));
+    for bad in ["exa mple.org", "a'b.org", "-x.org", "%.org"] {
+        let r = app.put("/api/v1/settings", json!({ "dnsLocalDomains": [bad] })).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let too_many: Vec<String> = (0..51).map(|i| format!("d{i}.example.org")).collect();
+    assert_eq!(app.put("/api/v1/settings", json!({ "dnsLocalDomains": too_many })).await.status, StatusCode::BAD_REQUEST);
+    // A rejected update leaves the list as it was; an empty list clears it
+    assert_eq!(app.get("/api/v1/settings").await.ok()["dnsLocalDomains"], json!(["example.org", "home.example.net"]));
+    assert_eq!(update(&app, json!({ "dnsLocalDomains": [] })).await["dnsLocalDomains"], json!([]));
+}

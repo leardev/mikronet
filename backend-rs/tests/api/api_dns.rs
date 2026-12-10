@@ -187,3 +187,57 @@ async fn paging_clamps_out_of_range_page_and_size() {
     let page = app.get("/api/v1/dns/queries?hours=1&pageSize=100000").await.ok();
     assert_eq!(page["pageSize"], 200);
 }
+
+fn domains(page: &Value) -> Vec<&str> {
+    page["items"].as_array().unwrap().iter().map(|i| i["domain"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn scope_splits_internet_names_from_local_ones() {
+    let app = TestApp::new().await;
+    query(&app, "10.0.0.1", "github.com", "A", 5).await;
+    query(&app, "10.0.0.1", "pve01.home.loc", "A", 5).await;
+    query(&app, "10.0.0.1", "nas", "A", 5).await;
+    query(&app, "10.0.0.2", "1.0.0.10.in-addr.arpa", "PTR", 5).await;
+    query(&app, "fd00::2", "backup.example.org", "AAAA", 5).await;
+    query(&app, "fd00::2", "example.org", "A", 5).await;
+    query(&app, "fd00::2", "notexample.org", "A", 5).await;
+    app.put("/api/v1/settings", serde_json::json!({ "dnsLocalDomains": ["Example.org"] })).await.ok();
+
+    let internet = app.get("/api/v1/dns/top-domains?hours=1&scope=internet").await.ok();
+    let mut names = domains(&internet);
+    names.sort();
+    assert_eq!(names, ["github.com", "notexample.org"]);
+    let local = app.get("/api/v1/dns/top-domains?hours=1&scope=local").await.ok();
+    assert_eq!(local["total"], 5);
+    assert_eq!(app.get("/api/v1/dns/top-domains?hours=1").await.ok()["total"], 7);
+
+    let stats = app.get("/api/v1/dns/stats?hours=1&scope=internet").await.ok();
+    assert_eq!((stats["totalQueries"].as_i64(), stats["uniqueClients"].as_i64(), stats["uniqueDomains"].as_i64()), (Some(2), Some(2), Some(2)));
+    assert_eq!(app.get("/api/v1/dns/stats?hours=1&scope=all").await.ok()["totalQueries"], 7);
+
+    let log = app.get("/api/v1/dns/queries?hours=1&scope=local&client=fd00::2").await.ok();
+    assert_eq!(log["total"], 2);
+    let clients = app.get("/api/v1/dns/top-clients?hours=1&scope=internet").await.ok();
+    assert_eq!(item(&clients, "clientIp", "10.0.0.1")["domainCount"], 1);
+    let per_client = app.get("/api/v1/dns/client-domains?hours=1&scope=internet&client=fd00::2").await.ok();
+    assert_eq!(per_client[0]["domain"], "notexample.org");
+    assert_eq!(per_client.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn unknown_scope_is_rejected() {
+    let app = TestApp::new().await;
+    assert_eq!(app.get("/api/v1/dns/top-domains?scope=lan").await.status, axum::http::StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn scope_ignores_letter_case_and_includes_subdomains_of_local_domains() {
+    let app = TestApp::new().await;
+    query(&app, "10.0.0.1", "NAS.LAN", "A", 5).await;
+    query(&app, "10.0.0.1", "a.b.Lab.Example.net", "A", 5).await;
+    query(&app, "10.0.0.1", "lab-example.net", "A", 5).await;
+    app.put("/api/v1/settings", serde_json::json!({ "dnsLocalDomains": ["lab.example.net"] })).await.ok();
+    assert_eq!(domains(&app.get("/api/v1/dns/top-domains?hours=1&scope=internet").await.ok()), ["lab-example.net"]);
+    assert_eq!(app.get("/api/v1/dns/stats?hours=1&scope=local").await.ok()["totalQueries"], 2);
+}

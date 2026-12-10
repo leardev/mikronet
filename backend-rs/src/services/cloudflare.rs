@@ -148,7 +148,29 @@ pub async fn test_connection(account: &str, token: &str) -> bool {
     }
 }
 
-async fn fetch(ctx: &AppCtx, cfg: &CloudflareConfig, domain: &str) -> Option<DomainIntelResult> {
+/// What one Intel lookup gave: an answer, a definite "nothing known", or a failure to retry later.
+enum Lookup {
+    Found(DomainIntelResult),
+    NoData,
+    Failed,
+}
+
+/// Only a successful answer without data, or 404, is definite; rate limits, outages and timeouts are not
+/// remembered, so a domain first seen while Cloudflare fails is looked up again (the IDS relies on that).
+fn outcome(domain: &str, status: reqwest::StatusCode, body: Option<&str>) -> Lookup {
+    if status.is_success() {
+        match body {
+            Some(b) => parse(domain, b).map_or(Lookup::NoData, Lookup::Found),
+            None => Lookup::Failed,
+        }
+    } else if status == reqwest::StatusCode::NOT_FOUND {
+        Lookup::NoData
+    } else {
+        Lookup::Failed
+    }
+}
+
+async fn fetch(ctx: &AppCtx, cfg: &CloudflareConfig, domain: &str) -> Lookup {
     let token = ctx.creds.unprotect(&cfg.encrypted_api_token);
     let r = client()
         .get(format!(
@@ -161,17 +183,26 @@ async fn fetch(ctx: &AppCtx, cfg: &CloudflareConfig, domain: &str) -> Option<Dom
         .send()
         .await;
     match r {
-        Ok(resp) if resp.status().is_success() => parse(domain, &resp.text().await.ok()?),
         Ok(resp) => {
-            tracing::debug!("Cloudflare Intel API returned {} for {domain}", resp.status());
-            None
+            let status = resp.status();
+            if !status.is_success() {
+                tracing::debug!("Cloudflare Intel API returned {status} for {domain}");
+            }
+            let body = resp.text().await.ok();
+            outcome(domain, status, body.as_deref())
         }
         Err(e) => {
             tracing::warn!("Failed to fetch Cloudflare Intel for {domain}: {e}");
-            None
+            Lookup::Failed
         }
     }
 }
+
+/// Cloudflare lookups running at once, across all requests, so page loads can't exhaust the token's rate limit.
+const FETCH_CONCURRENCY: usize = 8;
+static FETCH_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(FETCH_CONCURRENCY);
+/// How long a domain Cloudflare definitely knows nothing about waits before it's asked again.
+const RETRY_AFTER_MISS: Duration = Duration::hours(1);
 
 pub async fn bulk(ctx: &AppCtx, domains: &[String], max_fetch: usize) -> anyhow::Result<Vec<(String, DomainIntelResult)>> {
     let mut seen = std::collections::HashSet::new();
@@ -206,8 +237,35 @@ pub async fn bulk(ctx: &AppCtx, domains: &[String], max_fetch: usize) -> anyhow:
     else {
         return Ok(out);
     };
-    for d in needs.into_iter().take(max_fetch) {
-        let Some(r) = fetch(ctx, &cfg, &d).await else { continue };
+    // In parallel, a page of new domains takes about one lookup's time instead of twenty
+    use futures::StreamExt;
+    let fetched: Vec<(String, Lookup)> = futures::stream::iter(needs.into_iter().take(max_fetch))
+        .map(|d| async {
+            let Ok(_slot) = FETCH_SLOTS.acquire().await else { return (d, Lookup::Failed) };
+            let r = fetch(ctx, &cfg, &d).await;
+            (d, r)
+        })
+        .buffer_unordered(FETCH_CONCURRENCY)
+        .collect()
+        .await;
+    for (d, r) in fetched {
+        let r = match r {
+            Lookup::Found(r) => r,
+            Lookup::Failed => continue,
+            // Remember the miss (keeping any older answer), so reloads don't ask again right away
+            Lookup::NoData => {
+                let _ = sqlx::query(
+                    r#"INSERT INTO "DomainCategoryCache" ("Domain","CategoriesJson","RiskTypesJson","FetchedAt","ExpiresAt") VALUES ($1,'[]','[]',$2,$3)
+                       ON CONFLICT ("Domain") DO UPDATE SET "ExpiresAt" = EXCLUDED."ExpiresAt""#,
+                )
+                .bind(&d)
+                .bind(now)
+                .bind(now + RETRY_AFTER_MISS)
+                .execute(&ctx.db)
+                .await;
+                continue;
+            }
+        };
         let app = r.application.as_ref().map(|a| a.chars().take(100).collect::<String>());
         let _ = sqlx::query(
             r#"INSERT INTO "DomainCategoryCache" ("Domain","CategoriesJson","RiskTypesJson","Application","PopularityRank","RiskScore","FetchedAt","ExpiresAt")
@@ -234,6 +292,7 @@ pub async fn bulk(ctx: &AppCtx, domains: &[String], max_fetch: usize) -> anyhow:
     Ok(out)
 }
 
+/// Domains without a current cache entry: never looked up, or expired (including remembered misses).
 pub async fn uncached(ctx: &AppCtx, domains: &[String]) -> anyhow::Result<Vec<String>> {
     let mut seen = std::collections::HashSet::new();
     let normalized: Vec<String> = domains.iter().map(|d| normalize(d)).filter(|d| is_lookupable(d)).filter(|d| seen.insert(d.clone())).collect();
@@ -241,7 +300,7 @@ pub async fn uncached(ctx: &AppCtx, domains: &[String]) -> anyhow::Result<Vec<St
         return Ok(vec![]);
     }
     let known: std::collections::HashSet<String> =
-        sqlx::query_scalar::<_, String>(r#"SELECT "Domain" FROM "DomainCategoryCache" WHERE "Domain" = ANY($1)"#)
+        sqlx::query_scalar::<_, String>(r#"SELECT "Domain" FROM "DomainCategoryCache" WHERE "Domain" = ANY($1) AND "ExpiresAt" > now()"#)
             .bind(&normalized)
             .fetch_all(&ctx.db)
             .await?
@@ -253,6 +312,19 @@ pub async fn uncached(ctx: &AppCtx, domains: &[String]) -> anyhow::Result<Vec<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_definite_answers_count_as_no_data() {
+        use reqwest::StatusCode as S;
+        let ok = r#"{"success":true,"result":{"domain":"x.example","content_categories":[{"id":81,"name":"Technology"}]}}"#;
+        assert!(matches!(outcome("x.example", S::OK, Some(ok)), Lookup::Found(_)));
+        assert!(matches!(outcome("x.example", S::OK, Some(r#"{"success":true,"result":null}"#)), Lookup::NoData));
+        assert!(matches!(outcome("x.example", S::NOT_FOUND, None), Lookup::NoData));
+        for s in [S::TOO_MANY_REQUESTS, S::INTERNAL_SERVER_ERROR, S::BAD_GATEWAY, S::UNAUTHORIZED, S::FORBIDDEN] {
+            assert!(matches!(outcome("x.example", s, Some("")), Lookup::Failed), "{s}");
+        }
+        assert!(matches!(outcome("x.example", S::OK, None), Lookup::Failed));
+    }
 
     #[test]
     fn parse_reads_risk_type_verdict_apart_from_content_categories() {

@@ -31,6 +31,7 @@ pub fn routes() -> Router<AppCtx> {
 #[serde(rename_all = "camelCase")]
 struct AppSettingsDto {
     dns_enrichment: bool,
+    dns_local_domains: Vec<String>,
     retention_device_metrics_days: i32,
     retention_latency_days: i32,
     retention_traffic_days: i32,
@@ -50,6 +51,7 @@ struct AppSettingsDto {
 fn build_dto(s: &HashMap<String, String>) -> AppSettingsDto {
     AppSettingsDto {
         dns_enrichment: s.get(DNS_ENRICHMENT_KEY).map(String::as_str).unwrap_or("true") == "true",
+        dns_local_domains: settings::parse_list(s.get(DNS_LOCAL_DOMAINS_KEY).map(String::as_str)).unwrap_or_default(),
         retention_device_metrics_days: ret::DEVICE_METRICS.days(s),
         retention_latency_days: ret::LATENCY.days(s),
         retention_traffic_days: ret::TRAFFIC.days(s),
@@ -75,6 +77,7 @@ async fn get_settings(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Respons
 #[serde(rename_all = "camelCase")]
 struct AppSettingsUpdateDto {
     dns_enrichment: Option<bool>,
+    dns_local_domains: Option<Vec<String>>,
     retention_device_metrics_days: Option<i32>,
     retention_latency_days: Option<i32>,
     retention_traffic_days: Option<i32>,
@@ -92,7 +95,11 @@ struct AppSettingsUpdateDto {
 }
 
 async fn update_settings(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<AppSettingsUpdateDto>) -> ApiResult<Response> {
+    let local_domains = d.dns_local_domains.map(|l| parse_local_domains(&l)).transpose()?;
     let mut tx = ctx.db.begin().await?;
+    if let Some(l) = local_domains {
+        settings::upsert(&mut *tx, DNS_LOCAL_DOMAINS_KEY, &l.join(",")).await?;
+    }
     if let Some(v) = d.dns_enrichment {
         settings::upsert_bool(&mut *tx, DNS_ENRICHMENT_KEY, v).await?;
     }
@@ -123,6 +130,34 @@ async fn update_settings(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d):
 }
 
 pub const DNS_ENRICHMENT_KEY: &str = "traffic.dnsEnrichment";
+/// The admin's own domains; the DNS page counts names under them as local.
+pub const DNS_LOCAL_DOMAINS_KEY: &str = "dns.localDomains";
+const MAX_LOCAL_DOMAINS: usize = 50;
+
+/// Lower-cases, de-duplicates and checks the local domain list ("example.com", no wildcards).
+fn parse_local_domains(list: &[String]) -> Result<Vec<String>, ApiError> {
+    let mut out: Vec<String> = vec![];
+    for raw in list {
+        let d = raw.trim().trim_start_matches("*.").trim_matches('.').to_lowercase();
+        if d.is_empty() {
+            continue;
+        }
+        let valid = d.len() <= 253
+            && d.split('.').all(|l| !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-')
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+        if !valid {
+            return Err(ApiError::bad_request_json(json!({ "error": format!("\"{}\" isn't a domain name. Use a name like example.com.", raw.trim()) })));
+        }
+        if !out.contains(&d) {
+            // Checked as the list grows, so a huge body stops early
+            if out.len() == MAX_LOCAL_DOMAINS {
+                return Err(ApiError::bad_request_json(json!({ "error": format!("Enter at most {MAX_LOCAL_DOMAINS} local domains.") })));
+            }
+            out.push(d);
+        }
+    }
+    Ok(out)
+}
 pub const INSTANCE_NAME_KEY: &str = "app.instanceName";
 pub const DEFAULT_INSTANCE_NAME: &str = "MikroNet";
 

@@ -33,6 +33,51 @@ pub fn routes() -> Router<AppCtx> {
         .route("/api/v1/dns/domain-info", get(domain_info))
 }
 
+/// Which names a DNS view covers: names on the internet, names of the local network, or both.
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+enum Scope {
+    #[default]
+    All,
+    Internet,
+    Local,
+}
+
+#[derive(Deserialize)]
+struct ScopeQ {
+    scope: Option<Scope>,
+}
+
+/// Names that never leave the network: single labels and private-use suffixes.
+const LOCAL_NAME_RE: &str = r"^[^.]+$|\.(local|lan|loc|home|internal|intranet|corp|localdomain|arpa)$";
+
+/// SQL condition on "Domain" for a scope; `$param` binds the local-name pattern from `local_pattern`.
+/// Callers apply it after grouping, so the regex runs once per name (or name and client), not once per lookup.
+fn scope_sql(scope: Scope, param: usize) -> String {
+    match scope {
+        // Still names the parameter, or Postgres can't infer its type
+        Scope::All => format!("(${param}::text IS NULL OR TRUE)"),
+        Scope::Internet => format!(r#"NOT ("Domain" ~* ${param})"#),
+        Scope::Local => format!(r#"("Domain" ~* ${param})"#),
+    }
+}
+
+/// One regex for local names: the private suffixes plus the admin's own domains and their subdomains
+/// (Settings → Traffic). Entries were validated on save; anything else is skipped, never interpolated.
+fn local_pattern(domains: &[String]) -> String {
+    let own: Vec<String> = domains
+        .iter()
+        .filter(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.'))
+        .map(|d| d.replace('.', r"\."))
+        .collect();
+    if own.is_empty() { LOCAL_NAME_RE.to_string() } else { format!("{LOCAL_NAME_RE}|(^|\\.)({})$", own.join("|")) }
+}
+
+async fn local_name_pattern(ctx: &AppCtx) -> anyhow::Result<String> {
+    let list = crate::services::settings::get_list(&ctx.db, crate::api::settings::DNS_LOCAL_DOMAINS_KEY).await?.unwrap_or_default();
+    Ok(local_pattern(&list))
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct DnsStatsDto {
@@ -42,19 +87,24 @@ struct DnsStatsDto {
     queries_per_minute: f64,
 }
 
-async fn stats(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiResult<Response> {
-    let key = format!("dns:stats:{}h", w.hours);
+async fn stats(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(sq): Q<ScopeQ>) -> ApiResult<Response> {
+    let scope = sq.scope.unwrap_or_default();
+    let local = local_name_pattern(&ctx).await?;
+    // The pattern is part of the key, so saving new local domains shows at once
+    let key = format!("dns:stats:{}h:{scope:?}:{local}", w.hours);
     if let Some(c) = ctx.ext.cache.get::<DnsStatsDto>(&key) {
         return ok(c);
     }
-    let s = w.since;
-    let (total, clients, domains): (i64, i32, i32) = sqlx::query_as(
-        r#"SELECT
-            (SELECT COUNT(*) FROM "DnsQueries" WHERE "Timestamp" >= $1)::bigint AS "Total",
-            (SELECT COUNT(*) FROM (SELECT "ClientIp" FROM "DnsQueries" WHERE "Timestamp" >= $1 GROUP BY "ClientIp") x)::int AS "Clients",
-            (SELECT COUNT(*) FROM (SELECT "Domain" FROM "DnsQueries" WHERE "Timestamp" >= $1 GROUP BY "Domain") y)::int AS "Domains""#,
-    )
-    .bind(s)
+    let f = scope_sql(scope, 2);
+    let (total, clients, domains): (i64, i32, i32) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        r#"WITH pairs AS (
+                SELECT "Domain", "ClientIp", COUNT(*) AS cnt FROM "DnsQueries" WHERE "Timestamp" >= $1 GROUP BY "Domain", "ClientIp"
+            ),
+            q AS (SELECT * FROM pairs WHERE {f})
+           SELECT COALESCE(SUM(cnt), 0)::bigint, COUNT(DISTINCT "ClientIp")::int, COUNT(DISTINCT "Domain")::int FROM q"#
+    )))
+    .bind(w.since)
+    .bind(&local)
     .fetch_one(&ctx.db)
     .await?;
     let minutes = (w.hours * 60.0).max(1.0);
@@ -69,9 +119,17 @@ struct TopDomainsQ {
     search: Option<String>,
 }
 
-async fn top_domains(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>, Q(q): Q<TopDomainsQ>) -> ApiResult<Response> {
+async fn top_domains(
+    State(ctx): State<AppCtx>,
+    _v: Viewer,
+    w: Window,
+    p: Paging<50>,
+    Q(q): Q<TopDomainsQ>,
+    Q(sq): Q<ScopeQ>,
+) -> ApiResult<Response> {
     let search = q.search.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
-    let rows: Vec<(String, i64, i32, Ts, i64)> = sqlx::query_as(
+    let f = scope_sql(sq.scope.unwrap_or_default(), 5);
+    let rows: Vec<(String, i64, i32, Ts, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"WITH pairs AS (
                 SELECT "Domain", "ClientIp", COUNT(*) AS cnt, MAX("Timestamp") AS last_seen
                 FROM "DnsQueries" WHERE "Timestamp" >= $1 AND ($4::text IS NULL OR strpos(lower("Domain"), $4) > 0)
@@ -79,15 +137,16 @@ async fn top_domains(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging
             ),
             per_domain AS (
                 SELECT "Domain", CAST(SUM(cnt) AS BIGINT) AS "QueryCount", CAST(COUNT(*) AS INTEGER) AS "ClientCount", MAX(last_seen) AS "LastSeen"
-                FROM pairs GROUP BY "Domain"
+                FROM pairs WHERE {f} GROUP BY "Domain"
             )
             SELECT "Domain", "QueryCount", "ClientCount", "LastSeen", CAST(COUNT(*) OVER () AS BIGINT) AS "TotalCount"
-            FROM per_domain ORDER BY "QueryCount" DESC LIMIT $2 OFFSET $3"#,
-    )
+            FROM per_domain ORDER BY "QueryCount" DESC, "Domain" LIMIT $2 OFFSET $3"#
+    )))
     .bind(w.since)
     .bind(p.size)
     .bind(p.offset())
     .bind(search)
+    .bind(local_name_pattern(&ctx).await?)
     .fetch_all(&ctx.db)
     .await?;
     let total = rows.first().map(|r| r.4).unwrap_or(0);
@@ -128,17 +187,21 @@ async fn ip_to_device(ctx: &AppCtx) -> anyhow::Result<HashMap<String, std::sync:
     Ok(map)
 }
 
-async fn top_clients(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<20>) -> ApiResult<Response> {
+async fn top_clients(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<20>, Q(sq): Q<ScopeQ>) -> ApiResult<Response> {
     let s = w.since;
-    let per_ip: Vec<(String, i64, i32, Ts)> = sqlx::query_as(
+    let scope = sq.scope.unwrap_or_default();
+    let local = local_name_pattern(&ctx).await?;
+    let per_ip: Vec<(String, i64, i32, Ts)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"WITH pairs AS (
                 SELECT "ClientIp", "Domain", COUNT(*) AS cnt, MAX("Timestamp") AS last_seen
                 FROM "DnsQueries" WHERE "Timestamp" >= $1 GROUP BY "ClientIp", "Domain"
             )
             SELECT "ClientIp", CAST(SUM(cnt) AS BIGINT) AS "QueryCount", CAST(COUNT(*) AS INTEGER) AS "DomainCount", MAX(last_seen) AS "LastSeen"
-            FROM pairs GROUP BY "ClientIp""#,
-    )
+            FROM pairs WHERE {} GROUP BY "ClientIp""#,
+        scope_sql(scope, 2)
+    )))
     .bind(s)
+    .bind(&local)
     .fetch_all(&ctx.db)
     .await?;
     let device_of = ip_to_device(&ctx).await?;
@@ -154,9 +217,13 @@ async fn top_clients(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging
     let mut domains_by_ip: HashMap<String, Vec<String>> = HashMap::new();
     if !merged_ips.is_empty() {
         let rows: Vec<(String, String)> =
-            sqlx::query_as(r#"SELECT DISTINCT "ClientIp", "Domain" FROM "DnsQueries" WHERE "Timestamp" >= $1 AND "ClientIp" = ANY($2)"#)
+            sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                r#"SELECT * FROM (SELECT DISTINCT "ClientIp", "Domain" FROM "DnsQueries" WHERE "Timestamp" >= $1 AND "ClientIp" = ANY($2)) p WHERE {}"#,
+                scope_sql(scope, 3)
+            )))
                 .bind(s)
                 .bind(&merged_ips)
+                .bind(&local)
                 .fetch_all(&ctx.db)
                 .await?;
         for (ip, d) in rows {
@@ -222,26 +289,40 @@ struct DnsQueryDto {
     query_type: String,
 }
 
-async fn queries(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>, Q(q): Q<QueriesQ>) -> ApiResult<Response> {
+async fn queries(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>, Q(q): Q<QueriesQ>, Q(sq): Q<ScopeQ>) -> ApiResult<Response> {
     let clients: Option<Vec<String>> = q.client.filter(|c| !c.trim().is_empty()).map(|c| parse_client_list(&c));
     let domain = q.domain.filter(|d| !d.trim().is_empty()).map(|d| format!("%{d}%"));
     let qtype = q.type_.filter(|t| !t.trim().is_empty()).map(|t| t.to_uppercase());
-    let filter = r#""Timestamp" >= $1 AND ($2::text[] IS NULL OR "ClientIp" = ANY($2)) AND ($3::text IS NULL OR "Domain" ILIKE $3)
-        AND ($4::text IS NULL OR "QueryType" = $4)"#;
+    let local = local_name_pattern(&ctx).await?;
+    let scope = sq.scope.unwrap_or_default();
+    // The scope regex runs on the window's distinct names, not on every lookup
+    let in_scope = match scope {
+        Scope::All => scope_sql(scope, 5),
+        _ => format!(
+            r#""Domain" IN (SELECT "Domain" FROM (SELECT DISTINCT "Domain" FROM "DnsQueries" WHERE "Timestamp" >= $1) n WHERE {})"#,
+            scope_sql(scope, 5)
+        ),
+    };
+    let filter = format!(
+        r#""Timestamp" >= $1 AND ($2::text[] IS NULL OR "ClientIp" = ANY($2)) AND ($3::text IS NULL OR "Domain" ILIKE $3)
+        AND ($4::text IS NULL OR "QueryType" = $4) AND {in_scope}"#
+    );
     let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(r#"SELECT COUNT(*)::bigint FROM "DnsQueries" WHERE {filter}"#)))
         .bind(w.since)
         .bind(&clients)
         .bind(&domain)
         .bind(&qtype)
+        .bind(&local)
         .fetch_one(&ctx.db)
         .await?;
     let items = sqlx::query_as::<_, DnsQueryDto>(sqlx::AssertSqlSafe(format!(
-        r#"SELECT "Id","Timestamp","ClientIp","Domain","QueryType" FROM "DnsQueries" WHERE {filter} ORDER BY "Timestamp" DESC OFFSET $5 LIMIT $6"#
+        r#"SELECT "Id","Timestamp","ClientIp","Domain","QueryType" FROM "DnsQueries" WHERE {filter} ORDER BY "Timestamp" DESC OFFSET $6 LIMIT $7"#
     )))
     .bind(w.since)
     .bind(&clients)
     .bind(&domain)
     .bind(&qtype)
+    .bind(&local)
     .bind(p.offset())
     .bind(p.size)
     .fetch_all(&ctx.db)
@@ -268,26 +349,36 @@ async fn domain_clients(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): 
     ok(rows.into_iter().map(|(ip, c, l)| json!({ "clientIp": ip, "queryCount": c, "lastSeen": l })).collect::<Vec<_>>())
 }
 
-async fn client_domains(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>, Q(q): Q<DomainQ>) -> ApiResult<Response> {
+async fn client_domains(
+    State(ctx): State<AppCtx>,
+    _v: Viewer,
+    w: Window,
+    p: Paging<50>,
+    Q(q): Q<DomainQ>,
+    Q(sq): Q<ScopeQ>,
+) -> ApiResult<Response> {
     let ips = parse_client_list(&q.client.unwrap_or_default());
     if ips.is_empty() {
         return ok(Vec::<()>::new());
     }
-    let rows: Vec<(String, i64, String, Ts)> = sqlx::query_as(
-        r#"WITH pairs AS (
+    let rows: Vec<(String, i64, String, Ts)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        r#"WITH grouped AS (
                 SELECT "Domain", "QueryType", COUNT(*) AS cnt, MAX("Timestamp") AS last_seen
                 FROM "DnsQueries" WHERE "Timestamp" >= $1 AND "ClientIp" = ANY($3)
                 GROUP BY "Domain", "QueryType"
             ),
+            pairs AS (SELECT * FROM grouped WHERE {}),
             ranked AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY "Domain" ORDER BY cnt DESC, "QueryType") AS "Rank" FROM pairs),
             domain_totals AS (SELECT "Domain", CAST(SUM(cnt) AS BIGINT) AS "QueryCount", MAX(last_seen) AS "LastSeen" FROM pairs GROUP BY "Domain")
             SELECT d."Domain", d."QueryCount", r."QueryType" AS "TopQueryType", d."LastSeen"
             FROM domain_totals d JOIN ranked r ON r."Domain" = d."Domain" AND r."Rank" = 1
             ORDER BY d."QueryCount" DESC LIMIT $2"#,
-    )
+        scope_sql(sq.scope.unwrap_or_default(), 4)
+    )))
     .bind(w.since)
     .bind(p.size)
     .bind(&ips)
+    .bind(local_name_pattern(&ctx).await?)
     .fetch_all(&ctx.db)
     .await?;
     ok(rows
@@ -500,5 +591,16 @@ async fn domain_info(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<DomainQ>) ->
     match result {
         Some(v) => ok(v),
         None => no_content(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn local_pattern_escapes_dots_and_skips_invalid_entries() {
+        assert_eq!(super::local_pattern(&[]), super::LOCAL_NAME_RE);
+        let p = super::local_pattern(&["example.org".into(), "a'b".into(), "lab.example.net".into()]);
+        assert!(p.ends_with(r"|(^|\.)(example\.org|lab\.example\.net)$"), "{p}");
+        assert!(!p.contains('\''));
     }
 }

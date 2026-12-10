@@ -4,7 +4,7 @@ export type SettingsTab = 'general' | 'modules' | 'traffic' | 'retention' | 'aut
 export const SETTINGS_TABS: { id: SettingsTab; label: string; keywords: string }[] = [
   { id: 'general', label: 'General', keywords: 'instance name branding' },
   { id: 'modules', label: 'Modules', keywords: 'enable disable sections features' },
-  { id: 'traffic', label: 'Traffic', keywords: 'classification dns enrichment cloudflare' },
+  { id: 'traffic', label: 'Traffic', keywords: 'classification dns enrichment cloudflare local domains' },
   { id: 'retention', label: 'Data Retention', keywords: 'storage history database purge delete' },
   { id: 'auth', label: 'Authentication', keywords: 'oidc login sso users' },
   { id: 'alerts', label: 'Alerts', keywords: 'notifications rules email smtp telegram webhook maintenance thresholds' },

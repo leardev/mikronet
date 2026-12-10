@@ -4,23 +4,46 @@ import {
   api,
   type DnsDomainClientDto,
   type DnsClientDomainDto,
+  type DnsScope,
   type DomainIntelResultDto,
 } from '../api';
-import { Card, StatCard, SkeletonStatRow, SkeletonTable, SearchInput, Pagination, Button, FilterChip } from '../components/ui';
+import { Card, StatCard, SkeletonStatRow, SkeletonTable, SearchInput, Pagination, Button, FilterChip, SegmentedControl } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
+import { Link } from 'react-router';
+import { useIsAdmin } from '../components/device/shared';
+import { useIsMobile } from '../hooks/useIsMobile';
+import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 import { useUrlState, useSetUrlState } from '../hooks/useUrlState';
 import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector';
 import { MdiIcon } from '../components/MdiIcon';
 import { DestinationIcon, AsnIcon } from '../components/AppIcons';
 import { ClientIcon } from '../components/ClientIcon';
 import { formatRelative } from '../utils';
-import { getDomainCategory, getActiveCategories, CATEGORIES } from '../domainCategories';
-import { mdiAccount, mdiEarth, mdiTag, mdiDns } from '@mdi/js';
+import { getDomainCategory, CATEGORIES } from '../domainCategories';
+import { mdiTag, mdiDns } from '@mdi/js';
 import styles from './DnsPage.module.css';
 
 const PAGE_SIZE = 50;
 const DOMAINS_PAGE_SIZE = 30;
+/** Category chips and the category filter cover this many top domains (the API's largest page). */
+const CATEGORY_SAMPLE = 200;
+/** Category chips shown before "More". */
+const VISIBLE_CHIPS = 8;
+/** Domains per Cloudflare bulk lookup (the API's limit). */
+const CF_BATCH = 100;
+
+const SCOPES: { value: DnsScope; label: string }[] = [
+  { value: 'internet', label: 'Internet' },
+  { value: 'local', label: 'Local network' },
+  { value: 'all', label: 'All' },
+];
+
+const EMPTY_DOMAINS: Record<DnsScope, string> = {
+  internet: 'No internet lookups in this time range',
+  local: 'No local lookups in this time range',
+  all: 'No lookups in this time range',
+};
 
 function QueryTypeBadge({ type }: { type: string }) {
   const cls = type === 'A' ? styles.badgeA
@@ -31,12 +54,25 @@ function QueryTypeBadge({ type }: { type: string }) {
   return <span className={`${styles.badge} ${cls}`}>{type}</span>;
 }
 
-/** Domain row in the top-domains list with favicon + country + ASN enrichment. */
 /** A page number that starts over at 1 whenever `resetKey` changes. */
 function usePageFor(resetKey: string): [number, (page: number) => void] {
   const [state, setState] = useState({ key: resetKey, page: 1 });
   const setPage = useCallback((page: number) => setState({ key: resetKey, page }), [resetKey]);
   return [state.key === resetKey ? state.page : 1, setPage];
+}
+
+/** Category badge colours, tinted from one colour (a token or a category's hex) */
+const badgeStyle = (color: string) => ({
+  color,
+  background: `color-mix(in srgb, ${color} 13%, transparent)`,
+  borderColor: `color-mix(in srgb, ${color} 27%, transparent)`,
+});
+
+/** Scrolls a detail card into view when the selection that fills it sits elsewhere (stacked on mobile, or the query log). */
+function revealCard(el: HTMLElement | null, smooth: boolean) {
+  if (!el) return;
+  const top = el.getBoundingClientRect().top;
+  if (top < 0 || top > window.innerHeight - 120) el.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
 }
 
 function DomainInfoBadge({ domain }: { domain: string }) {
@@ -75,9 +111,24 @@ export function DnsPage() {
   const [selectedDomain] = useUrlState('domain');
   const [selectedClient] = useUrlState('client');
   const setUrlState = useSetUrlState();
-  // Domain and client drill-downs are mutually exclusive.
-  const selectDomain = (domain: string | null) => setUrlState({ domain, client: null });
-  const selectClient = (client: string | null) => setUrlState({ client, domain: null });
+  // A selected domain fills the clients card with its clients; a selected client fills the domains card
+  // with its domains. Both can be set: then each card shows the other's details.
+  const selectDomain = (domain: string | null) => setUrlState({ domain });
+  const selectClient = (client: string | null) => setUrlState({ client });
+  const domainsCardRef = useRef<HTMLDivElement>(null);
+  const clientsCardRef = useRef<HTMLDivElement>(null);
+  const reducedMotion = usePrefersReducedMotion();
+  const isMobile = useIsMobile();
+  const shownDomain = useRef(selectedDomain);
+  const shownClient = useRef(selectedClient);
+  useEffect(() => {
+    if (selectedDomain && selectedDomain !== shownDomain.current) revealCard(clientsCardRef.current, !reducedMotion);
+    shownDomain.current = selectedDomain;
+  }, [selectedDomain, reducedMotion]);
+  useEffect(() => {
+    if (selectedClient && selectedClient !== shownClient.current) revealCard(domainsCardRef.current, !reducedMotion);
+    shownClient.current = selectedClient;
+  }, [selectedClient, reducedMotion]);
   // A merged device is selected by all of its addresses (comma-separated); its first address names it
   const selectedClientIp = selectedClient?.split(',')[0] ?? null;
   const selectedAddressCount = selectedClient ? selectedClient.split(',').length : 0;
@@ -85,6 +136,10 @@ export function DnsPage() {
   const [queryFilter, setQueryFilter] = useState('');
   const [debouncedFilter, setDebouncedFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useUrlState('category');
+  const [scopeParam, setScope] = useUrlState<DnsScope>('scope', 'internet');
+  const scope: DnsScope = SCOPES.find(o => o.value === scopeParam)?.value ?? 'internet';
+  const [showAllChips, setShowAllChips] = useState(false);
+  const isAdmin = useIsAdmin();
 
   // Debounce search input
   useEffect(() => {
@@ -93,8 +148,8 @@ export function DnsPage() {
   }, [queryFilter]);
 
   // Back to page 1 when the filter or the time range changes
-  const [queryPage, setQueryPage] = usePageFor(`${hours}|${debouncedFilter}`);
-  const [domainPage, setDomainPage] = usePageFor(String(hours));
+  const [queryPage, setQueryPage] = usePageFor(`${hours}|${debouncedFilter}|${scope}|${selectedClient}`);
+  const [domainPage, setDomainPage] = usePageFor(`${hours}|${scope}|${categoryFilter}`);
 
   // Scroll query log into view on page navigation (prevents scroll-to-top on page change)
   useEffect(() => {
@@ -102,20 +157,27 @@ export function DnsPage() {
   }, [queryPage]);
 
   const { data: stats, isLoading: statsLoading } = useQuery({
-    queryKey: ['dns-stats', hours],
-    queryFn: () => api.getDnsStats(hours),
+    queryKey: ['dns-stats', hours, scope],
+    queryFn: () => api.getDnsStats(hours, scope),
     refetchInterval: 15_000,
   });
+  // Nothing in this scope: is there no DNS data at all (show the setup), or only none of this kind?
+  const { data: allStats } = useQuery({
+    queryKey: ['dns-stats', hours, 'all'],
+    queryFn: () => api.getDnsStats(hours, 'all'),
+    enabled: scope !== 'all' && stats?.totalQueries === 0,
+  });
 
-  const { data: topDomains, isLoading: domainsLoading } = useQuery({
-    queryKey: ['dns-top-domains', hours, domainPage],
-    queryFn: () => api.getDnsTopDomains(hours, domainPage, DOMAINS_PAGE_SIZE),
+  const { data: topDomains, isLoading: topDomainsLoading } = useQuery({
+    queryKey: ['dns-top-domains', hours, domainPage, scope],
+    queryFn: () => api.getDnsTopDomains(hours, domainPage, DOMAINS_PAGE_SIZE, undefined, scope),
     refetchInterval: 30_000,
+    placeholderData: keepPreviousData,
   });
 
   const { data: topClients } = useQuery({
-    queryKey: ['dns-top-clients', hours],
-    queryFn: () => api.getDnsTopClients(hours),
+    queryKey: ['dns-top-clients', hours, scope],
+    queryFn: () => api.getDnsTopClients(hours, scope),
     refetchInterval: 30_000,
   });
 
@@ -127,13 +189,14 @@ export function DnsPage() {
   const selectedClientLabel = selectedClientIp ? (clientNames[selectedClientIp] ?? selectedClientIp) : null;
 
   const { data: queries, isLoading: queriesLoading } = useQuery({
-    queryKey: ['dns-queries', hours, queryPage, debouncedFilter, selectedClient],
+    queryKey: ['dns-queries', hours, queryPage, debouncedFilter, selectedClient, scope],
     queryFn: () => api.getDnsQueries({
       hours,
       page: queryPage,
       pageSize: PAGE_SIZE,
       domain: debouncedFilter || undefined,
       client: selectedClient ?? undefined,
+      scope,
     }),
     refetchInterval: 15_000,
   });
@@ -145,25 +208,33 @@ export function DnsPage() {
   });
 
   const { data: clientDomains } = useQuery({
-    queryKey: ['dns-client-domains', selectedClient, hours],
-    queryFn: () => selectedClient ? api.getDnsClientDomains(selectedClient, hours) : null,
+    queryKey: ['dns-client-domains', selectedClient, hours, scope],
+    queryFn: () => selectedClient ? api.getDnsClientDomains(selectedClient, hours, scope) : null,
     enabled: !!selectedClient,
   });
 
-  // Fetch a broader domain set for category filter pills (not limited to current page)
-  const { data: allDomainsForCategories } = useQuery({
-    queryKey: ['dns-all-domains-categories', hours],
-    queryFn: () => api.getDnsTopDomains(hours, 1, 500),
+  // The top domains the category chips and the category filter work on
+  const { data: sampleDomains, isLoading: sampleLoading } = useQuery({
+    queryKey: ['dns-all-domains-categories', hours, scope],
+    queryFn: () => api.getDnsTopDomains(hours, 1, CATEGORY_SAMPLE, undefined, scope),
     staleTime: 60_000,
     placeholderData: keepPreviousData,
   });
 
-  // Fetch Cloudflare categories for visible domains (enriches local fallback)
-  const domainList = useMemo(() => (topDomains?.items ?? []).map(d => d.domain), [topDomains?.items]);
+  // Cloudflare categories (enriching the local fallback) for those and the visible page
+  const categoryDomains = useMemo(
+    () => [...new Set([...(sampleDomains?.items ?? []), ...(topDomains?.items ?? [])].map(d => d.domain))].sort(),
+    [sampleDomains?.items, topDomains?.items],
+  );
   const { data: cfCategories } = useQuery({
-    queryKey: ['cf-domain-categories', domainList],
-    queryFn: () => domainList.length > 0 ? api.getDomainCategories(domainList) : Promise.resolve({} as Record<string, DomainIntelResultDto>),
-    enabled: domainList.length > 0,
+    queryKey: ['cf-domain-categories', categoryDomains],
+    queryFn: async () => {
+      const batches: string[][] = [];
+      for (let i = 0; i < categoryDomains.length; i += CF_BATCH) batches.push(categoryDomains.slice(i, i + CF_BATCH));
+      const results = await Promise.all(batches.map(b => api.getDomainCategories(b)));
+      return Object.assign({}, ...results) as Record<string, DomainIntelResultDto>;
+    },
+    enabled: categoryDomains.length > 0,
     staleTime: 60_000,
     placeholderData: keepPreviousData,
   });
@@ -173,64 +244,72 @@ export function DnsPage() {
     const cfResult = cfCategories?.[domain.toLowerCase()];
     // A security verdict outranks what the site is about
     const risk = cfResult?.riskTypes?.[0];
-    if (risk) return { name: risk.name, color: '#ef4444' }; // hex (badges append alpha): the theme's error red
+    if (risk) return { name: risk.name, color: 'var(--color-error)' };
     if (cfResult && cfResult.categories.length > 0) {
       const cat = cfResult.categories[0];
       // Map Cloudflare category to a local color if available, otherwise use a default
       const localMatch = Object.values(CATEGORIES).find(c => c.name === cat.name);
-      return { name: cat.name, color: localMatch?.color ?? '#3b82f6' }; // hex: the theme's primary blue
+      return { name: cat.name, color: localMatch?.color ?? 'var(--color-primary)' };
     }
     // Fall back to local static map
     const local = getDomainCategory(domain);
     return local ? { name: local.name, color: local.color } : null;
   }, [cfCategories]);
 
-  // Compute categories present across ALL top domains (not just current page) for filter pills
-  const activeCategories = useMemo(() => {
-    const items = allDomainsForCategories?.items ?? topDomains?.items ?? [];
-    // Get local categories from the broad list
-    const localCats = getActiveCategories(items.map(d => d.domain));
-    // Also include Cloudflare categories not in local map
-    if (cfCategories) {
-      const seen = new Set(localCats);
-      for (const result of Object.values(cfCategories)) {
-        for (const cat of (result as DomainIntelResultDto).categories) {
-          const key = Object.entries(CATEGORIES).find(([, v]) => v.name === cat.name)?.[0];
-          if (key && !seen.has(key)) {
-            seen.add(key);
-            localCats.push(key);
-          }
-        }
-      }
+  // Category key of each sampled domain, the chips with their domain counts, and the filter's matches
+  const categoryKeyOf = useCallback((domain: string): string | null => {
+    const name = resolveCategory(domain)?.name;
+    return name ? Object.entries(CATEGORIES).find(([, v]) => v.name === name)?.[0] ?? null : null;
+  }, [resolveCategory]);
+  const sampleItems = sampleDomains?.items;
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const d of sampleItems ?? []) {
+      const key = categoryKeyOf(d.domain);
+      if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
     }
-    return localCats;
-  }, [allDomainsForCategories?.items, topDomains?.items, cfCategories]);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || CATEGORIES[a[0]].name.localeCompare(CATEGORIES[b[0]].name));
+  }, [sampleItems, categoryKeyOf]);
+  const activeCategory = categoryFilter && CATEGORIES[categoryFilter] ? categoryFilter : null;
+  const categoryMatches = useMemo(
+    () => (activeCategory ? (sampleItems ?? []).filter(d => categoryKeyOf(d.domain) === activeCategory) : []),
+    [activeCategory, sampleItems, categoryKeyOf],
+  );
+  // The selected chip stays visible, even with no domains or behind "More"
+  // On phones the chips scroll sideways, so all of them are there without a "More" toggle
+  const chips = showAllChips || isMobile ? [...categoryCounts] : categoryCounts.slice(0, VISIBLE_CHIPS);
+  if (activeCategory && !chips.some(([k]) => k === activeCategory)) {
+    chips.push([activeCategory, categoryCounts.find(([k]) => k === activeCategory)?.[1] ?? 0]);
+  }
+  const hiddenChips = isMobile ? 0 : categoryCounts.length - VISIBLE_CHIPS;
 
-  // Filter domains by selected category (client-side)
-  const domainItems = topDomains?.items;
-  const filteredDomains = useMemo(() => {
-    if (!categoryFilter || !domainItems) return domainItems ?? [];
-    const filterCat = CATEGORIES[categoryFilter];
-    if (!filterCat) return domainItems;
-    return domainItems.filter(d => {
-      const resolved = resolveCategory(d.domain);
-      return resolved && resolved.name === filterCat.name;
-    });
-  }, [domainItems, categoryFilter, resolveCategory]);
-
-  const maxDomainCount = filteredDomains[0]?.queryCount ?? 1;
+  const domainRows = activeCategory
+    ? categoryMatches.slice((domainPage - 1) * DOMAINS_PAGE_SIZE, domainPage * DOMAINS_PAGE_SIZE)
+    : topDomains?.items ?? [];
+  const domainsLoading = activeCategory ? sampleLoading : topDomainsLoading;
+  const maxDomainCount = domainRows[0]?.queryCount ?? 1;
   const maxClientCount = topClients?.items[0]?.queryCount ?? 1;
   const totalQueryPages = queries ? Math.ceil(queries.total / PAGE_SIZE) : 1;
-  const totalDomainPages = topDomains ? Math.ceil(topDomains.total / DOMAINS_PAGE_SIZE) : 1;
+  const totalDomainPages = Math.max(1, Math.ceil((activeCategory ? categoryMatches.length : topDomains?.total ?? 0) / DOMAINS_PAGE_SIZE));
 
-  const noData = !statsLoading && (stats?.totalQueries ?? 0) === 0;
+  const totalAllScopes = scope === 'all' || (stats?.totalQueries ?? 0) > 0 ? stats?.totalQueries : allStats?.totalQueries;
+  const noData = !statsLoading && totalAllScopes === 0;
 
   return (
     <div className={styles.page}>
       <PageHeader title="DNS" icon={mdiDns} subtitle="Queries resolved by the router">
         <TimeRangeSelector value={hours} onChange={setHours} />
-        <RefreshButton queryKeys={['dns-stats', 'dns-top-domains', 'dns-top-clients', 'dns-queries', 'dns-domain-clients', 'dns-client-domains']} />
+        <RefreshButton queryKeys={['dns-stats', 'dns-top-domains', 'dns-all-domains-categories', 'dns-top-clients', 'dns-queries', 'dns-domain-clients', 'dns-client-domains']} />
       </PageHeader>
+
+      <div className={styles.scopeBar}>
+        <SegmentedControl aria-label="Lookups" options={SCOPES} value={scope} onChange={setScope} />
+        <span className={styles.scopeHint}>
+          {scope === 'internet' && 'Lookups for names outside your network.'}
+          {scope === 'local' && <>Lookups for your network&apos;s names: single-label names, names ending in .lan, .local or .arpa, and the {isAdmin ? <Link to="/settings?tab=traffic">local domains in Settings</Link> : 'local domains set in Settings'}.</>}
+          {scope === 'all' && 'Every lookup the router answered.'}
+        </span>
+      </div>
 
       {/* ── Stats ── */}
       <div className={`${styles.stats} stat-strip`}>
@@ -249,188 +328,216 @@ export function DnsPage() {
       {noData ? (
         <Card title="RouterOS Configuration">
           <div className={styles.configBox}>
-            <div className={styles.configTitle}>No DNS data yet — configure RouterOS to send logs here:</div>
-            <p>Add a remote logging action and enable DNS topic logging:</p>
-            <p><code>/system logging action add name=remote-dns remote=YOUR_SERVER_IP remote-port=5353 type=remote</code></p>
+            <div className={styles.configTitle}>No DNS data yet. Set up RouterOS to send its DNS log here:</div>
+            <p>Add a remote logging action and log the DNS topic to it:</p>
+            <p><code>/system logging action add name=remote-dns target=remote remote=YOUR_SERVER_IP remote-port=5353</code></p>
             <p><code>/system logging add topics=dns action=remote-dns</code></p>
-            <p>Replace <code>YOUR_SERVER_IP</code> with the IP of this server. UDP port 5353 must be reachable from the router.</p>
+            <p>
+              Replace <code>YOUR_SERVER_IP</code> with this server&apos;s address. The router must reach UDP port 5353 on it; if Docker
+              publishes the port under another number, use that number for <code>remote-port</code>.
+            </p>
           </div>
         </Card>
       ) : (
         <>
           {/* ── Category Filters ── */}
-          {activeCategories.length > 0 && (
-            <div className={styles.categoryFilters}>
+          {/* The category filter applies to the top domains, which a selected client's domains replace */}
+          {chips.length > 0 && !selectedClient && (<>
+            <div className={styles.categoryFilters} role="group" aria-label="Category">
               <MdiIcon path={mdiTag} size={13} className={styles.categoryIcon} />
-              <FilterChip active={!categoryFilter} onClick={() => setCategoryFilter(null)}>
+              <FilterChip active={!activeCategory} onClick={() => setCategoryFilter(null)}>
                 All
               </FilterChip>
-              {activeCategories.map(key => {
+              {chips.map(([key, count]) => {
                 const cat = CATEGORIES[key];
-                if (!cat) return null;
                 return (
                   <FilterChip
                     key={key}
-                    active={categoryFilter === key}
+                    active={activeCategory === key}
                     color={cat.color}
-                    onClick={() => setCategoryFilter(categoryFilter === key ? null : key)}
+                    onClick={() => setCategoryFilter(activeCategory === key ? null : key)}
+                    aria-label={`${cat.name}, ${count} domain${count !== 1 ? 's' : ''}`}
                   >
                     <span className={styles.categoryDot} style={{ background: cat.color }} />
                     {cat.name}
+                    <span className={styles.chipCount} title="Domains in this category">{count}</span>
                   </FilterChip>
                 );
               })}
+              {hiddenChips > 0 && (
+                <FilterChip aria-expanded={showAllChips} onClick={() => setShowAllChips(v => !v)}>
+                  {showAllChips ? 'Fewer' : `${hiddenChips} more`}
+                </FilterChip>
+              )}
             </div>
-          )}
+            {(sampleDomains?.total ?? 0) > CATEGORY_SAMPLE && (
+              <p className={styles.chipNote}>Categories and their counts cover the top {CATEGORY_SAMPLE} domains.</p>
+            )}
+          </>)}
 
-          {/* ── Top Domains & Top Clients ── */}
+          {/* ── Top Domains & Top Clients: picking one side shows its details on the other ── */}
           <div className={styles.columns}>
-            {/* Domains */}
-            <Card
-              title="Top Domains"
-              actions={
-                <Pagination compact page={domainPage} totalPages={totalDomainPages} onChange={setDomainPage} />
-              }
-            >
-              {domainsLoading ? (
-                <SkeletonTable cols={2} rows={8} />
-              ) : !filteredDomains.length ? (
-                <div className={styles.noData}>{categoryFilter ? 'No domains in this category' : 'No domains'}</div>
-              ) : (
-                <>
+            {/* Domains, or the selected client's domains */}
+            <div ref={domainsCardRef} className={styles.cardSlot}>
+            {selectedClient ? (
+              <Card
+                title={<>Domains queried by <span className={styles.detailTitle}>{selectedClientLabel}</span></>}
+                actions={<Button variant="secondary" size="small" onClick={() => selectClient(null)}>Show top domains</Button>}
+              >
+                {!clientDomains ? (
+                  <SkeletonTable cols={2} rows={8} />
+                ) : clientDomains.length === 0 ? (
+                  <div className={styles.noData}>{EMPTY_DOMAINS[scope]}</div>
+                ) : (
                   <div className={styles.rankList}>
-                    {filteredDomains.map((d, i) => {
+                    {(clientDomains as DnsClientDomainDto[]).map(d => (
+                      <button
+                        type="button"
+                        key={d.domain}
+                        aria-pressed={selectedDomain === d.domain}
+                        className={`${styles.rankItem} ${selectedDomain === d.domain ? styles.selected : ''}`}
+                        onClick={() => selectDomain(selectedDomain === d.domain ? null : d.domain)}
+                      >
+                        <DestinationIcon domain={d.domain} size={14} className={styles.favicon} />
+                        <span className={styles.rankInfo}>
+                          <span className={styles.rankName}>{d.domain}</span>
+                          <span className={styles.rankMeta}>
+                            <QueryTypeBadge type={d.topQueryType} /> · {formatRelative(d.lastSeen)} <DomainInfoBadge domain={d.domain} />
+                          </span>
+                        </span>
+                        <span className={styles.rankBar}>
+                          <span className={styles.rankBarFill} style={{ width: `${Math.round((d.queryCount / (clientDomains[0]?.queryCount || 1)) * 100)}%` }} />
+                        </span>
+                        <span className={styles.rankCount}>{d.queryCount.toLocaleString()}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            ) : (
+              <Card
+                title="Top Domains"
+                actions={
+                  <Pagination compact page={domainPage} totalPages={totalDomainPages} onChange={setDomainPage} />
+                }
+              >
+                {domainsLoading ? (
+                  <SkeletonTable cols={2} rows={8} />
+                ) : !domainRows.length ? (
+                  <div className={styles.noData}>{activeCategory ? 'No domains in this category' : EMPTY_DOMAINS[scope]}</div>
+                ) : (
+                  <div className={styles.rankList}>
+                    {domainRows.map((d, i) => {
                       const domainCat = resolveCategory(d.domain);
                       return (
-                        <div
+                        <button
+                          type="button"
                           key={d.domain}
+                          aria-pressed={selectedDomain === d.domain}
                           className={`${styles.rankItem} ${selectedDomain === d.domain ? styles.selected : ''}`}
                           onClick={() => selectDomain(selectedDomain === d.domain ? null : d.domain)}
                         >
                           <span className={styles.rankNum}>{(domainPage - 1) * DOMAINS_PAGE_SIZE + i + 1}</span>
                           <DestinationIcon domain={d.domain} size={14} className={styles.favicon} />
-                          <div className={styles.rankInfo}>
-                            <div className={styles.rankName}>
+                          <span className={styles.rankInfo}>
+                            <span className={styles.rankName}>
                               {d.domain}
                               {domainCat && (
-                                <span className={styles.categoryBadge} style={{ background: domainCat.color + '22', color: domainCat.color, borderColor: domainCat.color + '44' }}>
+                                <span className={styles.categoryBadge} style={badgeStyle(domainCat.color)}>
                                   {domainCat.name}
                                 </span>
                               )}
-                            </div>
-                            <div className={styles.rankMeta}>
+                            </span>
+                            <span className={styles.rankMeta}>
                               {d.clientCount} client{d.clientCount !== 1 ? 's' : ''} · {formatRelative(d.lastSeen)} <DomainInfoBadge domain={d.domain} />
-                            </div>
-                          </div>
-                          <div className={styles.rankBar}>
-                            <div className={styles.rankBarFill} style={{ width: `${Math.round((d.queryCount / maxDomainCount) * 100)}%` }} />
-                          </div>
+                            </span>
+                          </span>
+                          <span className={styles.rankBar}>
+                            <span className={styles.rankBarFill} style={{ width: `${Math.round((d.queryCount / maxDomainCount) * 100)}%` }} />
+                          </span>
                           <span className={styles.rankCount}>{d.queryCount.toLocaleString()}</span>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
+                )}
+              </Card>
+            )}
 
-                  {/* Domain drill-down */}
-                  {selectedDomain && domainClients && (
-                    <div style={{ marginTop: 16, borderTop: '1px solid var(--border-default)', paddingTop: 12 }}>
-                      <div className={styles.detailHeader}>
-                        <MdiIcon path={mdiEarth} size={14} />
-                        Clients querying <span className={styles.detailTitle}>{selectedDomain}</span>
-                      </div>
-                      {domainClients.length === 0 ? (
-                        <div className={styles.noData}>No client data</div>
-                      ) : (
-                        <div className={styles.rankList}>
-                          {(domainClients as DnsDomainClientDto[]).map(c => (
-                            <div key={c.clientIp} className={styles.rankItem}
-                              onClick={() => selectClient(c.clientIp)}
-                            >
-                              <div className={styles.rankInfo}>
-                                <div className={`${styles.rankName} mono`}>
-                                  {c.clientIp}
-                                  {clientNames[c.clientIp] && <><span className={styles.clientNameSep}>·</span><span className={styles.clientName}>{clientNames[c.clientIp]}</span></>}
-                                </div>
-                                <div className={styles.rankMeta}>{formatRelative(c.lastSeen)}</div>
-                              </div>
-                              <span className={styles.rankCount}>{c.queryCount.toLocaleString()}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-            </Card>
+            </div>
 
-            {/* Clients */}
-            <Card title="Top Clients">
-              {!topClients?.items.length ? (
-                <div className={styles.noData}>No clients</div>
-              ) : (
-                <>
+            {/* Clients, or the selected domain's clients */}
+            <div ref={clientsCardRef} className={styles.cardSlot}>
+            {selectedDomain ? (
+              <Card
+                title={<>Clients querying <span className={styles.detailTitle}>{selectedDomain}</span></>}
+                actions={<Button variant="secondary" size="small" onClick={() => selectDomain(null)}>Show top clients</Button>}
+              >
+                {!domainClients ? (
+                  <SkeletonTable cols={2} rows={4} />
+                ) : domainClients.length === 0 ? (
+                  <div className={styles.noData}>No lookups of this domain in this time range</div>
+                ) : (
+                  <div className={styles.rankList}>
+                    {(domainClients as DnsDomainClientDto[]).map(c => (
+                      <button
+                        type="button"
+                        key={c.clientIp}
+                        aria-pressed={selectedClient === c.clientIp}
+                        className={`${styles.rankItem} ${selectedClient === c.clientIp ? styles.selected : ''}`}
+                        onClick={() => selectClient(selectedClient === c.clientIp ? null : c.clientIp)}
+                      >
+                        <ClientIcon ip={c.clientIp} hostname={clientNames[c.clientIp]} size={14} />
+                        <span className={styles.rankInfo}>
+                          <span className={clientNames[c.clientIp] ? styles.rankName : `${styles.rankName} mono`}>{clientNames[c.clientIp] ?? c.clientIp}</span>
+                          <span className={styles.rankMeta}>{clientNames[c.clientIp] && <><span className="mono">{c.clientIp}</span> · </>}{formatRelative(c.lastSeen)}</span>
+                        </span>
+                        <span className={styles.rankBar}>
+                          <span className={styles.rankBarFill} style={{ width: `${Math.round((c.queryCount / (domainClients[0]?.queryCount || 1)) * 100)}%` }} />
+                        </span>
+                        <span className={styles.rankCount}>{c.queryCount.toLocaleString()}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            ) : (
+              <Card title="Top Clients">
+                {!topClients?.items.length ? (
+                  <div className={styles.noData}>{EMPTY_DOMAINS[scope]}</div>
+                ) : (
                   <div className={styles.rankList}>
                     {topClients.items.map((c, i) => {
                       const key = (c.addresses?.length ? c.addresses : [c.clientIp]).join(',');
                       const extra = (c.addresses?.length ?? 1) - 1;
                       return (
-                      <div
-                        key={key}
-                        className={`${styles.rankItem} ${selectedClient === key ? styles.selected : ''}`}
-                        onClick={() => selectClient(selectedClient === key ? null : key)}
-                        title={c.addresses?.join('\n')}
-                      >
-                        <span className={styles.rankNum}>{i + 1}</span>
-                        <ClientIcon ip={c.clientIp} hostname={clientNames[c.clientIp]} size={14} />
-                        <div className={styles.rankInfo}>
-                          {/* The name leads, as everywhere else; the address moves to the second line */}
-                          <div className={clientNames[c.clientIp] ? styles.rankName : `${styles.rankName} mono`}>{clientNames[c.clientIp] ?? c.clientIp}</div>
-                          <div className={styles.rankMeta}>{clientNames[c.clientIp] && <><span className="mono">{c.clientIp}</span> · </>}{c.domainCount} domain{c.domainCount !== 1 ? 's' : ''}{extra > 0 && <> · +{extra} address{extra !== 1 ? 'es' : ''}</>} · {formatRelative(c.lastSeen)}</div>
-                        </div>
-                        <div className={styles.rankBar}>
-                          <div className={styles.rankBarFill} style={{ width: `${Math.round((c.queryCount / maxClientCount) * 100)}%` }} />
-                        </div>
-                        <span className={styles.rankCount}>{c.queryCount.toLocaleString()}</span>
-                      </div>
+                        <button
+                          type="button"
+                          key={key}
+                          aria-pressed={selectedClient === key}
+                          className={`${styles.rankItem} ${selectedClient === key ? styles.selected : ''}`}
+                          onClick={() => selectClient(selectedClient === key ? null : key)}
+                          title={c.addresses?.join('\n')}
+                        >
+                          <span className={styles.rankNum}>{i + 1}</span>
+                          <ClientIcon ip={c.clientIp} hostname={clientNames[c.clientIp]} size={14} />
+                          <span className={styles.rankInfo}>
+                            {/* The name leads, as everywhere else; the address moves to the second line */}
+                            <span className={clientNames[c.clientIp] ? styles.rankName : `${styles.rankName} mono`}>{clientNames[c.clientIp] ?? c.clientIp}</span>
+                            <span className={styles.rankMeta}>{clientNames[c.clientIp] && <><span className="mono">{c.clientIp}</span> · </>}{c.domainCount} domain{c.domainCount !== 1 ? 's' : ''}{extra > 0 && <> · +{extra} address{extra !== 1 ? 'es' : ''}</>} · {formatRelative(c.lastSeen)}</span>
+                          </span>
+                          <span className={styles.rankBar}>
+                            <span className={styles.rankBarFill} style={{ width: `${Math.round((c.queryCount / maxClientCount) * 100)}%` }} />
+                          </span>
+                          <span className={styles.rankCount}>{c.queryCount.toLocaleString()}</span>
+                        </button>
                       );
                     })}
                   </div>
-
-                  {/* Client drill-down */}
-                  {selectedClient && clientDomains && (
-                    <div style={{ marginTop: 16, borderTop: '1px solid var(--border-default)', paddingTop: 12 }}>
-                      <div className={styles.detailHeader}>
-                        <MdiIcon path={mdiAccount} size={14} />
-                        Domains queried by <span className={styles.detailTitle}>{selectedClientLabel}</span>
-                      </div>
-                      {clientDomains.length === 0 ? (
-                        <div className={styles.noData}>No domain data</div>
-                      ) : (
-                        <div className={styles.rankList}>
-                          {(clientDomains as DnsClientDomainDto[]).map(d => {
-                            return (
-                              <div key={d.domain} className={styles.rankItem}
-                                onClick={() => selectDomain(d.domain)}
-                              >
-                                <DestinationIcon domain={d.domain} size={14} className={styles.favicon} />
-                                <div className={styles.rankInfo}>
-                                  <div className={styles.rankName}>{d.domain}</div>
-                                  <div className={styles.rankMeta}>
-                                    <QueryTypeBadge type={d.topQueryType} /> · {formatRelative(d.lastSeen)} <DomainInfoBadge domain={d.domain} />
-                                  </div>
-                                </div>
-                                <span className={styles.rankCount}>{d.queryCount.toLocaleString()}</span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-            </Card>
+                )}
+              </Card>
+            )}
+            </div>
           </div>
 
           {/* ── Query Log ── */}
@@ -475,27 +582,29 @@ export function DnsPage() {
                         <tr key={q.id}>
                           <td className={styles.mono}>{formatRelative(q.timestamp)}</td>
                           <td>
-                            <span
+                            <button
+                              type="button"
                               className={`${styles.mono} ${styles.clickable}`}
                               onClick={() => selectClient(q.clientIp)}
                             >
                               <ClientIcon ip={q.clientIp} hostname={clientNames[q.clientIp]} size={14} className={styles.inlineClientIcon} />
                               {q.clientIp}
                               {clientNames[q.clientIp] && <><span className={styles.clientNameSep}>·</span><span className={styles.clientName}>{clientNames[q.clientIp]}</span></>}
-                            </span>
+                            </button>
                           </td>
                           <td>
                             <span className={styles.domainCell}>
                               <DestinationIcon domain={q.domain} size={14} className={styles.favicon} />
-                              <span
+                              <button
+                                type="button"
                                 className={styles.clickable}
                                 onClick={() => selectDomain(q.domain)}
-                              >{q.domain}</span>
+                              >{q.domain}</button>
                             </span>
                           </td>
                           <td>
                             {qCat ? (
-                              <span className={styles.categoryBadgeCell} style={{ background: qCat.color + '22', color: qCat.color, borderColor: qCat.color + '44' }}>
+                              <span className={styles.categoryBadgeCell} style={badgeStyle(qCat.color)}>
                                 {qCat.name}
                               </span>
                             ) : (

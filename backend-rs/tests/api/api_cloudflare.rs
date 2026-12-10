@@ -95,3 +95,18 @@ async fn clear_cache_deletes_everything() {
     app.delete("/api/v1/cloudflare/cache").await.ok();
     assert_eq!(app.count("DomainCategoryCache").await, 0);
 }
+
+#[tokio::test]
+async fn expired_cache_entries_count_as_uncached_so_the_ids_looks_them_up_again() {
+    let app = TestApp::new().await;
+    app.sql(
+        r#"INSERT INTO "DomainCategoryCache" ("Domain","CategoriesJson","RiskTypesJson","FetchedAt","ExpiresAt") VALUES
+           ('fresh.example.com','[]','[]',now(),now() + interval '1 hour'),
+           ('stale.example.com','[]','[]',now() - interval '2 hours',now() - interval '1 hour')"#,
+    )
+    .await;
+    let names: Vec<String> = ["fresh.example.com", "stale.example.com", "new.example.com"].map(String::from).to_vec();
+    let mut todo = mikrotik_network::services::cloudflare::uncached(&app.ctx, &names).await.unwrap();
+    todo.sort();
+    assert_eq!(todo, ["new.example.com", "stale.example.com"]);
+}
