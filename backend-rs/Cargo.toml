@@ -42,6 +42,7 @@ aes = "0.9.4"
 cbc = { version = "0.2.1", features = ["alloc", "block-padding"] }
 hmac = "0.13.0"
 sha2 = "0.11.3"
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 md-5 = "0.11.0"
 rand = "0.10.4"
 hex = "0.4.3"

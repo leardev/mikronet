@@ -70,6 +70,14 @@ const HYPERTABLES: [&Retention; 7] = [&TRAFFIC, &DEVICE_METRICS, &DEVICE_HEALTH,
 const HOURLY: [&Retention; 9] =
     [&GEO_TRAFFIC, &ARP_ENTRIES, &CLIENT_SESSIONS, &WATCHDOG_CHECKS, &WATCHDOG_EVENTS, &IDS, &DEVICE_EVENTS, &PROBLEMS, &CONFIG_CHANGES];
 
+/// Every retention setting's key, once each (several entries share the device events key).
+pub fn keys() -> Vec<&'static str> {
+    let mut keys: Vec<&'static str> = HYPERTABLES.iter().chain(HOURLY.iter()).chain([&LOGS, &ICON_CACHE].iter()).map(|r| r.key).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
 impl Retention {
     /// Configured days from a settings map; missing, unparsable or non-positive values fall back to the default.
     pub fn days(&self, s: &HashMap<String, String>) -> i32 {

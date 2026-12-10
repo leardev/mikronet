@@ -79,6 +79,8 @@ import type {
   ProblemSummary,
   ReportSettingsDto,
   ReportSettingsUpdateDto,
+  SettingsExportResultDto,
+  SettingsImportResultDto,
   TestConnectionRequest,
   TestConnectionResult,
   TlsVerifyMode,
@@ -265,6 +267,11 @@ export const api = {
   purgeExpiredData: () => postJson<DataPurgeResultDto>('/settings/purge', {}),
   purgeAllData: () => postJson<DataPurgeResultDto>('/settings/purge/all', {}),
   clearIconCache: () => deleteReq('/icons/cache'),
+  /** Devices with their passwords, sign-in, retention, alert rules and channels, encrypted with `password` */
+  exportSettings: (password: string) => postJson<SettingsExportResultDto>('/settings/export', { password }),
+  /** `backup` is the parsed file; the server checks its format. A file that turns sign-in off needs `allowSignInOff`. */
+  importSettings: (password: string, backup: unknown, allowSignInOff = false) =>
+    postJson<SettingsImportResultDto>('/settings/import', { password, backup, allowSignInOff }),
 
   // === Modules ===
   getModules: () => fetchJson<ModuleStateDto[]>('/modules'),

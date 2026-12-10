@@ -12,6 +12,7 @@ use crate::state::AppCtx;
 pub mod alerts;
 pub mod audit;
 pub mod auth;
+pub mod backup;
 pub mod clients;
 pub mod config_changes;
 pub mod problems;
@@ -120,6 +121,7 @@ pub fn router(ctx: AppCtx) -> axum::Router<AppCtx> {
         .merge(alerts::routes())
         .merge(audit::routes())
         .merge(settings::routes())
+        .merge(backup::routes())
         .merge(dashboard::routes())
         .merge(devices::routes())
         .merge(insights::routes())

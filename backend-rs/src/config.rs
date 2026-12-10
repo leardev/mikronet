@@ -15,6 +15,9 @@ pub struct Config {
     pub seed_demo_data: bool,
     pub dns_syslog_port: u16,
     pub disable_background: bool,
+    /// Let a settings export include device passwords and alert secrets while sign-in is off. Off by
+    /// default: without sign-in anyone on the network can call the export.
+    pub export_secrets_without_sign_in: bool,
 }
 
 /// Comma-separated networks or single addresses; entries that are neither are reported and skipped.
@@ -66,6 +69,7 @@ impl Config {
             seed_demo_data: env("SEED_DEMO_DATA").is_some_and(|v| v.eq_ignore_ascii_case("true")),
             dns_syslog_port: env("DNS_SYSLOG_PORT").and_then(|p| p.parse().ok()).unwrap_or(5353),
             disable_background: env("DISABLE_BACKGROUND_SERVICES").is_some_and(|v| v.eq_ignore_ascii_case("true")),
+            export_secrets_without_sign_in: env("EXPORT_SECRETS_WITHOUT_SIGN_IN").is_some_and(|v| v.eq_ignore_ascii_case("true")),
         }
     }
 

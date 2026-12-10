@@ -128,7 +128,7 @@ struct DeviceCreateDto {
 }
 
 /// "Pinned" unless "Ca" is asked for; "Ca" needs a parsable CA certificate.
-fn tls_verify_input(mode: Option<&str>, ca: Option<&str>) -> Result<(&'static str, Option<String>), ApiError> {
+pub(crate) fn tls_verify_input(mode: Option<&str>, ca: Option<&str>) -> Result<(&'static str, Option<String>), ApiError> {
     let ca = ca.map(str::trim).filter(|c| !c.is_empty());
     match mode.map(str::trim) {
         None | Some("") => Ok((VERIFY_PINNED, None)),
@@ -144,7 +144,7 @@ fn tls_verify_input(mode: Option<&str>, ca: Option<&str>) -> Result<(&'static st
     }
 }
 
-fn validate_basics(name: &str, host: &str, port: i32) -> Result<(), ApiError> {
+pub(crate) fn validate_basics(name: &str, host: &str, port: i32) -> Result<(), ApiError> {
     if name.trim().is_empty() {
         return Err(field_error("name", "Enter a name."));
     }
@@ -157,7 +157,7 @@ fn validate_basics(name: &str, host: &str, port: i32) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn expected_fingerprint(v: Option<&str>) -> Result<Option<String>, ApiError> {
+pub(crate) fn expected_fingerprint(v: Option<&str>) -> Result<Option<String>, ApiError> {
     match v.map(normalize_fingerprint).filter(|f| !f.is_empty()) {
         Some(f) if f.len() == 64 => Ok(Some(f)),
         Some(_) => Err(field_error("expectedFingerprint", "A SHA-256 fingerprint has 64 hex digits.")),
@@ -165,7 +165,7 @@ fn expected_fingerprint(v: Option<&str>) -> Result<Option<String>, ApiError> {
     }
 }
 
-fn trimmed(v: Option<String>) -> Option<String> {
+pub(crate) fn trimmed(v: Option<String>) -> Option<String> {
     v.filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string())
 }
 

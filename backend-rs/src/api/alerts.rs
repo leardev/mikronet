@@ -195,13 +195,17 @@ async fn delete_rule(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Pa
     no_content()
 }
 
+/// Alert settings that hold a password or token: masked here, left out of exports without sign-in.
+pub(crate) fn is_secret_key(k: &str) -> bool {
+    k.contains("password") || k.contains("token") || k.contains("Token")
+}
+
 async fn get_settings(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
     let s = settings::with_prefix(&ctx.db, "alert.").await?;
     let masked: serde_json::Map<String, serde_json::Value> = s
         .into_iter()
         .map(|(k, v)| {
-            let hide = k.contains("password") || k.contains("token") || k.contains("Token");
-            let val = if hide { "***".to_string() } else { v };
+            let val = if is_secret_key(&k) { "***".to_string() } else { v };
             (k, json!(val))
         })
         .collect();

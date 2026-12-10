@@ -415,11 +415,18 @@ export function SearchInput({
 export function Input({ label, error, ...props }: { label?: string; error?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
   const generatedId = useId();
   const id = props.id ?? generatedId;
+  const errorId = `${id}-error`;
   return (
     <div className={styles.formGroup}>
       {label && <label className={styles.formLabel} htmlFor={id}>{label}</label>}
-      <input id={id} className={`${styles.input} ${error ? styles.inputError : ''}`} {...props} />
-      {error && <span className={styles.formError}>{error}</span>}
+      <input
+        id={id}
+        className={`${styles.input} ${error ? styles.inputError : ''}`}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
+        {...props}
+      />
+      {error && <span id={errorId} className={styles.formError}>{error}</span>}
     </div>
   );
 }

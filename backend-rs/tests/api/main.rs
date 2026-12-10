@@ -4,6 +4,7 @@ mod common;
 
 mod api_alerts;
 mod api_auth;
+mod api_backup;
 mod api_audit;
 mod api_clients;
 mod api_cloudflare;

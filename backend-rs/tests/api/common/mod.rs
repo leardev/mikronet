@@ -272,6 +272,7 @@ pub fn test_config(db_name: &str) -> Config {
         seed_demo_data: false,
         dns_syslog_port: 0,
         disable_background: true,
+        export_secrets_without_sign_in: false,
     }
 }
 

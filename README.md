@@ -22,6 +22,7 @@ Edit `.env` and set your values:
 | `BACKEND_BIND`      | No       | Address the API port 5130 is published on (default: `127.0.0.1`) |
 | `TRUSTED_PROXIES`   | No       | Networks whose `X-Real-IP` the backend believes (default: `172.16.0.0/12`, Docker's bridge range) |
 | `IPINFO_TOKEN`      | No       | Free token from [ipinfo.io](https://ipinfo.io/signup) for GeoIP lookups |
+| `EXPORT_SECRETS_WITHOUT_SIGN_IN` | No | `true` lets a settings backup include device passwords and alert secrets while sign-in is off (default: `false`, left out, because without sign-in anyone on your network can export) |
 
 ### 2. Run with Docker Compose
 

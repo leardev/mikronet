@@ -329,6 +329,15 @@ impl CredentialProtection {
         STANDARD.decode(encrypted).ok().map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
     }
 
+    /// Like [`Self::unprotect`], but `None` when the value can't be decrypted, so an empty password
+    /// isn't mistaken for a lost key.
+    pub fn try_unprotect(&self, encrypted: &str) -> Option<String> {
+        match encrypted.strip_prefix(PROTECTED_PREFIX) {
+            Some(rest) => self.protector.unprotect(rest).ok().map(|b| String::from_utf8_lossy(&b).into_owned()),
+            None => STANDARD.decode(encrypted).ok().map(|b| String::from_utf8_lossy(&b).into_owned()),
+        }
+    }
+
     pub fn is_legacy(encrypted: &str) -> bool {
         !encrypted.starts_with(PROTECTED_PREFIX)
     }
@@ -395,6 +404,15 @@ mod tests {
         // The .NET service threw here; Rust logs the failure and treats the credential as unset
         let (c, _keys) = service();
         assert_eq!(c.unprotect("DPAPI:corrupted-data"), "");
+    }
+
+    #[test]
+    fn try_unprotect_tells_an_empty_value_from_a_failure() {
+        let (c, _keys) = service();
+        assert_eq!(c.try_unprotect(&c.protect("")).as_deref(), Some(""));
+        assert_eq!(c.try_unprotect(&c.protect("pw")).as_deref(), Some("pw"));
+        assert_eq!(c.try_unprotect("DPAPI:corrupted-data"), None);
+        assert_eq!(c.try_unprotect(""), Some(String::new()));
     }
 
     #[test]

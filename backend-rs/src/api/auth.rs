@@ -108,19 +108,25 @@ async fn update_oidc_config(State(ctx): State<AppCtx>, Admin(user): Admin, Body(
             settings::upsert(&mut *tx, k, &v).await?;
         }
     }
-    // Turning it on without these would lock everyone out: no token can be validated
+    let enabled = check_oidc_complete(&mut tx).await?;
+    tx.commit().await?;
+    audit(&ctx, &user, "Update", "OidcConfig", None, Some(format!("Updated the authentication settings ({})", if enabled { "enabled" } else { "disabled" }))).await?;
+    ok(admin_dto(&oidc_settings(&ctx.db).await?))
+}
+
+/// Whether sign-in is on after the pending changes; turning it on without an authority and a client ID
+/// would lock everyone out (no token can be validated), so that is refused.
+pub(crate) async fn check_oidc_complete(tx: &mut sqlx::PgConnection) -> ApiResult<bool> {
     let (enabled, complete): (bool, bool) = sqlx::query_as(
         r#"SELECT COUNT(*) FILTER (WHERE "Key" = 'oidc.enabled' AND "Value" = 'true') = 1,
                   COUNT(*) FILTER (WHERE "Key" IN ('oidc.authority','oidc.clientId') AND btrim("Value") <> '') = 2 FROM "AppSettings""#,
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(tx)
     .await?;
     if enabled && !complete {
         return Err(ApiError::bad_request_json(json!({ "error": "Enter the authority and the client ID before enabling authentication." })));
     }
-    tx.commit().await?;
-    audit(&ctx, &user, "Update", "OidcConfig", None, Some(format!("Updated the authentication settings ({})", if enabled { "enabled" } else { "disabled" }))).await?;
-    ok(admin_dto(&oidc_settings(&ctx.db).await?))
+    Ok(enabled)
 }
 
 #[derive(Deserialize)]

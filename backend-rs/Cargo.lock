@@ -1725,6 +1725,7 @@ dependencies = [
  "md-5",
  "once_cell",
  "parking_lot 0.13.0",
+ "pbkdf2",
  "rand",
  "rcgen",
  "regex",
@@ -1986,6 +1987,16 @@ dependencies = [
  "redox_syscall 0.9.5",
  "smallvec",
  "windows-link",
+]
+
+[[package]]
+name = "pbkdf2"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
+dependencies = [
+ "digest",
+ "hmac",
 ]
 
 [[package]]

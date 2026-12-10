@@ -92,3 +92,13 @@ test('UniFi controller dialog fits the screen', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: 'Add UniFi Controller' })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
+
+test('the settings backup fits the screen', async ({ page }) => {
+  await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Import', exact: true })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  const exp = page.getByRole('dialog', { name: 'Export settings' });
+  await expectFitsViewport(page, exp, 'Export dialog');
+  await expect(exp.getByRole('button', { name: 'Export', exact: true })).toBeInViewport();
+});

@@ -60,6 +60,7 @@ variable names are the ones the .NET backend used, so existing `.env` files and 
 | `DNS_SYSLOG_PORT` | UDP port for RouterOS DNS syslog (default 5353) |
 | `LISTEN_ADDR` / `ASPNETCORE_URLS` | listen address (default `0.0.0.0:8080`) |
 | `DISABLE_BACKGROUND_SERVICES=true` | serve the API without polling or background jobs |
+| `EXPORT_SECRETS_WITHOUT_SIGN_IN=true` | let settings exports include device passwords and alert secrets while sign-in (OIDC) is off; by default they are left out, because without sign-in anyone on the network can export |
 | `APP_SIGNATURES_PATH` | override the embedded application signature file |
 | `RUST_LOG` | log filter, e.g. `info,mikrotik_network=debug` |
 

@@ -60,3 +60,32 @@ export interface DataPurgeResultDto {
 export interface BrandingDto {
   instanceName: string;
 }
+
+/** A password-encrypted settings backup, as written to the file (binary fields are base64) */
+export interface SettingsBackupDto {
+  format: 'mikronet-settings-backup';
+  version: number;
+  kdf: string;
+  iterations: number;
+  salt: string;
+  iv: string;
+  data: string;
+  mac: string;
+}
+
+export interface SettingsExportResultDto {
+  backup: SettingsBackupDto;
+  /** False while sign-in is off (unless the server allows it): no device passwords or alert secrets in the file */
+  secretsIncluded: boolean;
+  /** Devices whose stored password couldn't be decrypted; the file has no password for them */
+  unreadablePasswords: string[];
+}
+
+export interface SettingsImportResultDto {
+  devicesAdded: number;
+  devicesUpdated: number;
+  alertRulesRestored: number;
+  settingsRestored: number;
+  /** False when the file has no secrets: the passwords and alert secrets stored here were kept */
+  secretsIncluded: boolean;
+}
