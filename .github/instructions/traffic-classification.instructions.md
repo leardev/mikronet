@@ -36,10 +36,28 @@ resort when scoring produces the wrong winner.
 
 Unmatched ports fall back to `<PROTO>/<port>` so missing signatures stay visible in the UI.
 
+## CNAME aliases: two names per connection
+
+The poller reads the router's whole DNS cache (`/ip/dns/cache/all`, CNAMEs included) and follows
+CNAME records back to the name the client looked up (`polling/dns_names.rs`). A connection then
+has two names: `domain`, the queried name (`teams.microsoft.com`), and `cnameTarget`, the address
+record's own name, often a CDN (`s-0005.dual-s-msedge.net`). `Classifier::classify_named` uses the
+queried name when a hostname rule (`domains`/`hostContains`) is its best match, because it names
+the service; otherwise it classifies the target exactly as without CNAMEs, so a site whose own domain is a
+CNAME of `*.github.io` stays GitHub. A
+target that several queried names share in one cache dump gets no alias, and aliases expire after
+an hour. The IDS matches domain rules and threat intel against both names.
+
+`TrafficEntries.DestinationDomain` stores only the queried name. A stored row whose application came
+from the CNAME target can therefore classify differently when you replay it with `hostname` alone:
+look up the target (`dig <domain>`) and pass it as `cnameTarget`.
+
 ## Before changing anything: ask the API why
 
 ```bash
 curl "http://localhost:5000/api/v1/traffic/classify?protocol=TCP&port=5223&ip=17.188.178.238"
+# a connection reached through a CNAME: pass both names, `matchedName` says which one decided
+curl "http://localhost:5000/api/v1/traffic/classify?protocol=TCP&port=443&hostname=teams.microsoft.com&cnameTarget=s-0005.dual-s-msedge.net"
 ```
 
 The response contains the winning app, the rule source, and **every** rule that matched with its
@@ -81,6 +99,8 @@ violated.
 
 - Prefer hostname evidence over ASN evidence; prefer forward DNS over PTR names — hoster PTR records
   (`*.deploy.static.akamaitechnologies.com`) name the CDN, not the service.
+- Dynamic-DNS names (`*.myfritz.net`, `*.sn.mynetname.net`, `*.duckdns.org` …) name someone's own
+  router, not the vendor's service: never map them to the vendor's app.
 - Do not add a keyword so short it hits unrelated hostnames (`"play"`, `"meet"`) unless it is scoped
   by `asDomains` or `domains` in the same rule.
 - Protocol/infrastructure ports (SSH, DNS, NTP, RDP) must keep winning over brand ASNs — that is why

@@ -512,7 +512,7 @@ fn format_val(v: TVal, format: Option<&str>, arg: Option<&str>, arg2: Option<&st
 
 pub struct EvalCtx<'a> {
     pub intel: &'a dyn ThreatLookup,
-    cache: RefCell<HashMap<(String, Option<i32>, Option<String>), Arc<Vec<ThreatMatch>>>>,
+    cache: RefCell<HashMap<(String, Option<i32>, Option<String>, Option<String>), Arc<Vec<ThreatMatch>>>>,
 }
 
 impl<'a> EvalCtx<'a> {
@@ -520,12 +520,12 @@ impl<'a> EvalCtx<'a> {
         EvalCtx { intel, cache: RefCell::new(HashMap::new()) }
     }
     fn intel_for(&self, c: &ActiveConnectionDto) -> Arc<Vec<ThreatMatch>> {
-        let key = (c.peer_ip.clone(), c.port, c.domain.clone());
+        let key = (c.peer_ip.clone(), c.port, c.domain.clone(), c.cname_target.clone());
         if let Some(v) = self.cache.borrow().get(&key) {
             return v.clone();
         }
         let mut m = self.intel.match_ip(&c.peer_ip, c.port);
-        if let Some(d) = &c.domain {
+        for d in conn_domains(c) {
             m.extend(self.intel.match_domain(d));
         }
         let m = Arc::new(m);
@@ -660,6 +660,13 @@ impl FlowCondition {
     }
 
     pub fn compile(node: Option<&Value>, path: &str, lists: &RuleLists) -> R<Self> {
+        Self::compile_in(node, path, lists, false)
+    }
+
+    /// Compiles a condition that is negated (under an odd number of `not`s, or an `exclude`).
+    /// Domain matchers then require every name of the connection to match: the queried name is
+    /// chosen by the client, so it may make a detection fire but never satisfy an exception.
+    fn compile_in(node: Option<&Value>, path: &str, lists: &RuleLists, negated: bool) -> R<Self> {
         let Some(Value::Object(obj)) = node else { return err(format!("{path}: a condition is an object of field matchers")) };
         let mut parts = vec![];
         for (key, value) in obj {
@@ -670,7 +677,7 @@ impl FlowCondition {
             let items = |v: &Value| -> R<Vec<FlowCondition>> {
                 match v {
                     Value::Array(a) if !a.is_empty() => {
-                        a.iter().enumerate().map(|(i, n)| FlowCondition::compile(Some(n), &format!("{p}[{i}]"), lists)).collect()
+                        a.iter().enumerate().map(|(i, n)| FlowCondition::compile_in(Some(n), &format!("{p}[{i}]"), lists, negated)).collect()
                     }
                     _ => err(format!("{p}: expected a non-empty array of conditions")),
                 }
@@ -678,7 +685,7 @@ impl FlowCondition {
             let c = match key.as_str() {
                 "all" => and(items(value)?),
                 "any" => or(items(value)?),
-                "not" => not(FlowCondition::compile(Some(value), &p, lists)?),
+                "not" => not(FlowCondition::compile_in(Some(value), &p, lists, !negated)?),
                 "direction" => match as_str(Some(value), &p)? {
                     Some("inbound") => Self::new(Arc::new(|f| f.conn.is_inbound), 1),
                     Some("outbound") => Self::new(Arc::new(|f| !f.conn.is_inbound), 1),
@@ -700,7 +707,7 @@ impl FlowCondition {
                     Self::new(Arc::new(move |f| m.contains(&f.conn.client_ip)), 3)
                 }
                 "client" => client_cond(lists.resolve(Some(value), &p)?, &p)?,
-                "domain" => domain_cond(value, &p, lists)?,
+                "domain" => domain_cond(value, &p, lists, negated)?,
                 "application" => text_set(lists.resolve(Some(value), &p)?, |f| Some(f.conn.application.clone())),
                 "unclassified" => flag(Some(value), &p, |f| is_unclassified(&f.conn.application))?,
                 "tcpState" => text_set(lists.resolve(Some(value), &p)?, |f| f.conn.tcp_state.clone()),
@@ -934,8 +941,22 @@ fn client_cond(values: Vec<String>, path: &str) -> R<FlowCondition> {
     ))
 }
 
-fn domain_cond(node: &Value, path: &str, lists: &RuleLists) -> R<FlowCondition> {
-    let Value::Object(obj) = node else { return Ok(suffix(lists.resolve(Some(node), path)?)) };
+/// The names a connection's peer is known by: the name the client looked up and, when that is a
+/// CNAME alias, the address record's own name.
+fn conn_domains(c: &ActiveConnectionDto) -> impl Iterator<Item = &str> {
+    [c.domain.as_deref(), c.cname_target.as_deref()].into_iter().flatten().filter(|d| !d.is_empty())
+}
+
+/// Whether the connection's names satisfy `pred`. A detection holds when any name does, so an
+/// unlisted alias can't hide a listed target; a negated condition (an exception) only when every
+/// name does, so an alias the client chose can't create an exception either.
+fn names_match(c: &ActiveConnectionDto, negated: bool, pred: impl Fn(&str) -> bool) -> bool {
+    let mut names = conn_domains(c).peekable();
+    if negated { names.peek().is_some() && names.all(pred) } else { names.any(pred) }
+}
+
+fn domain_cond(node: &Value, path: &str, lists: &RuleLists, negated: bool) -> R<FlowCondition> {
+    let Value::Object(obj) = node else { return Ok(suffix(lists.resolve(Some(node), path)?, negated)) };
     let mut parts = vec![];
     for (key, value) in obj {
         if key.starts_with('_') {
@@ -943,15 +964,17 @@ fn domain_cond(node: &Value, path: &str, lists: &RuleLists) -> R<FlowCondition> 
         }
         let p = format!("{path}.{key}");
         parts.push(match key.as_str() {
-            "exists" => flag(Some(value), &p, |f| f.conn.domain.as_ref().is_some_and(|d| !d.is_empty()))?,
-            "suffix" => suffix(lists.resolve(Some(value), &p)?),
+            "exists" => flag(Some(value), &p, |f| conn_domains(f.conn).next().is_some())?,
+            "suffix" => suffix(lists.resolve(Some(value), &p)?, negated),
             "contains" => {
                 let vals: Vec<String> = lists.resolve(Some(value), &p)?.into_iter().map(|v| v.to_lowercase()).collect();
                 FlowCondition::new(
-                    Arc::new(move |f| f.conn.domain.as_ref().is_some_and(|d| {
-                        let d = d.to_lowercase();
-                        vals.iter().any(|v| d.contains(v.as_str()))
-                    })),
+                    Arc::new(move |f| {
+                        names_match(f.conn, negated, |d| {
+                            let d = d.to_lowercase();
+                            vals.iter().any(|v| d.contains(v.as_str()))
+                        })
+                    }),
                     3,
                 )
             }
@@ -961,8 +984,9 @@ fn domain_cond(node: &Value, path: &str, lists: &RuleLists) -> R<FlowCondition> 
                 let set: HashSet<String> = vals.iter().cloned().collect();
                 FlowCondition::new(
                     Arc::new(move |f| {
-                        let Some(d) = &f.conn.domain else { return false };
-                        d.to_lowercase().split('.').any(|l| if prefix { vals.iter().any(|v| l.starts_with(v.as_str())) } else { set.contains(l) })
+                        names_match(f.conn, negated, |d| {
+                            d.to_lowercase().split('.').any(|l| if prefix { vals.iter().any(|v| l.starts_with(v.as_str())) } else { set.contains(l) })
+                        })
                     }),
                     3,
                 )
@@ -974,7 +998,7 @@ fn domain_cond(node: &Value, path: &str, lists: &RuleLists) -> R<FlowCondition> 
                     .size_limit(1 << 20)
                     .build()
                     .map_err(|e| RuleError(format!("{p}: invalid regex: {e}")))?;
-                FlowCondition::new(Arc::new(move |f| f.conn.domain.as_ref().is_some_and(|d| re.is_match(d))), 5)
+                FlowCondition::new(Arc::new(move |f| names_match(f.conn, negated, |d| re.is_match(d))), 5)
             }
             _ => return err(format!("{p}: unknown domain matcher (known: exists, suffix, contains, label, labelPrefix, regex)")),
         });
@@ -982,22 +1006,23 @@ fn domain_cond(node: &Value, path: &str, lists: &RuleLists) -> R<FlowCondition> 
     Ok(and(parts))
 }
 
-fn suffix(values: Vec<String>) -> FlowCondition {
+fn suffix(values: Vec<String>, negated: bool) -> FlowCondition {
     let set: HashSet<String> = values.iter().map(|v| v.trim().trim_start_matches('.').trim_end_matches('.').to_lowercase()).collect();
     FlowCondition::new(
         Arc::new(move |f| {
-            let Some(d) = f.conn.domain.as_ref().filter(|d| !d.is_empty()) else { return false };
-            let lower = d.trim_end_matches('.').to_lowercase();
-            let mut s = lower.as_str();
-            loop {
-                if set.contains(s) {
-                    return true;
+            names_match(f.conn, negated, |d| {
+                let lower = d.trim_end_matches('.').to_lowercase();
+                let mut s = lower.as_str();
+                loop {
+                    if set.contains(s) {
+                        return true;
+                    }
+                    match s.find('.') {
+                        Some(i) => s = &s[i + 1..],
+                        None => return false,
+                    }
                 }
-                match s.find('.') {
-                    Some(i) => s = &s[i + 1..],
-                    None => return false,
-                }
-            }
+            })
         }),
         3,
     )
@@ -1262,9 +1287,9 @@ impl ConnectionRule {
         let exclude = match obj.get("exclude") {
             None => vec![],
             Some(Value::Array(a)) => {
-                a.iter().enumerate().map(|(i, n)| FlowCondition::compile(Some(n), &format!("{path}.exclude[{i}]"), lists)).collect::<R<_>>()?
+                a.iter().enumerate().map(|(i, n)| FlowCondition::compile_in(Some(n), &format!("{path}.exclude[{i}]"), lists, true)).collect::<R<_>>()?
             }
-            Some(v @ Value::Object(_)) => vec![FlowCondition::compile(Some(v), &format!("{path}.exclude"), lists)?],
+            Some(v @ Value::Object(_)) => vec![FlowCondition::compile_in(Some(v), &format!("{path}.exclude"), lists, true)?],
             Some(_) => return err(format!("{path}.exclude: expected a condition or an array of conditions")),
         };
         let (mut group_by, mut group_by_names): (Vec<TextField>, String) = (vec![text_field("client").unwrap()], "client".into());

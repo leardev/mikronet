@@ -784,6 +784,10 @@ export interface ClassificationExplainDto {
   srcPort: number | null;
   ip: string | null;
   hostname: string | null;
+  /** The address record's name when hostname reached it through CNAME records. */
+  cnameTarget: string | null;
+  /** The name the result is based on: hostname or cnameTarget. */
+  matchedName: string | null;
   asName: string | null;
   asDomain: string | null;
   candidates: ClassificationCandidateDto[];
@@ -803,6 +807,8 @@ export interface ActiveConnectionDto {
   port: number | null;
   sourcePort: number | null;
   domain: string | null;
+  /** The address record's name when domain reached it through CNAME records (often a CDN). */
+  cnameTarget: string | null;
   application: string;
   asName: string | null;
   asDomain: string | null;
@@ -1501,6 +1507,7 @@ export const api = {
     srcPort?: number | null;
     ip?: string | null;
     hostname?: string | null;
+    cnameTarget?: string | null;
     asName?: string | null;
     asDomain?: string | null;
   }) => fetchJson<ClassificationExplainDto>(`/traffic/classify${qs(params)}`),

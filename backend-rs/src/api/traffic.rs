@@ -63,6 +63,7 @@ struct ClassifyQ {
     src_port: Option<i32>,
     ip: Option<String>,
     hostname: Option<String>,
+    cname_target: Option<String>,
     as_name: Option<String>,
     as_domain: Option<String>,
     #[serde(default)]
@@ -89,6 +90,7 @@ async fn classify(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<ClassifyQ>) -> 
             }
         }
         if hostname.is_none()
+            && q.cname_target.as_deref().is_none_or(|t| t.trim().is_empty())
             && let Ok(addr) = ip.parse::<std::net::IpAddr>()
             && let Ok(Ok(names)) = tokio::time::timeout(std::time::Duration::from_secs(2), ctx.ext.resolver.reverse_lookup(addr)).await
             && let Some(n) = crate::services::net::first_ptr(&names)
@@ -97,7 +99,18 @@ async fn classify(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<ClassifyQ>) -> 
             from_ptr = true;
         }
     }
-    let r = classifier::global().explain(&protocol, q.port, as_name.as_deref(), as_domain.as_deref(), hostname.as_deref(), 15, from_ptr, q.src_port);
+    let cname_target = q.cname_target.filter(|t| !t.trim().is_empty());
+    let (r, matched_name) = classifier::global().explain_named(
+        &protocol,
+        q.port,
+        as_name.as_deref(),
+        as_domain.as_deref(),
+        hostname.as_deref(),
+        cname_target.as_deref(),
+        15,
+        from_ptr,
+        q.src_port,
+    );
     ok(json!({
         "app": r.app,
         "source": r.source,
@@ -106,6 +119,8 @@ async fn classify(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<ClassifyQ>) -> 
         "srcPort": q.src_port,
         "ip": q.ip,
         "hostname": hostname,
+        "cnameTarget": cname_target,
+        "matchedName": matched_name,
         "asName": as_name,
         "asDomain": as_domain,
         "candidates": r.candidates,

@@ -29,6 +29,8 @@ pub struct ActiveConnectionDto {
     pub port: Option<i32>,
     pub source_port: Option<i32>,
     pub domain: Option<String>,
+    /// The address record's name when `domain` reached it through CNAME records (often a CDN).
+    pub cname_target: Option<String>,
     pub application: String,
     pub as_name: Option<String>,
     pub as_domain: Option<String>,

@@ -579,9 +579,19 @@ const DEMO_FLOWS: [(&str, &str, Option<i32>, &str, Option<&str>, Option<&str>, O
     ("Steam", "UDP", Some(27015), "155.133.248.38", None, Some("Valve Corporation"), Some("NL"), Some("Netherlands")),
     ("WireGuard", "UDP", Some(51820), "185.65.135.10", None, Some("M247 Europe SRL"), Some("SE"), Some("Sweden")),
     ("HTTPS", "TCP", Some(443), "1.1.1.1", Some("cloudflare-dns.com"), Some("CLOUDFLARENET"), Some("AU"), Some("Australia")),
-    ("NTP", "UDP", Some(123), "162.159.200.1", Some("time.cloudflare.com"), Some("CLOUDFLARENET"), Some("US"), Some("United States")),
+    ("NTP", "UDP", Some(123), "162.159.200.1", Some("ntp.example.test"), Some("CLOUDFLARENET"), Some("US"), Some("United States")),
     ("TCP/8443", "TCP", Some(8443), "203.0.113.80", None, None, Some("FR"), Some("France")),
 ];
+
+/// CNAME targets behind some demo domains: one where the queried name decides the app, one where
+/// the target does.
+fn demo_cname_target(domain: Option<&str>) -> Option<String> {
+    match domain? {
+        "api.spotify.com" => Some("edge-web.dual-gslb.spotify.com".into()),
+        "ntp.example.test" => Some("time.cloudflare.com".into()),
+        _ => None,
+    }
+}
 
 fn demo_connections(router: Uuid, clients: &[(String, String, String)], tick: u64) -> Vec<crate::polling::dto::ActiveConnectionDto> {
     let mut rows = vec![];
@@ -608,6 +618,7 @@ fn demo_connections(router: Uuid, clients: &[(String, String, String)], tick: u6
                 port: *port,
                 source_port: Some(40000 + ((ci * 97 + fi * 13) % 20000) as i32),
                 domain: domain.map(str::to_string),
+                cname_target: demo_cname_target(*domain),
                 application: app.to_string(),
                 as_name: as_name.map(str::to_string),
                 as_domain: None,
