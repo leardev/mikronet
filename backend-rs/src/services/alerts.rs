@@ -37,7 +37,7 @@ impl AlertEvent {
         self.title.clone().unwrap_or_else(|| humanize(self.event_type))
     }
 
-    /// "success" | "info" | "warning" | "critical", ranked like the incidents about the same problems.
+    /// "success" | "info" | "warning" | "critical", ranked like the problems they report.
     pub fn severity(&self) -> &'static str {
         // Recoveries share the event type of the problem and differ in their target
         if self.target_id.as_deref().is_some_and(|t| t.ends_with(":recovery")) {

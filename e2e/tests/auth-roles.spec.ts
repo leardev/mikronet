@@ -81,11 +81,11 @@ test.describe('hardening', () => {
     expect((await request.delete('/api/v1/clients', { headers })).status()).toBe(403);
   });
 
-  test('Cloudflare settings and the live-updates hub need a signed-in user', async ({ request, authHeaders }) => {
+  test('Cloudflare settings and live updates need a signed-in user', async ({ request }) => {
     expect((await request.get('/api/v1/cloudflare/config')).status()).toBe(401);
     expect((await request.put('/api/v1/cloudflare/config', { data: { accountId: 'a', apiToken: 'b' } })).status()).toBe(401);
-    expect((await request.post('/hubs/network/negotiate')).status()).toBe(401);
-    expect((await request.post('/hubs/network/negotiate', { headers: await authHeaders('viewer') })).status()).toBe(200);
+    // Only the status: an accepted stream would never end
+    expect((await request.get('/api/v1/events')).status()).toBe(401);
   });
 
   test('the app is served with security headers', async ({ request }) => {
@@ -96,16 +96,21 @@ test.describe('hardening', () => {
     }
   });
 
-  test('live updates connect with the signed-in token', async ({ page }) => {
-    const socket = page.waitForEvent('websocket', (ws) => ws.url().includes('/hubs/network'));
+  test('live updates connect with the signed-in token, which stays out of the URL', async ({ page }) => {
+    const stream = page.waitForResponse((r) => r.url().includes('/api/v1/events'));
     await page.reload();
-    // The hub answers the handshake with an empty object once the user is accepted
-    await (await socket).waitForEvent('framereceived', (f) => String(f.payload).startsWith('{}'));
+    const res = await stream;
+    expect(res.status()).toBe(200);
+    expect(res.headers()['content-type']).toBe('text/event-stream');
+    expect(res.url()).not.toContain('token');
+    expect(await res.request().headerValue('authorization')).toMatch(/^Bearer /);
   });
 
   test('no page breaks the content security policy', async ({ page }) => {
     // 14 full page loads: on a busy CI runner the default 60 s budget is not enough.
     test.slow();
+    // The live-updates stream never ends, so with it the page never reaches 'networkidle'
+    await page.route('**/api/v1/events', (route) => route.abort());
     const violations: string[] = [];
     page.on('console', (m) => { if (/Content Security Policy/i.test(m.text())) violations.push(`${page.url()}: ${m.text()}`); });
     for (const path of ['/', '/devices', '/clients', '/traffic', '/connections', '/security', '/problems', '/map', '/topology', '/dns', '/watchdog', '/logs', '/reports', '/settings']) {

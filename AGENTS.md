@@ -58,7 +58,7 @@ own checks (developer: clippy + frontend lint/tsc; security: `scripts/security-s
 - `backend-rs/src/api/` handlers + routes per area · `src/services/` logic · `src/polling/` device
   pollers · `src/ids/` intrusion detection · `src/auth.rs` JWT/OIDC + `AnyUser`/`Viewer`/`Admin`
   extractors · `data/` embedded JSON (signatures, IDS rules, OpenAPI) · `tests/api/` API tests.
-- `frontend/src/pages/` routes · `components/` · `hooks/` · `api.ts` client · `utils.ts` formatters ·
+- `frontend/src/pages/` routes · `components/` · `hooks/` · `api/` client (`client.ts`, `http.ts`, DTO types per area in `types/`) · `utils.ts` formatters ·
   `index.css` design tokens.
 - `e2e/tests/` specs (`mobile-*.spec.ts` for the mobile project, `destructive.spec.ts` last) ·
   `fixtures.ts` roles and auth.

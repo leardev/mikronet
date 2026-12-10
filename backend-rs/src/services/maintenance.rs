@@ -1,7 +1,7 @@
 //! Maintenance windows: planned work during which alerts about the affected devices stay quiet.
 //!
-//! Incidents are still recorded. One that is still open when its window ends raises its alert then
-//! (see [`crate::services::incidents`]), so planned work cannot hide a problem it caused.
+//! Problems are still recorded. One that is still open when its window ends raises its alert then
+//! (see [`crate::services::problems`]), so planned work cannot hide a problem it caused.
 
 use std::collections::HashSet;
 

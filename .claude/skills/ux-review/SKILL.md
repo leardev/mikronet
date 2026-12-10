@@ -20,7 +20,7 @@ Look at existing pages before inventing anything (`frontend/src/pages`, `fronten
 - **Tables**: resizable columns (`useResizableColumns`), sortable headers, row click opens a detail
   panel/page, search + **filter chips** that show included vs excluded values, export buttons.
 - **URL state** (`useUrlState`): tabs, filters, time range and selected item live in the URL.
-- **Live data**: values update over SignalR; users can **pause** live updates (`useLivePaused`, `LivePauseButton`);
+- **Live data**: values update over the live-events stream; users can **pause** live updates (`useLivePaused`, `LivePauseButton`);
   updates must not shift layout or steal focus/scroll position.
 - **Undo** for reversible destructive actions; confirmation only for irreversible ones.
 - **Toasts** (`useToast`) for results of actions; inline messages for form validation.

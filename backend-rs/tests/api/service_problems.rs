@@ -1,6 +1,6 @@
 use axum::http::StatusCode;
 use chrono::{Duration, Utc};
-use mikrotik_network::services::incidents::{reconcile, refresh_uplinks};
+use mikrotik_network::services::problems::{reconcile, refresh_uplinks};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -60,7 +60,7 @@ async fn hosts(app: &TestApp, addresses: &[&str]) -> Vec<Uuid> {
 }
 
 #[tokio::test]
-async fn a_device_outage_opens_resolves_and_reopens_one_incident() {
+async fn a_device_outage_opens_resolves_and_reopens_one_problem() {
     let app = TestApp::new().await;
     let d = device_with_status(&app, "Switch", "Offline").await;
     reconcile(&app.ctx, Utc::now()).await.unwrap();
@@ -75,7 +75,7 @@ async fn a_device_outage_opens_resolves_and_reopens_one_incident() {
     let resolved = app.get("/api/v1/incidents?status=resolved").await.ok();
     assert_eq!(resolved["items"].as_array().unwrap().len(), 1);
 
-    // Flapping continues the same incident; much later it is a new one
+    // Flapping continues the same problem; much later it is a new one
     status(&app, d, "Offline").await;
     reconcile(&app.ctx, Utc::now()).await.unwrap();
     assert_eq!(open(&app).await[0]["occurrences"], 2);
@@ -160,7 +160,7 @@ async fn all_external_targets_silent_is_an_internet_outage() {
 }
 
 #[tokio::test]
-async fn without_recent_readings_latency_incidents_stay_as_they_are() {
+async fn without_recent_readings_latency_problems_stay_as_they_are() {
     let app = TestApp::new().await;
     let h = hosts(&app, &["1.1.1.1"]).await;
     pings(&app, h[0], &[None, None, None]).await;

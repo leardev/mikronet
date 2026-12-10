@@ -18,7 +18,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme, type Theme } from '../hooks/useTheme';
-import { useSignalR } from '../hooks/useSignalR';
+import { useLiveEvents } from '../hooks/useLiveEvents';
 import { useModules } from '../hooks/useModules';
 import { useNewVersionAvailable } from '../hooks/useNewVersionAvailable';
 import { useInstanceName } from '../hooks/useBranding';
@@ -101,8 +101,7 @@ export function Layout() {
   const { theme, toggle: toggleTheme, setTheme } = useTheme();
   const newVersionAvailable = useNewVersionAvailable();
 
-  // Real-time updates via SignalR
-  useSignalR(authenticated && !authLoading);
+  useLiveEvents(authenticated && !authLoading);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === '1');
   const [mobileOpen, setMobileOpen] = useState(false);
   // Avatar URL for the email it was computed from, so a stale one is never shown for another account

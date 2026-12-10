@@ -124,7 +124,7 @@ export function CommandPalette({ pages, isAdmin, onSignOut, onClose }: {
 
   const { data: devices } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices });
   const { data: clients } = useQuery({ queryKey: ['clients', '', ''], queryFn: () => api.getClients(undefined, undefined), enabled: can('/clients') });
-  const { data: incidents } = useQuery({ queryKey: ['incidents', 'list', 'all', hours], queryFn: () => api.getIncidents('all', hours) });
+  const { data: problems } = useQuery({ queryKey: ['problems', 'list', 'all', hours], queryFn: () => api.getProblems('all', hours) });
   const { data: traffic } = useQuery({
     queryKey: ['traffic', hours, externalOnly],
     queryFn: () => api.getTrafficApplications(hours, undefined, externalOnly),
@@ -187,7 +187,7 @@ export function CommandPalette({ pages, isAdmin, onSignOut, onClose }: {
       if (client) add('/dns', 'DNS queries', mdiDns, { client: addressesOf(client).join(',') });
     }
 
-    const incidentResults: Result[] = best((incidents?.items ?? []).flatMap(i => [i, ...i.children]), q, i => [i.title, i.detail, i.deviceName])
+    const problemResults: Result[] = best((problems?.items ?? []).flatMap(i => [i, ...i.children]), q, i => [i.title, i.detail, i.deviceName])
       .map(i => ({
         key: `problem:${i.id}`, group: 'Problems', label: i.title,
         detail: `${i.resolvedAt ? 'Resolved' : 'Open'} · ${formatDateTime(i.startedAt)}`, icon: icon(mdiBellAlertOutline),
@@ -211,7 +211,7 @@ export function CommandPalette({ pages, isAdmin, onSignOut, onClose }: {
         icon: icon(mdiDns), go: `/dns?${new URLSearchParams({ domain: d.domain })}`,
       }));
 
-    return [...pageResults, ...deviceResults, ...clientResults, ...investigate, ...incidentResults, ...appResults, ...settings, ...actions, ...domainResults];
+    return [...pageResults, ...deviceResults, ...clientResults, ...investigate, ...problemResults, ...appResults, ...settings, ...actions, ...domainResults];
   }
   const results = find();
 

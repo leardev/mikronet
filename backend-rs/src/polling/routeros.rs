@@ -11,6 +11,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use super::routeros_client::{RouterOsClient, Row, read_age};
+use crate::models::DeviceType;
 use super::routeros_tls::TlsSettings;
 use super::types::*;
 use crate::models::Device;
@@ -56,10 +57,6 @@ fn strip_prefix_len(cidr: &str) -> String {
         Some(i) if i > 0 => cidr[..i].to_string(),
         _ => cidr.to_string(),
     }
-}
-
-pub fn can_poll(device_type: &str) -> bool {
-    matches!(device_type, "RouterOsRouter" | "RouterOsSwitch")
 }
 
 impl RouterOsPoller {
@@ -140,10 +137,10 @@ impl RouterOsPoller {
             let vi = c.execute_cached("/interface/vlan/print", read_age::CONFIG, &[]).await.unwrap_or_default();
             r.vlans = parse_vlans(&bv, &vi, &types);
         }
-        if device.device_type == "RouterOsRouter" {
+        if device.device_type == DeviceType::RouterOsRouter {
             r.wan_info = poll_wan_info(c, device).await;
         }
-        let is_router = device.device_type == "RouterOsRouter";
+        let is_router = device.device_type == DeviceType::RouterOsRouter;
         if due(&self.last_slow_read, device.id, SLOW_INTERVAL) {
             r.health = Some(match c.execute("/system/health/print", &[]).await {
                 Ok(rows) => super::insights::Area::Ok(super::health::parse_health(&rows)),
@@ -507,7 +504,7 @@ async fn poll_arp_entries(
     }
 
     let mut bridge_hostnames: CiMap<String> = CiMap::new();
-    if device.device_type == "RouterOsSwitch"
+    if device.device_type == DeviceType::RouterOsSwitch
         && let Ok(hosts) = c.execute_cached("/interface/bridge/host/print", read_age::DYNAMIC, &[]).await
     {
         for h in hosts.iter() {

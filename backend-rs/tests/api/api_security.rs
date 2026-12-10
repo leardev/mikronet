@@ -1,6 +1,7 @@
 //! Access control and hardening across the API.
 
 use axum::http::{Method, StatusCode};
+use futures::StreamExt;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -46,19 +47,63 @@ async fn cloudflare_lookups_need_a_viewer() {
 }
 
 #[tokio::test]
-async fn the_hub_needs_a_signed_in_user() {
+async fn live_updates_need_a_signed_in_user_and_no_url_carries_a_token() {
     let app = TestApp::new().await;
-    let negotiate = "/hubs/network/negotiate";
-    assert_eq!(app.request(Method::POST, negotiate, None, As::Anonymous).await.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(app.request(Method::POST, negotiate, None, As::Viewer).await.status, StatusCode::OK);
-
-    // Past authorization, a plain GET fails for not being a WebSocket
+    assert_eq!(app.open_stream("/api/v1/events", As::Anonymous).await.0, StatusCode::UNAUTHORIZED);
     let token = app.token("someone", "viewer").await;
-    assert_eq!(app.get_as("/hubs/network", As::Anonymous).await.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(app.get_as("/hubs/network?access_token=nonsense", As::Anonymous).await.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(app.get_as(&format!("/hubs/network?access_token={token}"), As::Anonymous).await.status, StatusCode::BAD_REQUEST);
-    // Nowhere else is a token taken from the URL
-    assert_eq!(app.get_as(&format!("/api/v1/clients?access_token={token}"), As::Anonymous).await.status, StatusCode::UNAUTHORIZED);
+    for path in [format!("/api/v1/events?access_token={token}"), format!("/api/v1/clients?access_token={token}")] {
+        assert_eq!(app.open_stream(&path, As::Anonymous).await.0, StatusCode::UNAUTHORIZED, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn live_updates_stream_server_sent_events() {
+    let app = TestApp::new().await;
+    let (status, headers, body) = app.open_stream("/api/v1/events", As::Viewer).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "text/event-stream");
+    assert_eq!(headers["x-accel-buffering"], "no");
+
+    let mut frames = body.into_data_stream();
+    let mut next = async || {
+        let chunk = tokio::time::timeout(std::time::Duration::from_secs(5), frames.next()).await.expect("no frame in time");
+        String::from_utf8(chunk.unwrap().unwrap().to_vec()).unwrap()
+    };
+    assert!(next().await.starts_with(':'), "opens with a comment");
+    app.ctx.hub.send("ProblemsChanged", json!({ "n": 1 }));
+    assert_eq!(next().await, "event: ProblemsChanged\ndata: {\"n\":1}\n\n");
+}
+
+#[tokio::test]
+async fn one_user_cannot_hold_unlimited_streams() {
+    let app = TestApp::new().await;
+    let mut open = Vec::new();
+    for _ in 0..mikrotik_network::hub::MAX_STREAMS_PER_USER {
+        let (status, _, body) = app.open_stream("/api/v1/events", As::Viewer).await;
+        assert_eq!(status, StatusCode::OK);
+        open.push(body);
+    }
+    let (status, headers, _) = app.open_stream("/api/v1/events", As::Viewer).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(headers.contains_key("retry-after"));
+    // Another user is not affected, and a closed stream frees its place
+    assert_eq!(app.open_stream("/api/v1/events", As::Admin).await.0, StatusCode::OK);
+    drop(open.pop());
+    assert_eq!(app.open_stream("/api/v1/events", As::Viewer).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_stream_that_falls_behind_is_told_to_reload() {
+    let app = TestApp::new().await;
+    let (_, _, body) = app.open_stream("/api/v1/events", As::Viewer).await;
+    let mut frames = body.into_data_stream();
+    frames.next().await.unwrap().unwrap(); // the opening comment
+    // More than the hub buffers while this stream reads nothing
+    for n in 0..1100 {
+        app.ctx.hub.send("MetricsUpdated", json!({ "n": n }));
+    }
+    let chunk = tokio::time::timeout(std::time::Duration::from_secs(5), frames.next()).await.unwrap().unwrap().unwrap();
+    assert_eq!(String::from_utf8(chunk.to_vec()).unwrap(), "event: Resync\ndata: {}\n\n");
 }
 
 #[tokio::test]

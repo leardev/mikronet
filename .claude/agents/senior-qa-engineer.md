@@ -36,7 +36,7 @@ reviewers, and the **only one who runs the test suites**.
      the full run.
    - Frontend or API behaviour touched: `e2e/run.sh` with the relevant specs first (e.g.
      `e2e/run.sh tests/devices.spec.ts tests/mobile-devices.spec.ts`), then the full suite
-     (`e2e/run.sh`) when the change is cross-cutting (layout, shared components, auth, api.ts,
+     (`e2e/run.sh`) when the change is cross-cutting (layout, shared components, auth, the `src/api/` client,
      routing, styles in index.css, migrations, dependency updates).
    - Docs/config-only change: say which suites are unaffected and why; run nothing you don't need.
    - On failure: read the Playwright report/trace output and the backend log tail that `run.sh` prints;

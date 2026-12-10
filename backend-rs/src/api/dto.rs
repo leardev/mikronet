@@ -3,7 +3,7 @@
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::models::{Device, Ts, WanInfo};
+use crate::models::{Device, DeviceType, Ts, WanInfo};
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -74,14 +74,14 @@ pub struct IssueTop {
 pub const INSIGHT_TABS: [&str; 6] = ["health", "ports", "vpn", "routing", "queues", "firewall"];
 
 /// Tab availability before any data is known: by device type only.
-pub fn default_areas(device_type: &str) -> std::collections::BTreeMap<String, String> {
+pub fn default_areas(device_type: Option<DeviceType>) -> std::collections::BTreeMap<String, String> {
     INSIGHT_TABS
         .iter()
         .map(|t| {
             let v = match device_type {
-                "RouterOsRouter" => "waiting",
-                "RouterOsSwitch" if matches!(*t, "health" | "ports") => "waiting",
-                "RouterOsSwitch" => "not_collected",
+                Some(DeviceType::RouterOsRouter) => "waiting",
+                Some(DeviceType::RouterOsSwitch) if matches!(*t, "health" | "ports") => "waiting",
+                Some(DeviceType::RouterOsSwitch) => "not_collected",
                 _ => "unsupported",
             };
             (t.to_string(), v.to_string())
@@ -97,7 +97,7 @@ impl From<&Device> for DeviceDto {
             host: d.host.clone(),
             port: d.port,
             username: d.username.clone(),
-            device_type: d.device_type.clone(),
+            device_type: d.device_type.as_str().into(),
             status: d.status.clone(),
             model: d.model.clone(),
             firmware_version: d.firmware_version.clone(),
@@ -112,7 +112,7 @@ impl From<&Device> for DeviceDto {
             lan_interface_list: d.lan_interface_list.clone(),
             wan_interface_list: d.wan_interface_list.clone(),
             polling_interval_seconds: d.polling_interval_seconds,
-            source: d.source_label().into(),
+            source: d.device_type.source_label().into(),
             use_tls: d.use_tls,
             tls_verify_mode: d.tls_verify_mode.clone(),
             tls_fingerprint: d.tls_fingerprint.clone(),
@@ -125,8 +125,8 @@ impl From<&Device> for DeviceDto {
             last_error: d.last_error.clone(),
             last_error_kind: d.last_error_kind.clone(),
             issues: IssueSummary::default(),
-            insights_state: if crate::polling::routeros::can_poll(&d.device_type) { "waiting" } else { "unsupported" }.into(),
-            areas: default_areas(&d.device_type),
+            insights_state: if d.device_type.is_routeros() { "waiting" } else { "unsupported" }.into(),
+            areas: default_areas(Some(d.device_type)),
             area_counts: Default::default(),
             area_updated_at: Default::default(),
         }
@@ -168,15 +168,6 @@ impl From<WanInfo> for WanInfoDto {
             ipv6_address: w.ipv6_address,
             ipv6_gateway: w.ipv6_gateway,
         }
-    }
-}
-
-pub fn device_type_order(dt: &str) -> i32 {
-    match dt {
-        "RouterOsRouter" => 0,
-        "RouterOsSwitch" => 1,
-        "SwitchOsSwitch" => 2,
-        _ => 3,
     }
 }
 

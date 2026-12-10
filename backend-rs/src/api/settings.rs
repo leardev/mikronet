@@ -232,7 +232,7 @@ async fn purge(db: &sqlx::PgPool, settings: Option<&HashMap<String, String>>) ->
             + p(&ret::DEVICE_HEALTH).await?
             + p(&ret::PORT_STATS).await?
             + p(&ret::COUNTERS).await?
-            + if settings.is_some() { p(&ret::DEVICE_EVENTS).await? + p(&ret::INCIDENTS).await? + p(&ret::CONFIG_CHANGES).await? } else { 0 },
+            + if settings.is_some() { p(&ret::DEVICE_EVENTS).await? + p(&ret::PROBLEMS).await? + p(&ret::CONFIG_CHANGES).await? } else { 0 },
         latency_deleted: p(&ret::LATENCY).await?,
         traffic_deleted: p(&ret::TRAFFIC).await?,
         geo_traffic_deleted: p(&ret::GEO_TRAFFIC).await?,

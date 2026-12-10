@@ -5,6 +5,41 @@
     "version": "1.0.0"
   },
   "paths": {
+    "/api/v1/events": {
+      "get": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Live updates (Server-Sent Events)",
+        "description": "A stream that stays open. Each event is `event: <name>` plus one `data:` line of JSON: DeviceStatusChanged, ClientConnected, ClientDisconnected, MetricsUpdated, LatencyAlert, AlertTriggered, FirmwareAvailable, AuditEvent, ProblemsChanged, ConfigChanged, IdsIncident, RouterLog, and Resync when events were dropped (reload everything). Comment lines keep the connection alive.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "429": {
+            "description": "This user already has the most live-update streams open; retry after the time in Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait before reconnecting"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/logs": {
       "get": {
         "tags": [
@@ -4109,6 +4144,72 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/export": {
+      "post": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Export devices (with their passwords), sign-in, retention, alert rules and alert channel settings as a password-encrypted backup",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsExportDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsExportResultDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request: a password or file problem, with the field it belongs to"
+          }
+        }
+      }
+    },
+    "/api/v1/settings/import": {
+      "post": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Import a settings backup: adds devices and alert rules, updates those that exist (devices by host, rules by id), and replaces sign-in, retention and alert channel settings",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsImportDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsImportResultDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request: a password or file problem, with the field it belongs to"
           }
         }
       }
@@ -12934,6 +13035,128 @@
             ]
           }
         }
+      },
+      "SettingsExportDto": {
+        "required": [
+          "password"
+        ],
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string",
+            "minLength": 12,
+            "maxLength": 1024
+          }
+        },
+        "additionalProperties": false
+      },
+      "SettingsBackupDto": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "mikronet-settings-backup"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "kdf": {
+            "type": "string",
+            "enum": [
+              "PBKDF2-HMAC-SHA256"
+            ]
+          },
+          "iterations": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "salt": {
+            "type": "string",
+            "format": "byte"
+          },
+          "iv": {
+            "type": "string",
+            "format": "byte"
+          },
+          "data": {
+            "type": "string",
+            "format": "byte"
+          },
+          "mac": {
+            "type": "string",
+            "format": "byte"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SettingsImportDto": {
+        "required": [
+          "password",
+          "backup"
+        ],
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string"
+          },
+          "backup": {
+            "$ref": "#/components/schemas/SettingsBackupDto"
+          },
+          "allowSignInOff": {
+            "type": "boolean",
+            "description": "Confirms that the backup may turn sign-in off; without it such an import is refused with code sign_in_off"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SettingsImportResultDto": {
+        "type": "object",
+        "properties": {
+          "devicesAdded": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "devicesUpdated": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "alertRulesRestored": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "settingsRestored": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "secretsIncluded": {
+            "type": "boolean",
+            "description": "False when the file was exported without secrets: stored passwords and alert secrets were kept"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SettingsExportResultDto": {
+        "type": "object",
+        "properties": {
+          "backup": {
+            "$ref": "#/components/schemas/SettingsBackupDto"
+          },
+          "unreadablePasswords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of devices whose stored password couldn't be decrypted and was left out"
+          },
+          "secretsIncluded": {
+            "type": "boolean",
+            "description": "False when sign-in is off and EXPORT_SECRETS_WITHOUT_SIGN_IN isn't set: the file has no device passwords or alert secrets"
+          }
+        },
+        "additionalProperties": false
       }
     }
   },
@@ -13015,6 +13238,9 @@
     },
     {
       "name": "Maintenance"
+    },
+    {
+      "name": "Events"
     }
   ]
 }

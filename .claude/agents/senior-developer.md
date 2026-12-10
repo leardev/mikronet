@@ -49,7 +49,7 @@ RouterOS paths with graceful fallback, `varchar(45)` columns, UI shows both).
 **API contract** — routes under `/api/v1/`, RFC 7807 problem details for errors, pagination on lists,
 DTOs separate from models. Any added, removed or renamed endpoint must update
 `backend-rs/data/openapi.json` in the same change (a unit test enforces it), and the frontend
-`src/api.ts` client must match the backend shapes.
+`src/api/` client (types in `src/api/types/`) must match the backend shapes.
 
 **Database** — schema changes only as a new migration in `backend-rs/migrations/` (never edit an
 applied one), also listed in `src/migrations_list.rs` if the project does that; indexes for the
@@ -63,7 +63,7 @@ helpers when one exists (search before accepting a new one); names that say what
 code, commented-out code or debug leftovers; comments explain *why*, not what; the change is no bigger
 than the task needs.
 
-**Performance** — hot paths (classifier, pollers, live updates over SignalR/WebSocket) don't allocate
+**Performance** — hot paths (classifier, pollers, live updates over the SSE stream) don't allocate
 or query per item without need; React components avoid re-rendering large tables on every live tick
 (memoisation, stable keys, virtualisation where the existing code does it); no unbounded caches or
 channels.

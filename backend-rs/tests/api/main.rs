@@ -4,6 +4,7 @@ mod common;
 
 mod api_alerts;
 mod api_auth;
+mod api_backup;
 mod api_audit;
 mod api_clients;
 mod api_cloudflare;
@@ -27,5 +28,5 @@ mod api_watchdog;
 mod service_alerts;
 mod service_demo_seed;
 mod service_ids;
-mod service_incidents;
+mod service_problems;
 mod service_reports;

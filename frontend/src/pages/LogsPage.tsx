@@ -9,6 +9,7 @@ import { useUrlState } from '../hooks/useUrlState';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiTextBoxMultiple, mdiConnection, mdiLanDisconnect, mdiArrowDown } from '@mdi/js';
 import { api } from '../api';
+import { LIVE_FALLBACK_MS, onLiveEvent } from '../liveEvents';
 import styles from './LogsPage.module.css';
 
 interface RouterLogEntry {
@@ -77,46 +78,20 @@ export function LogsPage() {
   const { data } = useQuery({
     queryKey: ['router-logs'],
     queryFn: fetchLogs,
-    refetchInterval: paused ? false : 5000, // Fallback polling; SignalR handles real-time
+    refetchInterval: paused ? false : LIVE_FALLBACK_MS, // Live events add entries as they arrive
     refetchOnWindowFocus: !paused,
   });
 
-  // Listen for SignalR RouterLog events to prepend new entries
-  useEffect(() => {
-    let connection: { on: (event: string, cb: (data: RouterLogEntry) => void) => void; off: (event: string) => void; stop: () => Promise<void> } | null = null;
-
-    async function setupListener() {
-      try {
-        const signalR = await import('@microsoft/signalr');
-        const conn = new signalR.HubConnectionBuilder()
-          .withUrl('/hubs/network')
-          .withAutomaticReconnect()
-          .build();
-
-        conn.on('RouterLog', (entry: RouterLogEntry) => {
-          // Entries that arrive while paused come with the refetch on resume
-          if (isLivePaused()) return;
-          queryClient.setQueryData<LogsResponse>(['router-logs'], (old) => {
-            if (!old) return { entries: [entry], connected: true };
-            const entries = [entry, ...old.entries].slice(0, 500);
-            return { entries, connected: true };
-          });
-        });
-
-        await conn.start();
-        connection = conn;
-      } catch {
-        // SignalR unavailable — rely on polling
-      }
-    }
-
-    setupListener();
-    return () => {
-      if (connection) {
-        connection.stop();
-      }
-    };
-  }, [queryClient]);
+  // New entries arrive on the shared live-updates stream (opened by the layout)
+  useEffect(() => onLiveEvent<RouterLogEntry>('RouterLog', entry => {
+    // Entries that arrive while paused come with the refetch on resume
+    if (isLivePaused()) return;
+    queryClient.setQueryData<LogsResponse>(['router-logs'], (old) => {
+      if (!old) return { entries: [entry], connected: true };
+      const entries = [entry, ...old.entries].slice(0, 500);
+      return { entries, connected: true };
+    });
+  }), [queryClient]);
 
   // Auto-scroll to bottom when new entries arrive
   useEffect(() => {

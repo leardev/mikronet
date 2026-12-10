@@ -1,0 +1,91 @@
+export interface AppSettingsDto {
+  dnsEnrichment: boolean;
+  dnsLocalDomains: string[];
+  retentionDeviceMetricsDays: number;
+  retentionLatencyDays: number;
+  retentionTrafficDays: number;
+  retentionGeoTrafficDays: number;
+  retentionArpEntriesDays: number;
+  retentionClientSessionsDays: number;
+  retentionDnsQueriesDays: number;
+  retentionLogsDays: number;
+  retentionIconCacheDays: number;
+  retentionIdsDays: number;
+  retentionHardwareHealthDays: number;
+  retentionPortStatsDays: number;
+  retentionCountersDays: number;
+  retentionDeviceEventsDays: number;
+}
+
+export type ModuleId =
+  | 'clients' | 'traffic' | 'connections' | 'security' | 'map'
+  | 'topology' | 'dns' | 'watchdog' | 'logs' | 'reports';
+
+export interface ModuleStateDto {
+  id: ModuleId;
+  enabled: boolean;
+}
+
+export interface AppSettingsUpdateDto {
+  dnsEnrichment?: boolean;
+  dnsLocalDomains?: string[];
+  retentionDeviceMetricsDays?: number;
+  retentionLatencyDays?: number;
+  retentionTrafficDays?: number;
+  retentionGeoTrafficDays?: number;
+  retentionArpEntriesDays?: number;
+  retentionClientSessionsDays?: number;
+  retentionDnsQueriesDays?: number;
+  retentionLogsDays?: number;
+  retentionIconCacheDays?: number;
+  retentionIdsDays?: number;
+  retentionHardwareHealthDays?: number;
+  retentionPortStatsDays?: number;
+  retentionCountersDays?: number;
+  retentionDeviceEventsDays?: number;
+}
+
+export interface DataPurgeResultDto {
+  deviceMetricsDeleted: number;
+  latencyDeleted: number;
+  trafficDeleted: number;
+  geoTrafficDeleted: number;
+  arpEntriesDeleted: number;
+  clientSessionsDeleted: number;
+  dnsQueriesDeleted: number;
+  idsIncidentsDeleted: number;
+}
+
+/** Display name of this installation (sidebar, browser tab, login screen) */
+export interface BrandingDto {
+  instanceName: string;
+}
+
+/** A password-encrypted settings backup, as written to the file (binary fields are base64) */
+export interface SettingsBackupDto {
+  format: 'mikronet-settings-backup';
+  version: number;
+  kdf: string;
+  iterations: number;
+  salt: string;
+  iv: string;
+  data: string;
+  mac: string;
+}
+
+export interface SettingsExportResultDto {
+  backup: SettingsBackupDto;
+  /** False while sign-in is off (unless the server allows it): no device passwords or alert secrets in the file */
+  secretsIncluded: boolean;
+  /** Devices whose stored password couldn't be decrypted; the file has no password for them */
+  unreadablePasswords: string[];
+}
+
+export interface SettingsImportResultDto {
+  devicesAdded: number;
+  devicesUpdated: number;
+  alertRulesRestored: number;
+  settingsRestored: number;
+  /** False when the file has no secrets: the passwords and alert secrets stored here were kept */
+  secretsIncluded: boolean;
+}

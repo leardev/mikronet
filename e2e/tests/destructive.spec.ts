@@ -179,6 +179,29 @@ test('security: a bulk acknowledgement can be undone', async ({ page, request, a
   await expect(tableRows(page).first()).toBeVisible();
 });
 
+test('general: a settings backup restores what changed after the export', async ({ page, request, authHeaders }) => {
+  const headers = await authHeaders('admin');
+  const retention = async () => (await (await request.get('/api/v1/settings', { headers })).json()).retentionLatencyDays;
+  const original = await retention();
+  await openSettingsTab(page, 'General');
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  const exp = dialog(page, 'Export settings');
+  const password = 'e2e backup password';
+  await exp.getByLabel('Password', { exact: true }).fill(password);
+  await exp.getByLabel('Confirm password').fill(password);
+  const [download] = await Promise.all([page.waitForEvent('download'), exp.getByRole('button', { name: 'Export', exact: true }).click()]);
+
+  expect((await request.put('/api/v1/settings', { headers, data: { retentionLatencyDays: original + 7 } })).ok()).toBe(true);
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  const imp = dialog(page, 'Import settings');
+  await imp.getByLabel('Backup file').setInputFiles(await download.path());
+  await imp.getByLabel('Password').fill(password);
+  await imp.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(imp).toBeHidden();
+  await expect(page.getByText(/^Imported \d+ devices? \(0 new\)/)).toBeVisible();
+  expect(await retention()).toBe(original);
+});
+
 test('retention: purge, clear and reset everything', async ({ page }) => {
   await openSettingsTab(page, 'Data Retention');
   const purge = apiRequest(page, '/api/v1/settings/purge', 'POST');

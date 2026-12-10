@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test, expect, apiRequest, dialog, navigateTo, unique, openSettingsTab, tableRows } from './fixtures';
 
 // Settings that change what other pages show (modules, device list, instance name, purges) are covered
@@ -35,6 +36,59 @@ test('general: save is only enabled for a changed name', async ({ page }) => {
   await expect(save).toBeEnabled();
   await name.fill(current);
   await expect(save).toBeDisabled();
+});
+
+test('general: settings export to an encrypted file; import checks file and password', async ({ page }) => {
+  await openSettingsTab(page, 'General');
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  const exp = dialog(page, 'Export settings');
+  // The e2e backend requires sign-in (test issuer), so the file holds the secrets
+  await expect(exp).toContainText('The file contains your device passwords');
+  const password = 'e2e backup password';
+  const field = exp.getByLabel('Password', { exact: true });
+  await field.fill('short');
+  await exp.getByRole('button', { name: 'Export', exact: true }).click();
+  await expect(exp).toContainText('Use at least 12 characters.');
+  await expect(field).toHaveAttribute('aria-invalid', 'true');
+  await field.fill(password);
+  await exp.getByLabel('Confirm password').fill(`${password}!`);
+  await exp.getByRole('button', { name: 'Export', exact: true }).click();
+  await expect(exp).toContainText("The passwords don't match.");
+  await exp.getByLabel('Confirm password').fill(password);
+  const [download] = await Promise.all([page.waitForEvent('download'), exp.getByRole('button', { name: 'Export', exact: true }).click()]);
+  expect(download.suggestedFilename()).toMatch(/^mikronet-settings-\d{4}-\d{2}-\d{2}\.json$/);
+  await expect(exp).toBeHidden();
+  await expect(page.getByText('Settings exported. Keep the password somewhere safe.')).toBeVisible();
+  const file = await download.path();
+  const content = JSON.parse(readFileSync(file, 'utf8'));
+  expect(content.format).toBe('mikronet-settings-backup');
+  // Only the envelope is readable: no device list, hosts or settings keys
+  for (const plain of ['"devices"', '192.168.', 'retention.', 'oidc.']) expect(JSON.stringify(content)).not.toContain(plain);
+
+  // Nothing is imported here (destructive.spec.ts does that): only the checks before it
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  const imp = dialog(page, 'Import settings');
+  await imp.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(imp).toContainText('Choose a backup file.');
+  await expect(imp).toContainText('Enter the password the backup was exported with.');
+  await imp.getByLabel('Backup file').setInputFiles(file);
+  await imp.getByLabel('Password').fill('not the password');
+  await imp.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(imp).toContainText('The password is wrong, or the file is damaged.');
+  await imp.getByLabel('Password').fill('still not it');
+  await expect(imp).not.toContainText('The password is wrong');
+  await imp.getByRole('button', { name: 'Cancel' }).click();
+  await expect(imp).toBeHidden();
+});
+
+test('general: viewers get no settings backup', async ({ page, loginAsViewer }) => {
+  await openSettingsTab(page, 'General');
+  await expect(page.locator('main')).toContainText('Backup');
+  await loginAsViewer();
+  await openSettingsTab(page, 'General');
+  await expect(page.locator('main')).toContainText('Instance');
+  await expect(page.getByRole('button', { name: 'Export', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Import', exact: true })).toHaveCount(0);
 });
 
 test('devices are managed on the Devices page; old Settings links go there', async ({ page }) => {

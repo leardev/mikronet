@@ -5,11 +5,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::extract::{ConnectInfo, Request, State, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
 use dashmap::DashMap;
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
 
@@ -72,8 +71,10 @@ pub async fn run() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(&state.config.listen).await?;
     tracing::info!("Now listening on: http://{}", state.config.listen);
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(async {
+        .with_graceful_shutdown(async move {
             let _ = tokio::signal::ctrl_c().await;
+            // Live-updates streams never end on their own
+            state.hub.close();
         })
         .await?;
     Ok(())
@@ -176,17 +177,7 @@ pub fn build_router(state: AppCtx) -> Router {
         .allow_credentials(true);
     let _ = Method::GET;
 
-    let hub_routes: Router<AppCtx> = Router::new()
-        .route("/hubs/network/negotiate", post(crate::hub::negotiate))
-        .route(
-            "/hubs/network",
-            get(|State(ctx): State<AppCtx>, _v: crate::auth::Viewer, ws: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>| async move {
-                crate::hub::connect(ctx.hub.clone(), ws.ok()).await
-            }),
-        );
-
     crate::api::router(state.clone())
-        .merge(hub_routes)
         .layer(middleware::from_fn_with_state(state.clone(), crate::auth::authenticate))
         .layer(middleware::from_fn_with_state(state.clone(), rate_limit))
         .layer(middleware::from_fn(security_headers))

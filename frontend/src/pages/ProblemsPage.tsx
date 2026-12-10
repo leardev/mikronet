@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { mdiAccountOffOutline, mdiAlert, mdiAlertOctagon, mdiBellAlertOutline, mdiCheck, mdiCheckCircleOutline, mdiShieldAlertOutline, mdiWrenchClock } from '@mdi/js';
-import { api, errorMessage, type Incident, type IncidentStatus } from '../api';
+import { api, errorMessage, type Problem, type ProblemStatus } from '../api';
+import { LIVE_FALLBACK_MS } from '../liveEvents';
 import { ConfigChangeList } from '../components/ConfigChanges';
 import { DetailPanel } from '../components/DetailPanel';
 import { TAB_OF_AREA, formatDateTime } from '../components/device/deviceInsights';
@@ -16,9 +17,9 @@ import { useModules } from '../hooks/useModules';
 import { useToast } from '../hooks/useToast';
 import { useDetailSelection, useUrlNumberState, useUrlState } from '../hooks/useUrlState';
 import { formatDurationBetween } from '../utils';
-import styles from './IncidentsPage.module.css';
+import styles from './ProblemsPage.module.css';
 
-const TYPE_LABEL: Record<Incident['type'], string> = {
+const TYPE_LABEL: Record<Problem['type'], string> = {
   'device-down': 'Device',
   'device-issue': 'Device issue',
   latency: 'Latency',
@@ -26,7 +27,7 @@ const TYPE_LABEL: Record<Incident['type'], string> = {
   internet: 'Internet',
 };
 
-const STATUSES: { value: IncidentStatus; label: string }[] = [
+const STATUSES: { value: ProblemStatus; label: string }[] = [
   { value: 'open', label: 'Open' },
   { value: 'resolved', label: 'Resolved' },
   { value: 'all', label: 'All' },
@@ -34,14 +35,14 @@ const STATUSES: { value: IncidentStatus; label: string }[] = [
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-/** Where to look at what the incident is about. */
-function subjectLink(i: Incident): { to: string; label: string } | null {
+/** Where to look at what the problem is about. */
+function subjectLink(i: Problem): { to: string; label: string } | null {
   if (i.deviceId) return { to: `/devices/${i.deviceId}${i.area ? `?tab=${TAB_OF_AREA[i.area]}` : ''}`, label: `Open ${i.deviceName ?? 'device'}` };
   if (i.type === 'watchdog') return { to: '/watchdog', label: 'Open Watchdog' };
   return { to: '/', label: 'Show latency' };
 }
 
-function SeverityIcon({ incident: i }: { incident: Incident }) {
+function SeverityIcon({ problem: i }: { problem: Problem }) {
   const label = `${i.resolvedAt ? 'Resolved, ' : ''}${i.severity}`;
   return (
     <span className={i.resolvedAt ? styles.resolved : i.severity === 'critical' ? styles.critical : styles.warning} title={label}>
@@ -52,9 +53,9 @@ function SeverityIcon({ incident: i }: { incident: Incident }) {
 }
 
 /** Every operational problem of the network in one list; effects are folded into their cause. Security findings stay on the Security page. */
-export function IncidentsPage() {
+export function ProblemsPage() {
   const [hours, setHours] = useTimeRange();
-  const [statusParam, setStatus] = useUrlState<IncidentStatus>('status', 'open');
+  const [statusParam, setStatus] = useUrlState<ProblemStatus>('status', 'open');
   const status = statusParam ?? 'open';
   const [selectedId] = useUrlNumberState('problem');
   const detail = useDetailSelection();
@@ -62,9 +63,9 @@ export function IncidentsPage() {
   const now = useTick(30_000);
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['incidents', 'list', status, hours],
-    queryFn: () => api.getIncidents(status, hours),
-    refetchInterval: 30_000,
+    queryKey: ['problems', 'list', status, hours],
+    queryFn: () => api.getProblems(status, hours),
+    refetchInterval: LIVE_FALLBACK_MS,
     placeholderData: keepPreviousData,
   });
 
@@ -72,7 +73,7 @@ export function IncidentsPage() {
     <div className={styles.page}>
       <PageHeader title="Problems" icon={mdiBellAlertOutline} subtitle="Outages, device issues and failing checks, grouped by cause">
         {status !== 'open' && <TimeRangeSelector value={hours} onChange={setHours} />}
-        <RefreshButton queryKeys={['incidents']} />
+        <RefreshButton queryKeys={['problems']} />
       </PageHeader>
 
       <SegmentedControl aria-label="Status" options={STATUSES} value={status} onChange={setStatus} />
@@ -94,8 +95,8 @@ export function IncidentsPage() {
             <ul className={styles.list} aria-label="Problems">
               {data.items.map(i => (
                 <li key={i.id}>
-                  <IncidentRow
-                    incident={i}
+                  <ProblemRow
+                    problem={i}
                     now={now}
                     selected={i.id === selectedId}
                     onOpen={id => detail.open({ problem: String(id) })}
@@ -108,7 +109,7 @@ export function IncidentsPage() {
         </Card>
 
         {selectedId !== null && (
-          <IncidentPanel
+          <ProblemPanel
             key={selectedId}
             id={selectedId}
             now={now}
@@ -138,14 +139,14 @@ function SecurityNotice() {
   );
 }
 
-function durationOf(i: Incident, now: number): string {
+function durationOf(i: Problem, now: number): string {
   return formatDurationBetween(i.startedAt, i.resolvedAt ?? new Date(Math.max(now, Date.parse(i.startedAt))).toISOString());
 }
 
-function IncidentRow({ incident: i, now, selected, onOpen }: { incident: Incident; now: number; selected: boolean; onOpen: (id: number) => void }) {
+function ProblemRow({ problem: i, now, selected, onOpen }: { problem: Problem; now: number; selected: boolean; onOpen: (id: number) => void }) {
   const body = (
     <>
-      <SeverityIcon incident={i} />
+      <SeverityIcon problem={i} />
       <span className={styles.main}>
         <span className={styles.title}>{i.title}</span>
         <span className={styles.meta}>
@@ -167,7 +168,7 @@ function IncidentRow({ incident: i, now, selected, onOpen }: { incident: Inciden
   return <button type="button" className={className} onClick={() => onOpen(i.id)}>{body}</button>;
 }
 
-function IncidentPanel({ id, now, expanded, onToggleExpand, onOpen, onClose }: {
+function ProblemPanel({ id, now, expanded, onToggleExpand, onOpen, onClose }: {
   id: number;
   now: number;
   expanded: boolean;
@@ -178,11 +179,11 @@ function IncidentPanel({ id, now, expanded, onToggleExpand, onOpen, onClose }: {
   const isAdmin = useIsAdmin();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { data, isLoading } = useQuery({ queryKey: ['incidents', 'detail', id], queryFn: () => api.getIncident(id), refetchInterval: 30_000 });
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ['incidents'] });
-  const undo = () => api.unacknowledgeIncident(id).then(refresh).catch(e => toast.error(`Undo failed: ${errorMessage(e)}`));
+  const { data, isLoading } = useQuery({ queryKey: ['problems', 'detail', id], queryFn: () => api.getProblem(id), refetchInterval: LIVE_FALLBACK_MS });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['problems'] });
+  const undo = () => api.unacknowledgeProblem(id).then(refresh).catch(e => toast.error(`Undo failed: ${errorMessage(e)}`));
   const ack = useMutation({
-    mutationFn: () => api.acknowledgeIncident(id),
+    mutationFn: () => api.acknowledgeProblem(id),
     onSuccess: () => {
       void refresh();
       toast.success('Problem acknowledged', { label: 'Undo', onClick: () => void undo() });
@@ -218,7 +219,7 @@ function IncidentPanel({ id, now, expanded, onToggleExpand, onOpen, onClose }: {
             <section>
               <h3 className={styles.section}>Caused by this ({i.children.length})</h3>
               <ul className={styles.list}>
-                {i.children.map(c => <li key={c.id}><IncidentRow incident={c} now={now} selected={false} onOpen={onOpen} /></li>)}
+                {i.children.map(c => <li key={c.id}><ProblemRow problem={c} now={now} selected={false} onOpen={onOpen} /></li>)}
               </ul>
             </section>
           )}

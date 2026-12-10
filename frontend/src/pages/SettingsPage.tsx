@@ -13,6 +13,7 @@ import { useInstanceName, DEFAULT_INSTANCE_NAME } from '../hooks/useBranding';
 import { useToast } from '../hooks/useToast';
 import { AlertsTab } from '../components/AlertsTab';
 import { AuditLogTab } from '../components/AuditLogTab';
+import { SettingsBackup } from '../components/SettingsBackup';
 import { Navigate, useSearchParams } from 'react-router';
 import { SETTINGS_TABS, type SettingsTab } from '../settingsTabs';
 import styles from './SettingsPage.module.css';
@@ -66,24 +67,27 @@ function GeneralTab() {
   });
 
   return (
-    <Card title="Instance">
-      <p className={styles.settingDesc} style={{ padding: '0 0 12px' }}>
-        The name shown in the sidebar, the browser tab and on the sign-in screen — useful to tell several
-        installations apart. Leave it empty to use the default, {DEFAULT_INSTANCE_NAME}.
-      </p>
-      <div className={styles.instanceRow}>
-        <Input
-          label="Instance name"
-          value={value}
-          maxLength={60}
-          placeholder={DEFAULT_INSTANCE_NAME}
-          onChange={(e) => setDraft(e.target.value)}
-        />
-        <Button disabled={draft === null || draft.trim() === instanceName || saveMut.isPending} onClick={() => saveMut.mutate(value.trim())}>
-          Save
-        </Button>
-      </div>
-    </Card>
+    <>
+      <Card title="Instance">
+        <p className={styles.settingDesc} style={{ padding: '0 0 12px' }}>
+          The name shown in the sidebar, the browser tab and on the sign-in screen — useful to tell several
+          installations apart. Leave it empty to use the default, {DEFAULT_INSTANCE_NAME}.
+        </p>
+        <div className={styles.instanceRow}>
+          <Input
+            label="Instance name"
+            value={value}
+            maxLength={60}
+            placeholder={DEFAULT_INSTANCE_NAME}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+          <Button disabled={draft === null || draft.trim() === instanceName || saveMut.isPending} onClick={() => saveMut.mutate(value.trim())}>
+            Save
+          </Button>
+        </div>
+      </Card>
+      <SettingsBackup />
+    </>
   );
 }
 

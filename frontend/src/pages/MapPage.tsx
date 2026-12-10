@@ -20,12 +20,12 @@ import { RefreshButton } from '../components/RefreshButton';
 import { useUrlState } from '../hooks/useUrlState';
 import { useTheme } from '../hooks/useTheme';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
+import { useTableSort } from '../hooks/useTableSort';
 import styles from './MapPage.module.css';
 
 const TOPO_URL = 'https://unpkg.com/world-atlas@2/countries-110m.json';
 
 type GeoSortKey = 'country' | 'txBytes' | 'rxBytes' | 'connectionCount' | 'total';
-type SortDir = 'asc' | 'desc';
 
 function getGeoSortValue(g: GeoTrafficCountryDto, key: GeoSortKey): string | number {
   switch (key) {
@@ -117,8 +117,7 @@ export function MapPage() {
   const [selectedCountry, setSelectedCountry] = useUrlState('country');
   const [isGlobeReady, setIsGlobeReady] = useState(false);
 
-  const [sortKey, setSortKey] = useState<GeoSortKey>('total');
-  const [sortDir, setSortDir] = useState<SortDir>('desc');
+  const { sortKey, sortDir, toggleSort } = useTableSort<GeoSortKey>('total', 'desc', key => (key === 'country' ? 'asc' : 'desc'));
   const [hours, setHours] = useTimeRange();
   const [externalOnly, setExternalOnly] = useExternalOnly();
 
@@ -447,11 +446,6 @@ export function MapPage() {
       return compareSortValues(av, bv, sortDir);
     });
   }, [effectiveGeoData, sortKey, sortDir]);
-
-  function toggleSort(key: GeoSortKey) {
-    if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
-    else { setSortKey(key); setSortDir(key === 'country' ? 'asc' : 'desc'); }
-  }
 
   return (
     <div className={styles.page}>

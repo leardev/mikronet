@@ -8,8 +8,8 @@ description: "Write better code with fewer tokens in this repository — targete
 ## Find, don't browse
 - Search first (`grep -rn <symbol> <dir>`), then read only the matching range. These files are
   1,000+ lines, never read them whole: `polling/service.rs`, `polling/routeros.rs`,
-  `services/insights.rs`, `api/traffic.rs`, `frontend/src/api.ts`, `SecurityPage.tsx`,
-  `ConnectionsPage.tsx`, `ClientsPage.tsx`.
+  `services/insights.rs`, `api/traffic.rs`, `ids/rules.rs`, `ids/tests.rs`. In the frontend, open the
+  one file you need: `src/api/types/<area>.ts`, `pages/<page>/…` parts of the larger pages.
 - Endpoints: grep the path in `backend-rs/src/api/`, not all of `data/openapi.json`.
 - Skip `node_modules`, `target`, `dist`, lockfiles, `playwright-report`, `test-results`.
 - Don't re-read a file you just edited, and don't start a subagent to find one symbol.

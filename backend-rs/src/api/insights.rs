@@ -17,7 +17,7 @@ use crate::api::query::Window;
 use crate::api::{Body, Q, audit};
 use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, no_content, ok};
-use crate::models::{Device, Ts};
+use crate::models::{Device, DeviceType, Ts};
 use crate::polling::insights::{BgpSession, FirewallRule, IpsecPeer, OspfNeighbor, PoePort, Port, PppSession, Queue, WireGuardPeer};
 use crate::services::health;
 use crate::services::insights::{self as ins, AreaRow, Level, THRESHOLDS_KEY, Thresholds};
@@ -46,7 +46,7 @@ async fn device_or_404(ctx: &AppCtx, id: Uuid) -> ApiResult<Device> {
 }
 
 fn is_routeros(d: &Device) -> bool {
-    crate::polling::routeros::can_poll(&d.device_type)
+    d.device_type.is_routeros()
 }
 
 /// Areas collected only for devices added as Router.
@@ -59,7 +59,7 @@ fn meta(d: &Device, area: &str, row: Option<&AreaRow>) -> Value {
     let interval = ins::interval_secs(area);
     let status = if !is_routeros(d) {
         "unsupported"
-    } else if d.device_type == "RouterOsSwitch" && router_only(area) {
+    } else if d.device_type == DeviceType::RouterOsSwitch && router_only(area) {
         "not_collected"
     } else {
         match row {
@@ -144,9 +144,9 @@ pub async fn enrich_devices(ctx: &AppCtx, devices: &mut [DeviceDto]) -> anyhow::
     let issues = ins::issues(&ctx.db, None).await?;
     let now = Utc::now();
     for d in devices.iter_mut() {
-        if !crate::polling::routeros::can_poll(&d.device_type) {
+        let Some(kind) = DeviceType::parse(&d.device_type).filter(|k| k.is_routeros()) else {
             continue;
-        }
+        };
         let rows = by_device.remove(&d.id).unwrap_or_default();
         let fake = |area: &str| -> Option<AreaRow> {
             rows.iter().find(|r| r.area == area).map(|r| AreaRow {
@@ -161,7 +161,7 @@ pub async fn enrich_devices(ctx: &AppCtx, devices: &mut [DeviceDto]) -> anyhow::
                 last_error_message: None,
             })
         };
-        let dev = device_stub(d);
+        let dev = device_stub(d, kind);
         for tab in INSIGHT_TABS {
             let m = tab_meta(&dev, tab, &fake);
             d.areas.insert(tab.to_string(), tab_status(&m).to_string());
@@ -200,7 +200,7 @@ struct AreaRowLite {
 }
 
 /// Enough of a [`Device`] for [`meta`].
-fn device_stub(d: &DeviceDto) -> Device {
+fn device_stub(d: &DeviceDto, device_type: DeviceType) -> Device {
     Device {
         id: d.id,
         name: d.name.clone(),
@@ -208,7 +208,7 @@ fn device_stub(d: &DeviceDto) -> Device {
         port: d.port,
         username: String::new(),
         encrypted_password: String::new(),
-        device_type: d.device_type.clone(),
+        device_type,
         status: d.status.clone(),
         model: None,
         firmware_version: None,

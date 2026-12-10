@@ -17,8 +17,7 @@ use crate::api::insights::enrich_devices;
 use crate::api::{Body, audit};
 use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, created, no_content, ok};
-use crate::models::{DEVICE_COLUMNS, Device, UnifiDevice, parse_device_type};
-use crate::polling::routeros::can_poll as routeros_can_poll;
+use crate::models::{DEVICE_COLUMNS, Device, DeviceType, UnifiDevice};
 use crate::polling::routeros_client::RouterOsClient;
 use crate::polling::routeros_tls::{
     CertificateChanged, TlsFailure, TlsHandshakeFailed, TlsSettings, VERIFY_CA, VERIFY_PINNED, certificate_info, normalize_fingerprint, parse_ca_pem,
@@ -129,7 +128,7 @@ struct DeviceCreateDto {
 }
 
 /// "Pinned" unless "Ca" is asked for; "Ca" needs a parsable CA certificate.
-fn tls_verify_input(mode: Option<&str>, ca: Option<&str>) -> Result<(&'static str, Option<String>), ApiError> {
+pub(crate) fn tls_verify_input(mode: Option<&str>, ca: Option<&str>) -> Result<(&'static str, Option<String>), ApiError> {
     let ca = ca.map(str::trim).filter(|c| !c.is_empty());
     match mode.map(str::trim) {
         None | Some("") => Ok((VERIFY_PINNED, None)),
@@ -145,7 +144,7 @@ fn tls_verify_input(mode: Option<&str>, ca: Option<&str>) -> Result<(&'static st
     }
 }
 
-fn validate_basics(name: &str, host: &str, port: i32) -> Result<(), ApiError> {
+pub(crate) fn validate_basics(name: &str, host: &str, port: i32) -> Result<(), ApiError> {
     if name.trim().is_empty() {
         return Err(field_error("name", "Enter a name."));
     }
@@ -158,7 +157,7 @@ fn validate_basics(name: &str, host: &str, port: i32) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn expected_fingerprint(v: Option<&str>) -> Result<Option<String>, ApiError> {
+pub(crate) fn expected_fingerprint(v: Option<&str>) -> Result<Option<String>, ApiError> {
     match v.map(normalize_fingerprint).filter(|f| !f.is_empty()) {
         Some(f) if f.len() == 64 => Ok(Some(f)),
         Some(_) => Err(field_error("expectedFingerprint", "A SHA-256 fingerprint has 64 hex digits.")),
@@ -166,17 +165,17 @@ fn expected_fingerprint(v: Option<&str>) -> Result<Option<String>, ApiError> {
     }
 }
 
-fn trimmed(v: Option<String>) -> Option<String> {
+pub(crate) fn trimmed(v: Option<String>) -> Option<String> {
     v.filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string())
 }
 
 async fn create(State(ctx): State<AppCtx>, Admin(user): Admin, Body(dto): Body<DeviceCreateDto>) -> ApiResult<Response> {
-    let Some(dt) = parse_device_type(&dto.device_type) else {
+    let Some(dt) = DeviceType::parse(&dto.device_type) else {
         return Err(field_error("deviceType", &format!("Invalid device type: {}", dto.device_type)));
     };
     validate_basics(&dto.name, &dto.host, dto.port)?;
     let (verify_mode, ca) = tls_verify_input(dto.tls_verify_mode.as_deref(), dto.tls_ca_certificate.as_deref())?;
-    let use_tls = dto.use_tls && routeros_can_poll(dt);
+    let use_tls = dto.use_tls && dt.is_routeros();
     let pin = if use_tls && verify_mode == VERIFY_PINNED { expected_fingerprint(dto.expected_fingerprint.as_deref())? } else { None };
     let now = Utc::now();
     let d = Device {
@@ -186,7 +185,7 @@ async fn create(State(ctx): State<AppCtx>, Admin(user): Admin, Body(dto): Body<D
         port: dto.port,
         username: dto.username,
         encrypted_password: ctx.creds.protect(&dto.password),
-        device_type: dt.into(),
+        device_type: dt,
         status: "Pending".into(),
         model: None,
         firmware_version: None,
@@ -226,7 +225,7 @@ async fn create(State(ctx): State<AppCtx>, Admin(user): Admin, Body(dto): Body<D
     .bind(d.port)
     .bind(&d.username)
     .bind(&d.encrypted_password)
-    .bind(&d.device_type)
+    .bind(d.device_type.as_str())
     .bind(&d.status)
     .bind(d.polling_interval_seconds)
     .bind(d.created_at)
@@ -268,7 +267,7 @@ async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uu
     let Some(mut d) = load_device(&ctx, id).await? else { return Err(ApiError::NotFound) };
     let before = (d.host.clone(), d.port, d.username.clone(), d.encrypted_password.clone(), TlsSettings::for_device(&d));
     if dto.use_tls.is_some() || dto.tls_verify_mode.is_some() || dto.tls_ca_certificate.is_some() {
-        let use_tls = dto.use_tls.unwrap_or(d.use_tls) && routeros_can_poll(&d.device_type);
+        let use_tls = dto.use_tls.unwrap_or(d.use_tls) && d.device_type.is_routeros();
         let mode = dto.tls_verify_mode.as_deref().or(Some(d.tls_verify_mode.as_str()));
         let ca = dto.tls_ca_certificate.as_deref().or(d.tls_ca_certificate.as_deref());
         let (mode, ca) = if use_tls { tls_verify_input(mode, ca)? } else { (VERIFY_PINNED, None) };

@@ -10,7 +10,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::api::Body;
-use crate::api::dto::{DeviceDto, WanInfoDto, device_type_order};
+use crate::api::dto::{DeviceDto, WanInfoDto};
+use crate::models::DeviceType;
 use crate::auth::{Principal, Viewer};
 use crate::error::{ApiResult, no_content, ok};
 use crate::models::{DEVICE_COLUMNS, Device, UnifiDevice, WanInfo, map_unifi_state};
@@ -70,7 +71,7 @@ pub fn unifi_device_dto(d: &UnifiDevice) -> DeviceDto {
         last_error_kind: None,
         issues: Default::default(),
         insights_state: "unsupported".into(),
-        areas: crate::api::dto::default_areas("UniFi"),
+        areas: crate::api::dto::default_areas(None),
         area_counts: Default::default(),
         area_updated_at: Default::default(),
     }
@@ -85,7 +86,7 @@ async fn get_dashboard(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Respo
     .await?;
     let alert_count = devices.iter().filter(|d| d.status == "Error" || d.status == "Offline").count();
     let mut wan_info = None;
-    if let Some(router) = devices.iter().find(|d| d.device_type == "RouterOsRouter") {
+    if let Some(router) = devices.iter().find(|d| d.device_type == DeviceType::RouterOsRouter) {
         wan_info = sqlx::query_as::<_, WanInfo>(r#"SELECT * FROM "WanInfos" WHERE "DeviceId" = $1 LIMIT 1"#)
             .bind(router.id)
             .fetch_optional(&ctx.db)
@@ -93,7 +94,7 @@ async fn get_dashboard(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Respo
             .map(WanInfoDto::from);
     }
     let mut sorted: Vec<&Device> = devices.iter().collect();
-    sorted.sort_by(|a, b| device_type_order(&a.device_type).cmp(&device_type_order(&b.device_type)).then(a.name.cmp(&b.name)));
+    sorted.sort_by(|a, b| a.device_type.sort_rank().cmp(&b.device_type.sort_rank()).then(a.name.cmp(&b.name)));
     let mut all: Vec<DeviceDto> = sorted.into_iter().map(DeviceDto::from).collect();
 
     let unifi = sqlx::query_as::<_, UnifiDevice>(r#"SELECT * FROM "UnifiDevices""#).fetch_all(&ctx.db).await?;

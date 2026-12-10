@@ -52,8 +52,8 @@ pub const IDS: Retention = Retention {
     default_days: 90,
     target: Some(PurgeTarget { table: "IdsIncidents", column: "LastSeenAt", condition: r#""ResolvedAt" IS NOT NULL"# }),
 };
-/// Follows the device events setting: incidents are the same history, seen as whole problems.
-pub const INCIDENTS: Retention = Retention {
+/// Follows the device events setting: problems are the same history, seen as whole problems.
+pub const PROBLEMS: Retention = Retention {
     key: "retention.deviceEvents.days",
     default_days: 90,
     target: Some(PurgeTarget { table: "Incidents", column: "ResolvedAt", condition: "" }),
@@ -68,7 +68,15 @@ pub const ICON_CACHE: Retention = Retention { key: "retention.iconCache.days", d
 const HYPERTABLES: [&Retention; 7] = [&TRAFFIC, &DEVICE_METRICS, &DEVICE_HEALTH, &PORT_STATS, &COUNTERS, &LATENCY, &DNS_QUERIES];
 /// Purged row by row every hour.
 const HOURLY: [&Retention; 9] =
-    [&GEO_TRAFFIC, &ARP_ENTRIES, &CLIENT_SESSIONS, &WATCHDOG_CHECKS, &WATCHDOG_EVENTS, &IDS, &DEVICE_EVENTS, &INCIDENTS, &CONFIG_CHANGES];
+    [&GEO_TRAFFIC, &ARP_ENTRIES, &CLIENT_SESSIONS, &WATCHDOG_CHECKS, &WATCHDOG_EVENTS, &IDS, &DEVICE_EVENTS, &PROBLEMS, &CONFIG_CHANGES];
+
+/// Every retention setting's key, once each (several entries share the device events key).
+pub fn keys() -> Vec<&'static str> {
+    let mut keys: Vec<&'static str> = HYPERTABLES.iter().chain(HOURLY.iter()).chain([&LOGS, &ICON_CACHE].iter()).map(|r| r.key).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
 
 impl Retention {
     /// Configured days from a settings map; missing, unparsable or non-positive values fall back to the default.

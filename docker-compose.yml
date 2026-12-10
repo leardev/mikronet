@@ -39,6 +39,8 @@ services:
       Ids__RulesFile: /data/ids/rules.json
       # The frontend container (on Docker's default bridge range), whose X-Real-IP names the real client
       TRUSTED_PROXIES: "${TRUSTED_PROXIES:-172.16.0.0/12}"
+      # Settings exports leave out device passwords and alert secrets while sign-in is off, unless "true"
+      EXPORT_SECRETS_WITHOUT_SIGN_IN: "${EXPORT_SECRETS_WITHOUT_SIGN_IN:-false}"
     volumes:
       - geoip_data:/data/geoip
       - dpkeys:/data/dpkeys

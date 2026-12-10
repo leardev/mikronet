@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useTableSort } from '../../../hooks/useTableSort';
 import { api, type DeviceDto, type QueueDto } from '../../../api';
 import { Card, FilterChip, SearchInput, SegmentedControl, SkeletonTable, formatDeviceType } from '../../ui';
 import { SortableHeader } from '../../SortableHeader';
@@ -34,8 +35,7 @@ export function QueuesTab({ device }: { device: DeviceDto }) {
   const view: View = viewRaw === 'simple' && simple.length === 0 && tree.length > 0 ? 'tree' : viewRaw;
   const [q, setQ] = useState('');
   const [nearOnly, setNearOnly] = useState(false);
-  const [sortKey, setSortKey] = useState<SortKey>('order');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const { sortKey, sortDir, toggleSort, setSort } = useTableSort<SortKey>('order', 'asc', k => (k === 'name' ? 'asc' : 'desc'));
   const [open, toggle] = useExpanded();
 
   const usage = (x: QueueDto) => Math.max(x.usageDownPct ?? x.usagePct ?? 0, x.usageUpPct ?? 0);
@@ -48,10 +48,6 @@ export function QueuesTab({ device }: { device: DeviceDto }) {
     return [...list].sort((a, b) => compareSortValues(v(a), v(b), sortDir));
   }, [view, simple, tree, q, nearOnly, sortKey, sortDir]);
 
-  function toggleSort(k: SortKey) {
-    if (sortKey === k) setSortDir(d => (d === 'asc' ? 'desc' : 'asc'));
-    else { setSortKey(k); setSortDir(k === 'name' ? 'asc' : 'desc'); }
-  }
   const header = (label: string, id: SortKey, className?: string, align?: 'right') => (
     <SortableHeader label={label} sortId={id} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} className={className} align={align} />
   );
@@ -64,7 +60,7 @@ export function QueuesTab({ device }: { device: DeviceDto }) {
     <AreaState meta={data?.meta} copy={areaCopy('queues', formatDeviceType(device.deviceType))} loading={isLoading} error={error} onRetry={() => refetch()} skeleton={<SkeletonTable cols={7} />}>
       <div className={styles.stack}>
         <div className={styles.toolbar}>
-          {options.length > 1 ? <SegmentedControl options={options} value={view} onChange={v => { setView(v); setSortKey('order'); }} aria-label="Queue type" /> : <span className={styles.secondary}>{options[0]?.label}</span>}
+          {options.length > 1 ? <SegmentedControl options={options} value={view} onChange={v => { setView(v); setSort('order'); }} aria-label="Queue type" /> : <span className={styles.secondary}>{options[0]?.label}</span>}
           <FilterChip active={nearOnly} onClick={() => setNearOnly(v => !v)}>Near limit (≥ 90 %)</FilterChip>
           <span className={styles.toolbarEnd}>
             <SearchInput value={q} onChange={setQ} placeholder="Search queues…" aria-label="Search queues" />
