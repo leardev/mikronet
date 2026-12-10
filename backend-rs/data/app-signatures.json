@@ -724,10 +724,24 @@
       ]
     },
     {
+      "app": "Microsoft 365",
+      "domains": [
+        "onecdn.static.microsoft"
+      ],
+      "asDomains": [
+        "akamai.com",
+        "akamaized.net",
+        "cloudflare.com",
+        "cloudflare.net",
+        "fastly.com"
+      ]
+    },
+    {
       "app": "Windows Update",
       "hostContains": [
         "windowsupdate",
-        "delivery.mp.microsoft"
+        "delivery.mp.microsoft",
+        "dsp.mp.microsoft"
       ],
       "asDomains": [
         "microsoft.com",
@@ -2463,13 +2477,16 @@
       "office365.com",
       "officecdnmac.microsoft.com",
       "office.net",
-      "cloud.microsoft"
+      "cloud.microsoft",
+      "onecdn.static.microsoft"
     ],
     "OneDrive / SharePoint": [
       "onedrive.com",
       "onedrive.live.com",
       "sharepoint.com",
-      "sharepointonline.com"
+      "sharepointonline.com",
+      "spo-msedge.net",
+      "oneclient.sfx.ms"
     ],
     "Outlook": [
       "outlook.com",
@@ -2497,6 +2514,7 @@
       "update.microsoft.com",
       "wustat.windows.com",
       "delivery.mp.microsoft.com",
+      "dsp.mp.microsoft.com",
       "*qwilted-cds.cqloud.com"
     ],
     "Microsoft Copilot": [
@@ -2777,7 +2795,10 @@
       "msftauth.net",
       "msecnd.net",
       "trafficmanager.net",
-      "azurefd.net"
+      "azurefd.net",
+      "microsoft.com",
+      "microsoftonline.com",
+      "msidentity.com"
     ],
     "New Relic": [
       "newrelic.com",
@@ -3347,6 +3368,17 @@
     ],
     "RoboForm": [
       "roboform.com"
+    ],
+    "Algolia": [
+      "algolia.net",
+      "algolia.com",
+      "algolianet.com"
+    ],
+    "DuckDuckGo": [
+      "duckduckgo.com"
+    ],
+    "Flathub": [
+      "flathub.org"
     ]
   },
   "_asDomains": "Shorthand for exact matches on the IPinfo 'as_domain' field -> application name.",
@@ -4055,7 +4087,10 @@
     "RoboForm": "roboform.com",
     "FinTS / HBCI Banking": "hbci-zka.de",
     "Synology Surveillance Station": "synology.com",
-    "MS-RPC": "microsoft.com"
+    "MS-RPC": "microsoft.com",
+    "Algolia": "algolia.com",
+    "DuckDuckGo": "duckduckgo.com",
+    "Flathub": "flathub.org"
   },
   "vendorDomains": {
     "_comment": "Keyword (lowercase substring match) → domain for MAC vendor favicon lookup. Checked in order; first match wins.",

@@ -311,7 +311,7 @@ fn invalid_signature_file_is_rejected() {
 fn real_world_samples() {
     #[rustfmt::skip]
     type Sample<'a> = (&'a str, i32, Option<&'a str>, Option<&'a str>, Option<&'a str>, &'a str);
-    let cases: [Sample; 59] = [
+    let cases: [Sample; 66] = [
         // Streaming served from the provider's own ASN and from ISP/CDN caches
         ("TCP", 443, Some("NETFLIX-ASN"), Some("netflix.com"), Some("ipv4-c001.fra001.ix.nflxvideo.net"), "Netflix"),
         ("UDP", 443, Some("GOOGLE"), Some("google.com"), Some("rr1---sn-4g5e6nez.googlevideo.com"), "YouTube"),
@@ -386,6 +386,15 @@ fn real_world_samples() {
         ("TCP", 443, Some("Microsoft Corporation"), Some("microsoft.com"), Some("zne1-ib.adnxs.com"), "Xandr (Microsoft Advertising)"),
         ("TCP", 443, Some("Amazon.com, Inc."), Some("amazonaws.com"), Some("v2.homeconnectegw.com"), "Home Connect"),
         ("TCP", 443, Some("Cloudflare, Inc."), Some("cloudflare.com"), Some("eventtracking-eu1.hubapi.com"), "HubSpot"),
+        // From a packet capture: SNI names that fell back to the hosting ASN or a bare port
+        ("TCP", 443, Some("Microsoft Corporation"), Some("microsoft.com"), Some("dual-spo-0005.spo-msedge.net"), "OneDrive / SharePoint"),
+        // the broad microsoft.com pattern must not hide a sub-service's longer one when the ASN gives no help
+        ("TCP", 443, Some("Deutsche Glasfaser Wholesale GmbH"), None, Some("sls.update.microsoft.com"), "Windows Update"),
+        ("TCP", 443, Some("Cloudflare, Inc."), Some("cloudflare.com"), Some("res.public.onecdn.static.microsoft"), "Microsoft 365"),
+        ("TCP", 443, Some("Akamai Technologies, Inc."), Some("akamai.com"), Some("kv501.prod.do.dsp.mp.microsoft.com"), "Windows Update"),
+        ("TCP", 443, Some("Microsoft Corporation"), Some("microsoft.com"), Some("icons.duckduckgo.com"), "DuckDuckGo"),
+        ("TCP", 443, Some("Leaseweb USA, Inc."), None, Some("avcvysejs1-dsn.algolia.net"), "Algolia"),
+        ("TCP", 443, Some("Fastly, Inc."), Some("fastly.com"), Some("dl.flathub.org"), "Flathub"),
     ];
     let mut failures = vec![];
     for (proto, port, as_name, as_domain, host, expected) in cases {
@@ -591,6 +600,11 @@ fn queried_name_with_a_signature_beats_the_cname_target() {
         ("TCP", 443, "Microsoft Corporation", "microsoft.com", "teams.microsoft.com", "s-0005.dual-s-msedge.net", "Microsoft Teams", "teams.microsoft.com"),
         ("TCP", 443, "Amazon.com, Inc.", "amazon.com", "registry-1.docker.io", "ec2-3-94-224-37.compute-1.amazonaws.com", "Docker Hub", "registry-1.docker.io"),
         ("TCP", 443, "Fastly, Inc.", "fastly.com", "formulae.brew.sh", "homebrew.github.io", "Homebrew", "formulae.brew.sh"),
+        // Entra ID / Graph resolve through Akamai's DNS (akadns.net) but are Microsoft's own service
+        ("TCP", 443, "Microsoft Corporation", "microsoft.com", "login.microsoftonline.com", "www.tm.a.prd.aadg.akadns.net", "Microsoft / Azure", "login.microsoftonline.com"),
+        ("TCP", 443, "Microsoft Corporation", "microsoft.com", "graph.microsoft.com", "www.tm.prd.ags.akadns.net", "Microsoft / Azure", "graph.microsoft.com"),
+        ("TCP", 443, "Akamai Technologies, Inc.", "akamai.com", "kv501.prod.do.dsp.mp.microsoft.com", "e10370.d.akamaiedge.net", "Windows Update", "kv501.prod.do.dsp.mp.microsoft.com"),
+        ("TCP", 443, "Deutsche Glasfaser Wholesale GmbH", "", "oneclient.sfx.ms", "a124.dscd.akamai.net", "OneDrive / SharePoint", "oneclient.sfx.ms"),
         // no signature for the queried name: the target decides, exactly as before
         ("UDP", 5102, "", "", "gw.example.test", "router1.sn.mynetname.net", "UDP/5102", "router1.sn.mynetname.net"),
         ("TCP", 443, "Fastly, Inc.", "fastly.com", "www.schemastore.org", "schemastore.github.io", "GitHub", "schemastore.github.io"),
