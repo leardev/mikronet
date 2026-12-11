@@ -9,6 +9,7 @@ import { Button, Card, EmptyState, IconButton, Input, Modal, SegmentedControl, S
 import { formatDateTime } from './device/deviceInsights';
 import { useTick } from './device/shared';
 import styles from './Maintenance.module.css';
+import { DocsLink } from './DocsLink';
 
 type Phase = 'active' | 'planned' | 'over';
 
@@ -60,7 +61,7 @@ export function MaintenanceCard() {
     : w.deviceIds.map(id => devices?.find(d => d.id === id)?.name ?? 'Deleted device').join(', ');
 
   return (
-    <Card title="Maintenance Windows" actions={<Button size="small" onClick={() => setPlanning('new')}><MdiIcon path={mdiPlus} size={14} /> Plan maintenance</Button>}>
+    <Card title="Maintenance Windows" actions={<><DocsLink page="alerts.md#maintenance-windows" topic="maintenance windows" /><Button size="small" onClick={() => setPlanning('new')}><MdiIcon path={mdiPlus} size={14} /> Plan maintenance</Button></>}>
       <p className={styles.hint}>
         Device alerts stay quiet during planned work. A problem that is still there when the window ends alerts then. Security and certificate alerts are never silenced.
       </p>

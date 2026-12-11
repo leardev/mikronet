@@ -313,7 +313,7 @@ impl ServerCertVerifier for RecordingVerifier {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -348,7 +348,7 @@ mod tests {
     }
 
     /// A CA and a leaf certificate for 127.0.0.1 signed by it, as (ca_pem, leaf_der, leaf_key_der).
-    fn ca_and_leaf() -> (String, Vec<u8>, Vec<u8>) {
+    pub(crate) fn ca_and_leaf() -> (String, Vec<u8>, Vec<u8>) {
         use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
         let ca_key = KeyPair::generate().unwrap();
         let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
@@ -360,18 +360,22 @@ mod tests {
         (ca.pem(), leaf.der().to_vec(), leaf_key.serialize_der())
     }
 
-    /// TLS server answering every API sentence with `!done`; returns its port.
-    async fn tls_router(cert: Vec<u8>, key: Vec<u8>) -> u16 {
+    /// A TLS acceptor with this certificate and a listener on a free local port.
+    pub(crate) async fn tls_listener(cert: Vec<u8>, key: Vec<u8>) -> (tokio::net::TcpListener, tokio_rustls::TlsAcceptor) {
         use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let config = rustls::ServerConfig::builder_with_provider(provider())
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()
             .with_single_cert(vec![CertificateDer::from(cert)], PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)))
             .unwrap();
-        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        (tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), tokio_rustls::TlsAcceptor::from(Arc::new(config)))
+    }
+
+    /// TLS server answering every API sentence with `!done`; returns its port.
+    async fn tls_router(cert: Vec<u8>, key: Vec<u8>) -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (listener, acceptor) = tls_listener(cert, key).await;
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move {
             loop {

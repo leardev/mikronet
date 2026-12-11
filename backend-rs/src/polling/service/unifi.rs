@@ -14,17 +14,17 @@ impl PollingService {
         }
         if let Err(e) = Self::poll_unifi_inner(ctx, &cfg).await {
             tracing::warn!("UniFi polling failed: {e:#}");
-            let _ = sqlx::query(r#"UPDATE "UnifiConfigs" SET "ConnectionStatus" = 'Error' WHERE "Id" = $1"#).bind(cfg.id).execute(&ctx.db).await;
+            let status = crate::services::unifi_api::error_status(&e);
+            let _ = sqlx::query(r#"UPDATE "UnifiConfigs" SET "ConnectionStatus" = $2 WHERE "Id" = $1"#).bind(cfg.id).bind(status).execute(&ctx.db).await;
         }
     }
 
     async fn poll_unifi_inner(ctx: &AppCtx, cfg: &crate::models::UnifiConfig) -> anyhow::Result<()> {
-        let api = &ctx.ext.unifi;
         let key = ctx.creds.unprotect(&cfg.encrypted_api_key);
         let site = cfg.site_name.clone().unwrap_or_default();
-        let trust = cfg.trust_self_signed_cert;
-        let host = &cfg.api_host;
-        let devices = api.devices(host, &key, &site, trust).await?;
+        let api = ctx.ext.unifi.connect(&cfg.api_host, &key, &crate::services::unifi_api::UnifiTls::for_config(cfg))?;
+        let devices = api.devices(&site).await?;
+        crate::services::unifi_api::pin_first_certificate(&ctx.db, cfg.id, &api).await?;
         let mut dev_rows = vec![];
         for d in &devices {
             let dtype = d.features.as_ref().filter(|f| !f.is_empty()).map(|f| {
@@ -40,22 +40,22 @@ impl PollingService {
             });
             let mut uptime = None;
             if let Some(id) = &d.id
-                && let Ok(Some(s)) = api.device_stats(host, &key, &site, id, trust).await
+                && let Ok(Some(s)) = api.device_stats(&site, id).await
             {
                 uptime = s.uptime_sec;
             }
             dev_rows.push((d.clone(), dtype, uptime));
         }
-        let api_clients = api.clients(host, &key, &site, trust).await?;
+        let api_clients = api.clients(&site).await?;
         let mut details = vec![];
         for c in &api_clients {
             let d = match &c.id {
-                Some(id) => api.client_detail(host, &key, &site, id, trust).await.ok().flatten(),
+                Some(id) => api.client_detail(&site, id).await.ok().flatten(),
                 None => None,
             };
             details.push(d);
         }
-        let networks = api.networks(host, &key, &site, trust).await?;
+        let networks = api.networks(&site).await?;
 
         let now = Utc::now();
         let mut tx = ctx.db.begin().await?;

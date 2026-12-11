@@ -3558,6 +3558,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Invalid host or label, or the host is already monitored"
           }
         }
       }
@@ -5317,26 +5320,17 @@
             "content": {
               "text/plain": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/UnifiSiteDto"
-                  }
+                  "$ref": "#/components/schemas/UnifiSitesDto"
                 }
               },
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/UnifiSiteDto"
-                  }
+                  "$ref": "#/components/schemas/UnifiSitesDto"
                 }
               },
               "text/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/UnifiSiteDto"
-                  }
+                  "$ref": "#/components/schemas/UnifiSitesDto"
                 }
               }
             }
@@ -5353,18 +5347,27 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "apiHost",
-                  "apiKey"
+                  "apiHost"
                 ],
                 "properties": {
                   "apiHost": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "The console's https:// base URL, e.g. https://192.168.1.1"
                   },
                   "apiKey": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Empty: the saved key, if apiHost is the saved console's address"
                   },
                   "trustSelfSignedCert": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "description": "Pin the console's self-signed certificate instead of checking it against trusted CAs"
+                  },
+                  "tlsFingerprint": {
+                    "type": [
+                      "null",
+                      "string"
+                    ],
+                    "description": "Certificate (SHA-256 hex) to expect. Without one, a new key is sent and the presented certificate returned; the saved key is withheld and only the certificate is returned"
                   }
                 }
               }
@@ -5378,26 +5381,17 @@
             "content": {
               "text/plain": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/UnifiSiteDto"
-                  }
+                  "$ref": "#/components/schemas/UnifiSitesDto"
                 }
               },
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/UnifiSiteDto"
-                  }
+                  "$ref": "#/components/schemas/UnifiSitesDto"
                 }
               },
               "text/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/UnifiSiteDto"
-                  }
+                  "$ref": "#/components/schemas/UnifiSitesDto"
                 }
               }
             }
@@ -10697,17 +10691,17 @@
       },
       "MonitoredHostCreateDto": {
         "required": [
-          "label",
-          "host",
-          "sortOrder"
+          "host"
         ],
         "type": "object",
         "properties": {
           "label": {
-            "type": "string"
+            "type": "string",
+            "description": "Defaults to the host"
           },
           "host": {
-            "type": "string"
+            "type": "string",
+            "description": "IPv4 or IPv6 address, or a host name"
           },
           "sortOrder": {
             "pattern": "^-?(?:0|[1-9]\\d*)$",
@@ -10715,7 +10709,8 @@
               "integer",
               "string"
             ],
-            "format": "int32"
+            "format": "int32",
+            "description": "0 or missing: after the last target"
           }
         }
       },
@@ -12179,7 +12174,8 @@
         "type": "object",
         "properties": {
           "apiHost": {
-            "type": "string"
+            "type": "string",
+            "description": "The console's https:// base URL, e.g. https://192.168.1.1"
           },
           "apiKey": {
             "type": "string"
@@ -12202,6 +12198,13 @@
           "trustSelfSignedCert": {
             "type": "boolean",
             "default": false
+          },
+          "tlsFingerprint": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Pinned certificate, SHA-256 as hex (separators allowed)"
           }
         }
       },
@@ -12215,7 +12218,8 @@
           "connectionStatus",
           "trustSelfSignedCert",
           "createdAt",
-          "lastPolledAt"
+          "lastPolledAt",
+          "tlsFingerprint"
         ],
         "type": "object",
         "properties": {
@@ -12244,7 +12248,8 @@
             "format": "int32"
           },
           "connectionStatus": {
-            "type": "string"
+            "type": "string",
+            "description": "Pending, Connected, Error or CertificateChanged"
           },
           "trustSelfSignedCert": {
             "type": "boolean"
@@ -12259,6 +12264,13 @@
               "string"
             ],
             "format": "date-time"
+          },
+          "tlsFingerprint": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Pinned certificate (SHA-256 hex) while trustSelfSignedCert is on"
           }
         }
       },
@@ -12277,7 +12289,8 @@
             "type": [
               "null",
               "string"
-            ]
+            ],
+            "description": "The console's https:// base URL, e.g. https://192.168.1.1"
           },
           "apiKey": {
             "type": [
@@ -12311,6 +12324,18 @@
               "null",
               "boolean"
             ]
+          },
+          "tlsFingerprint": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Pinned certificate, SHA-256 as hex (separators allowed)"
+          },
+          "forgetPin": {
+            "type": "boolean",
+            "default": false,
+            "description": "Forget the pinned certificate. Needs the new one in `tlsFingerprint`: the saved key is never sent under trust on first use"
           }
         }
       },
@@ -13157,6 +13182,33 @@
           }
         },
         "additionalProperties": false
+      },
+      "UnifiSitesDto": {
+        "required": [
+          "sites",
+          "certificateFingerprint",
+          "certificateUnconfirmed"
+        ],
+        "type": "object",
+        "properties": {
+          "sites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnifiSiteDto"
+            }
+          },
+          "certificateFingerprint": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "SHA-256 (hex) of the certificate the console presented, when its self-signed certificate is pinned"
+          },
+          "certificateUnconfirmed": {
+            "type": "boolean",
+            "description": "True when the saved API key was withheld because no certificate was expected: `sites` is empty. Compare the fingerprint, then ask again with it as `tlsFingerprint`"
+          }
+        }
       }
     }
   },

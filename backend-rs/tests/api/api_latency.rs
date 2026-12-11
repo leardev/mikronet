@@ -86,3 +86,39 @@ async fn delete_host() {
     let left: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "MonitoredHosts" WHERE "Id" = $1"#).bind(id).fetch_one(&app.db).await.unwrap();
     assert_eq!(left, 0);
 }
+
+#[tokio::test]
+async fn adding_a_target_validates_and_appends_it() {
+    let app = TestApp::new().await;
+    let r = app.post("/api/v1/latency/hosts", json!({ "host": " DNS.Quad9.net. " })).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.text());
+    let created = r.json();
+    // Normalized, labelled with the host, placed after the seeded targets
+    assert_eq!(created["host"], "dns.quad9.net");
+    assert_eq!(created["label"], "dns.quad9.net");
+    assert_eq!(created["sortOrder"], 4);
+    let v6 = app.post("/api/v1/latency/hosts", json!({ "label": "Quad9 v6", "host": "2620:fe::fe" })).await.json();
+    assert_eq!((v6["label"].as_str(), v6["sortOrder"].as_i64()), (Some("Quad9 v6"), Some(5)));
+
+    for bad in ["", "bad host", "-x.example", "a..b", "http://x.example"] {
+        let r = app.post("/api/v1/latency/hosts", json!({ "host": bad })).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+        assert_eq!(r.json()["field"], "host", "{bad}");
+    }
+    let long = app.post("/api/v1/latency/hosts", json!({ "label": "x".repeat(201), "host": "9.9.9.9" })).await;
+    assert_eq!(long.json()["field"], "label");
+
+    let dup = app.post("/api/v1/latency/hosts", json!({ "host": "8.8.8.8" })).await;
+    assert_eq!(dup.status, StatusCode::BAD_REQUEST);
+    assert_eq!(dup.json()["message"], "This target is already monitored.");
+}
+
+#[tokio::test]
+async fn targets_can_be_deleted() {
+    let app = TestApp::new().await;
+    let id = app.post("/api/v1/latency/hosts", json!({ "host": "9.9.9.9" })).await.json()["id"].as_str().unwrap().to_string();
+    assert_eq!(app.delete(&format!("/api/v1/latency/hosts/{id}")).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(app.delete(&format!("/api/v1/latency/hosts/{id}")).await.status, StatusCode::NOT_FOUND);
+    let hosts = app.get("/api/v1/latency/hosts").await.ok();
+    assert!(hosts.as_array().unwrap().iter().all(|h| h["host"] != "9.9.9.9"));
+}

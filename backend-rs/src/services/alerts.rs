@@ -423,7 +423,39 @@ impl AlertService {
     }
 }
 
-/// Sends a mail with the alert.smtp.* settings (STARTTLS when alert.smtp.ssl is true).
+/// How the connection to the SMTP server is encrypted (`alert.smtp.encryption`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SmtpEncryption {
+    /// Upgrade a plain connection with STARTTLS (usually port 587); fails if the server can't.
+    StartTls,
+    /// TLS from the first byte (usually port 465).
+    Tls,
+    /// No encryption: mail and password travel in plain text.
+    None,
+}
+
+/// The encryption and port from the settings. Before `alert.smtp.encryption` existed, `alert.smtp.ssl`
+/// chose between STARTTLS ("true", the default) and none; an empty port means the encryption's usual one.
+pub fn smtp_connection(s: &HashMap<String, String>) -> anyhow::Result<(SmtpEncryption, u16)> {
+    let encryption = match s.get("alert.smtp.encryption").map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("tls") => SmtpEncryption::Tls,
+        Some("none") => SmtpEncryption::None,
+        Some("starttls") => SmtpEncryption::StartTls,
+        Some("") | None => match s.get("alert.smtp.ssl").map(String::as_str) {
+            Some("false") => SmtpEncryption::None,
+            _ => SmtpEncryption::StartTls,
+        },
+        Some(other) => return Err(permanent(format!("Unknown SMTP encryption '{other}'"))),
+    };
+    let port = match s.get("alert.smtp.port").map(|p| p.trim()).filter(|p| !p.is_empty()) {
+        Some(p) => p.parse().map_err(|_| permanent("invalid SMTP port"))?,
+        None if encryption == SmtpEncryption::Tls => 465,
+        None => 587,
+    };
+    Ok((encryption, port))
+}
+
+/// Sends a mail with the alert.smtp.* settings.
 pub async fn send_mail(
     s: &HashMap<String, String>,
     host: &str,
@@ -437,10 +469,10 @@ pub async fn send_mail(
     use lettre::transport::smtp::authentication::Credentials;
     use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
-    let port: u16 = s.get("alert.smtp.port").map(String::as_str).unwrap_or("587").parse().map_err(|_| permanent("invalid SMTP port"))?;
+    let (encryption, port) = smtp_connection(s)?;
     let username = s.get("alert.smtp.username").cloned().unwrap_or_default();
     let password = s.get("alert.smtp.password").cloned().unwrap_or_default();
-    let ssl = s.get("alert.smtp.ssl").map(String::as_str).unwrap_or("true") == "true";
+
     let mut b = Message::builder().from(from.parse().map_err(|e| permanent(format!("Invalid sender address: {e}")))?).subject(subject);
     for r in to.split([',', ';']).map(str::trim).filter(|r| !r.is_empty()) {
         b = b.to(r.parse().map_err(|e| permanent(format!("Invalid recipient address {r}: {e}")))?);
@@ -448,10 +480,11 @@ pub async fn send_mail(
     let msg = b
         .header(if html { ContentType::TEXT_HTML } else { ContentType::TEXT_PLAIN })
         .body(body.to_string())?;
-    let mut t = if ssl {
-        AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host)?
-    } else {
-        AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host)
+
+    let mut t = match encryption {
+        SmtpEncryption::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host)?,
+        SmtpEncryption::Tls => AsyncSmtpTransport::<Tokio1Executor>::relay(host)?,
+        SmtpEncryption::None => AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host),
     }
     .port(port)
     .timeout(Some(Duration::from_secs(100)));
@@ -548,5 +581,37 @@ mod tests {
         // The level is in ms
         assert_eq!(of("HighLatency", "latency:1", Some(250.0)), "warning");
         assert_eq!(of("NewClient", "client:1", None), "info");
+    }
+}
+
+#[cfg(test)]
+mod smtp_tests {
+    use super::*;
+
+    fn conn(pairs: &[(&str, &str)]) -> anyhow::Result<(SmtpEncryption, u16)> {
+        smtp_connection(&pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
+    }
+
+    #[test]
+    fn encryption_and_default_ports() {
+        assert_eq!(conn(&[]).unwrap(), (SmtpEncryption::StartTls, 587));
+        assert_eq!(conn(&[("alert.smtp.encryption", "tls")]).unwrap(), (SmtpEncryption::Tls, 465));
+        assert_eq!(conn(&[("alert.smtp.encryption", "none"), ("alert.smtp.port", "25")]).unwrap(), (SmtpEncryption::None, 25));
+        assert_eq!(conn(&[("alert.smtp.encryption", "STARTTLS"), ("alert.smtp.port", "2525")]).unwrap(), (SmtpEncryption::StartTls, 2525));
+    }
+
+    #[test]
+    fn older_ssl_setting_still_applies() {
+        assert_eq!(conn(&[("alert.smtp.ssl", "false")]).unwrap(), (SmtpEncryption::None, 587));
+        assert_eq!(conn(&[("alert.smtp.ssl", "true")]).unwrap(), (SmtpEncryption::StartTls, 587));
+        // The new setting wins over the old one
+        assert_eq!(conn(&[("alert.smtp.ssl", "false"), ("alert.smtp.encryption", "tls")]).unwrap().0, SmtpEncryption::Tls);
+    }
+
+    #[test]
+    fn a_cleared_port_falls_back_and_garbage_is_refused() {
+        assert_eq!(conn(&[("alert.smtp.port", "  ")]).unwrap().1, 587);
+        assert!(conn(&[("alert.smtp.port", "abc")]).is_err());
+        assert!(conn(&[("alert.smtp.encryption", "ssl3")]).is_err());
     }
 }

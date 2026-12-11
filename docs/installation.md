@@ -1,9 +1,128 @@
 # Installation
 
 MikroNet runs as three containers: the web UI (nginx), the backend (Rust) and TimescaleDB. All you
-need is Docker with Docker Compose.
+need is Docker. Released images are on GitHub's registry:
+`ghcr.io/leardev/mikronet/backend` and `ghcr.io/leardev/mikronet/frontend` (`latest`, or a version
+such as `1.0.0`). The examples below use `latest`; replace it with a version to upgrade only when you
+choose to.
 
-## 1. Get the code and create `.env`
+## Quick start
+
+### With Docker Compose
+
+Create a folder with this `docker-compose.yml`:
+
+```yaml
+services:
+  postgres:
+    image: timescale/timescaledb:latest-pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mikrotik_network
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  backend:
+    image: ghcr.io/leardev/mikronet/backend:latest
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=mikrotik_network;Username=postgres;Password=${POSTGRES_PASSWORD}"
+      GeoIp__Token: ${IPINFO_TOKEN:-}
+      DPAPI_KEYS_PATH: /data/dpkeys
+      Ids__RulesFile: /data/ids/rules.json
+      TRUSTED_PROXIES: 172.16.0.0/12
+    ports:
+      - "5354:5353/udp"   # DNS syslog from your router (optional)
+    volumes:
+      - dpkeys:/data/dpkeys
+      - geoip_data:/data/geoip
+      - ids_rules:/data/ids
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    image: ghcr.io/leardev/mikronet/frontend:latest
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
+  dpkeys:
+  geoip_data:
+  ids_rules:
+```
+
+Next to it, create a `.env` with a random database password, then start it:
+
+```bash
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
+chmod 600 .env
+docker compose up -d
+```
+
+Add `IPINFO_TOKEN=<your token>` to `.env` for the world map (see [GeoIP](geoip.md)).
+
+### With docker run
+
+The same three containers, without Compose. The UI container expects the backend under the name
+`backend`, so all three share a network:
+
+```bash
+docker network create mikronet
+(umask 077; openssl rand -hex 24 > mikronet-db-password)   # keep this file: upgrades need it
+PW=$(cat mikronet-db-password)
+
+docker run -d --name mikronet-postgres --network mikronet --restart unless-stopped \
+  -e POSTGRES_DB=mikrotik_network -e POSTGRES_PASSWORD="$PW" \
+  -v mikronet_pgdata:/var/lib/postgresql \
+  timescale/timescaledb:latest-pg18
+
+docker run -d --name mikronet-backend --network mikronet --network-alias backend --restart unless-stopped \
+  --security-opt no-new-privileges:true \
+  -e ConnectionStrings__DefaultConnection="Host=mikronet-postgres;Port=5432;Database=mikrotik_network;Username=postgres;Password=$PW" \
+  -e DPAPI_KEYS_PATH=/data/dpkeys -e Ids__RulesFile=/data/ids/rules.json -e TRUSTED_PROXIES=172.16.0.0/12 \
+  -v mikronet_dpkeys:/data/dpkeys -v mikronet_geoip:/data/geoip -v mikronet_ids:/data/ids \
+  -p 5354:5353/udp \
+  ghcr.io/leardev/mikronet/backend:latest
+
+docker run -d --name mikronet-frontend --network mikronet --restart unless-stopped \
+  --security-opt no-new-privileges:true -p 8080:80 \
+  ghcr.io/leardev/mikronet/frontend:latest
+```
+
+The backend restarts by itself until the database accepts connections. Add
+`-e GeoIp__Token=<your token>` to the backend for the world map.
+
+### Then
+
+Open `http://<server>:8080`. The backend creates the database schema on its first start.
+
+> **Until you turn on sign-in, everyone who can reach port 8080 is an administrator.** Set up
+> [authentication](authentication.md) before you expose MikroNet beyond a trusted network, and put
+> it behind [HTTPS](#https-and-reverse-proxies).
+
+Next step: [add your devices](devices.md). The rest of this page covers building from source, every
+setting, the volumes to back up and upgrades.
+
+## Install from source
+
+The repository's `docker-compose.yml` builds the images from the code and reads its settings from
+`.env`.
+
+### 1. Get the code and create `.env`
 
 ```bash
 git clone https://github.com/leardev/mikronet.git
@@ -25,7 +144,7 @@ Set at least `POSTGRES_PASSWORD` in `.env`. Everything else has a default.
 | `IPINFO_TOKEN` | empty | Free IPinfo token for the world map and ASN-based classification. See [GeoIP](geoip.md) |
 | `EXPORT_SECRETS_WITHOUT_SIGN_IN` | `false` | Lets settings backups include passwords while sign-in is off. See [Backup](backup-and-export.md#passwords-while-sign-in-is-off) |
 
-## 2. Start it
+### 2. Start it
 
 ```bash
 docker compose up -d --build
@@ -39,11 +158,6 @@ docker compose up -d --build
 | `postgres` | `5432/tcp` (localhost only) | TimescaleDB (PostgreSQL 18) |
 
 Open `http://<server>:8080`. The backend creates and migrates the database schema on startup.
-
-> **Until you turn on sign-in, everyone who can reach port 8080 is an administrator.** Set up
-> [authentication](authentication.md) before you expose MikroNet beyond a trusted network.
-
-Next step: [add your devices](devices.md).
 
 ## HTTPS and reverse proxies
 
@@ -95,12 +209,22 @@ Device passwords and API keys are encrypted at rest (AES-256-CBC with an HMAC) w
 
    A [settings backup](backup-and-export.md) is a good extra: it opens on any installation.
 
-2. Pull and rebuild:
+2. Get the new version. With the released images:
+
+   ```bash
+   docker compose pull
+   docker compose up -d
+   ```
+
+   From source:
 
    ```bash
    git pull
    docker compose up -d --build
    ```
+
+   With `docker run`: `docker pull` both images, then remove and start the backend and frontend
+   containers again with the same commands as above (the volumes keep the data).
 
    Migrations run automatically when the backend starts.
 

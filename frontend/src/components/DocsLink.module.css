@@ -1,0 +1,16 @@
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  margin-inline-end: 8px;
+  align-self: flex-start;
+}
+
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .link {
+    min-height: 44px;
+  }
+}

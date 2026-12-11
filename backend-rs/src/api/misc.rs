@@ -109,16 +109,46 @@ struct HostCreate {
 }
 
 async fn create_host(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<HostCreate>) -> ApiResult<Response> {
+    let host = d.host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if !is_ping_target(&host) {
+        return Err(field_error("host", "Enter an IPv4 or IPv6 address or a host name, like 9.9.9.9 or dns.quad9.net."));
+    }
+    let label = match d.label.trim() {
+        "" => host.clone(),
+        l if l.chars().count() > 200 => return Err(field_error("label", "Use at most 200 characters.")),
+        l => l.to_string(),
+    };
     let id = Uuid::new_v4();
-    sqlx::query(r#"INSERT INTO "MonitoredHosts" ("Id","Label","Host","Enabled","SortOrder") VALUES ($1,$2,$3,true,$4)"#)
-        .bind(id)
-        .bind(&d.label)
-        .bind(&d.host)
-        .bind(d.sort_order)
-        .execute(&ctx.db)
-        .await?;
-    audit(&ctx, &user, "Create", "MonitoredHost", Some(id.to_string()), Some(format!("Created latency target '{}'", d.host))).await?;
-    created(MonitoredHostDto { id, label: d.label, host: d.host, enabled: true, sort_order: d.sort_order, latest_latency_ms: None })
+    // New targets go last unless the caller picked a place
+    let inserted = sqlx::query_scalar::<_, i32>(
+        r#"INSERT INTO "MonitoredHosts" ("Id","Label","Host","Enabled","SortOrder")
+           SELECT $1, $2, $3, true, CASE WHEN $4 > 0 THEN $4 ELSE COALESCE(MAX("SortOrder"), 0) + 1 END FROM "MonitoredHosts"
+           ON CONFLICT ("Host") DO NOTHING RETURNING "SortOrder""#,
+    )
+    .bind(id)
+    .bind(&label)
+    .bind(&host)
+    .bind(d.sort_order)
+    .fetch_optional(&ctx.db)
+    .await?;
+    let Some(sort_order) = inserted else { return Err(field_error("host", "This target is already monitored.")) };
+    audit(&ctx, &user, "Create", "MonitoredHost", Some(id.to_string()), Some(format!("Created latency target '{host}'"))).await?;
+    created(MonitoredHostDto { id, label, host, enabled: true, sort_order, latest_latency_ms: None })
+}
+
+fn field_error(field: &str, message: &str) -> ApiError {
+    ApiError::bad_request_json(json!({ "field": field, "message": message, "error": message }))
+}
+
+/// An IP address, or a DNS name of letters, digits and hyphens (what the pinger can resolve).
+fn is_ping_target(host: &str) -> bool {
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return true;
+    }
+    host.len() <= 253
+        && host.split('.').all(|l| {
+            !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 
 async fn delete_host(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uuid>) -> ApiResult<Response> {

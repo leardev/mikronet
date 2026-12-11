@@ -252,6 +252,8 @@ pub struct UnifiConfig {
     pub site_name: Option<String>,
     pub enabled: bool,
     pub trust_self_signed_cert: bool,
+    /// SHA-256 of the pinned certificate when `trust_self_signed_cert` is on; `None` until the first connection.
+    pub tls_fingerprint: Option<String>,
     pub polling_interval_seconds: i32,
     pub connection_status: String,
     pub created_at: Ts,

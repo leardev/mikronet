@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { test, expect, apiRequest, dialog, navigateTo, unique, openSettingsTab, tableRows } from './fixtures';
+import { test, expect, apiRequest, dialog, navigateTo, unique, openSettingsTab, tableRows, selectTab } from './fixtures';
 
 // Settings that change what other pages show (modules, device list, instance name, purges) are covered
 // by destructive.spec.ts, which runs after everything else.
@@ -129,6 +129,93 @@ test('devices: every add dialog opens and cancels', async ({ page }) => {
   await expect(unifi.getByRole('button', { name: 'Save & Connect' })).toBeEnabled();
   await unifi.getByRole('button', { name: 'Cancel' }).click();
   await expect(unifi).toHaveCount(0);
+});
+
+test('devices: a self-signed UniFi console is pinned to the certificate seen when fetching sites', async ({ page }) => {
+  const fp = 'ab'.repeat(32);
+  // No console is reachable from the e2e stack: answer the site lookup and the save here
+  await page.route('**/api/v1/unifi/sites', route => route.fulfill({ json: { sites: [{ id: 's1', name: 'Default' }], certificateFingerprint: fp, certificateUnconfirmed: false } }));
+  let saved: Record<string, unknown> | null = null;
+  await page.route('**/api/v1/unifi/config', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    saved = route.request().postDataJSON();
+    await route.fulfill({ status: 201, json: { ...saved, id: '00000000-0000-0000-0000-0000000000aa', enabled: true, connectionStatus: 'Pending' } });
+  });
+  await navigateTo(page, '/devices');
+  await page.getByRole('button', { name: 'Add Device' }).click();
+  await page.getByRole('button', { name: 'UniFi Controller' }).click();
+  const unifi = dialog(page, 'Add UniFi Controller');
+  await unifi.getByLabel('API Host').fill('https://127.0.0.1:1');
+  await unifi.getByLabel('API Key').fill('e2e');
+  await expect(unifi.getByRole('link', { name: /Learn more about UniFi certificates/ })).toHaveAttribute('href', /docs\/unifi\.md#certificates$/);
+  await unifi.getByRole('radio', { name: 'Self-signed' }).click();
+  const fetchSites = apiRequest(page, '/api/v1/unifi/sites', 'POST');
+  await unifi.getByRole('button', { name: 'Fetch' }).click();
+  expect((await fetchSites).postDataJSON()).toMatchObject({ apiHost: 'https://127.0.0.1:1', trustSelfSignedCert: true });
+  await expect(unifi.getByText('Presented SHA-256')).toBeVisible();
+  await expect(unifi.getByLabel('Site')).toHaveValue('s1');
+  await unifi.getByRole('button', { name: 'Save & Connect' }).click();
+  await expect(unifi).toHaveCount(0);
+  expect(saved).toMatchObject({ trustSelfSignedCert: true, tlsFingerprint: fp, siteName: 's1' });
+});
+
+test('devices: a renewed UniFi certificate is checked before the saved key is sent', async ({ page }) => {
+  const [oldFp, newFp] = ['ab'.repeat(32), 'cd'.repeat(32)];
+  const now = new Date().toISOString();
+  const config = {
+    id: '00000000-0000-0000-0000-0000000000ab', apiHost: 'https://127.0.0.1:1', siteName: 's1', enabled: true, pollingIntervalSeconds: 60,
+    connectionStatus: 'CertificateChanged', trustSelfSignedCert: true, tlsFingerprint: oldFp, createdAt: now, lastPolledAt: now,
+  };
+  let saved: Record<string, unknown> | null = null;
+  await page.route('**/api/v1/unifi/config', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: config });
+    saved = route.request().postDataJSON();
+    await route.fulfill({ json: { ...config, tlsFingerprint: newFp, connectionStatus: 'Pending' } });
+  });
+  // Without an expected certificate the backend withholds the saved key and only reports the certificate
+  const lookups: Record<string, unknown>[] = [];
+  await page.route('**/api/v1/unifi/sites', route => {
+    const body = route.request().postDataJSON();
+    lookups.push(body);
+    return route.fulfill({ json: body.tlsFingerprint
+      ? { sites: [{ id: 's1', name: 'Default' }], certificateFingerprint: newFp, certificateUnconfirmed: false }
+      : { sites: [], certificateFingerprint: newFp, certificateUnconfirmed: true } });
+  });
+  await navigateTo(page, '/devices');
+  await page.getByRole('button', { name: 'Edit UniFi Controller' }).click();
+  const editor = dialog(page, 'Edit UniFi Controller');
+  await expect(editor.getByText('Certificate changed').first()).toBeVisible();
+  await editor.getByRole('button', { name: 'Forget pinned certificate' }).click();
+  await editor.getByRole('button', { name: 'Keep pinned certificate' }).click();
+  await editor.getByRole('button', { name: 'Forget pinned certificate' }).click();
+  const save = editor.getByRole('button', { name: 'Save Changes' });
+  await expect(save).toBeDisabled();
+  // Checking against trusted CAs instead needs no certificate
+  await editor.getByRole('radio', { name: 'Signed by a trusted CA' }).click();
+  await expect(save).toBeEnabled();
+  await editor.getByRole('radio', { name: 'Self-signed' }).click();
+  await expect(editor.getByText("Click Fetch to check the console's certificate")).toBeVisible();
+  await editor.getByRole('button', { name: 'Fetch' }).click();
+  await expect(editor.getByText("MikroNet hasn't sent the saved API key yet")).toBeVisible();
+  await expect(save).toBeDisabled();
+  await editor.getByRole('button', { name: 'Fetch' }).click();
+  await expect(editor.getByText('Compare this with the certificate on the console before you save')).toBeVisible();
+  expect(lookups.map(l => l.tlsFingerprint)).toEqual([undefined, newFp]);
+  await save.click();
+  await expect(editor).toHaveCount(0);
+  expect(saved).toMatchObject({ forgetPin: true, tlsFingerprint: newFp });
+});
+
+test('devices: a failed UniFi site lookup says why', async ({ page }) => {
+  await navigateTo(page, '/devices');
+  await page.getByRole('button', { name: 'Add Device' }).click();
+  await page.getByRole('button', { name: 'UniFi Controller' }).click();
+  const unifi = dialog(page, 'Add UniFi Controller');
+  await unifi.getByLabel('API Host').fill('https://127.0.0.1:1');
+  await unifi.getByLabel('API Key').fill('e2e');
+  await unifi.getByRole('button', { name: 'Fetch' }).click();
+  await expect(unifi.getByText("Couldn't fetch the sites")).toBeVisible();
+  await unifi.getByRole('button', { name: 'Cancel' }).click();
 });
 
 test('devices: RouterOS interface lists can only be fetched with credentials', async ({ page }) => {
@@ -315,4 +402,63 @@ test('audit log lists recent changes and pages through them', async ({ page }) =
     await page.getByRole('button', { name: 'Previous page' }).click();
     await expect(page.locator('main')).toContainText(/Page 1 of \d+/);
   }
+});
+
+test('alerts: latency targets are added, validated and deleted', async ({ page }) => {
+  await openSettingsTab(page, 'Alerts');
+  const card = page.locator('main').filter({ hasText: 'Latency Targets' });
+  await expect(page.getByRole('link', { name: /Learn more about latency targets/ })).toHaveAttribute('href', /docs\/alerts\.md#latency-targets-and-watchdog$/);
+  const host = page.getByLabel('Host or IP address');
+
+  await host.fill('not a host');
+  await page.getByRole('button', { name: 'Add target' }).click();
+  await expect(card.getByText('Enter an IPv4 or IPv6 address or a host name')).toBeVisible();
+
+  await host.fill('8.8.8.8');
+  await page.getByRole('button', { name: 'Add target' }).click();
+  await expect(card.getByText('This target is already monitored.')).toBeVisible();
+
+  const name = unique('e2e target');
+  await page.getByLabel('Name (optional)').fill(name);
+  await host.fill('192.0.2.53');
+  await page.getByRole('button', { name: 'Add target' }).click();
+  const row = tableRows(page).filter({ hasText: name });
+  await expect(row).toContainText('192.0.2.53');
+  await expect(host).toHaveValue('');
+
+  await row.getByRole('button', { name: `Delete ${name}` }).click();
+  const confirm = dialog(page, `Delete ${name}?`);
+  await confirm.getByRole('button', { name: 'Delete target' }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(tableRows(page).filter({ hasText: name })).toHaveCount(0);
+});
+
+test('alerts: viewers see the latency targets but cannot change them', async ({ page, loginAsViewer }) => {
+  await loginAsViewer();
+  await openSettingsTab(page, 'Alerts');
+  const row = tableRows(page).filter({ hasText: '8.8.8.8' });
+  await expect(row).toHaveCount(1);
+  await expect(row.getByRole('button')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add target' })).toHaveCount(0);
+});
+
+test('alerts: SMTP encryption offers STARTTLS, TLS and none', async ({ page }) => {
+  await openSettingsTab(page, 'Alerts');
+  await page.getByText('Email (SMTP)', { exact: true }).click();
+  const encryption = page.getByLabel('Encryption');
+  await expect(encryption).toHaveValue('starttls');
+  await expect(page.getByLabel('SMTP Port')).toHaveAttribute('placeholder', '587');
+  await encryption.selectOption('tls');
+  await expect(page.getByLabel('SMTP Port')).toHaveAttribute('placeholder', '465');
+  await encryption.selectOption('none');
+  await expect(page.getByText('The mail and the SMTP password travel unencrypted.')).toBeVisible();
+});
+
+test('settings cards link to the guides', async ({ page }) => {
+  await openSettingsTab(page, 'Modules');
+  await expect(page.getByRole('link', { name: /Learn more about modules/ })).toHaveAttribute('href', 'https://github.com/leardev/mikronet/blob/main/docs/settings.md#modules');
+  await selectTab(page, 'Authentication');
+  const auth = page.getByRole('link', { name: /Learn more about setting up sign-in/ });
+  await expect(auth).toHaveAttribute('target', '_blank');
+  await expect(auth).toHaveAttribute('rel', /noopener/);
 });

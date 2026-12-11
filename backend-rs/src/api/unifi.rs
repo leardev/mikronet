@@ -13,6 +13,8 @@ use crate::api::{Body, audit};
 use crate::auth::Admin;
 use crate::error::{ApiError, ApiResult, created, no_content, ok};
 use crate::models::{Ts, UnifiConfig};
+use crate::polling::routeros_tls::normalize_fingerprint;
+use crate::services::unifi_api::{UnifiCertificateChanged, UnifiConn, UnifiTls, error_status, test_connection, untrusted_certificate};
 use crate::state::AppCtx;
 
 pub fn routes() -> Router<AppCtx> {
@@ -33,7 +35,8 @@ async fn load(ctx: &AppCtx) -> anyhow::Result<Option<UnifiConfig>> {
 fn dto(c: &UnifiConfig) -> serde_json::Value {
     json!({
         "id": c.id, "apiHost": c.api_host, "siteName": c.site_name, "enabled": c.enabled, "pollingIntervalSeconds": c.polling_interval_seconds,
-        "connectionStatus": c.connection_status, "trustSelfSignedCert": c.trust_self_signed_cert, "createdAt": c.created_at, "lastPolledAt": c.last_polled_at,
+        "connectionStatus": c.connection_status, "trustSelfSignedCert": c.trust_self_signed_cert, "tlsFingerprint": c.tls_fingerprint,
+        "createdAt": c.created_at, "lastPolledAt": c.last_polled_at,
     })
 }
 
@@ -48,12 +51,41 @@ async fn get_config(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response>
     }
 }
 
-fn spawn_test(ctx: &AppCtx, id: Uuid, host: String, key: String, trust: bool) {
-    let ctx = ctx.clone();
+fn spawn_test(ctx: &AppCtx, c: &UnifiConfig, key: String) {
+    let (ctx, id, host, tls) = (ctx.clone(), c.id, c.api_host.clone(), UnifiTls::for_config(c));
     tokio::spawn(async move {
-        let status = ctx.ext.unifi.test_connection(&host, &key, trust).await;
+        let status = match ctx.ext.unifi.connect(&host, &key, &tls) {
+            Ok(conn) => test_connection(&ctx.db, id, &conn).await,
+            Err(e) => {
+                tracing::warn!("UniFi connection test failed for {host}: {e:#}");
+                "Error"
+            }
+        };
         let _ = sqlx::query(r#"UPDATE "UnifiConfigs" SET "ConnectionStatus" = $2 WHERE "Id" = $1"#).bind(id).bind(status).execute(&ctx.db).await;
     });
+}
+
+/// The console's base URL: HTTPS only, since the API key goes with every request.
+fn console_url(host: &str) -> ApiResult<String> {
+    let h = host.trim().trim_end_matches('/');
+    let https = h.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"));
+    if !https || reqwest::Url::parse(h).ok().and_then(|u| u.host_str().map(str::to_string)).is_none() {
+        return Err(ApiError::bad_request_json(json!({
+            "field": "apiHost",
+            "error": "Enter the console's https:// address, such as https://192.168.1.1.",
+        })));
+    }
+    Ok(h.to_string())
+}
+
+/// A pinned fingerprint from the client: SHA-256 as hex, with or without separators.
+fn parse_fingerprint(fp: &str) -> ApiResult<Option<String>> {
+    let n = normalize_fingerprint(fp);
+    match n.len() {
+        0 if fp.trim().is_empty() => Ok(None),
+        64 => Ok(Some(n)),
+        _ => Err(ApiError::bad_request_json(json!({ "field": "tlsFingerprint", "error": "The certificate fingerprint must be a SHA-256 hash (64 hex digits)." }))),
+    }
 }
 
 #[derive(Deserialize)]
@@ -67,6 +99,9 @@ struct CreateDto {
     polling_interval_seconds: Option<i32>,
     #[serde(default)]
     trust_self_signed_cert: bool,
+    /// The certificate seen while fetching the sites; pinned on the first connection when absent.
+    #[serde(default)]
+    tls_fingerprint: Option<String>,
 }
 
 async fn create(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<CreateDto>) -> ApiResult<Response> {
@@ -75,19 +110,23 @@ async fn create(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Cre
     }
     let c = UnifiConfig {
         id: Uuid::new_v4(),
-        api_host: d.api_host.trim_end_matches('/').to_string(),
+        api_host: console_url(&d.api_host)?,
         encrypted_api_key: ctx.creds.protect(&d.api_key),
         site_name: d.site_name,
         enabled: true,
         trust_self_signed_cert: d.trust_self_signed_cert,
+        tls_fingerprint: match (d.trust_self_signed_cert, d.tls_fingerprint.as_deref()) {
+            (true, Some(fp)) => parse_fingerprint(fp)?,
+            _ => None,
+        },
         polling_interval_seconds: d.polling_interval_seconds.unwrap_or(60),
         connection_status: "Pending".into(),
         created_at: Utc::now(),
         last_polled_at: None,
     };
     sqlx::query(
-        r#"INSERT INTO "UnifiConfigs" ("Id","ApiHost","EncryptedApiKey","SiteName","Enabled","TrustSelfSignedCert","PollingIntervalSeconds","ConnectionStatus","CreatedAt")
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)"#,
+        r#"INSERT INTO "UnifiConfigs" ("Id","ApiHost","EncryptedApiKey","SiteName","Enabled","TrustSelfSignedCert","TlsFingerprint","PollingIntervalSeconds","ConnectionStatus","CreatedAt")
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)"#,
     )
     .bind(c.id)
     .bind(&c.api_host)
@@ -95,13 +134,14 @@ async fn create(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Cre
     .bind(&c.site_name)
     .bind(c.enabled)
     .bind(c.trust_self_signed_cert)
+    .bind(&c.tls_fingerprint)
     .bind(c.polling_interval_seconds)
     .bind(&c.connection_status)
     .bind(c.created_at)
     .execute(&ctx.db)
     .await?;
     audit(&ctx, &user, "Create", "UnifiConfig", Some(c.id.to_string()), Some(format!("Created UniFi config for {}", c.api_host))).await?;
-    spawn_test(&ctx, c.id, c.api_host.clone(), d.api_key, c.trust_self_signed_cert);
+    spawn_test(&ctx, &c, d.api_key);
     created(dto(&c))
 }
 
@@ -114,12 +154,25 @@ struct UpdateDto {
     enabled: Option<bool>,
     polling_interval_seconds: Option<i32>,
     trust_self_signed_cert: Option<bool>,
+    /// Pin this certificate (seen while fetching the sites)
+    tls_fingerprint: Option<String>,
+    /// Forget the pinned certificate; needs the new one in `tlsFingerprint`
+    #[serde(default)]
+    forget_pin: bool,
 }
 
 async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<UpdateDto>) -> ApiResult<Response> {
     let Some(mut c) = load(&ctx).await? else { return Err(ApiError::NotFound) };
+    let key_was_protected = c.tls_fingerprint.is_some() || !c.trust_self_signed_cert;
+    let mut host_changed = false;
     if let Some(h) = d.api_host {
-        c.api_host = h.trim_end_matches('/').to_string();
+        let h = console_url(&h)?;
+        // Another console has another certificate
+        if !h.eq_ignore_ascii_case(&c.api_host) {
+            c.tls_fingerprint = None;
+            host_changed = true;
+        }
+        c.api_host = h;
     }
     if let Some(s) = d.site_name {
         c.site_name = Some(s);
@@ -133,6 +186,22 @@ async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Upd
     if let Some(t) = d.trust_self_signed_cert {
         c.trust_self_signed_cert = t;
     }
+    if d.forget_pin {
+        c.tls_fingerprint = None;
+    }
+    if let Some(fp) = d.tls_fingerprint.as_deref() {
+        c.tls_fingerprint = parse_fingerprint(fp)?;
+    }
+    if !c.trust_self_signed_cert {
+        c.tls_fingerprint = None;
+    }
+    // The saved key is never sent under trust on first use: whoever answers first would get it
+    if c.trust_self_signed_cert && c.tls_fingerprint.is_none() && (d.forget_pin || d.api_key.is_none() && (key_was_protected || host_changed)) {
+        return Err(ApiError::bad_request_json(json!({
+            "field": "tlsFingerprint",
+            "error": "Fetch the sites to check the console's certificate, then save.",
+        })));
+    }
     let mut key = ctx.creds.unprotect(&c.encrypted_api_key);
     if let Some(k) = d.api_key {
         c.encrypted_api_key = ctx.creds.protect(&k);
@@ -140,7 +209,7 @@ async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Upd
     }
     c.connection_status = "Pending".into();
     sqlx::query(
-        r#"UPDATE "UnifiConfigs" SET "ApiHost"=$2,"EncryptedApiKey"=$3,"SiteName"=$4,"Enabled"=$5,"TrustSelfSignedCert"=$6,"PollingIntervalSeconds"=$7,"ConnectionStatus"=$8 WHERE "Id"=$1"#,
+        r#"UPDATE "UnifiConfigs" SET "ApiHost"=$2,"EncryptedApiKey"=$3,"SiteName"=$4,"Enabled"=$5,"TrustSelfSignedCert"=$6,"PollingIntervalSeconds"=$7,"ConnectionStatus"=$8,"TlsFingerprint"=$9 WHERE "Id"=$1"#,
     )
     .bind(c.id)
     .bind(&c.api_host)
@@ -150,10 +219,11 @@ async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Upd
     .bind(c.trust_self_signed_cert)
     .bind(c.polling_interval_seconds)
     .bind(&c.connection_status)
+    .bind(&c.tls_fingerprint)
     .execute(&ctx.db)
     .await?;
     audit(&ctx, &user, "Update", "UnifiConfig", Some(c.id.to_string()), Some("Updated UniFi config".into())).await?;
-    spawn_test(&ctx, c.id, c.api_host.clone(), key, c.trust_self_signed_cert);
+    spawn_test(&ctx, &c, key);
     ok(dto(&c))
 }
 
@@ -169,30 +239,64 @@ async fn delete(State(ctx): State<AppCtx>, Admin(user): Admin) -> ApiResult<Resp
 struct SitesDto {
     #[serde(default)]
     api_host: String,
+    /// Empty: the saved key, when `api_host` is the saved console
     #[serde(default)]
     api_key: String,
     #[serde(default)]
     trust_self_signed_cert: bool,
+    /// The certificate to expect; without one, any certificate is accepted and reported back
+    #[serde(default)]
+    tls_fingerprint: Option<String>,
 }
 
 /// The sites of the saved controller.
 async fn sites(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
     let Some(c) = load(&ctx).await? else { return Err(err("No UniFi config. POST apiHost and apiKey instead.".into())) };
-    list_sites(&ctx, &c.api_host, &ctx.creds.unprotect(&c.encrypted_api_key), c.trust_self_signed_cert).await
+    list_sites(ctx.ext.unifi.connect(&c.api_host, &ctx.creds.unprotect(&c.encrypted_api_key), &UnifiTls::for_config(&c))?).await
 }
 
-/// The sites of a controller that is not saved yet. A POST, so that the key stays out of access logs.
+/// The sites of a controller with settings that are not saved yet. A POST, so that the key stays out of
+/// access logs. The saved key is only sent to the saved console's address.
 async fn sites_with(State(ctx): State<AppCtx>, _a: Admin, Body(d): Body<SitesDto>) -> ApiResult<Response> {
-    if d.api_host.trim().is_empty() || d.api_key.is_empty() {
-        return Err(err("apiHost and apiKey are required".into()));
+    if d.api_host.trim().is_empty() {
+        return Err(err("apiHost is required".into()));
     }
-    list_sites(&ctx, d.api_host.trim(), &d.api_key, d.trust_self_signed_cert).await
+    let host = console_url(&d.api_host)?;
+    let host = host.as_str();
+    let saved_key = d.api_key.is_empty();
+    let key = match (saved_key, load(&ctx).await?) {
+        (false, _) => d.api_key,
+        (true, Some(c)) if c.api_host.eq_ignore_ascii_case(host) => ctx.creds.unprotect(&c.encrypted_api_key),
+        (true, _) => return Err(err("apiKey is required".into())),
+    };
+    let fp = match d.tls_fingerprint.as_deref() {
+        Some(fp) => parse_fingerprint(fp)?,
+        None => None,
+    };
+    let conn = ctx.ext.unifi.connect(host, &key, &UnifiTls::new(d.trust_self_signed_cert, fp.as_deref()))?;
+    // The saved key is only sent under a pin: without one, report the certificate for the admin to check
+    if saved_key && conn.pins_on_first_use() {
+        return match conn.probe_certificate().await {
+            Ok(fp) => ok(json!({ "sites": [], "certificateFingerprint": fp, "certificateUnconfirmed": true })),
+            Err(e) => Err(err(format!("Couldn't reach the console: {e:#}"))),
+        };
+    }
+    list_sites(conn).await
 }
 
-async fn list_sites(ctx: &AppCtx, host: &str, key: &str, trust: bool) -> ApiResult<Response> {
-    match ctx.ext.unifi.sites(host, key, trust).await {
-        Ok(s) => ok(s.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>()),
-        Err(e) => Err(err(format!("Failed to fetch sites: {e}"))),
+/// The sites, and in pinned mode the fingerprint of the certificate the console presented.
+async fn list_sites(conn: UnifiConn) -> ApiResult<Response> {
+    match conn.sites().await {
+        Ok(s) => ok(json!({
+            "sites": s.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>(),
+            "certificateFingerprint": conn.presented_fingerprint(),
+            "certificateUnconfirmed": false,
+        })),
+        Err(e) if e.downcast_ref::<UnifiCertificateChanged>().is_some() => Err(err(format!("{e}"))),
+        Err(e) if untrusted_certificate(&e) => Err(err(
+            "The console's certificate isn't trusted. If it uses a self-signed certificate, choose to pin it.".into(),
+        )),
+        Err(e) => Err(err(format!("Failed to fetch sites: {e:#}"))),
     }
 }
 
@@ -205,13 +309,15 @@ async fn sync(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
     let Some(c) = load(&ctx).await? else { return Err(ApiError::NotFoundWith(json!({ "error": "No UniFi config." }))) };
     let Some(site) = c.site_name.clone() else { return Err(err("Site not configured.".into())) };
     let key = ctx.creds.unprotect(&c.encrypted_api_key);
-    let api = &ctx.ext.unifi;
-    let (h, t) = (c.api_host.as_str(), c.trust_self_signed_cert);
-    let r = tokio::try_join!(api.devices(h, &key, &site, t), api.clients(h, &key, &site, t), api.networks(h, &key, &site, t), api.wifi_broadcasts(h, &key, &site, t));
+    let api = ctx.ext.unifi.connect(&c.api_host, &key, &UnifiTls::for_config(&c))?;
+    let r = tokio::try_join!(api.devices(&site), api.clients(&site), api.networks(&site), api.wifi_broadcasts(&site));
     let (devs, cls, nets, bcs) = match r {
-        Ok(v) => v,
+        Ok(v) => {
+            crate::services::unifi_api::pin_first_certificate(&ctx.db, c.id, &api).await?;
+            v
+        }
         Err(e) => {
-            sqlx::query(r#"UPDATE "UnifiConfigs" SET "ConnectionStatus" = 'Error' WHERE "Id" = $1"#).bind(c.id).execute(&ctx.db).await?;
+            sqlx::query(r#"UPDATE "UnifiConfigs" SET "ConnectionStatus" = $2 WHERE "Id" = $1"#).bind(c.id).bind(error_status(&e)).execute(&ctx.db).await?;
             return Err(err(format!("Sync failed: {e}")));
         }
     };

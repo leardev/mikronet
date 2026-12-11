@@ -85,6 +85,9 @@ your devices is enough for monitoring.
 
 Requirements: Docker with Docker Compose.
 
+The fastest way runs the prebuilt images: copy the compose file or the `docker run` commands from
+[docs/installation.md](docs/installation.md#quick-start). To build from source instead:
+
 ### 1. Clone and configure
 
 ```bash

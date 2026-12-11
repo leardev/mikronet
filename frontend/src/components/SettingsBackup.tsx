@@ -7,6 +7,7 @@ import { MdiIcon } from './MdiIcon';
 import { useToast } from '../hooks/useToast';
 import { useAuth } from '../hooks/useAuth';
 import styles from './SettingsBackup.module.css';
+import { DocsLink } from './DocsLink';
 
 const MIN_PASSWORD = 12;
 const NOT_A_BACKUP = "This file isn't a MikroNet settings backup.";
@@ -16,7 +17,7 @@ export function SettingsBackup() {
   const [dialog, setDialog] = useState<'export' | 'import' | null>(null);
   if (useAuth().role !== 'admin') return null;
   return (
-    <Card title="Backup">
+    <Card title="Backup" actions={<DocsLink page="backup-and-export.md" topic="backups" />}>
       <p className={styles.intro}>
         Save your devices, sign-in settings, data retention periods, alert rules and alert channels (email, webhook,
         Telegram) in one encrypted file, to restore this installation or move it to another server. With sign-in on,

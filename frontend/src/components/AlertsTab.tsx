@@ -5,8 +5,10 @@ import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, Skeleton
 import { MdiIcon } from './MdiIcon';
 import { mdiPlus, mdiDelete, mdiPencil, mdiChevronDown, mdiChevronRight, mdiEmail, mdiWebhook, mdiSend, mdiBellOutline } from '@mdi/js';
 import { MaintenanceCard } from './Maintenance';
+import { LatencyTargetsCard } from './LatencyTargets';
 import { useToast } from '../hooks/useToast';
 import styles from './AlertsTab.module.css';
+import { DocsLink } from './DocsLink';
 
 /** The backend's ALERT_EVENT_TYPES, grouped with readable labels. */
 const EVENT_GROUPS: { label: string; types: [string, string][] }[] = [
@@ -47,6 +49,7 @@ export function AlertsTab() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       <MonitoringThresholdsCard />
+      <LatencyTargetsCard />
       <AlertRulesSection />
       <ChannelSettingsSection />
       <MaintenanceCard />
@@ -183,7 +186,7 @@ function AlertRulesSection() {
   });
 
   return (
-    <Card title="Alert Rules" actions={<Button size="small" onClick={() => setShowAdd(true)}><MdiIcon path={mdiPlus} size={14} /> Add Rule</Button>}>
+    <Card title="Alert Rules" actions={<><DocsLink page="alerts.md#2-rules" topic="alert rules" /><Button size="small" onClick={() => setShowAdd(true)}><MdiIcon path={mdiPlus} size={14} /> Add Rule</Button></>}>
       {isLoading ? <SkeletonTable cols={7} rows={4} /> : !rules?.length ? (
         <EmptyState icon={<MdiIcon path={mdiBellOutline} size={32} />} title="No alert rules" description="Create a rule to get notified about network events." />
       ) : (
@@ -331,11 +334,13 @@ function ChannelSettingsSection() {
   });
 
   const toggle = (ch: string) => setExpanded(expanded === ch ? null : ch);
+  // Before alert.smtp.encryption, alert.smtp.ssl chose between STARTTLS (the default) and none
+  const smtpEncryption = merged['alert.smtp.encryption'] || (merged['alert.smtp.ssl'] === 'false' ? 'none' : 'starttls');
 
   if (isLoading) return <SkeletonChart height={120} />;
 
   return (
-    <Card title="Channel Settings">
+    <Card title="Channel Settings" actions={<DocsLink page="alerts.md#1-channels" topic="alert channels" />}>
       {/* Email */}
       <div className={styles.channelSection}>
         <div className={styles.channelHeader} onClick={() => toggle('email')}>
@@ -345,14 +350,26 @@ function ChannelSettingsSection() {
         {expanded === 'email' && (
           <div className={styles.channelBody}>
             <Input label="SMTP Host" value={merged['alert.smtp.host'] ?? ''} onChange={e => set('alert.smtp.host', e.target.value)} />
-            <Input label="SMTP Port" type="number" value={merged['alert.smtp.port'] ?? ''} onChange={e => set('alert.smtp.port', e.target.value)} />
+            <Select label="Encryption" value={smtpEncryption} onChange={e => {
+              set('alert.smtp.encryption', e.target.value);
+              // A port that was the other mode's default follows the mode
+              if (['465', '587'].includes(merged['alert.smtp.port'] ?? '')) set('alert.smtp.port', '');
+            }}>
+              <option value="starttls">STARTTLS (usually port 587)</option>
+              <option value="tls">TLS (usually port 465)</option>
+              <option value="none">None (unencrypted)</option>
+            </Select>
+            {smtpEncryption === 'none' && <span className={styles.hint}>The mail and the SMTP password travel unencrypted. Use this only for a relay on a trusted network.</span>}
+            <Input
+              label="SMTP Port"
+              type="number"
+              placeholder={smtpEncryption === 'tls' ? '465' : '587'}
+              value={merged['alert.smtp.port'] ?? ''}
+              onChange={e => set('alert.smtp.port', e.target.value)}
+            />
             <Input label="Username" value={merged['alert.smtp.username'] ?? ''} onChange={e => set('alert.smtp.username', e.target.value)} />
             <Input label="Password" type="password" value={merged['alert.smtp.password'] ?? ''} onChange={e => set('alert.smtp.password', e.target.value)} />
             <Input label="From Address" value={merged['alert.smtp.from'] ?? ''} onChange={e => set('alert.smtp.from', e.target.value)} />
-            <label className={styles.checkboxRow}>
-              <input type="checkbox" checked={merged['alert.smtp.ssl'] === 'true'} onChange={e => set('alert.smtp.ssl', e.target.checked ? 'true' : 'false')} />
-              SSL / TLS
-            </label>
             <Input label="Recipient (To)" value={merged['alert.email.to'] ?? ''} onChange={e => set('alert.email.to', e.target.value)} />
             <div className={styles.channelActions}>
               <Button size="small" onClick={() => saveMut.mutate()} disabled={saveMut.isPending}>Save</Button>

@@ -25,10 +25,11 @@ Fill in the channels you want under **Channel Settings** and send yourself a mes
 
 | Field | Notes |
 |---|---|
-| SMTP Host, SMTP Port | Usually 587. Always enter the port: a field that was saved and then cleared breaks sending |
+| SMTP Host | Your mail server |
+| Encryption | **STARTTLS** upgrades the connection after connecting (usually port 587), **TLS** encrypts from the start (usually port 465), **None** sends the mail and the password unencrypted: only for a relay on a trusted network |
+| SMTP Port | Leave empty for the usual port of the encryption you chose |
 | Username, Password | Leave empty for a relay that needs no login |
 | From Address | The sender |
-| SSL / TLS | Upgrades the connection with STARTTLS (port 587 or 25). Servers that only offer implicit TLS on port 465 aren't supported. Unticked, the mail and the password travel unencrypted |
 | Recipient (To) | Several addresses separated by commas or semicolons |
 
 **Telegram**
@@ -99,6 +100,8 @@ Security alerts and certificate changes are never silenced.
 ## Latency targets and watchdog
 
 MikroNet pings Google (8.8.8.8), Cloudflare (1.1.1.1) and Facebook continuously, from the MikroNet
-server. More targets can be added through the API (`POST /api/v1/latency/hosts`; see the OpenAPI
-spec at `/openapi/v1.json`). The **Watchdog** page checks
+server. Add or remove targets in the **Latency Targets** card under **Settings → Alerts**: an IPv4
+or IPv6 address or a host name, with an optional name. Deleting a target deletes its latency
+history. Keep at least two external targets, or MikroNet can't tell an internet outage from one
+silent host. The **Watchdog** page checks
 hosts and DNS names on a schedule and records every change in their answers or reachability.

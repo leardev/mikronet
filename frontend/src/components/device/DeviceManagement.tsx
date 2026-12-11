@@ -1,7 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, useRef, useEffect, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type DeviceCreateDto, type DeviceDto } from '../../api';
+import { api, errorMessage, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type UnifiSiteDto, type UnifiSitesRequestDto, type DeviceCreateDto, type DeviceDto } from '../../api';
 
 import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, Modal, Tabs, IconButton } from '../ui';
 import { MdiIcon } from '../MdiIcon';
@@ -14,6 +14,7 @@ import { useSearchParams } from 'react-router';
 import { Notice } from '../ui';
 import { RouterOsDeviceModal } from './RouterOsDeviceModal';
 import { CertChangedModal } from './CertChangedModal';
+import { UnifiCertificateField, UnifiCertificateChangedNotice } from './UnifiCertificate';
 import { connectionState, isRouterOs } from './deviceInsights';
 import styles from '../../pages/SettingsPage.module.css';
 
@@ -33,7 +34,7 @@ function SyncButton() {
   return (
     <Button variant="secondary" onClick={() => syncMut.mutate()} disabled={syncMut.isPending}>
       <MdiIcon path={mdiRefresh} size={14} className={syncMut.isPending ? styles.spin : ''} />
-      {syncMut.isPending ? 'Syncing...' : 'Sync Now'}
+      {syncMut.isPending ? 'Syncing…' : 'Sync Now'}
     </Button>
   );
 }
@@ -287,7 +288,7 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
               <MdiIcon path={mdiLanConnect} size={16} />
               <span>UniFi Controller</span>
               <span className={styles.unifiCardHost}>{unifiConfig.apiHost}</span>
-              <StatusBadge status={unifiConfig.connectionStatus === 'Connected' ? 'Online' : unifiConfig.connectionStatus === 'Error' ? 'Offline' : unifiConfig.connectionStatus} />
+              <UnifiStatusBadge status={unifiConfig.connectionStatus} />
               <span className={styles.unifiCardActions}>
                 <IconButton icon={mdiPencil} label="Edit UniFi Controller" onClick={() => setEditUnifi(true)} />
                 <IconButton icon={mdiDelete} label="Delete UniFi Controller" danger onClick={() => deleteUnifiMut.mutate()} />
@@ -411,7 +412,7 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
           <>
             <Button variant="secondary" onClick={() => setAddMode(null)}>Cancel</Button>
             <Button onClick={handleSubmit} disabled={createMut.isPending}>
-              {createMut.isPending ? 'Adding...' : 'Add Device'}
+              {createMut.isPending ? 'Adding…' : 'Add Device'}
             </Button>
           </>
         }
@@ -435,7 +436,7 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
           <>
             <Button variant="secondary" onClick={() => setAddMode(null)}>Cancel</Button>
             <Button onClick={handleSubmit} disabled={createMut.isPending}>
-              {createMut.isPending ? 'Adding...' : 'Add Device'}
+              {createMut.isPending ? 'Adding…' : 'Add Device'}
             </Button>
           </>
         }
@@ -459,7 +460,7 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
           <>
             <Button variant="secondary" onClick={() => setEditDevice(null)}>Cancel</Button>
             <Button onClick={() => editDevice && updateMut.mutate({ id: editDevice.id, dto: editForm })} disabled={updateMut.isPending}>
-              {updateMut.isPending ? 'Saving...' : 'Save Changes'}
+              {updateMut.isPending ? 'Saving…' : 'Save Changes'}
             </Button>
           </>
         }
@@ -483,7 +484,7 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
           <>
             <Button variant="secondary" onClick={() => setEditDevice(null)}>Cancel</Button>
             <Button onClick={() => editDevice && updateMut.mutate({ id: editDevice.id, dto: editForm })} disabled={updateMut.isPending}>
-              {updateMut.isPending ? 'Saving...' : 'Save Changes'}
+              {updateMut.isPending ? 'Saving…' : 'Save Changes'}
             </Button>
           </>
         }
@@ -511,7 +512,7 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
               onClick={() => pendingResetId && resetClientsMut.mutate(pendingResetId)}
               disabled={resetClientsMut.isPending}
             >
-              {resetClientsMut.isPending ? 'Resetting...' : 'Reset Clients'}
+              {resetClientsMut.isPending ? 'Resetting…' : 'Reset Clients'}
             </Button>
           </>
         }
@@ -650,11 +651,46 @@ function InterfaceListPicker({ queryKey: qk, queryFn, label, placeholder, hint, 
   );
 }
 
+/** Fetches the sites with unsaved settings; returns them and the certificate the console presented. */
+function useSiteFetch() {
+  const [sites, setSites] = useState<UnifiSiteDto[]>([]);
+  const [seen, setSeen] = useState<string | null>(null);
+  // The saved key was withheld: the certificate must be confirmed first
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fetching, setFetching] = useState(false);
+  async function fetchSites(req: UnifiSitesRequestDto): Promise<UnifiSiteDto[]> {
+    setFetching(true);
+    setError(null);
+    try {
+      const result = await api.getUnifiSites(req);
+      setSites(result.sites);
+      setSeen(result.certificateFingerprint);
+      setUnconfirmed(result.certificateUnconfirmed);
+      return result.sites;
+    } catch (e) {
+      setSites([]);
+      setSeen(null);
+      setUnconfirmed(false);
+      setError(errorMessage(e));
+      return [];
+    } finally {
+      setFetching(false);
+    }
+  }
+  function reset() {
+    setSites([]);
+    setSeen(null);
+    setUnconfirmed(false);
+    setError(null);
+  }
+  return { sites, seen, unconfirmed, error, fetching, fetchSites, reset };
+}
+
 function ConfigSetup({ onSuccess, onCancel }: { onSuccess?: () => void; onCancel?: () => void } = {}) {
   const queryClient = useQueryClient();
-  const [form, setForm] = useState<UnifiConfigCreateDto>({ apiHost: '', apiKey: '' });
-  const [sites, setSites] = useState<{ id: string; name: string }[]>([]);
-  const [fetchingSites, setFetchingSites] = useState(false);
+  const [form, setForm] = useState<UnifiConfigCreateDto>({ apiHost: '', apiKey: '', trustSelfSignedCert: false });
+  const f = useSiteFetch();
 
   const createMut = useMutation({
     mutationFn: (dto: UnifiConfigCreateDto) => api.createUnifiConfig(dto),
@@ -665,40 +701,43 @@ function ConfigSetup({ onSuccess, onCancel }: { onSuccess?: () => void; onCancel
     },
   });
 
+  // A certificate seen for other settings must not be pinned
+  function change(patch: Partial<UnifiConfigCreateDto>) {
+    setForm(prev => ({ ...prev, ...patch }));
+    if ('apiHost' in patch || 'trustSelfSignedCert' in patch) f.reset();
+  }
+
   async function handleFetchSites() {
     if (!form.apiHost || !form.apiKey) return;
-    setFetchingSites(true);
-    try {
-      const result = await api.getUnifiSites(form.apiHost, form.apiKey);
-      setSites(result);
-      if (result.length === 1) setForm(f => ({ ...f, siteName: result[0].id }));
-    } catch {
-      setSites([]);
-    } finally {
-      setFetchingSites(false);
-    }
+    const sites = await f.fetchSites({ apiHost: form.apiHost, apiKey: form.apiKey, trustSelfSignedCert: !!form.trustSelfSignedCert });
+    if (sites.length === 1) setForm(prev => ({ ...prev, siteName: sites[0].id }));
   }
 
   return (
     <div className={styles.form}>
-      <Input label="API Host" placeholder="https://192.168.1.1:8443" value={form.apiHost} onChange={e => setForm({ ...form, apiHost: e.target.value })} />
-      <Input label="API Key" type="password" placeholder="your-api-key" value={form.apiKey} onChange={e => setForm({ ...form, apiKey: e.target.value })} />
+      <Input label="API Host" placeholder="https://192.168.1.1" value={form.apiHost} onChange={e => change({ apiHost: e.target.value })} />
+      <Input label="API Key" type="password" placeholder="your-api-key" value={form.apiKey} onChange={e => change({ apiKey: e.target.value })} />
+      <UnifiCertificateField pinned={!!form.trustSelfSignedCert} onPinnedChange={v => change({ trustSelfSignedCert: v })} seen={f.seen} />
       <div className={styles.siteRow}>
         <div className={styles.siteSelect}>
-          <Select label="Site" value={form.siteName ?? ''} onChange={e => setForm({ ...form, siteName: e.target.value })} disabled={sites.length === 0}>
-            <option value="">Select a site...</option>
-            {sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+          <Select label="Site" value={form.siteName ?? ''} onChange={e => setForm({ ...form, siteName: e.target.value })} disabled={f.sites.length === 0}>
+            <option value="">Select a site…</option>
+            {f.sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
           </Select>
         </div>
-        <Button variant="secondary" onClick={handleFetchSites} disabled={!form.apiHost || !form.apiKey || fetchingSites}>
-          {fetchingSites ? '...' : 'Fetch'}
+        <Button variant="secondary" onClick={handleFetchSites} disabled={!form.apiHost || !form.apiKey || f.fetching}>
+          {f.fetching ? 'Fetching…' : 'Fetch'}
         </Button>
       </div>
-      {createMut.isError && <div className={styles.error}>Failed to save configuration.</div>}
+      {f.error && <Notice tone="error" title="Couldn't fetch the sites">{f.error}</Notice>}
+      {createMut.isError && <Notice tone="error" title="Couldn't save the controller">{errorMessage(createMut.error)}</Notice>}
       <div className={styles.formActions}>
         {onCancel && <Button variant="secondary" onClick={onCancel}>Cancel</Button>}
-        <Button onClick={() => createMut.mutate(form)} disabled={!form.apiHost || !form.apiKey || createMut.isPending}>
-          {createMut.isPending ? 'Saving...' : 'Save & Connect'}
+        <Button
+          onClick={() => createMut.mutate({ ...form, tlsFingerprint: form.trustSelfSignedCert ? f.seen ?? undefined : undefined })}
+          disabled={!form.apiHost || !form.apiKey || createMut.isPending}
+        >
+          {createMut.isPending ? 'Saving…' : 'Save & Connect'}
         </Button>
       </div>
     </div>
@@ -710,9 +749,14 @@ function ConfigEditor({ config, onClose }: { config: NonNullable<Awaited<ReturnT
   const [form, setForm] = useState<UnifiConfigUpdateDto>({
     apiHost: config.apiHost,
     siteName: config.siteName ?? '',
+    trustSelfSignedCert: config.trustSelfSignedCert,
   });
-  const [sites, setSites] = useState<{ id: string; name: string }[]>([]);
-  const [fetchingSites, setFetchingSites] = useState(false);
+  const [forgetPin, setForgetPin] = useState(false);
+  const f = useSiteFetch();
+  const host = form.apiHost ?? '';
+  // The pin applies while pinning stays on for the same console; checked against it when fetching
+  const sameConsole = host.trim().replace(/\/+$/, '').toLowerCase() === config.apiHost.toLowerCase();
+  const keptPin = form.trustSelfSignedCert && !forgetPin && sameConsole ? config.tlsFingerprint : null;
 
   const updateMut = useMutation({
     mutationFn: (dto: UnifiConfigUpdateDto) => api.updateUnifiConfig(dto),
@@ -722,48 +766,76 @@ function ConfigEditor({ config, onClose }: { config: NonNullable<Awaited<ReturnT
     },
   });
 
-  async function handleFetchSites() {
-    setFetchingSites(true);
-    try {
-      const result = await api.getUnifiSites();
-      setSites(result);
-    } catch {
-      setSites([]);
-    } finally {
-      setFetchingSites(false);
-    }
+  function change(patch: Partial<UnifiConfigUpdateDto>) {
+    setForm(prev => ({ ...prev, ...patch }));
+    if ('apiHost' in patch || 'trustSelfSignedCert' in patch || 'apiKey' in patch) f.reset();
+  }
+
+  // A certificate seen without a pin to check it against becomes the new pin
+  const newPin = form.trustSelfSignedCert && !keptPin ? f.seen : null;
+  // As the server: the saved key is only sent under trust on first use where it already was
+  const mustFetch = !!form.trustSelfSignedCert && !keptPin && !newPin
+    && (forgetPin || !form.apiKey && (!sameConsole || !config.trustSelfSignedCert || !!config.tlsFingerprint));
+
+  // Fetching again after the certificate was shown trusts it, and only then sends the saved key
+  function handleFetchSites() {
+    void f.fetchSites({ apiHost: host, apiKey: form.apiKey ?? '', trustSelfSignedCert: !!form.trustSelfSignedCert, tlsFingerprint: keptPin ?? newPin ?? undefined });
   }
 
   return (
     <div className={styles.form}>
       <div className={styles.statusRow}>
         <span className={styles.statusLabel}>Status:</span>
-        <StatusBadge status={config.connectionStatus} />
+        <UnifiStatusBadge status={config.connectionStatus} />
         {config.lastPolledAt && (
           <span className={styles.lastSync}>Last sync: {new Date(config.lastPolledAt).toLocaleString()}</span>
         )}
       </div>
-      <Input label="API Host" value={form.apiHost ?? ''} onChange={e => setForm({ ...form, apiHost: e.target.value })} />
-      <Input label="API Key" type="password" placeholder="(unchanged)" onChange={e => setForm({ ...form, apiKey: e.target.value || undefined })} />
+      {config.connectionStatus === 'CertificateChanged' && <UnifiCertificateChangedNotice />}
+      <Input label="API Host" value={host} onChange={e => change({ apiHost: e.target.value })} />
+      <Input label="API Key" type="password" placeholder="(unchanged)" onChange={e => change({ apiKey: e.target.value || undefined })} />
+      <UnifiCertificateField
+        pinned={!!form.trustSelfSignedCert}
+        onPinnedChange={v => change({ trustSelfSignedCert: v })}
+        seen={newPin}
+        unconfirmed={f.unconfirmed}
+        mustFetch={mustFetch}
+        saved={config.trustSelfSignedCert && sameConsole ? config.tlsFingerprint : null}
+        forgetting={forgetPin}
+        onForget={() => { setForgetPin(true); f.reset(); }}
+        onKeep={() => { setForgetPin(false); f.reset(); }}
+      />
       <div className={styles.siteRow}>
         <div className={styles.siteSelect}>
           <Select label="Site" value={form.siteName ?? ''} onChange={e => setForm({ ...form, siteName: e.target.value })}>
-            <option value="">Select a site...</option>
-            {config.siteName && sites.length === 0 && <option value={config.siteName}>{config.siteName}</option>}
-            {sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+            <option value="">Select a site…</option>
+            {config.siteName && f.sites.length === 0 && <option value={config.siteName}>{config.siteName}</option>}
+            {f.sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
           </Select>
         </div>
-        <Button variant="secondary" onClick={handleFetchSites} disabled={fetchingSites}>
-          {fetchingSites ? '...' : 'Fetch'}
+        <Button variant="secondary" onClick={handleFetchSites} disabled={!host || f.fetching}>
+          {f.fetching ? 'Fetching…' : 'Fetch'}
         </Button>
       </div>
+      {f.error && <Notice tone="error" title="Couldn't fetch the sites">{f.error}</Notice>}
+      {updateMut.isError && <Notice tone="error" title="Couldn't save the controller">{errorMessage(updateMut.error)}</Notice>}
       <div className={styles.formActions}>
-        <Button onClick={() => updateMut.mutate(form)} disabled={updateMut.isPending}>
-          {updateMut.isPending ? 'Saving...' : 'Save Changes'}
+        <Button
+          onClick={() => updateMut.mutate({ ...form, forgetPin: forgetPin || undefined, tlsFingerprint: newPin ?? undefined })}
+          // A certificate must be checked before it is pinned
+          disabled={updateMut.isPending || f.unconfirmed || mustFetch}
+        >
+          {updateMut.isPending ? 'Saving…' : 'Save Changes'}
         </Button>
       </div>
     </div>
   );
+}
+
+/** The controller's connection state, with a changed certificate spelled out. */
+function UnifiStatusBadge({ status }: { status: string }) {
+  if (status === 'CertificateChanged') return <StatusBadge status="Certificate changed" variant="error" />;
+  return <StatusBadge status={status === 'Connected' ? 'Online' : status === 'Error' ? 'Offline' : status} />;
 }
 
 function UnifiClientsSubTable() {

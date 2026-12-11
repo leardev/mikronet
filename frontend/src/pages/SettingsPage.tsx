@@ -17,6 +17,7 @@ import { SettingsBackup } from '../components/SettingsBackup';
 import { Navigate, useSearchParams } from 'react-router';
 import { SETTINGS_TABS, type SettingsTab } from '../settingsTabs';
 import styles from './SettingsPage.module.css';
+import { DocsLink } from '../components/DocsLink';
 
 export function SettingsPage() {
   const [tab, setTab] = useUrlState<SettingsTab>('tab', 'general');
@@ -102,7 +103,7 @@ function ModulesTab() {
   });
 
   return (
-    <Card title="Modules">
+    <Card title="Modules" actions={<DocsLink page="settings.md#modules" topic="modules" />}>
       <p className={styles.settingDesc} style={{ padding: '0 0 12px' }}>
         Turn off the sections you don't need. A disabled module disappears from the sidebar and the
         background services stop collecting the data only it uses, which lowers router, CPU and database load.
@@ -147,7 +148,7 @@ function TrafficSettingsTab() {
 
   return (
     <>
-      <Card title="Traffic Classification">
+      <Card title="Traffic Classification" actions={<DocsLink page="settings.md#dns-enrichment" topic="DNS enrichment" />}>
         <div className={styles.settingsList}>
           <div className={styles.settingItem}>
             <div className={styles.settingInfo}>
@@ -202,7 +203,7 @@ function LocalDomainsSection() {
   });
 
   return (
-    <Card title="Local domains">
+    <Card title="Local domains" actions={<DocsLink page="settings.md#local-domains" topic="local domains" />}>
       <p className={`${styles.settingDesc} ${styles.cardIntro}`}>
         Your own domains, such as the one your servers use. The DNS page counts these domains and all their
         subdomains as local network lookups, together with single-label names and names ending in .lan, .local or .arpa.
@@ -283,7 +284,7 @@ function CloudflareConfigSection() {
   };
 
   return (
-    <Card title="Cloudflare Domain Intelligence">
+    <Card title="Cloudflare Domain Intelligence" actions={<DocsLink page="settings.md#cloudflare-domain-categorization" topic="Cloudflare domain categorization" />}>
       <div className={styles.settingsList}>
         <div className={styles.settingItem}>
           <div className={styles.settingInfo}>
@@ -443,7 +444,7 @@ function DataRetentionTab() {
 
   return (
     <>
-      <Card title="Retention Periods">
+      <Card title="Retention Periods" actions={<DocsLink page="settings.md#data-retention" topic="data retention" />}>
         <p className={styles.settingDesc} style={{ padding: '0 0 12px' }}>
           Configure how long historical data is kept. A background job automatically purges expired records every hour.
         </p>
@@ -657,7 +658,7 @@ function AuthenticationTab() {
   if (isLoading) return <SkeletonChart height={200} />;
 
   return (
-    <Card title="OIDC Authentication">
+    <Card title="OIDC Authentication" actions={<DocsLink page="authentication.md" topic="setting up sign-in" />}>
       <p className={styles.description}>
         Configure an OpenID Connect identity provider to secure the application.
         When enabled, all users must authenticate via the OIDC provider.

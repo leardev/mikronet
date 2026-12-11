@@ -23,25 +23,38 @@ Go to **Devices → Add Device → UniFi Controller**:
 
 | Field | What to enter |
 |---|---|
-| **API Host** | The console's base URL, e.g. `https://192.168.1.1` (no path) |
+| **API Host** | The console's `https://` base URL, e.g. `https://192.168.1.1` (no path). Plain `http://` isn't accepted: the API key goes with every request |
 | **API Key** | The key from step 1 |
+| **Certificate** | **Signed by a trusted CA**, or **Self-signed** (see below) |
 | **Site** | Click **Fetch** to load the sites, then pick one |
 
 MikroNet stores the API key encrypted and polls UniFi every 60 seconds. The connection status
-(connected, disconnected, error) shows on the Devices page.
+(connected, disconnected, error, certificate changed) shows on the Devices page.
 
 ## Certificates
 
-MikroNet checks the console's HTTPS certificate. UniFi consoles ship with a self-signed
-certificate, which fails that check, and the dialog has no option to accept one yet.
+UniFi consoles ship with a self-signed certificate. Choose how MikroNet trusts it:
 
-The preferred fix is to give the console a certificate your server trusts.
+- **Signed by a trusted CA**: the certificate must chain to a CA the MikroNet server trusts and
+  name the API host. Use this when you gave the console a proper certificate.
+- **Self-signed**: MikroNet pins the console's certificate, the same way it does for RouterOS.
+  When you click **Fetch**, the dialog shows the SHA-256 fingerprint of the certificate the console
+  presented. Compare it with the certificate on the console, then save: MikroNet accepts only that
+  certificate from then on. If you save without fetching, the first connection pins the
+  certificate it sees.
 
-The alternative is `trustSelfSignedCert: true`, set through the API (`POST` / `PUT
-/api/v1/unifi/config`; the OpenAPI spec at `/openapi/v1.json` has the details). It turns certificate
-checks off completely for the UniFi connection, and the UI doesn't show that it is on: anyone on
-the network path could then read the API key and the data. Use it only when the MikroNet server and
-the console share a trusted management network.
+If the console later presents a different certificate, MikroNet can't poll it and the status
+shows **Certificate changed**. That happens after you renew the console's certificate, and also
+when someone intercepts the connection. After a renewal:
+
+1. Open **Edit UniFi Controller** and click **Forget pinned certificate**.
+2. Click **Fetch**. MikroNet shows the console's new fingerprint, but doesn't send the saved API key
+   yet.
+3. Compare the fingerprint with the certificate on the console. If it matches, click **Fetch**
+   again to trust it and load the sites, then save.
+
+The same check applies when you point MikroNet at another console or turn pinning on, unless you
+enter the API key again.
 
 ## What you get
 

@@ -98,7 +98,8 @@ import type {
   UnifiConfigUpdateDto,
   UnifiDeviceDto,
   UnifiNetworkDto,
-  UnifiSiteDto,
+  UnifiSitesDto,
+  UnifiSitesRequestDto,
   UnifiWifiBroadcastDto,
   WatchdogCheckPointDto,
   WatchdogEventDto,
@@ -158,7 +159,7 @@ export const api = {
   getLatencyHosts: () => fetchJson<MonitoredHostDto[]>('/latency/hosts'),
   getLatencyDetail: (id: string, hours?: number) =>
     fetchJson<LatencyHostDetailDto>(`/latency/hosts/${id}${qs({ hours })}`),
-  createLatencyHost: (dto: { label: string; host: string; sortOrder: number }) =>
+  createLatencyHost: (dto: { label?: string; host: string; sortOrder?: number }) =>
     postJson<MonitoredHostDto>('/latency/hosts', dto),
   deleteLatencyHost: (id: string) => deleteReq(`/latency/hosts/${id}`),
 
@@ -283,9 +284,8 @@ export const api = {
   createUnifiConfig: (dto: UnifiConfigCreateDto) => postJson<UnifiConfigDto>('/unifi/config', dto),
   updateUnifiConfig: (dto: UnifiConfigUpdateDto) => putJson<UnifiConfigDto>('/unifi/config', dto),
   deleteUnifiConfig: () => deleteReq('/unifi/config'),
-  getUnifiSites: (apiHost?: string, apiKey?: string) =>
-    // With a key it is a POST: URLs end up in access logs
-    apiHost && apiKey ? postJson<UnifiSiteDto[]>('/unifi/sites', { apiHost, apiKey }) : fetchJson<UnifiSiteDto[]>('/unifi/sites'),
+  // A POST, so that the key stays out of URLs (they end up in access logs)
+  getUnifiSites: (req: UnifiSitesRequestDto) => postJson<UnifiSitesDto>('/unifi/sites', req),
   syncUnifi: () => postJson<{ devices: number; clients: number; networks: number; wifiBroadcasts: number }>('/unifi/sync', {}),
   getUnifiDevices: () => fetchJson<UnifiDeviceDto[]>('/unifi/devices'),
   getUnifiClients: () => fetchJson<UnifiClientDto[]>('/unifi/clients'),

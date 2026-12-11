@@ -85,6 +85,20 @@ for (const tab of ['General', 'Modules', 'Authentication', 'Alerts', 'Audit Log'
   });
 }
 
+test('latency targets are added and deleted on a phone', async ({ page }) => {
+  await selectTab(page, 'Alerts');
+  const name = `phone target ${Date.now()}`;
+  await page.getByLabel('Name (optional)').fill(name);
+  await page.getByLabel('Host or IP address').fill('2001:db8::53');
+  await page.getByRole('button', { name: 'Add target' }).click();
+  const row = page.getByRole('row').filter({ hasText: name });
+  await expect(row).toContainText('2001:db8::53');
+  await expectNoHorizontalOverflow(page);
+  await row.getByRole('button', { name: `Delete ${name}` }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete target' }).click();
+  await expect(page.getByRole('row').filter({ hasText: name })).toHaveCount(0);
+});
+
 test('UniFi controller dialog fits the screen', async ({ page }) => {
   await navigateTo(page, '/devices');
   await page.getByRole('button', { name: 'Add Device' }).click();
