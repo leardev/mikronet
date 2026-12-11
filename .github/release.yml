@@ -1,0 +1,10 @@
+# Groups the generated release notes by pull request label. Renovate labels its PRs "dependencies",
+# and security updates "security" (renovate.json).
+changelog:
+  categories:
+    - title: Security
+      labels: [security]
+    - title: Dependencies
+      labels: [dependencies]
+    - title: Changes
+      labels: ["*"]

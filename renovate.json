@@ -13,6 +13,9 @@
         ]
     },
     "osvVulnerabilityAlerts": true,
+    "labels": [
+        "dependencies"
+    ],
     "automerge": true,
     "automergeType": "pr",
     "platformAutomerge": true,

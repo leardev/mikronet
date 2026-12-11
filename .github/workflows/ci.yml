@@ -1,6 +1,7 @@
 # Build → test → push, as in .gitlab-ci.yml. The images move between jobs as artifacts instead of
 # through the registry, so pull requests from forks (whose token cannot push packages) run the same
-# pipeline. Only v* tags publish images to GHCR; main and pull requests are built and tested only.
+# pipeline. Only v* tags publish images to GHCR and create a GitHub release; main and pull requests
+# are built and tested only.
 name: CI
 
 on:
@@ -155,7 +156,8 @@ jobs:
           if-no-files-found: ignore
 
   # ─── Push ───────────────────────────────────────────────────────────────────
-  # ghcr.io/<owner>/<repo>/{backend,frontend}: the version (without the "v") and "latest", from v* tags
+  # ghcr.io/<owner>/<repo>/{backend,frontend}: the version (without the "v") from v* tags, and
+  # "latest" unless it is a pre-release (a tag with a suffix, such as v1.2.0-rc.1)
   push:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [backend-tests, e2e]
@@ -180,7 +182,8 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           registry="ghcr.io/${GITHUB_REPOSITORY,,}"
-          tags=("${REF_NAME#v}" latest)
+          tags=("${REF_NAME#v}")
+          [[ "$REF_NAME" == *-* ]] || tags+=(latest)
           for component in backend frontend; do
             docker load -i "$RUNNER_TEMP/images/$component.tar"
             for tag in "${tags[@]}"; do
@@ -188,3 +191,35 @@ jobs:
               docker push "$registry/$component:$tag"
             done
           done
+
+  # A GitHub release for the tag, once both images are on GHCR: generated notes (grouped by
+  # .github/release.yml) after the image names. Re-running the job leaves an existing release alone.
+  release:
+    needs: push
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG exists already"
+            exit 0
+          fi
+          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
+          version="${TAG#v}"
+          prerelease=()
+          [[ "$TAG" == *-* ]] && prerelease=(--prerelease --latest=false)
+          notes="## Images
+
+          \`\`\`bash
+          docker pull $registry/backend:$version
+          docker pull $registry/frontend:$version
+          \`\`\`
+          "
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
+            --notes "$notes" --generate-notes "${prerelease[@]}"
