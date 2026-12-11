@@ -31,31 +31,154 @@
         {
             "description": "Scanner images pinned in scripts/security-scan.sh",
             "customType": "regex",
-            "managerFilePatterns": ["/^scripts/security-scan\\.sh$/"],
-            "matchStrings": ["_IMAGE=(?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)"],
+            "managerFilePatterns": [
+                "/^scripts/security-scan\\.sh$/"
+            ],
+            "matchStrings": [
+                "_IMAGE=(?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)"
+            ],
+            "datasourceTemplate": "docker"
+        },
+        {
+            "description": "Rust toolchain image used by backend-rs/build.sh",
+            "customType": "regex",
+            "managerFilePatterns": [
+                "/^backend-rs/build\\.sh$/"
+            ],
+            "matchStrings": [
+                "(?m)^IMAGE=(?<depName>rust):(?<currentValue>[^\\s@]+)$"
+            ],
             "datasourceTemplate": "docker"
         }
     ],
     "packageRules": [
         {
-            "description": "Batch every non-major update into a single MR",
+            "description": "Rust crates (backend-rs/Cargo.toml): non-major updates in one MR",
+            "matchManagers": [
+                "cargo"
+            ],
             "matchUpdateTypes": [
                 "minor",
-                "patch",
-                "pin",
-                "digest"
+                "patch"
             ],
-            "groupName": "all non-major dependencies",
-            "automerge": true
+            "groupName": "rust crates (non-major)"
+        },
+        {
+            "description": "Frontend npm packages: non-major updates in one MR",
+            "matchManagers": [
+                "npm"
+            ],
+            "matchFileNames": [
+                "frontend/**"
+            ],
+            "matchUpdateTypes": [
+                "minor",
+                "patch"
+            ],
+            "groupName": "frontend packages (non-major)"
+        },
+        {
+            "description": "e2e npm packages: non-major updates in one MR",
+            "matchManagers": [
+                "npm"
+            ],
+            "matchFileNames": [
+                "e2e/**"
+            ],
+            "matchUpdateTypes": [
+                "minor",
+                "patch"
+            ],
+            "groupName": "e2e packages (non-major)"
+        },
+        {
+            "description": "0.x minor bumps are breaking under Cargo and npm caret ranges: give each its own MR instead of the group",
+            "matchManagers": [
+                "cargo",
+                "npm"
+            ],
+            "matchCurrentVersion": "<1.0.0",
+            "matchUpdateTypes": [
+                "minor"
+            ],
+            "groupName": null
         },
         {
             "description": "Majors get their own MR so a failing pipeline is easy to attribute",
             "matchUpdateTypes": [
                 "major"
             ],
-            "automerge": true
+            "groupName": null
+        },
+        {
+            "description": "three and @types/three must move together (0.x, so the rule above would split them)",
+            "matchPackageNames": [
+                "three",
+                "@types/three"
+            ],
+            "groupName": "three"
+        },
+        {
+            "description": "The Playwright runner image tag must match @playwright/test (e2e/Dockerfile)",
+            "matchPackageNames": [
+                "@playwright/test",
+                "mcr.microsoft.com/playwright"
+            ],
+            "groupName": "playwright"
+        },
+        {
+            "description": "One Rust toolchain across backend-rs/Dockerfile, build.sh and .gitlab-ci.yml",
+            "matchDatasources": [
+                "docker"
+            ],
+            "matchPackageNames": [
+                "rust"
+            ],
+            "groupName": "rust toolchain"
+        },
+        {
+            "description": "One Node image across frontend/Dockerfile and Dockerfile.dev",
+            "matchDatasources": [
+                "docker"
+            ],
+            "matchPackageNames": [
+                "node"
+            ],
+            "groupName": "node image"
+        },
+        {
+            "description": "Remaining images, pins and digests: non-major in one MR",
+            "matchManagers": [
+                "dockerfile",
+                "docker-compose",
+                "gitlabci",
+                "custom.regex"
+            ],
+            "matchUpdateTypes": [
+                "minor",
+                "patch",
+                "pin",
+                "digest"
+            ],
+            "matchPackageNames": [
+                "!rust",
+                "!node",
+                "!mcr.microsoft.com/playwright"
+            ],
+            "groupName": "container images (non-major)"
+        },
+        {
+            "description": "The Renovate runner image (.gitlab-ci.yml) releases several times a day: one weekly MR, majors included",
+            "matchDatasources": [
+                "docker"
+            ],
+            "matchPackageNames": [
+                "renovate/renovate"
+            ],
+            "groupName": "renovate image",
+            "schedule": [
+                "before 5am on monday"
+            ]
         }
-    ],
-    "platform": "gitlab",
-    "gitLabAutomerge": true
+    ]
 }
