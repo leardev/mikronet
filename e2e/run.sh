@@ -6,7 +6,8 @@
 #   E2E_WORKERS=6 e2e/run.sh          # more browsers at once (default: half the CPU cores)
 # The HTML report and failure traces are copied to e2e/playwright-report and e2e/test-results.
 #
-# E2E_PULL=1 pulls E2E_BACKEND_IMAGE / E2E_FRONTEND_IMAGE instead of building them (CI).
+# E2E_PULL=1 pulls E2E_BACKEND_IMAGE / E2E_FRONTEND_IMAGE instead of building them (GitLab CI);
+# E2E_PREBUILT=1 uses them as already loaded into Docker (GitHub Actions).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
@@ -21,6 +22,9 @@ trap cleanup EXIT
 
 if [ "${E2E_PULL:-}" = "1" ]; then
   "${compose[@]}" pull postgres backend frontend
+  "${compose[@]}" build tests
+elif [ "${E2E_PREBUILT:-}" = "1" ]; then
+  "${compose[@]}" pull postgres
   "${compose[@]}" build tests
 else
   "${compose[@]}" build

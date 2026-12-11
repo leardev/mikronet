@@ -28,8 +28,8 @@ import type { ModuleId } from '../api';
 import styles from './Layout.module.css';
 import { usePageTitleOverride } from '../hooks/usePageTitle';
 
-// "v2.0.142 · abc1234": major.minor.build, then the commit it was built from
-const VERSION_LABEL = `v${__APP_VERSION__} · ${__GIT_HASH__}`;
+// "v2.1.0 · abc1234" (or "dev · abc1234"): the version, then the commit it was built from
+const VERSION_LABEL = `${__APP_VERSION__ === 'dev' ? 'dev' : `v${__APP_VERSION__}`} · ${__GIT_HASH__}`;
 const VERSION_TITLE = `Version ${__APP_VERSION__} (commit ${__GIT_HASH__})`;
 
 interface NavItem {

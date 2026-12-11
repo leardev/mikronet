@@ -1,0 +1,35 @@
+# Self-hosted Renovate (configuration in renovate.json). Needs the RENOVATE_TOKEN secret: a
+# fine-grained token for this repository with read/write access to contents, pull requests, issues
+# and workflows (workflows: to update the action pins in .github/workflows), plus read access to
+# Dependabot alerts for vulnerability PRs.
+#
+# renovate.json automerges most updates through GitHub's auto-merge. Before adding the token, turn on
+# "Allow auto-merge" and protect main with a ruleset that requires the CI checks (backend-tests,
+# e2e-shard-1..3, e2e-destructive); without it a PR could merge before CI has proven it.
+name: Renovate
+
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: renovate
+
+jobs:
+  renovate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
+        env:
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_GIT_AUTHOR: "Renovate Bot <bot@renovateapp.com>"
+          LOG_LEVEL: info
+        with:
+          token: ${{ secrets.RENOVATE_TOKEN }}
+          # Tag and digest: this image receives RENOVATE_TOKEN (Renovate updates both)
+          renovate-image: ghcr.io/renovatebot/renovate:45.29.1@sha256:4ddc138feb5d05c3a290316a5b5102f273a8958f8f6b4473b48d3af70a81f098

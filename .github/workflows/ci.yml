@@ -1,0 +1,190 @@
+# Build → test → push, as in .gitlab-ci.yml. The images move between jobs as artifacts instead of
+# through the registry, so pull requests from forks (whose token cannot push packages) run the same
+# pipeline. Only v* tags publish images to GHCR; main and pull requests are built and tested only.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Same toolchain as backend-rs/Dockerfile and build.sh (Renovate keeps them in one group)
+  RUST_IMAGE: rust:1.100.1-slim-trixie
+
+jobs:
+  # ─── Build ──────────────────────────────────────────────────────────────────
+  build:
+    name: build-${{ matrix.component }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - component: backend
+            context: backend-rs
+          - component: frontend
+            context: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - id: sha
+        run: echo "short=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          tags: mikrotik-network-${{ matrix.component }}:ci
+          # Ignored by the backend Dockerfile, which declares no build arguments
+          build-args: |
+            GIT_HASH=${{ steps.sha.outputs.short }}
+            APP_VERSION=${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          outputs: type=docker,dest=${{ runner.temp }}/${{ matrix.component }}.tar
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+          # Caches the image layers only: the Dockerfiles' RUN --mount=type=cache contents (crate
+          # registry, cargo target) are not exported, so a source change still compiles every
+          # dependency, as on GitLab
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,scope=${{ matrix.component }},mode=max
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.component }}
+          path: ${{ runner.temp }}/${{ matrix.component }}.tar
+          retention-days: 1
+
+  # ─── Test ───────────────────────────────────────────────────────────────────
+  # Unit tests plus the API/database tests (backend-rs/tests/api) against a throwaway TimescaleDB
+  backend-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Crate registry and compiled dependencies: about two thirds of a cold build. The project's
+      # own artifacts are removed after the tests, so the cache only changes with Cargo.lock.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/cargo-registry
+            backend-rs/target
+          key: cargo-deps-debug-${{ env.RUST_IMAGE }}-${{ hashFiles('backend-rs/Cargo.lock') }}
+      - name: Start TimescaleDB
+        # Trust auth (no password hashing on the tests' many connections), durability off, fixed
+        # settings instead of timescaledb-tune sizing the server to the runner
+        run: |
+          docker run -d --name testdb -p 127.0.0.1:5432:5432 --tmpfs /var/lib/postgresql \
+            -e POSTGRES_PASSWORD=postgres -e POSTGRES_HOST_AUTH_METHOD=trust -e NO_TS_TUNE=true \
+            timescale/timescaledb:latest-pg18 \
+            -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500
+      - name: cargo test
+        run: |
+          cargo() {
+            docker run --rm --network host \
+              -v "$PWD/backend-rs":/src -v "$RUNNER_TEMP/cargo-registry":/usr/local/cargo/registry \
+              -w /src -e CARGO_TERM_COLOR=always -e CARGO_INCREMENTAL=0 \
+              -e TEST_DATABASE_URL="Host=127.0.0.1;Username=postgres;Password=postgres" \
+              "$RUST_IMAGE" cargo "$@"
+          }
+          cargo test --locked --no-run
+          timeout 120 sh -c 'until docker exec testdb pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do sleep 1; done'
+          cargo test --locked
+          cargo clean -p mikrotik-network
+          # The container ran as root: hand the cached files to the runner user
+          sudo chown -R "$(id -u):$(id -g)" backend-rs/target "$RUNNER_TEMP/cargo-registry"
+
+  # The Playwright suite (e2e/) against the images built above: e2e/run.sh starts TimescaleDB, the
+  # backend with demo data, the frontend and the test runner with Docker Compose. "destructive" runs
+  # on a stack of its own: it depends on every other project, so a shard holding one of its tests
+  # would run the whole suite first.
+  e2e:
+    name: e2e-${{ matrix.name }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: shard-1
+            args: --project=api --project=desktop --project=mobile --shard=1/3
+          - name: shard-2
+            args: --project=api --project=desktop --project=mobile --shard=2/3
+          - name: shard-3
+            args: --project=api --project=desktop --project=mobile --shard=3/3
+          - name: destructive
+            args: --project=destructive --no-deps
+    env:
+      E2E_PREBUILT: "1"
+      E2E_BACKEND_IMAGE: mikrotik-network-backend:ci
+      E2E_FRONTEND_IMAGE: mikrotik-network-frontend:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          path: ${{ runner.temp }}/images
+          merge-multiple: true
+      - name: Load images
+        run: for f in "$RUNNER_TEMP"/images/*.tar; do docker load -i "$f"; done
+      - name: Run e2e tests
+        run: e2e/run.sh ${{ matrix.args }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report-${{ matrix.name }}
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # ─── Push ───────────────────────────────────────────────────────────────────
+  # ghcr.io/<owner>/<repo>/{backend,frontend}: the version (without the "v") and "latest", from v* tags
+  push:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [backend-tests, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          path: ${{ runner.temp }}/images
+          merge-multiple: true
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag and push
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tags=("${REF_NAME#v}" latest)
+          for component in backend frontend; do
+            docker load -i "$RUNNER_TEMP/images/$component.tar"
+            for tag in "${tags[@]}"; do
+              docker tag "mikrotik-network-$component:ci" "$registry/$component:$tag"
+              docker push "$registry/$component:$tag"
+            done
+          done

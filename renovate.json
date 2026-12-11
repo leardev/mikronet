@@ -49,6 +49,17 @@
                 "(?m)^IMAGE=(?<depName>rust):(?<currentValue>[^\\s@]+)$"
             ],
             "datasourceTemplate": "docker"
+        },
+        {
+            "description": "Rust toolchain image used by the backend tests in .github/workflows/ci.yml",
+            "customType": "regex",
+            "managerFilePatterns": [
+                "/^\\.github/workflows/ci\\.yml$/"
+            ],
+            "matchStrings": [
+                "RUST_IMAGE: (?<depName>rust):(?<currentValue>[^\\s@]+)"
+            ],
+            "datasourceTemplate": "docker"
         }
     ],
     "packageRules": [
@@ -127,7 +138,7 @@
             "groupName": "playwright"
         },
         {
-            "description": "One Rust toolchain across backend-rs/Dockerfile, build.sh and .gitlab-ci.yml",
+            "description": "One Rust toolchain across backend-rs/Dockerfile, build.sh, .gitlab-ci.yml and the GitHub workflow",
             "matchDatasources": [
                 "docker"
             ],
@@ -168,14 +179,36 @@
             "groupName": "container images (non-major)"
         },
         {
-            "description": "The Renovate runner image (.gitlab-ci.yml) releases several times a day: one weekly MR, majors included",
+            "description": "GitHub Actions (pinned by commit SHA): non-major updates in one PR",
+            "matchManagers": [
+                "github-actions"
+            ],
+            "matchUpdateTypes": [
+                "minor",
+                "patch",
+                "pin",
+                "digest"
+            ],
+            "groupName": "github actions (non-major)"
+        },
+        {
+            "description": "Action updates are not automerged, majors included: actions run with the GHCR push token and the Renovate token. Exception: vulnerabilityAlerts above is forced over all packageRules, so security PRs still automerge (only vulnerabilityAlerts.automerge, for every manager, can change that)",
+            "matchManagers": [
+                "github-actions"
+            ],
+            "automerge": false
+        },
+        {
+            "description": "The Renovate image (.gitlab-ci.yml, .github/workflows/renovate.yml) releases several times a day: one weekly PR, majors included; not automerged, as it receives the Renovate token",
             "matchDatasources": [
                 "docker"
             ],
             "matchPackageNames": [
-                "renovate/renovate"
+                "renovate/renovate",
+                "ghcr.io/renovatebot/renovate"
             ],
             "groupName": "renovate image",
+            "automerge": false,
             "schedule": [
                 "before 5am on monday"
             ]
