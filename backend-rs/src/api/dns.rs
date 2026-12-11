@@ -87,11 +87,15 @@ struct DnsStatsDto {
     queries_per_minute: f64,
 }
 
+/// The pattern is part of the key, so saving new local domains shows at once.
+fn stats_key(hours: f64, scope: Scope, local: &str) -> String {
+    format!("dns:stats:{hours}h:{scope:?}:{local}")
+}
+
 async fn stats(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(sq): Q<ScopeQ>) -> ApiResult<Response> {
     let scope = sq.scope.unwrap_or_default();
     let local = local_name_pattern(&ctx).await?;
-    // The pattern is part of the key, so saving new local domains shows at once
-    let key = format!("dns:stats:{}h:{scope:?}:{local}", w.hours);
+    let key = stats_key(w.hours, scope, &local);
     if let Some(c) = ctx.ext.cache.get::<DnsStatsDto>(&key) {
         return ok(c);
     }
@@ -295,28 +299,43 @@ async fn queries(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>
     let qtype = q.type_.filter(|t| !t.trim().is_empty()).map(|t| t.to_uppercase());
     let local = local_name_pattern(&ctx).await?;
     let scope = sq.scope.unwrap_or_default();
-    // The scope regex runs on the window's distinct names, not on every lookup
-    let in_scope = match scope {
-        Scope::All => scope_sql(scope, 5),
-        _ => format!(
-            r#""Domain" IN (SELECT "Domain" FROM (SELECT DISTINCT "Domain" FROM "DnsQueries" WHERE "Timestamp" >= $1) n WHERE {})"#,
-            scope_sql(scope, 5)
-        ),
+    let filter = r#""Timestamp" >= $1 AND ($2::text[] IS NULL OR "ClientIp" = ANY($2)) AND ($3::text IS NULL OR "Domain" ILIKE $3)
+        AND ($4::text IS NULL OR "QueryType" = $4)"#;
+    // Counting covers the whole window, so it is cached while the page polls; the scope regex runs
+    // on the window's distinct names, not on every lookup. Unfiltered, it is the stats total.
+    let stats_key = stats_key(w.hours, scope, &local);
+    // Keyed by the window start in 30-second steps, so a pinned `from` gets its own entry
+    let key = format!("dns:queries:count:{}:{scope:?}:{clients:?}:{domain:?}:{qtype:?}:{local}", w.since.timestamp() / 30);
+    let unfiltered = clients.is_none() && domain.is_none() && qtype.is_none();
+    let cached = ctx.ext.cache.get::<i64>(&key).or_else(|| unfiltered.then(|| ctx.ext.cache.get::<DnsStatsDto>(&stats_key).map(|s| s.total_queries)).flatten());
+    let total = match cached {
+        Some(t) => t,
+        None => {
+            let in_scope = match scope {
+                Scope::All => scope_sql(scope, 5),
+                _ => format!(
+                    r#""Domain" IN (SELECT "Domain" FROM (SELECT DISTINCT "Domain" FROM "DnsQueries" WHERE "Timestamp" >= $1) n WHERE {})"#,
+                    scope_sql(scope, 5)
+                ),
+            };
+            let t: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(r#"SELECT COUNT(*)::bigint FROM "DnsQueries" WHERE {filter} AND {in_scope}"#)))
+                .bind(w.since)
+                .bind(&clients)
+                .bind(&domain)
+                .bind(&qtype)
+                .bind(&local)
+                .fetch_one(&ctx.db)
+                .await?;
+            ctx.ext.cache.set(key, t, StdDuration::from_secs(30));
+            t
+        }
     };
-    let filter = format!(
-        r#""Timestamp" >= $1 AND ($2::text[] IS NULL OR "ClientIp" = ANY($2)) AND ($3::text IS NULL OR "Domain" ILIKE $3)
-        AND ($4::text IS NULL OR "QueryType" = $4) AND {in_scope}"#
-    );
-    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(r#"SELECT COUNT(*)::bigint FROM "DnsQueries" WHERE {filter}"#)))
-        .bind(w.since)
-        .bind(&clients)
-        .bind(&domain)
-        .bind(&qtype)
-        .bind(&local)
-        .fetch_one(&ctx.db)
-        .await?;
+    // The page walks the timestamp index from the newest lookup and stops after one page,
+    // so the regex here runs only on the rows it passes
     let items = sqlx::query_as::<_, DnsQueryDto>(sqlx::AssertSqlSafe(format!(
-        r#"SELECT "Id","Timestamp","ClientIp","Domain","QueryType" FROM "DnsQueries" WHERE {filter} ORDER BY "Timestamp" DESC OFFSET $6 LIMIT $7"#
+        r#"SELECT "Id","Timestamp","ClientIp","Domain","QueryType" FROM "DnsQueries" WHERE {filter} AND {}
+           ORDER BY "Timestamp" DESC OFFSET $6 LIMIT $7"#,
+        scope_sql(scope, 5)
     )))
     .bind(w.since)
     .bind(&clients)
