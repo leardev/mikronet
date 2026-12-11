@@ -21,7 +21,7 @@ services:
 
   # --- Rust Backend ---
   backend:
-    #image: registry.leardev.de/leardev/mikrotik-network-server/backend:latest
+    image: ghcr.io/leardev/mikronet/backend:latest
     build:
       context: ./backend-rs
       dockerfile: Dockerfile
@@ -51,7 +51,7 @@ services:
 
   # --- React Frontend ---
   frontend:
-    #image: registry.leardev.de/leardev/mikrotik-network-server/frontend:latest
+    image: ghcr.io/leardev/mikronet/frontend:latest
     build:
       context: ./frontend
       dockerfile: Dockerfile
