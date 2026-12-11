@@ -113,7 +113,9 @@ history in `__EFMigrationsHistory`. When it lists that chain's last script
 the runner records `20261211000000_Initial` as applied without running it and drops
 `__EFMigrationsHistory`, in one transaction, then applies any newer scripts as usual. A database whose
 history stops earlier is refused unchanged: start the previous release once to finish its migrations,
-then this one. After the takeover, releases from before the initial script no longer start on that database; one that was tried leaves an empty `__EFMigrationsHistory`, which the next start of this release drops.
+then this one. After the takeover, releases from before the initial script no longer start on that
+database; one that was tried leaves an empty `__EFMigrationsHistory`, which the next start of this
+release drops.
 
 ## Compatibility notes
 
