@@ -224,8 +224,23 @@ impl TestDb {
         TestDb { name, pool: Some(pool) }
     }
 
+    /// An empty database without the schema, for testing the migration runner itself.
+    pub async fn empty() -> TestDb {
+        hold_run_lock().await;
+        let name = format!("mn_test_{:08x}_{}", *RUN_ID, Uuid::new_v4().simple());
+        let mut c = admin().await;
+        exec(&mut c, &format!(r#"CREATE DATABASE "{name}""#)).await.expect("create test database");
+        let _ = c.close().await;
+        let pool = mikrotik_network::db::connect(&conn_str(&name), 2).await.expect("connect to the test database");
+        TestDb { name, pool: Some(pool) }
+    }
+
     pub fn pool(&self) -> &PgPool {
         self.pool.as_ref().unwrap()
+    }
+
+    pub fn conn_str(&self) -> String {
+        conn_str(&self.name)
     }
 }
 

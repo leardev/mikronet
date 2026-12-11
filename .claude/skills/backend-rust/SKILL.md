@@ -51,9 +51,10 @@ data — never commit it.
   `sqlx::AssertSqlSafe(format!(…))` with fragments built from constants, never from user input. Bound
   time range + LIMIT on `TrafficEntries` and `DnsQueries` (hypertables, very large).
 - **Migrations**: add `migrations/<yyyyMMddHHmmss>_<Name>.sql`, list it at the end of
-  `src/migrations_list.rs`, wrap in `START TRANSACTION;` … `COMMIT;` (except continuous aggregates),
-  end every statement with `;`; the runner records the id itself (see "Adding a migration" in
-  `backend-rs/README.md`). Never edit an applied migration.
+  `src/migrations_list.rs`, wrap in `START TRANSACTION;` … `COMMIT;` (except statements that cannot run
+  in a transaction, such as `CREATE INDEX CONCURRENTLY`), end every statement with `;`; the runner records
+  the id in `"SchemaMigrations"` itself (see "Adding a migration" in `backend-rs/README.md`).
+  `20261211000000_Initial` is the full initial schema. Never edit a released migration.
 - **IPv4 + IPv6** everywhere: parse with `str::parse::<IpAddr>()`, query `/ip/...` and `/ipv6/...` with
   graceful fallback, `varchar(45)` columns.
 - **Secrets**: device/UniFi/Cloudflare credentials are encrypted with `services::dataprotection` before

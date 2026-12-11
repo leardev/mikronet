@@ -1,7 +1,7 @@
 # MikroNet backend
 
 The Rust backend (axum + sqlx). It replaced the original .NET backend and stays compatible with
-existing installations: it runs on the same TimescaleDB database and migration history, serves the
+existing installations: it runs on the same TimescaleDB database (taking over its migration history), serves the
 same REST API, and reads credentials encrypted with the same ASP.NET Data Protection key ring. Live
 updates are a Server-Sent Events stream at `/api/v1/events`.
 
@@ -69,7 +69,7 @@ variable names are the ones the .NET backend used, so existing `.env` files and 
 ```
 src/
   server.rs            startup: migrations → pool → state → background services → axum
-  config.rs, db.rs     env config, connection-string parser, EF migration runner
+  config.rs, db.rs     env config, connection-string parser, migration runner
   error.rs, json.rs    ASP.NET-compatible responses (problem+json, text/plain strings, .NET timestamps)
   auth.rs              bootstrap / test-JWT / OIDC (JWKS) auth, role extractors
   hub.rs               live-updates broadcaster; streamed by api/events.rs (/api/v1/events, SSE)
@@ -93,25 +93,35 @@ the routes registered in `src/api` and fails until both agree.
 
 ## Adding a migration
 
-Add `migrations/<yyyyMMddHHmmss>_<Name>.sql` and list it at the end of `src/migrations_list.rs`. The
-runner applies every script whose id is missing from `__EFMigrationsHistory`, statement by statement
-on one connection under an advisory lock, and records the id itself: just before the script's closing
-`COMMIT;`, so the changes and the record commit together. Wrap the changes in `START TRANSACTION;` …
-`COMMIT;` (leave it out for statements that cannot run in a transaction, such as TimescaleDB continuous
-aggregates; the id is then recorded after the last statement) and end **every** statement with `;`.
-The older scripts insert their own history row; the runner leaves those alone.
+`migrations/20261211000000_Initial.sql` is the complete initial schema. For a schema change, add
+`migrations/<yyyyMMddHHmmss>_<Name>.sql` and list it at the end of `src/migrations_list.rs`; never edit
+a script that has been released. The runner applies every script whose id is missing from
+`"SchemaMigrations"`, statement by statement on one connection under an advisory lock, and records the
+id itself: just before the script's closing `COMMIT;`, so the changes and the record commit together.
+Wrap the changes in `START TRANSACTION;` … `COMMIT;` (leave it out for statements that cannot run in a
+transaction, such as `CREATE INDEX CONCURRENTLY`; the id is then recorded after the last statement)
+and end **every** statement with `;`.
 
 `db::tests::migrations_split_into_single_commands` catches a missing `;`, which would otherwise only
 fail on a fresh database.
+
+### Databases from before the initial script
+
+Installations created by the .NET backend or by earlier Rust builds carry the former migration chain's
+history in `__EFMigrationsHistory`. When it lists that chain's last script
+(`20261203120000_AddIncidentsMaintenanceAndConfigHistory`), their schema equals the initial script's:
+the runner records `20261211000000_Initial` as applied without running it and drops
+`__EFMigrationsHistory`, in one transaction, then applies any newer scripts as usual. A database whose
+history stops earlier is refused unchanged: start the previous release once to finish its migrations,
+then this one. After the takeover, releases from before the initial script no longer start on that database; one that was tried leaves an empty `__EFMigrationsHistory`, which the next start of this release drops.
 
 ## Compatibility notes
 
 These describe how the backend matches the .NET implementation it replaced, which matters for
 databases, key rings and API clients carried over from it.
 
-- **Database**: the scripts up to `20261023132825_AddDomainIntelRiskTypes` are the EF-generated ones,
-  and the history table is EF's `__EFMigrationsHistory`, so databases created by the .NET backend are
-  picked up as they are.
+- **Database**: databases created by the .NET backend are taken over on first start (see "Databases
+  from before the initial script").
 - **JSON**: camelCase like System.Text.Json. Timestamps use .NET's trimmed format
   (`2026-11-23T05:20:36.01784Z`). String results are sent as `text/plain`. `NotFound()` and automatic
   validation errors are sent as `application/problem+json`.

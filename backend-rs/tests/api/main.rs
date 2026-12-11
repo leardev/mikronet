@@ -25,6 +25,8 @@ mod api_topology;
 mod api_traffic;
 mod api_watchdog;
 
+mod db_migrate;
+
 mod service_alerts;
 mod service_demo_seed;
 mod service_ids;
