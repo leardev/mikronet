@@ -1,0 +1,105 @@
+# Traffic classification
+
+Every connection is labelled with an application ("Netflix", "Apple Push Notifications", "SSH", …).
+The signatures live in a single file, [`backend-rs/data/app-signatures.json`](../backend-rs/data/app-signatures.json),
+which is embedded in the backend binary and compiled at startup into one scored rule list. Adding or
+fixing a service needs no code changes, only that file and a rebuild.
+
+Classification uses up to three kinds of evidence per connection:
+
+- the **port and protocol**, from the router's connection tracking;
+- the **host name**, from the router's DNS cache ([DNS enrichment](settings.md#dns-enrichment)) or,
+  failing that, a reverse (PTR) lookup;
+- the **network operator (ASN)** that owns the address, from the [GeoIP database](geoip.md).
+
+## How a label is chosen
+
+A rule matches only when **all** of its conditions match, and its score is the **sum** of the matched
+signals, so a rule combining several signals always beats a single-signal rule:
+
+| Signal | Weight |
+|---|---|
+| `ports` / `ranges` | 600 (50 if `"generic": true`) |
+| `domains` (hostname suffix) | 500 + length of the matched fragment |
+| `hostContains` (substring) | 400 + length of the matched keyword |
+| `asDomains` (exact ASN domain) | 300 |
+| `asNameContains` (ASN name substring) | 200 |
+
+Penalties: −75 if the host name came from a PTR record instead of forward DNS, −60/−120 for matches
+inside a CDN wrapper host name. A rule's `"weight"` field replaces its total score. The highest score wins; ties go to the rule declared first. Ports
+without a rule fall back to `TCP/12345`, so anything unclassified stays visible instead of
+disappearing into an "Other" bucket.
+
+## 1. Ask the API why something was classified the way it was
+
+```bash
+curl "http://localhost:8080/api/v1/traffic/classify?protocol=TCP&port=5223&ip=17.188.178.238"
+```
+
+(With sign-in on, add `-H "Authorization: Bearer <token>"`.)
+
+```jsonc
+{
+  "app": "Apple Push Notifications",
+  "source": "rules",
+  "hostname": "courier.push.apple.com",
+  "asName": "APPLE-ENGINEERING", "asDomain": "apple.com",
+  "candidates": [
+    { "app": "Apple Push Notifications", "score": 900, "source": "rules",
+      "evidence": ["port TCP/5223", "asDomain apple.com"] },
+    { "app": "Apple",            "score": 300, "source": "asDomains",  "evidence": ["asDomain apple.com"] },
+    { "app": "XMPP / Game Chat", "score": 50,  "source": "portRules",  "evidence": ["port TCP/5223"] }
+  ]
+}
+```
+
+`candidates` lists **every** rule that matched, with the evidence behind it. That tells you which
+condition is missing or which one scores too high.
+
+Two more endpoints help:
+
+- `GET /api/v1/traffic/applications?hours=24`: every application seen;
+- `GET /api/v1/traffic/applications/destinations/{appName}?hours=24`: the destinations behind one.
+
+When the stored host name is a CNAME alias, pass the address record's name as `cnameTarget` to
+`/traffic/classify` to reproduce the stored result.
+
+## 2. Add or fix a signature
+
+Pick the most specific section that expresses the evidence:
+
+| Situation | Section | Example |
+|---|---|---|
+| The service owns host names | `domainPatterns` | `"Netflix": ["netflix.com", "nflxvideo.net"]` |
+| A whole ASN belongs to it | `asDomains` | `"netflix.com": "Netflix"` |
+| Only the ASN *name* identifies it | `asNameKeywords` | `"NETFLIX": "Netflix"` |
+| A port identifies it | `portRules` | `{ "app": "Plex Media Server", "protocols": ["TCP"], "ports": [32400] }` |
+| It needs **several** signals | `rules` | `{ "app": "Instagram", "hostContains": ["instagram"], "domains": ["fbcdn.net"] }` |
+
+Notes:
+
+- `domains` are suffix matches (`t.co` matches `foo.t.co`, not `reddit.co`); prefix with `*` for a
+  raw substring match. Lowercase, no scheme, no path.
+- Mark ports that everything uses (`80`, `443`, `8080`) with `"generic": true` so ASN and host name
+  evidence can override them, and never claim a shared port for a single product.
+- Add an `iconDomains` entry for every new application name so the UI can show its favicon.
+- Rebuild the backend (`docker compose up -d --build backend`): the file is embedded at compile time.
+
+## 3. Add a regression test
+
+Add the real connection as a test in the `tests` module of
+[`backend-rs/src/services/classifier.rs`](../backend-rs/src/services/classifier.rs) (larger
+behaviour tables live in [`classifier_tests.rs`](../backend-rs/src/services/classifier_tests.rs)):
+
+```rust
+#[test]
+fn spotify_cdn() {
+    let r = c().classify("TCP", Some(443), Some("AKAMAI-AS"), Some("akamai.com"),
+        Some("audio-ak-spotify-com.akamaized.net"), false, None);
+    assert_eq!(r, "Spotify");
+}
+```
+
+```bash
+backend-rs/build.sh test
+```

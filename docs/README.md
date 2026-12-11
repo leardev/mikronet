@@ -1,0 +1,30 @@
+# MikroNet documentation
+
+Guides for running MikroNet on your own network. Start with installation, add your devices, then
+turn on what you need.
+
+## Setup
+
+| Guide | What it covers |
+|---|---|
+| [Installation](installation.md) | Docker Compose, environment variables, ports, volumes, HTTPS, upgrades |
+| [Devices](devices.md) | RouterOS routers and switches, SwitchOS, TP-Link; the read-only user, API-SSL and certificate pinning |
+| [Authentication](authentication.md) | OIDC single sign-on, admin and viewer roles, what happens while sign-in is off |
+
+## Features that need extra setup
+
+| Guide | What it covers |
+|---|---|
+| [DNS insights (syslog)](dns-syslog.md) | Sending the router's DNS queries to MikroNet |
+| [GeoIP and ASN data](geoip.md) | The free IPinfo token behind the world map and traffic classification |
+| [UniFi integration](unifi.md) | Showing UniFi devices, clients and networks next to MikroTik |
+| [Alerts and maintenance](alerts.md) | Email, Telegram and webhook alerts, problems, maintenance windows |
+| [Backup and restore](backup-and-export.md) | The encrypted settings backup, and when it includes passwords |
+| [Settings reference](settings.md) | Modules, retention, DNS enrichment, local domains, Cloudflare |
+
+## Customising detection
+
+| Guide | What it covers |
+|---|---|
+| [Traffic classification](traffic-classification.md) | How connections get an application name, and how to fix a wrong one |
+| [Intrusion detection rules](intrusion-detection.md) | Changing or adding IDS rules without a rebuild |
