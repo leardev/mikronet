@@ -47,11 +47,14 @@ async fn fresh_database_gets_every_migration_and_no_legacy_table() {
 #[tokio::test]
 async fn complete_legacy_database_is_taken_over_without_rerunning_the_initial_script() {
     let db = legacy(&["20260421220146_InitialCreate", LEGACY_LAST]).await;
+    // The former chain's last script left the same schema as the initial one; the scripts after the
+    // initial one need it
+    sqlx::raw_sql(sqlx::AssertSqlSafe(MIGRATIONS[0].1)).execute(db.pool()).await.unwrap();
+    // Would fail if the initial script ran again: its tables exist
     migrate(&db.conn_str()).await.unwrap();
-    assert_eq!(applied(db.pool()).await, vec![MIGRATIONS[0].0.to_string()]);
+    let ids: Vec<String> = MIGRATIONS.iter().map(|(id, _)| id.to_string()).collect();
+    assert_eq!(applied(db.pool()).await, ids);
     assert!(!exists(db.pool(), "__EFMigrationsHistory").await);
-    // The initial script did not run: its schema is assumed present (left out here)
-    assert!(!exists(db.pool(), "Devices").await);
     migrate(&db.conn_str()).await.unwrap();
 }
 

@@ -3,4 +3,6 @@
 
 pub const MIGRATIONS: &[(&str, &str)] = &[
     ("20261211000000_Initial", include_str!("../migrations/20261211000000_Initial.sql")),
+    ("20261211130000_CompressionAndDnsRollup", include_str!("../migrations/20261211130000_CompressionAndDnsRollup.sql")),
+    ("20261211130001_FillDnsRollup", include_str!("../migrations/20261211130001_FillDnsRollup.sql")),
 ];

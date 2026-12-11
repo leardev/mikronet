@@ -241,3 +241,52 @@ async fn scope_ignores_letter_case_and_includes_subdomains_of_local_domains() {
     assert_eq!(domains(&app.get("/api/v1/dns/top-domains?hours=1&scope=internet").await.ok()), ["lab-example.net"]);
     assert_eq!(app.get("/api/v1/dns/stats?hours=1&scope=local").await.ok()["totalQueries"], 2);
 }
+
+async fn refresh_rollup(app: &TestApp) {
+    app.sql(r#"CALL refresh_continuous_aggregate('"DnsQueries5Min"', NULL, NULL)"#).await;
+}
+
+#[tokio::test]
+async fn window_totals_are_exact_across_the_rollup_and_raw_rows() {
+    let app = TestApp::new().await;
+    // 30 min: newest hour (raw); 90–178 min: whole rollup buckets and the partial first bucket of a
+    // 3-hour window; 182 min: just outside it
+    for m in [30, 90, 150, 178, 182] {
+        query(&app, "10.0.0.1", "a.example.com", "A", m).await;
+    }
+    query(&app, "10.0.0.2", "b.example.com", "AAAA", 100).await;
+    refresh_rollup(&app).await;
+
+    let stats = app.get("/api/v1/dns/stats?hours=3").await.ok();
+    assert_eq!((stats["totalQueries"].as_i64(), stats["uniqueClients"].as_i64(), stats["uniqueDomains"].as_i64()), (Some(5), Some(2), Some(2)));
+
+    // Rows older than an hour are read from the rollup: they still count after leaving the raw table
+    app.sql(r#"DELETE FROM "DnsQueries" WHERE "Timestamp" < now() - INTERVAL '1 hour'"#).await;
+    let page = app.get("/api/v1/dns/top-domains?hours=2").await.ok();
+    assert_eq!(item(&page, "domain", "a.example.com")["queryCount"], 2);
+    assert_eq!(item(&page, "domain", "b.example.com")["queryCount"], 1);
+    let types = app.get("/api/v1/dns/query-types?hours=2").await.ok();
+    assert_eq!(types, serde_json::json!([{ "type": "A", "count": 2 }, { "type": "AAAA", "count": 1 }]));
+    let clients = app.get("/api/v1/dns/domain-clients?domain=a.example.com&hours=2").await.ok();
+    assert_eq!(clients[0]["queryCount"], 2);
+    let log = app.get("/api/v1/dns/queries?hours=2&client=10.0.0.1").await.ok();
+    assert_eq!((log["total"].as_i64(), log["items"].as_array().map(Vec::len)), (Some(2), Some(1)));
+
+    // A window inside the newest hour reads raw rows only
+    let from = (chrono::Utc::now() - chrono::Duration::minutes(40)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let recent = app.get(&format!("/api/v1/dns/top-domains?from={from}")).await.ok();
+    assert_eq!((recent["total"].as_i64(), item(&recent, "domain", "a.example.com")["queryCount"].as_i64()), (Some(1), Some(1)));
+}
+
+#[tokio::test]
+async fn rollup_retention_follows_the_setting() {
+    let app = TestApp::new().await;
+    mikrotik_network::services::retention::sync_policy(&app.db, "DnsQueries5Min", 7).await.unwrap();
+    let days: Vec<String> = sqlx::query_scalar(
+        r#"SELECT config->>'drop_after' FROM timescaledb_information.jobs WHERE hypertable_name = 'DnsQueries5Min' AND proc_name = 'policy_retention'"#,
+    )
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(days, ["7 days"]);
+}

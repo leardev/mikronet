@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::time::Duration as StdDuration;
 
+use anyhow::Context;
 use chrono::{Duration, Utc};
 use sqlx::PgPool;
 
@@ -27,10 +28,13 @@ pub struct Retention {
     pub default_days: i32,
     /// What expires; `None` when the setting governs an in-memory buffer or an expiry date.
     pub target: Option<PurgeTarget>,
+    /// Continuous aggregate of `target` kept for the same time: it shares the retention policy, and
+    /// purges refresh it so purged rows leave it too.
+    pub rollup: Option<&'static str>,
 }
 
 const fn retention(key: &'static str, default_days: i32, table: &'static str, column: &'static str) -> Retention {
-    Retention { key, default_days, target: Some(PurgeTarget { table, column, condition: "" }) }
+    Retention { key, default_days, target: Some(PurgeTarget { table, column, condition: "" }), rollup: None }
 }
 
 // Defaults match the rows the migrations seed (20260425000000_AddRetentionSettings and later).
@@ -44,25 +48,27 @@ pub const TRAFFIC: Retention = retention("retention.traffic.days", 14, "TrafficE
 pub const GEO_TRAFFIC: Retention = retention("retention.geoTraffic.days", 30, "GeoTrafficSummaries", "BucketTime");
 pub const ARP_ENTRIES: Retention = retention("retention.arpEntries.days", 7, "ArpEntries", "LastSeenAt");
 pub const CLIENT_SESSIONS: Retention = retention("retention.clientSessions.days", 30, "ClientSessions", "ConnectedAt");
-pub const DNS_QUERIES: Retention = retention("retention.dnsQueries.days", 30, "DnsQueries", "Timestamp");
+pub const DNS_QUERIES: Retention = Retention { rollup: Some("DnsQueries5Min"), ..retention("retention.dnsQueries.days", 30, "DnsQueries", "Timestamp") };
 pub const WATCHDOG_CHECKS: Retention = retention("retention.watchdogChecks.days", 30, "WatchdogChecks", "Timestamp");
 pub const WATCHDOG_EVENTS: Retention = retention("retention.watchdogEvents.days", 365, "WatchdogEvents", "Timestamp");
 pub const IDS: Retention = Retention {
     key: "retention.ids.days",
     default_days: 90,
     target: Some(PurgeTarget { table: "IdsIncidents", column: "LastSeenAt", condition: r#""ResolvedAt" IS NOT NULL"# }),
+    rollup: None,
 };
 /// Follows the device events setting: problems are the same history, seen as whole problems.
 pub const PROBLEMS: Retention = Retention {
     key: "retention.deviceEvents.days",
     default_days: 90,
     target: Some(PurgeTarget { table: "Incidents", column: "ResolvedAt", condition: "" }),
+    rollup: None,
 };
 pub const CONFIG_CHANGES: Retention = retention("retention.deviceEvents.days", 90, "DeviceConfigChanges", "DetectedAt");
 /// Router log ring buffer (in memory).
-pub const LOGS: Retention = Retention { key: "retention.logs.days", default_days: 30, target: None };
+pub const LOGS: Retention = Retention { key: "retention.logs.days", default_days: 30, target: None, rollup: None };
 /// Lifetime given to a fetched icon (rows expire by their own `ExpiresAt`).
-pub const ICON_CACHE: Retention = Retention { key: "retention.iconCache.days", default_days: 30, target: None };
+pub const ICON_CACHE: Retention = Retention { key: "retention.iconCache.days", default_days: 30, target: None, rollup: None };
 
 /// TimescaleDB drops old chunks of these itself; the hourly job only keeps the policy in sync.
 const HYPERTABLES: [&Retention; 7] = [&TRAFFIC, &DEVICE_METRICS, &DEVICE_HEALTH, &PORT_STATS, &COUNTERS, &LATENCY, &DNS_QUERIES];
@@ -109,7 +115,20 @@ impl Retention {
             Some(c) => q.bind(c),
             None => q,
         };
-        Ok(q.execute(db).await?.rows_affected())
+        let n = q.execute(db).await?.rows_affected();
+        if let Some(rollup) = self.rollup {
+            // The policy only refreshes recent buckets, so deleted history would stay in the rollup.
+            // A refresh rebuilds only whole buckets in its window: the end goes past the cutoff so the
+            // bucket containing it is rebuilt too (rows after the cutoff were kept, so it stays exact).
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                r#"CALL refresh_continuous_aggregate('"{rollup}"', NULL, $1::timestamptz + INTERVAL '1 hour')"#
+            )))
+            .bind(cutoff)
+            .execute(db)
+            .await
+            .with_context(|| format!("deleted {n} rows from {}, but refreshing {rollup} failed", t.table))?;
+        }
+        Ok(n)
     }
 
     /// Purges by the configured window.
@@ -132,7 +151,8 @@ pub async fn run(ctx: AppCtx) {
     }
 }
 
-async fn sync_policy(db: &PgPool, table: &str, days: i32) -> anyhow::Result<()> {
+/// Sets the retention policy of a hypertable or continuous aggregate to `days`, if it differs.
+pub async fn sync_policy(db: &PgPool, table: &str, days: i32) -> anyhow::Result<()> {
     let current: i32 = sqlx::query_scalar(
         r#"SELECT COALESCE((
                 SELECT FLOOR(EXTRACT(EPOCH FROM (config->>'drop_after')::interval) / 86400)::int
@@ -157,8 +177,10 @@ async fn purge(ctx: &AppCtx) -> anyhow::Result<()> {
     let s = settings::all(&ctx.db).await?;
     for r in HYPERTABLES {
         let Some(t) = &r.target else { continue };
-        if let Err(e) = sync_policy(&ctx.db, t.table, r.days(&s)).await {
-            tracing::debug!("Could not sync retention policy for {} — TimescaleDB may not be active: {e}", t.table);
+        for table in std::iter::once(t.table).chain(r.rollup) {
+            if let Err(e) = sync_policy(&ctx.db, table, r.days(&s)).await {
+                tracing::debug!("Could not sync retention policy for {table} — TimescaleDB may not be active: {e}");
+            }
         }
     }
     let now = Utc::now();

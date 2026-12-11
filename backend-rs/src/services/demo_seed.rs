@@ -509,10 +509,12 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
     .fetch_one(db)
     .await?;
     tracing::info!("[DemoSeed] Inserted {d} devices, {c} clients, {t} traffic entries, {g} geo summaries");
-    // The 1-minute aggregate is otherwise filled by its policy a minute after startup, so charts read
-    // from it stayed empty for whatever ran first
-    if let Err(e) = sqlx::query(r#"CALL refresh_continuous_aggregate('"TrafficEntries1Min"', NULL, NULL)"#).execute(db).await {
-        tracing::warn!("[DemoSeed] Refreshing TrafficEntries1Min failed: {e}");
+    // The policies only cover recent buckets and run on their own schedule, so the backdated demo
+    // rows would otherwise be missing from the charts and the DNS page
+    for rollup in ["TrafficEntries1Min", "DnsQueries5Min"] {
+        if let Err(e) = sqlx::query(sqlx::AssertSqlSafe(format!(r#"CALL refresh_continuous_aggregate('"{rollup}"', NULL, NULL)"#))).execute(db).await {
+            tracing::warn!("[DemoSeed] Refreshing {rollup} failed: {e}");
+        }
     }
     Ok(())
 }
