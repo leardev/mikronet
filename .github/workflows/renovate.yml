@@ -10,7 +10,9 @@ name: Renovate
 
 on:
   schedule:
-    - cron: "0 * * * *"
+    # Every second day at 03:00 UTC (odd days of the month; the 31st and the 1st run back to back).
+    # Weekly items in renovate.json use Monday or Tuesday, so one of these runs always catches them.
+    - cron: "0 3 */2 * *"
   workflow_dispatch:
 
 permissions:

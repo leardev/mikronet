@@ -27,7 +27,7 @@
         "enabled": true,
         "automerge": true,
         "schedule": [
-            "before 5am on monday"
+            "* * * * 1,2"
         ]
     },
     "customManagers": [
@@ -213,7 +213,7 @@
             "groupName": "renovate image",
             "automerge": false,
             "schedule": [
-                "before 5am on monday"
+                "* * * * 1,2"
             ]
         }
     ]
