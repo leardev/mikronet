@@ -63,6 +63,12 @@
 }
 
 /* Latency targets */
+.targetName {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .addTarget {
   display: flex;
   flex-wrap: wrap;

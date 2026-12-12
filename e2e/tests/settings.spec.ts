@@ -442,6 +442,61 @@ test('alerts: viewers see the latency targets but cannot change them', async ({ 
   await expect(page.getByRole('button', { name: 'Add target' })).toHaveCount(0);
 });
 
+test('latency targets show the icon of their site or network', async ({ page }) => {
+  // The e2e stack has no GeoIP database and no internet, so organisations and icons are mocked
+  const extra = [
+    { id: '00000000-0000-4000-8000-000000000001', label: 'By name', host: 'dns.quad9.net', asName: null, asDomain: null },
+    { id: '00000000-0000-4000-8000-000000000002', label: 'By address', host: '2620:fe::fe', asName: 'Example Networks', asDomain: 'network.example' },
+    { id: '00000000-0000-4000-8000-000000000003', label: 'Private', host: '192.168.1.9', asName: null, asDomain: null },
+    { id: '00000000-0000-4000-8000-000000000004', label: 'Local name', host: 'router', asName: null, asDomain: null },
+    { id: '00000000-0000-4000-8000-000000000005', label: 'Contains a brand', host: 'metabase.example', asName: null, asDomain: null },
+  ];
+  await page.route('**/api/v1/latency/hosts', async route => {
+    const hosts = await (await route.fetch()).json();
+    await route.fulfill({ json: [...hosts, ...extra.map(h => ({ ...h, enabled: true, sortOrder: 99, latestLatencyMs: 5 }))] });
+  });
+  await page.route('**/api/v1/dashboard', async route => {
+    const dashboard = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...dashboard, latency: [...dashboard.latency, ...extra.map(h => ({ ...h, latencyMs: 5 }))] } });
+  });
+  const requested: string[] = [];
+  await page.route('**/api/v1/icons/**', route => {
+    const name = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop()!);
+    requested.push(name);
+    // dns.quad9.net has no icon of its own, so its base domain is tried next
+    return ['quad9.net', 'network.example', 'metabase.example'].includes(name)
+      ? route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>' })
+      : route.fulfill({ status: 404 });
+  });
+
+  await openSettingsTab(page, 'Alerts');
+  const row = (text: string) => tableRows(page).filter({ hasText: text });
+  await expect(row('dns.quad9.net').locator('img')).toHaveCount(1);
+  await expect(row('2620:fe::fe').locator('img')).toHaveCount(1);
+  // "meta" inside a word is not the Facebook glyph
+  await expect(row('metabase.example').locator('img')).toHaveCount(1);
+  for (const host of ['8.8.8.8', '192.168.1.9', 'Local name']) {
+    await expect(row(host).locator('td').first().locator('svg')).toHaveCount(1);
+    await expect(row(host).locator('img')).toHaveCount(0);
+  }
+  expect(requested).toEqual(expect.arrayContaining(['dns.quad9.net', 'quad9.net', 'network.example']));
+  // Addresses and local names are never sent to the icon services
+  for (const host of ['2620:fe::fe', '192.168.1.9', 'router']) expect(requested).not.toContain(host);
+
+  await navigateTo(page, '/');
+  const card = (name: string) => page.locator('main [class*="_latencyItem_"]').filter({ hasText: name });
+  await expect(card('By name').locator('img')).toHaveCount(1);
+  await expect(card('By address').locator('img')).toHaveCount(1);
+  await expect(card('Private').locator('[class*="_latencyIcon_"] svg')).toHaveCount(1);
+
+  // Phones show one compact row per target
+  await page.setViewportSize({ width: 412, height: 915 });
+  const compact = (name: string) => page.locator('main [class*="_latencyRow_"]').filter({ hasText: name });
+  await expect(compact('By name').locator('img')).toHaveCount(1);
+  await expect(compact('By address').locator('img')).toHaveCount(1);
+  await expect(compact('Private').locator('[class*="_latencyIconSmall_"] svg')).toHaveCount(1);
+});
+
 test('alerts: SMTP encryption offers STARTTLS, TLS and none', async ({ page }) => {
   await openSettingsTab(page, 'Alerts');
   await page.getByText('Email (SMTP)', { exact: true }).click();

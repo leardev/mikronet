@@ -101,7 +101,9 @@ Security alerts and certificate changes are never silenced.
 
 MikroNet pings Google (8.8.8.8), Cloudflare (1.1.1.1) and Facebook continuously, from the MikroNet
 server. Add or remove targets in the **Latency Targets** card under **Settings → Alerts**: an IPv4
-or IPv6 address or a host name, with an optional name. Deleting a target deletes its latency
-history. Keep at least two external targets, or MikroNet can't tell an internet outage from one
-silent host. The **Watchdog** page checks
-hosts and DNS names on a schedule and records every change in their answers or reachability.
+or IPv6 address or a host name, with an optional name. A host name shows its site's icon, a public
+IP address the icon of the network it belongs to (this needs the [GeoIP database](geoip.md)). The
+server looks icons up through Google and DuckDuckGo; addresses and local names such as `nas.lan` are
+never sent. Deleting a target deletes its latency history. Keep at least two external targets, or
+MikroNet can't tell an internet outage from one silent host. The **Watchdog** page checks hosts and
+DNS names on a schedule and records every change in their answers or reachability.

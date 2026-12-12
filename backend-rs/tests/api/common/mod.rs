@@ -339,7 +339,12 @@ impl Resp {
 
 impl TestApp {
     pub async fn new() -> TestApp {
-        let mut app = Self::with_config(|_| {}).await;
+        Self::with_config_and_tokens(|_| {}).await
+    }
+
+    /// An app with a changed configuration and the usual admin and viewer tokens.
+    pub async fn with_config_and_tokens(change: impl FnOnce(&mut Config)) -> TestApp {
+        let mut app = Self::with_config(change).await;
         app.admin_token = app.token("test-admin", "admin").await;
         app.viewer_token = app.token("test-viewer", "viewer").await;
         app

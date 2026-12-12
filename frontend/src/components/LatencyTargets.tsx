@@ -4,6 +4,7 @@ import { mdiDelete, mdiPlus, mdiPulse } from '@mdi/js';
 import { api, ApiError, errorMessage, type MonitoredHostDto } from '../api';
 import { Button, Card, EmptyState, IconButton, Input, Modal, Notice, SkeletonTable } from './ui';
 import { MdiIcon } from './MdiIcon';
+import { TargetIcon } from './TargetIcons';
 import { useToast } from '../hooks/useToast';
 import { useAuth } from '../hooks/useAuth';
 import { formatLatency } from '../utils';
@@ -74,7 +75,7 @@ export function LatencyTargetsCard() {
             <tbody>
               {hosts.map(h => (
                 <tr key={h.id}>
-                  <td>{h.label}</td>
+                  <td><span className={styles.targetName}><TargetIcon target={h} />{h.label}</span></td>
                   <td className={styles.hostCell} title={h.host}>{h.host}</td>
                   <td className={styles.num}>{formatLatency(h.latestLatencyMs)}</td>
                   {isAdmin && <td>

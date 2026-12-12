@@ -30,6 +30,10 @@ struct DashboardLatencyDto {
     label: String,
     host: String,
     latency_ms: Option<f64>,
+    #[sqlx(default)]
+    as_name: Option<String>,
+    #[sqlx(default)]
+    as_domain: Option<String>,
 }
 
 pub fn unifi_device_dto(d: &UnifiDevice) -> DeviceDto {
@@ -105,7 +109,7 @@ async fn get_dashboard(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Respo
     let online = devices.iter().filter(|d| d.status == "Online").count()
         + unifi.iter().filter(|d| d.status.eq_ignore_ascii_case("Online")).count();
 
-    let latency = sqlx::query_as::<_, DashboardLatencyDto>(
+    let mut latency = sqlx::query_as::<_, DashboardLatencyDto>(
         r#"SELECT h."Id" AS id, h."Label" AS label, h."Host" AS host,
                   (SELECT m."LatencyMs" FROM "LatencyMeasurements" m WHERE m."MonitoredHostId" = h."Id"
                    ORDER BY m."Timestamp" DESC LIMIT 1) AS latency_ms
@@ -113,6 +117,9 @@ async fn get_dashboard(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Respo
     )
     .fetch_all(&ctx.db)
     .await?;
+    for l in &mut latency {
+        (l.as_name, l.as_domain) = ctx.geo.as_org(&l.host);
+    }
 
     ok(json!({
         "totalDevices": all.len(),

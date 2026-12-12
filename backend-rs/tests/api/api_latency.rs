@@ -122,3 +122,64 @@ async fn targets_can_be_deleted() {
     let hosts = app.get("/api/v1/latency/hosts").await.ok();
     assert!(hosts.as_array().unwrap().iter().all(|h| h["host"] != "9.9.9.9"));
 }
+
+/// A minimal MMDB whose single record answers for every IPv4 and IPv6 address.
+fn quad9_mmdb() -> Vec<u8> {
+    let s = |v: &str| [&[0x40 | v.len() as u8], v.as_bytes()].concat();
+    let u16 = |v: u8| vec![0xa1, v];
+    let map = |pairs: &[(&str, Vec<u8>)]| {
+        let mut m = vec![0xe0 | pairs.len() as u8];
+        for (k, v) in pairs {
+            m.extend(s(k));
+            m.extend(v);
+        }
+        m
+    };
+    // One tree node; both branches point at the start of the data section (node count + 16)
+    let mut db = vec![0, 0, 17, 0, 0, 17];
+    db.extend([0; 16]);
+    db.extend(map(&[("country_code", s("US")), ("as_name", s("Quad9")), ("as_domain", s("quad9.net"))]));
+    db.extend(b"\xab\xcd\xefMaxMind.com");
+    db.extend(map(&[
+        ("binary_format_major_version", u16(2)),
+        ("binary_format_minor_version", u16(0)),
+        ("build_epoch", vec![0x01, 0x02, 1]),
+        ("database_type", s("test")),
+        ("description", map(&[])),
+        ("ip_version", u16(6)),
+        ("languages", vec![0x00, 0x04]),
+        ("node_count", vec![0xc1, 1]),
+        ("record_size", u16(24)),
+    ]));
+    db
+}
+
+#[tokio::test]
+async fn ip_targets_carry_their_as_organisation() {
+    let path = std::env::temp_dir().join(format!("mn-test-{}.mmdb", Uuid::new_v4()));
+    std::fs::write(&path, quad9_mmdb()).unwrap();
+    let app = TestApp::with_config_and_tokens(|c| c.geoip_mmdb_path = Some(path.to_string_lossy().into_owned())).await;
+    // Loaded into memory at startup
+    std::fs::remove_file(&path).unwrap();
+
+    let quad9 = json!(["Quad9", "quad9.net"]);
+    let none = json!([null, null]);
+    let org = |h: &serde_json::Value| json!([h["asName"], h["asDomain"]]);
+    let cases = [("9.9.9.9", &quad9), ("2620:fe::fe", &quad9), ("192.168.1.1", &none), ("fd00::1", &none), ("dns.quad9.net", &none)];
+    for (host, expected) in cases {
+        let created = app.post("/api/v1/latency/hosts", json!({ "host": host })).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());
+        let created = created.json();
+        assert_eq!(org(&created), *expected, "created {host}");
+        let detail = app.get(&format!("/api/v1/latency/hosts/{}", created["id"].as_str().unwrap())).await.ok();
+        assert_eq!(org(&detail["host"]), *expected, "detail {host}");
+    }
+    let hosts = app.get("/api/v1/latency/hosts").await.ok();
+    let dashboard = app.get("/api/v1/dashboard").await.ok();
+    for (name, list) in [("hosts", &hosts), ("dashboard", &dashboard["latency"])] {
+        for (host, expected) in cases {
+            let h = list.as_array().unwrap().iter().find(|h| h["host"] == host).unwrap();
+            assert_eq!(org(h), *expected, "{name} {host}");
+        }
+    }
+}

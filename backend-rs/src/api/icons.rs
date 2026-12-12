@@ -115,15 +115,26 @@ async fn read_limited(mut r: reqwest::Response) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Names that only exist inside a network. They have no public icon, and looking one up would tell the
+/// icon services about them.
+const LOCAL_SUFFIXES: &[&str] = &[
+    ".loc", ".local", ".lan", ".internal", ".intranet", ".private", ".corp", ".home", ".localdomain", ".localhost", ".arpa", ".test", ".invalid",
+];
+
+fn is_local_name(domain: &str) -> bool {
+    let d = domain.trim_end_matches('.').to_lowercase();
+    !d.contains('.') || LOCAL_SUFFIXES.iter().any(|s| d.ends_with(s))
+}
+
 const NO_WEBSITE_SUFFIXES: &[&str] = &[
-    ".loc", ".local", ".lan", ".internal", ".int", ".home", ".home.arpa", ".localdomain", ".arpa", ".invalid", ".compute.amazonaws.com",
+    ".int", ".compute.amazonaws.com",
     ".cloudfront.net", ".akamaitechnologies.com", ".akamaiedge.net", ".akadns.net", ".1e100.net", ".googleusercontent.com", ".mcast.net",
     ".root-servers.net", ".cloudapp.azure.com", ".fastly.net", ".awsglobalaccelerator.com", ".anchors.atlas.ripe.net",
 ];
 
 pub fn might_serve_own_favicon(domain: &str) -> bool {
     let d = domain.to_lowercase();
-    d.contains('.') && !EMBEDDED_IP_RE.is_match(&d) && !NO_WEBSITE_SUFFIXES.iter().any(|s| d.ends_with(s))
+    !is_local_name(&d) && !EMBEDDED_IP_RE.is_match(&d) && !NO_WEBSITE_SUFFIXES.iter().any(|s| d.ends_with(s))
 }
 
 fn guess_vendor_domain(vendor: &str) -> Option<String> {
@@ -264,6 +275,9 @@ async fn fetch_upstream(ctx: &AppCtx, domain: &str, key: &str) -> Option<CachedI
         }
         *DEFAULT_GLOBE.write() = (true, globe);
     }
+    if is_local_name(domain) {
+        return None;
+    }
     let enc = urlencoding::encode(domain).into_owned();
     let providers = [
         ("google", format!("https://www.google.com/s2/favicons?domain={enc}&sz=32"), true),
@@ -364,6 +378,16 @@ mod tests {
     async fn names_of_internal_hosts_do_not_resolve() {
         use reqwest::dns::Resolve;
         assert!(PublicDns.resolve("localhost".parse().unwrap()).await.is_err());
+    }
+
+    #[test]
+    fn local_names_are_not_looked_up() {
+        for d in ["router", "nas.lan", "NAS.Home.LAN", "nas.lan.", "fw01.corp.internal", "fw01.corp", "wiki.intranet", "db.private", "app.localhost", "app.test", "printer.local", "host.home.arpa", "home.arpa"] {
+            assert!(is_local_name(d), "{d}");
+        }
+        for d in ["quad9.net", "dns.quad9.net", "who.int", "lan.example.com", "d111.cloudfront.net"] {
+            assert!(!is_local_name(d), "{d}");
+        }
     }
 
     #[test]

@@ -33,6 +33,9 @@ export interface DashboardLatencyDto {
   label: string;
   host: string;
   latencyMs: number | null;
+  /** AS organisation of an IP target; null for host names and private addresses */
+  asName: string | null;
+  asDomain: string | null;
 }
 
 export interface MonitoredHostDto {
@@ -42,6 +45,8 @@ export interface MonitoredHostDto {
   enabled: boolean;
   sortOrder: number;
   latestLatencyMs: number | null;
+  asName: string | null;
+  asDomain: string | null;
 }
 
 export interface LatencyDataPointDto {

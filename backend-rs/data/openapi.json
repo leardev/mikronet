@@ -8596,7 +8596,9 @@
           "id",
           "label",
           "host",
-          "latencyMs"
+          "latencyMs",
+          "asName",
+          "asDomain"
         ],
         "type": "object",
         "properties": {
@@ -8618,6 +8620,18 @@
               "string"
             ],
             "format": "double"
+          },
+          "asName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "asDomain": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -10721,7 +10735,9 @@
           "host",
           "enabled",
           "sortOrder",
-          "latestLatencyMs"
+          "latestLatencyMs",
+          "asName",
+          "asDomain"
         ],
         "type": "object",
         "properties": {
@@ -10754,6 +10770,18 @@
               "string"
             ],
             "format": "double"
+          },
+          "asName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "asDomain": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },

@@ -91,6 +91,11 @@ impl GeoIpService {
         r
     }
 
+    /// AS organisation name and domain of an IP address; both `None` for host names and private addresses.
+    pub fn as_org(&self, ip: &str) -> (Option<String>, Option<String>) {
+        self.lookup(ip).map(|g| (g.as_name.clone(), g.as_domain.clone())).unwrap_or_default()
+    }
+
     fn lookup_uncached(&self, ip: &str) -> Option<GeoIpResult> {
         let addr: IpAddr = ip.parse().ok()?;
         if crate::services::net::is_private_ip(&addr) {

@@ -36,6 +36,15 @@ struct MonitoredHostDto {
     enabled: bool,
     sort_order: i32,
     latest_latency_ms: Option<f64>,
+    as_name: Option<String>,
+    as_domain: Option<String>,
+}
+
+impl MonitoredHostDto {
+    fn new(ctx: &AppCtx, h: MonitoredHost, latest_latency_ms: Option<f64>) -> Self {
+        let (as_name, as_domain) = ctx.geo.as_org(&h.host);
+        MonitoredHostDto { id: h.id, label: h.label, host: h.host, enabled: h.enabled, sort_order: h.sort_order, latest_latency_ms, as_name, as_domain }
+    }
 }
 
 async fn hosts(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> {
@@ -48,14 +57,7 @@ async fn hosts(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> {
         .bind(h.id)
         .fetch_optional(&ctx.db)
         .await?;
-        out.push(MonitoredHostDto {
-            id: h.id,
-            label: h.label,
-            host: h.host,
-            enabled: h.enabled,
-            sort_order: h.sort_order,
-            latest_latency_ms: latest.flatten(),
-        });
+        out.push(MonitoredHostDto::new(&ctx, h, latest.flatten()));
     }
     ok(out)
 }
@@ -92,7 +94,7 @@ async fn host_detail(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<Uuid>
     }
     let latest = m.last().and_then(|x| x.1);
     ok(json!({
-        "host": MonitoredHostDto { id: h.id, label: h.label, host: h.host, enabled: h.enabled, sort_order: h.sort_order, latest_latency_ms: latest },
+        "host": MonitoredHostDto::new(&ctx, h, latest),
         "measurements": m.iter().map(|(t, l, to)| json!({ "timestamp": t, "latencyMs": l, "isTimeout": to })).collect::<Vec<_>>(),
     }))
 }
@@ -133,7 +135,7 @@ async fn create_host(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Bod
     .await?;
     let Some(sort_order) = inserted else { return Err(field_error("host", "This target is already monitored.")) };
     audit(&ctx, &user, "Create", "MonitoredHost", Some(id.to_string()), Some(format!("Created latency target '{host}'"))).await?;
-    created(MonitoredHostDto { id, label, host, enabled: true, sort_order, latest_latency_ms: None })
+    created(MonitoredHostDto::new(&ctx, MonitoredHost { id, label, host, enabled: true, sort_order }, None))
 }
 
 fn field_error(field: &str, message: &str) -> ApiError {

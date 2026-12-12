@@ -8,7 +8,7 @@ import { mdiServer, mdiArrowDown, mdiArrowUp, mdiViewDashboard } from '@mdi/js';
 import { MdiIcon } from '../components/MdiIcon';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
-import { TargetIcon } from '../components/TargetIcons';
+import { TargetIcon, targetColor } from '../components/TargetIcons';
 import { FirmwareCard } from '../components/FirmwareCard';
 import { LineChart, Line, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { useLiveWindow } from '../hooks/useLive';
@@ -160,23 +160,9 @@ export function DashboardPage() {
 
 /* ---- Latency ---- */
 
-const LATENCY_COLORS: Record<string, string> = {
-  google: '#4285f4',
-  cloudflare: '#f48120',
-  facebook: '#1877f2',
-};
-
-function getLatencyColor(label: string, host: string): string {
-  const key = `${label} ${host}`.toLowerCase();
-  if (key.includes('google') || host === '8.8.8.8' || host === '8.8.4.4') return LATENCY_COLORS.google;
-  if (key.includes('cloudflare') || host === '1.1.1.1' || host === '1.0.0.1') return LATENCY_COLORS.cloudflare;
-  if (key.includes('facebook') || key.includes('meta')) return LATENCY_COLORS.facebook;
-  return 'var(--color-primary)';
-}
-
 /** One latency target. `compact` (phones) is a single row: name, a small sparkline, current value. */
 function LatencyCard({ target, hours, compact, markers }: { target: DashboardLatencyDto; hours: number; compact?: boolean; markers?: ReactNode }) {
-  const color = getLatencyColor(target.label, target.host);
+  const color = targetColor(target);
 
   const { data } = useQuery({
     queryKey: ['latency-detail', target.id, hours],
@@ -205,8 +191,8 @@ function LatencyCard({ target, hours, compact, markers }: { target: DashboardLat
   if (compact) {
     return (
       <div className={styles.latencyRow}>
-        <span className={styles.latencyIconSmall} style={{ color }}>
-          <TargetIcon label={target.label} host={target.host} size={16} />
+        <span className={styles.latencyIconSmall}>
+          <TargetIcon target={target} size={16} />
         </span>
         <div className={styles.latencyInfo}>
           <span className={styles.latencyLabel}>{target.label}</span>
@@ -233,8 +219,8 @@ function LatencyCard({ target, hours, compact, markers }: { target: DashboardLat
   return (
     <div className={styles.latencyItem}>
       <div className={styles.latencyTop}>
-        <span className={styles.latencyIcon} style={{ color }}>
-          <TargetIcon label={target.label} host={target.host} size={20} />
+        <span className={styles.latencyIcon}>
+          <TargetIcon target={target} size={20} />
         </span>
         <div className={styles.latencyInfo}>
           <span className={styles.latencyLabel}>{target.label}</span>
