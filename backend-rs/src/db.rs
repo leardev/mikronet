@@ -184,6 +184,7 @@ pub async fn migrate(conn_str: &str) -> anyhow::Result<()> {
             tracing::info!("Applying migration {id}");
             let stmts = split_sql(script);
             let record_at = record_position(&stmts);
+            let mut in_tx = false;
             for (i, stmt) in stmts.iter().enumerate() {
                 if record_at == i
                     && let Err(e) = record_migration(&mut conn, id).await
@@ -191,8 +192,16 @@ pub async fn migrate(conn_str: &str) -> anyhow::Result<()> {
                     let _ = sqlx::raw_sql("ROLLBACK").execute(&mut conn).await;
                     return Err(e);
                 }
-                if let Err(e) = sqlx::raw_sql(sqlx::AssertSqlSafe(stmt.as_str())).execute(&mut conn).await {
-                    let _ = sqlx::raw_sql("ROLLBACK").execute(&mut conn).await;
+                let upper = stmt.to_ascii_uppercase();
+                if upper.starts_with("START TRANSACTION") || upper == "BEGIN" {
+                    in_tx = true;
+                } else if upper == "COMMIT" || upper == "END" {
+                    in_tx = false;
+                }
+                if let Err(e) = execute_migration_stmt(&mut conn, stmt, in_tx).await {
+                    if in_tx {
+                        let _ = sqlx::raw_sql("ROLLBACK").execute(&mut conn).await;
+                    }
                     return Err(anyhow::anyhow!("migration {id} failed: {e}\nstatement: {stmt}"));
                 }
             }
@@ -210,6 +219,24 @@ pub async fn migrate(conn_str: &str) -> anyhow::Result<()> {
     let _ = sqlx::raw_sql("SELECT pg_advisory_unlock(7234001)").execute(&mut conn).await;
     let _ = conn.close().await;
     result
+}
+
+/// Runs one migration statement. Outside a transaction a statement that finds its lock taken
+/// (SQLSTATE 55P03) is retried for up to two minutes: a continuous aggregate refresh fails that way
+/// while the aggregate's policy job, which starts as soon as its migration commits, is refreshing it.
+async fn execute_migration_stmt(conn: &mut sqlx::PgConnection, stmt: &str, in_tx: bool) -> Result<(), sqlx::Error> {
+    const ATTEMPTS: u32 = 60;
+    let mut attempt = 1;
+    loop {
+        match sqlx::raw_sql(sqlx::AssertSqlSafe(stmt)).execute(&mut *conn).await {
+            Err(sqlx::Error::Database(e)) if !in_tx && attempt < ATTEMPTS && e.code().as_deref() == Some("55P03") => {
+                tracing::info!("Migration statement waits for a lock held elsewhere ({e}); retrying");
+                attempt += 1;
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            result => return result.map(drop),
+        }
+    }
 }
 
 /// Takes over a database created by the former migration chain: when its history lists the chain's

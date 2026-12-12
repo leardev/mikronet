@@ -84,3 +84,60 @@ async fn leftover_legacy_table_after_a_downgrade_attempt_is_dropped() {
     let ids: Vec<String> = MIGRATIONS.iter().map(|(id, _)| id.to_string()).collect();
     assert_eq!(applied(db.pool()).await, ids);
 }
+
+/// The DNS rollup's policy job starts refreshing as soon as the migration that creates it commits, so
+/// the next migration's full refresh can find a refresh in progress (SQLSTATE 55P03); the runner waits
+/// for it instead of failing startup.
+#[tokio::test]
+async fn fill_migration_waits_for_a_concurrent_rollup_refresh() {
+    const FILL: &str = "20261211130001_FillDnsRollup";
+    let db = TestDb::new().await;
+    sqlx::raw_sql(
+        r#"INSERT INTO "DnsQueries" ("Timestamp", "ClientIp", "Domain", "QueryType") VALUES (now() - INTERVAL '3 days', '2001:db8::1', 'example.org', 'AAAA');"#,
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query(r#"DELETE FROM "SchemaMigrations" WHERE "Id" = $1"#).bind(FILL).execute(db.pool()).await.unwrap();
+    let mat: String = sqlx::query_scalar(
+        "SELECT format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name) \
+         FROM timescaledb_information.continuous_aggregates WHERE view_name = 'DnsQueries5Min'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    // A refresh that has claimed its window but cannot write yet stands in for the policy job
+    let mut blocker = db.pool().begin().await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("LOCK TABLE {mat} IN ACCESS EXCLUSIVE MODE"))).execute(&mut *blocker).await.unwrap();
+    let pool = db.pool().clone();
+    let other = tokio::spawn(async move {
+        sqlx::raw_sql(r#"CALL refresh_continuous_aggregate('"DnsQueries5Min"', NULL, NULL)"#).execute(&pool).await
+    });
+    // Internal TimescaleDB catalog (checked on 2.28) where a refresh claims its window before writing
+    const RANGES: &str = "_timescaledb_catalog.continuous_aggs_jobs_refresh_ranges";
+    let catalog: bool = sqlx::query_scalar("SELECT to_regclass($1) IS NOT NULL").bind(RANGES).fetch_one(db.pool()).await.unwrap();
+    assert!(catalog, "TimescaleDB catalog changed: {RANGES} is gone, so this test cannot see a refresh claim its window");
+    let mut claimed = false;
+    for _ in 0..100 {
+        claimed = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT EXISTS (SELECT 1 FROM {RANGES})")))
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        if claimed {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(claimed, "the concurrent refresh never claimed its window");
+    let conn_str = db.conn_str();
+    let migration = tokio::spawn(async move { migrate(&conn_str).await });
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    assert!(!migration.is_finished(), "the fill migration did not meet the concurrent refresh");
+    blocker.commit().await.unwrap();
+    migration.await.unwrap().unwrap();
+    other.await.unwrap().unwrap();
+    assert!(applied(db.pool()).await.iter().any(|id| id == FILL));
+    // Filled by either refresh; the wait above and the migration's success are what prove the retry
+    let buckets: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "DnsQueries5Min""#).fetch_one(db.pool()).await.unwrap();
+    assert_eq!(buckets, 1);
+}
