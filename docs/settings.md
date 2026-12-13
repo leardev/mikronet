@@ -55,8 +55,15 @@ with the Cloudflare Intel API.
 2. Create an API token with the account permission **Intel: Read**.
 3. Enter both under **Cloudflare Domain Intelligence** and save. MikroNet stores the token encrypted.
 
-Each domain is looked up once and cached for 7 days. Note that this sends the domain names your
-clients look up to Cloudflare.
+Each domain is looked up once and cached for 7 days, including domains Cloudflare knows nothing
+about. Local domains and the DNS suffixes of your clients' names are never sent. Note that this
+sends the other domain names your clients look up to Cloudflare.
+
+The Cloudflare account has a quota for Intel lookups. If Cloudflare refuses lookups because the
+quota is used up, the token is rejected or the rate limit is reached, MikroNet stops looking domains
+up for an hour, then for twice as long each time Cloudflare refuses again, up to a day. The settings
+card then shows **Paused** with the reason. Saving a new API token tries again right away. Until
+then, domains are categorized with the built-in list.
 
 ## Data retention
 

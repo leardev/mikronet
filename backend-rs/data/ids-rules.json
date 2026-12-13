@@ -366,7 +366,7 @@
         "critical": ["malware", "phishing", "command and control", "botnet", "spyware"],
         "warning": ["cryptomining", "dga", "spam", "unwanted", "dns tunneling", "brand embedding"],
         "scanIntervalMinutes": 5,
-        "fetchPerScan": 40,
+        "fetchPerScan": 10,
         "ignoreSuffixes": "@localDnsSuffixes"
       }
     },

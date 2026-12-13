@@ -18,6 +18,7 @@ import { Navigate, useSearchParams } from 'react-router';
 import { SETTINGS_TABS, type SettingsTab } from '../settingsTabs';
 import styles from './SettingsPage.module.css';
 import { DocsLink } from '../components/DocsLink';
+import { formatClock } from '../utils';
 
 export function SettingsPage() {
   const [tab, setTab] = useUrlState<SettingsTab>('tab', 'general');
@@ -235,13 +236,14 @@ function LocalDomainsSection() {
 function CloudflareConfigSection() {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const { data: cfConfig, error: cfError, refetch: refetchConfig } = useQuery({ queryKey: ['cloudflare-config'], queryFn: api.getCloudflareConfig });
+  // Refetched so a pause that starts or ends while the page is open shows up
+  const { data: cfConfig, error: cfError, refetch: refetchConfig } = useQuery({ queryKey: ['cloudflare-config'], queryFn: api.getCloudflareConfig, refetchInterval: 60_000 });
   const { data: cacheStats } = useQuery({ queryKey: ['cloudflare-cache-stats'], queryFn: api.getCloudflareCacheStats, enabled: !!cfConfig?.configured });
 
   const [accountId, setAccountId] = useState('');
   const [apiToken, setApiToken] = useState('');
   const [editing, setEditing] = useState(false);
-  const [testResult, setTestResult] = useState<boolean | null>(null);
+  const [testResult, setTestResult] = useState<{ success: boolean; error?: string } | null>(null);
   const [testing, setTesting] = useState(false);
   const [removing, setRemoving] = useState(false);
 
@@ -279,13 +281,15 @@ function CloudflareConfigSection() {
     setTestResult(null);
     try {
       const res = await api.testCloudflareConfig({ accountId: accountId.trim(), apiToken: apiToken.trim() });
-      setTestResult(res.success);
-    } catch {
-      setTestResult(false);
+      setTestResult(res);
+    } catch (e) {
+      setTestResult({ success: false, error: errorMessage(e) });
     } finally {
       setTesting(false);
     }
   };
+
+  const paused = cfConfig?.enabled && !!cfConfig.lookupsPausedReason;
 
   const handleSave = () => {
     if (!accountId.trim() || !apiToken.trim()) return;
@@ -301,8 +305,8 @@ function CloudflareConfigSection() {
               <MdiIcon path={mdiCloudSearch} size={15} className={styles.settingIcon} />
               <span className={styles.settingLabel}>Domain Categorization</span>
               {cfConfig?.configured && (
-                <span className={`${styles.settingStatus} ${cfConfig.enabled ? styles.enabled : styles.disabled}`}>
-                  {cfConfig.enabled ? 'Active' : 'Disabled'}
+                <span className={`${styles.settingStatus} ${!cfConfig.enabled ? styles.disabled : paused ? styles.paused : styles.enabled}`}>
+                  {!cfConfig.enabled ? 'Disabled' : paused ? 'Paused' : 'Active'}
                 </span>
               )}
             </div>
@@ -314,6 +318,13 @@ function CloudflareConfigSection() {
           </div>
         </div>
 
+        {paused && (
+          <Notice tone="warning" title="Cloudflare is refusing lookups">
+            {cfConfig?.lookupsPausedReason} MikroNet tries again
+            {cfConfig?.lookupsPausedUntil ? ` at ${formatClock(cfConfig.lookupsPausedUntil, 48)}` : ' later'} or when you save a
+            new API token. Until then, domains are categorized with the built-in list.
+          </Notice>
+        )}
         {cfError && !cfConfig ? (
           <LoadError what="the Cloudflare settings" error={cfError} onRetry={() => void refetchConfig()} />
         ) : cfConfig?.configured && !editing ? (
@@ -356,8 +367,8 @@ function CloudflareConfigSection() {
               onChange={e => setApiToken(e.target.value)}
             />
             {testResult !== null && (
-              <div className={testResult ? styles.testSuccess : styles.testFail}>
-                {testResult ? '✓ Connection successful' : '✗ Connection failed — check credentials'}
+              <div className={testResult.success ? styles.testSuccess : styles.testFail} role={testResult.success ? 'status' : 'alert'}>
+                {testResult.success ? '✓ Connection successful' : `✗ Connection failed. ${testResult.error ?? 'Check the account ID and API token.'}`}
               </div>
             )}
             <div className={styles.cfActions}>

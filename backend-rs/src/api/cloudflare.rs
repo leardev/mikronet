@@ -33,7 +33,13 @@ async fn load(ctx: &AppCtx) -> anyhow::Result<Option<CloudflareConfig>> {
 async fn get_config(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
     match load(&ctx).await? {
         None => ok(json!({ "configured": false })),
-        Some(c) => ok(json!({ "configured": true, "accountId": c.account_id, "enabled": c.enabled, "createdAt": c.created_at })),
+        Some(c) => {
+            let pause = cloudflare::paused();
+            ok(json!({
+                "configured": true, "accountId": c.account_id, "enabled": c.enabled, "createdAt": c.created_at,
+                "lookupsPausedUntil": pause.as_ref().map(|p| p.until), "lookupsPausedReason": pause.map(|p| p.reason),
+            }))
+        }
     }
 }
 
@@ -79,6 +85,8 @@ async fn upsert(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Con
             (acc.trim().to_string(), en)
         }
     };
+    // The new credentials get a fresh try
+    cloudflare::clear_pause();
     audit(&ctx, &user, "Update", "CloudflareConfig", None, Some(format!("Saved the Cloudflare configuration for account {acc}"))).await?;
     ok(json!({ "configured": true, "accountId": acc, "enabled": enabled }))
 }
@@ -87,6 +95,7 @@ async fn delete_config(State(ctx): State<AppCtx>, Admin(user): Admin) -> ApiResu
     let Some(c) = load(&ctx).await? else { return Err(ApiError::NotFound) };
     sqlx::query(r#"DELETE FROM "CloudflareConfigs" WHERE "Id" = $1"#).bind(c.id).execute(&ctx.db).await?;
     sqlx::query(r#"DELETE FROM "DomainCategoryCache""#).execute(&ctx.db).await?;
+    cloudflare::clear_pause();
     audit(&ctx, &user, "Delete", "CloudflareConfig", Some(c.id.to_string()), Some("Deleted the Cloudflare configuration".into())).await?;
     no_content()
 }
@@ -95,7 +104,10 @@ async fn test(_a: Admin, Body(d): Body<ConfigDto>) -> ApiResult<Response> {
     let (Some(acc), Some(tok)) = (d.account_id.filter(|s| !s.trim().is_empty()), d.api_token.filter(|s| !s.trim().is_empty())) else {
         return Err(required());
     };
-    ok(json!({ "success": cloudflare::test_connection(acc.trim(), tok.trim()).await }))
+    match cloudflare::test_connection(acc.trim(), tok.trim()).await {
+        Ok(()) => ok(json!({ "success": true })),
+        Err(error) => ok(json!({ "success": false, "error": error })),
+    }
 }
 
 #[derive(Deserialize)]

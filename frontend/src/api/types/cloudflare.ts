@@ -3,6 +3,9 @@ export interface CloudflareConfigDto {
   accountId?: string;
   enabled?: boolean;
   createdAt?: string;
+  /** Set while Cloudflare refuses lookups (quota, token, rate limit): when MikroNet tries again, and why */
+  lookupsPausedUntil?: string | null;
+  lookupsPausedReason?: string | null;
 }
 
 export interface CloudflareConfigUpsertDto {

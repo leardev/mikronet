@@ -524,21 +524,14 @@ impl IdsService {
         let now = Utc::now();
         let set = self.rules.current();
         let p = set.params(rule_ids::DNS_CATEGORY).clone();
-        let budget = p.int("fetchPerScan", 40);
+        let budget = p.int("fetchPerScan", 10);
         let cf_enabled: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "CloudflareConfigs" WHERE "Enabled")"#).fetch_one(&ctx.db).await?;
-        if budget > 0 && cf_enabled {
-            let dir = ctx.clients.get().await;
-            let mut local: HashSet<String> = p.strings("ignoreSuffixes").iter().map(|s| s.to_lowercase()).collect();
-            for (_, c) in dir.addresses() {
-                if let Some(i) = c.name.find('.')
-                    && i > 0 && i < c.name.len() - 1
-                {
-                    local.insert(c.name[i..].to_lowercase());
-                }
-            }
+        if budget > 0 && cf_enabled && crate::services::cloudflare::paused().is_none() {
+            let mut local = crate::services::cloudflare::local_suffixes(ctx).await;
+            local.extend(p.strings("ignoreSuffixes").iter().map(|s| s.to_lowercase()));
             let mut sorted = recent.clone();
             sorted.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
-            let cands: Vec<String> = sorted.into_iter().map(|r| r.0).filter(|d| !local.iter().any(|s| d.to_lowercase().ends_with(s.as_str()))).collect();
+            let cands: Vec<String> = sorted.into_iter().map(|r| r.0).filter(|d| !crate::services::cloudflare::is_local(&crate::services::cloudflare::normalize(d), &local)).collect();
             match crate::services::cloudflare::uncached(ctx, &cands).await {
                 Ok(unknown) if !unknown.is_empty() => {
                     let _ = crate::services::cloudflare::bulk(ctx, &unknown, budget as usize).await;

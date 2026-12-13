@@ -326,6 +326,11 @@
   background: var(--color-success-subtle);
 }
 
+.settingStatus.paused {
+  color: var(--color-warning);
+  background: var(--color-warning-subtle);
+}
+
 .settingStatus.disabled {
   color: var(--text-tertiary);
   background: var(--bg-surface);

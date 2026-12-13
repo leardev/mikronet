@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::Duration as StdDuration;
 
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::models::{CloudflareConfig, DomainCategoryCache};
@@ -132,31 +132,69 @@ fn client() -> reqwest::Client {
     reqwest::Client::builder().timeout(StdDuration::from_secs(10)).build().unwrap_or_default()
 }
 
-pub async fn test_connection(account: &str, token: &str) -> bool {
-    match client()
+/// Tries one lookup with the given credentials; the error says what Cloudflare refused, for the admin.
+pub async fn test_connection(account: &str, token: &str) -> Result<(), String> {
+    let r = client()
         .get(format!("https://api.cloudflare.com/client/v4/accounts/{}/intel/domain?domain=cloudflare.com", urlencoding::encode(account)))
         .bearer_auth(token)
         .header("Accept", "application/json")
         .send()
         .await
-    {
-        Ok(r) => r.status().is_success(),
-        Err(e) => {
+        .map_err(|e| {
             tracing::warn!("Cloudflare API connection test failed: {e}");
-            false
-        }
+            "Couldn't reach Cloudflare. Check the server's internet connection.".to_string()
+        })?;
+    let status = r.status();
+    if status.is_success() {
+        return Ok(());
     }
+    let body = r.text().await.unwrap_or_default();
+    Err(refusal(status, &body).unwrap_or_else(|| format!("Cloudflare answered with an error (HTTP {}). Try again later.", status.as_u16())))
 }
 
-/// What one Intel lookup gave: an answer, a definite "nothing known", or a failure to retry later.
+/// What one Intel lookup gave: an answer, a definite "nothing known", Cloudflare refusing every lookup
+/// (quota, token, rate limit), or a failure of this one request to retry later.
 enum Lookup {
     Found(DomainIntelResult),
     NoData,
+    Refused(String),
     Failed,
 }
 
-/// Only a successful answer without data, or 404, is definite; rate limits, outages and timeouts are not
-/// remembered, so a domain first seen while Cloudflare fails is looked up again (the IDS relies on that).
+/// Error codes in Cloudflare's response envelope, `{"errors":[{"code":10403,…}]}`.
+fn error_codes(body: &str) -> Vec<i64> {
+    #[derive(Deserialize)]
+    struct Envelope {
+        #[serde(default)]
+        errors: Vec<CfError>,
+    }
+    #[derive(Deserialize)]
+    struct CfError {
+        code: Option<i64>,
+    }
+    serde_json::from_str::<Envelope>(body).map(|e| e.errors.into_iter().filter_map(|e| e.code).collect()).unwrap_or_default()
+}
+
+/// Cloudflare's code for "intel.api_domain_limit exceeded": the account's monthly Intel quota is used up.
+const QUOTA_EXCEEDED: i64 = 10403;
+
+/// Why Cloudflare refuses lookups for the whole account, worded for the admin; None for other errors.
+fn refusal(status: reqwest::StatusCode, body: &str) -> Option<String> {
+    use reqwest::StatusCode as S;
+    match status {
+        S::FORBIDDEN if error_codes(body).contains(&QUOTA_EXCEEDED) => {
+            Some("The account's Intel lookup quota is used up. Check the Intel plan and usage in Cloudflare.".into())
+        }
+        S::TOO_MANY_REQUESTS => Some("Cloudflare's rate limit was reached.".into()),
+        S::UNAUTHORIZED | S::FORBIDDEN => {
+            Some("Cloudflare rejected the API token. It needs Intel Read permission for this account.".into())
+        }
+        _ => None,
+    }
+}
+
+/// Only a successful answer without data, or 404, is definite; outages and timeouts are not remembered,
+/// so a domain first seen while Cloudflare fails is looked up again (the IDS relies on that).
 fn outcome(domain: &str, status: reqwest::StatusCode, body: Option<&str>) -> Lookup {
     if status.is_success() {
         match body {
@@ -165,9 +203,86 @@ fn outcome(domain: &str, status: reqwest::StatusCode, body: Option<&str>) -> Loo
         }
     } else if status == reqwest::StatusCode::NOT_FOUND {
         Lookup::NoData
+    } else if let Some(reason) = refusal(status, body.unwrap_or_default()) {
+        Lookup::Refused(reason)
     } else {
         Lookup::Failed
     }
+}
+
+/// Lookups stop while Cloudflare refuses them, so the IDS and page loads don't keep sending requests
+/// that can only fail (and might count against the quota).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pause {
+    pub until: DateTime<Utc>,
+    pub reason: String,
+    since: DateTime<Utc>,
+    strikes: u32,
+}
+
+static PAUSE: parking_lot::Mutex<Option<Pause>> = parking_lot::Mutex::new(None);
+
+/// 1 h after the first refusal, doubling with every refusal in a row, at most a day.
+fn pause_length(strikes: u32) -> Duration {
+    Duration::hours(1i64 << strikes.saturating_sub(1).min(5)).min(Duration::hours(24))
+}
+
+/// The current pause, if lookups are paused now.
+pub fn paused() -> Option<Pause> {
+    PAUSE.lock().clone().filter(|p| p.until > Utc::now())
+}
+
+/// Stops lookups after Cloudflare refused one. Public so the API tests can put the service in this state.
+pub fn pause(reason: String) {
+    let mut g = PAUSE.lock();
+    let now = Utc::now();
+    // Lookups already under way when the pause started don't count as another refusal
+    if g.as_ref().is_some_and(|p| p.until > now) {
+        return;
+    }
+    let strikes = g.as_ref().map_or(0, |p| p.strikes) + 1;
+    let until = now + pause_length(strikes);
+    tracing::warn!("Cloudflare refused domain lookups, pausing them until {until}: {reason}");
+    *g = Some(Pause { until, reason, since: now, strikes });
+}
+
+/// A new or removed token ends the pause and its backoff.
+pub fn clear_pause() {
+    *PAUSE.lock() = None;
+}
+
+/// An answer from Cloudflare ends the backoff, unless a refusal paused lookups after the batch with the
+/// answer had started (under a rate limit answers and refusals mix).
+fn answered_since(started: DateTime<Utc>) {
+    let mut g = PAUSE.lock();
+    if g.as_ref().is_some_and(|p| p.since < started) {
+        *g = None;
+    }
+}
+
+/// DNS suffixes of the local network, each with its leading dot: the local domains set under Settings and
+/// those of client names (nas.home.example → .home.example). Cloudflare knows nothing about them, so they are
+/// never looked up.
+pub async fn local_suffixes(ctx: &AppCtx) -> std::collections::HashSet<String> {
+    let dir = ctx.clients.get().await;
+    let mut out: std::collections::HashSet<String> = dir
+        .addresses()
+        .iter()
+        .filter_map(|(_, c)| c.name.find('.').filter(|&i| i > 0 && i < c.name.len() - 1).map(|i| c.name[i..].to_lowercase()))
+        // A device can name itself "x.com"; a one-label suffix such as ".com" would hide a whole TLD
+        .filter(|s| s.matches('.').count() >= 2)
+        .collect();
+    match crate::services::settings::get_list(&ctx.db, crate::api::settings::DNS_LOCAL_DOMAINS_KEY).await {
+        Ok(l) => out.extend(l.into_iter().flatten().map(|d| format!(".{}", normalize(&d).trim_start_matches('.')))),
+        Err(e) => tracing::debug!("Couldn't read the local domains: {e}"),
+    }
+    out
+}
+
+/// Whether a normalized domain is one of the suffixes or below one (".example.com" covers example.com too).
+pub fn is_local(domain: &str, suffixes: &std::collections::HashSet<String>) -> bool {
+    let dotted = format!(".{domain}");
+    suffixes.iter().any(|s| dotted.ends_with(s.as_str()))
 }
 
 async fn fetch(ctx: &AppCtx, cfg: &CloudflareConfig, domain: &str) -> Lookup {
@@ -201,8 +316,9 @@ async fn fetch(ctx: &AppCtx, cfg: &CloudflareConfig, domain: &str) -> Lookup {
 /// Cloudflare lookups running at once, across all requests, so page loads can't exhaust the token's rate limit.
 const FETCH_CONCURRENCY: usize = 8;
 static FETCH_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(FETCH_CONCURRENCY);
-/// How long a domain Cloudflare definitely knows nothing about waits before it's asked again.
-const RETRY_AFTER_MISS: Duration = Duration::hours(1);
+/// How long a domain Cloudflare definitely knows nothing about waits before it's asked again: as long as an
+/// answer is kept, since asking hourly spent most of the Intel quota on names Cloudflare doesn't know.
+const RETRY_AFTER_MISS: Duration = Duration::days(7);
 
 pub async fn bulk(ctx: &AppCtx, domains: &[String], max_fetch: usize) -> anyhow::Result<Vec<(String, DomainIntelResult)>> {
     let mut seen = std::collections::HashSet::new();
@@ -230,9 +346,12 @@ pub async fn bulk(ctx: &AppCtx, domains: &[String], max_fetch: usize) -> anyhow:
         }
         needs.push(d.clone());
     }
-    if needs.is_empty() || max_fetch == 0 {
+    if needs.is_empty() || max_fetch == 0 || paused().is_some() {
         return Ok(out);
     }
+    let local = local_suffixes(ctx).await;
+    needs.retain(|d| !is_local(d, &local));
+    let started = Utc::now();
     let Some(cfg) = sqlx::query_as::<_, CloudflareConfig>(r#"SELECT * FROM "CloudflareConfigs" WHERE "Enabled" LIMIT 1"#).fetch_optional(&ctx.db).await?
     else {
         return Ok(out);
@@ -242,16 +361,26 @@ pub async fn bulk(ctx: &AppCtx, domains: &[String], max_fetch: usize) -> anyhow:
     let fetched: Vec<(String, Lookup)> = futures::stream::iter(needs.into_iter().take(max_fetch))
         .map(|d| async {
             let Ok(_slot) = FETCH_SLOTS.acquire().await else { return (d, Lookup::Failed) };
+            // A refusal while this lookup waited for a slot pauses the rest; Failed only means "not asked", so
+            // nothing is stored
+            if paused().is_some() {
+                return (d, Lookup::Failed);
+            }
             let r = fetch(ctx, &cfg, &d).await;
             (d, r)
         })
         .buffer_unordered(FETCH_CONCURRENCY)
         .collect()
         .await;
+    if let Some(reason) = fetched.iter().find_map(|(_, r)| if let Lookup::Refused(m) = r { Some(m.clone()) } else { None }) {
+        pause(reason);
+    } else if fetched.iter().any(|(_, r)| matches!(r, Lookup::Found(_) | Lookup::NoData)) {
+        answered_since(started);
+    }
     for (d, r) in fetched {
         let r = match r {
             Lookup::Found(r) => r,
-            Lookup::Failed => continue,
+            Lookup::Failed | Lookup::Refused(_) => continue,
             // Remember the miss (keeping any older answer), so reloads don't ask again right away
             Lookup::NoData => {
                 let _ = sqlx::query(
@@ -320,10 +449,67 @@ mod tests {
         assert!(matches!(outcome("x.example", S::OK, Some(ok)), Lookup::Found(_)));
         assert!(matches!(outcome("x.example", S::OK, Some(r#"{"success":true,"result":null}"#)), Lookup::NoData));
         assert!(matches!(outcome("x.example", S::NOT_FOUND, None), Lookup::NoData));
-        for s in [S::TOO_MANY_REQUESTS, S::INTERNAL_SERVER_ERROR, S::BAD_GATEWAY, S::UNAUTHORIZED, S::FORBIDDEN] {
+        for s in [S::INTERNAL_SERVER_ERROR, S::BAD_GATEWAY] {
             assert!(matches!(outcome("x.example", s, Some("")), Lookup::Failed), "{s}");
         }
         assert!(matches!(outcome("x.example", S::OK, None), Lookup::Failed));
+    }
+
+    #[test]
+    fn quota_token_and_rate_limit_errors_refuse_every_lookup() {
+        use reqwest::StatusCode as S;
+        // Cloudflare's live answer once the account's Intel quota is used up
+        let quota = r#"{"result":null,"success":false,"errors":[{"code":10403,"message":"intel.api_domain_limit exceeded"}],"messages":null}"#;
+        let Lookup::Refused(m) = outcome("x.example", S::FORBIDDEN, Some(quota)) else { panic!("quota not refused") };
+        assert!(m.contains("quota"), "{m}");
+        let bad_token = r#"{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}"#;
+        for s in [S::UNAUTHORIZED, S::FORBIDDEN] {
+            let Lookup::Refused(m) = outcome("x.example", s, Some(bad_token)) else { panic!("{s} not refused") };
+            assert!(m.contains("Intel Read"), "{m}");
+        }
+        assert!(matches!(outcome("x.example", S::TOO_MANY_REQUESTS, Some("")), Lookup::Refused(_)));
+        // A rate-limit body that mentions a limit is a rate limit, not the quota
+        let Lookup::Refused(m) = outcome("x.example", S::TOO_MANY_REQUESTS, Some("rate limit exceeded")) else { panic!("429") };
+        assert!(m.contains("rate limit"), "{m}");
+        // Outages are retried, whatever their page says
+        assert!(refusal(S::BAD_GATEWAY, "").is_none());
+        assert!(refusal(S::BAD_GATEWAY, "upstream limit exceeded 10403").is_none());
+        assert!(refusal(S::INTERNAL_SERVER_ERROR, quota).is_none());
+    }
+
+    #[test]
+    fn local_suffixes_cover_the_domain_itself_and_its_subdomains() {
+        let s: std::collections::HashSet<String> = [".appeldorn.loc".to_string(), ".lan".to_string()].into();
+        assert!(is_local("gw01.appeldorn.loc", &s));
+        assert!(is_local("appeldorn.loc", &s));
+        assert!(!is_local("notappeldorn.loc", &s));
+        assert!(!is_local("google.com", &s));
+    }
+
+    #[test]
+    fn pauses_double_up_to_a_day() {
+        let hours: Vec<i64> = (1..=8).map(|n| pause_length(n).num_hours()).collect();
+        assert_eq!(hours, [1, 2, 4, 8, 16, 24, 24, 24]);
+    }
+
+    #[test]
+    fn a_refusal_pauses_lookups_and_a_new_token_resumes_them() {
+        clear_pause();
+        pause("quota".into());
+        let p = paused().expect("paused");
+        assert_eq!(p.reason, "quota");
+        assert!(p.until > Utc::now() + Duration::minutes(59));
+        // Refusals of lookups already under way don't lengthen the pause
+        pause("again".into());
+        assert_eq!(paused(), Some(p.clone()));
+        // An answer from a batch that started before the refusal doesn't end it, a later one does
+        answered_since(p.since - Duration::seconds(1));
+        assert!(paused().is_some());
+        answered_since(p.since + Duration::seconds(1));
+        assert!(paused().is_none());
+        pause("quota".into());
+        clear_pause();
+        assert!(paused().is_none());
     }
 
     #[test]
