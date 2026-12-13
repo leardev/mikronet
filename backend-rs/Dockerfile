@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29
 FROM rust:1.100.1-slim-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock* ./

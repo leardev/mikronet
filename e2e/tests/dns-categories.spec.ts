@@ -54,13 +54,14 @@ test.describe('categories without outside lookups', () => {
   test('labels domains from the built-in list and from the traffic signatures', async ({ page }) => {
     await expect(page.getByRole('button', { name: 'Video Streaming, 1 domain' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Messaging, 1 domain' })).toBeVisible();
-    const row = page.getByRole('row').filter({ hasText: 'voice.example-chat.test' }).first();
-    await expect(row).toContainText('Messaging');
+    // The domain list: each entry is a button naming the domain, its category and its clients
+    await expect(page.getByRole('button', { name: /voice\.example-chat\.test Messaging \d+ client/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /nothing\.example\.test \d+ client/ })).toBeVisible();
   });
 
   test('a category chip filters the domains', async ({ page }) => {
     await page.getByRole('button', { name: 'Messaging, 1 domain' }).click();
-    await expect(page.getByRole('row').filter({ hasText: 'voice.example-chat.test' }).first()).toBeVisible();
-    await expect(page.getByRole('row').filter({ hasText: 'www.netflix.com' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /voice\.example-chat\.test Messaging \d+ client/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /www\.netflix\.com Video Streaming \d+ client/ })).toHaveCount(0);
   });
 });

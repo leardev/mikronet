@@ -1,10 +1,17 @@
-# Self-hosted Renovate (configuration in renovate.json). Needs the RENOVATE_TOKEN secret: a
-# fine-grained token for this repository with read/write access to contents, pull requests, issues
-# and workflows (workflows: to update the action pins in .github/workflows), plus read access to
-# Dependabot alerts for vulnerability PRs.
+# Self-hosted Renovate (configuration in renovate.json), running as a GitHub App: branches, commits
+# and pull requests are made by the app's bot account, not by a person's token.
 #
-# renovate.json automerges most updates through GitHub's auto-merge. Before adding the token, turn on
-# "Allow auto-merge" and protect main with a ruleset that requires the CI checks (backend-tests,
+# Setup: create a GitHub App (no webhook) with these repository permissions, and install it on this
+# repository only:
+#   Contents: read & write · Pull requests: read & write · Issues: read & write (dependency dashboard)
+#   Workflows: read & write (to update the action pins in .github/workflows)
+#   Checks: read · Commit statuses: read (automerge) · Dependabot alerts: read (vulnerability PRs)
+# Then store its client ID as the repository variable RENOVATE_APP_CLIENT_ID and a private key as the
+# secret RENOVATE_APP_PRIVATE_KEY. Each run mints a one-hour installation token that is revoked when
+# the job ends.
+#
+# renovate.json automerges most updates through GitHub's auto-merge. Before installing the app, turn
+# on "Allow auto-merge" and protect main with a ruleset that requires the CI checks (backend-tests,
 # e2e-shard-1..3, e2e-destructive); without it a PR could merge before CI has proven it.
 name: Renovate
 
@@ -26,12 +33,38 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v3.4.0
+        with:
+          client-id: ${{ vars.RENOVATE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-workflows: write
+          permission-checks: read
+          permission-statuses: read
+          permission-vulnerability-alerts: read
+
+      # Commits are attributed to the app's bot account (<slug>[bot]), which needs its user ID
+      - name: Resolve bot identity
+        id: bot
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)
+          echo "author=${APP_SLUG}[bot] <${id}+${APP_SLUG}[bot]@users.noreply.github.com>" >> "$GITHUB_OUTPUT"
+
       - uses: renovatebot/github-action@v48.0.2
         env:
           RENOVATE_REPOSITORIES: ${{ github.repository }}
-          RENOVATE_GIT_AUTHOR: "Renovate Bot <bot@renovateapp.com>"
+          RENOVATE_GIT_AUTHOR: ${{ steps.bot.outputs.author }}
+          # Commit through the GitHub API: GitHub signs the commits as the app, so they show as verified
+          RENOVATE_PLATFORM_COMMIT: enabled
           LOG_LEVEL: info
         with:
-          token: ${{ secrets.RENOVATE_TOKEN }}
-          # Tag and digest: this image receives RENOVATE_TOKEN (Renovate updates both)
+          token: ${{ steps.app-token.outputs.token }}
+          # Tag and digest: this image receives the app token (Renovate updates both)
           renovate-image: ghcr.io/renovatebot/renovate:45.29.1@sha256:4ddc138feb5d05c3a290316a5b5102f273a8958f8f6b4473b48d3af70a81f098

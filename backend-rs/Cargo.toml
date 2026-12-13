@@ -17,10 +17,10 @@ tokio = { version = "1.54.1", features = ["full"] }
 axum = { version = "0.8.9", features = ["macros"] }
 tower = "0.5.3"
 tower-http = { version = "0.7.1", features = ["cors", "set-header"] }
-hyper = "1.13.0"
+hyper = "1.13.1"
 http = "1.6.0"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "uuid", "json", "macros"] }
 chrono = { version = "0.4.45", features = ["serde"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
@@ -44,7 +44,7 @@ hmac = "0.13.0"
 sha2 = "0.11.3"
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 md-5 = "0.11.0"
-rand = "0.10.4"
+rand = "0.10.5"
 hex = "0.4.3"
 maxminddb = "0.33.0"
 hickory-resolver = { version = "0.26.4", features = ["tokio", "system-config"] }
@@ -54,7 +54,7 @@ lettre = { version = "0.11.26", default-features = false, features = ["tokio1", 
 urlencoding = "2.1.3"
 ipnet = "2.12.3"
 flate2 = "1.1.11"
-rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 x509-parser = { version = "0.18.1", features = ["verify"] }
 libc = "0.2.191"
@@ -65,7 +65,7 @@ criterion = { version = "0.8.2", default-features = false, features = ["cargo_be
 
 [dev-dependencies]
 # Certificates for the RouterOS TLS tests
-rcgen = { version = "0.14.10", default-features = false, features = ["ring", "pem"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring", "pem"] }
 
 [features]
 bench = ["dep:criterion"]

@@ -195,14 +195,14 @@
             "groupName": "github actions (non-major)"
         },
         {
-            "description": "Action updates are not automerged, majors included: actions run with the GHCR push token and the Renovate token. Exception: vulnerabilityAlerts above is forced over all packageRules, so security PRs still automerge (only vulnerabilityAlerts.automerge, for every manager, can change that)",
+            "description": "Action updates are not automerged, majors included: actions run with the GHCR push token and the Renovate app token. Exception: vulnerabilityAlerts above is forced over all packageRules, so security PRs still automerge (only vulnerabilityAlerts.automerge, for every manager, can change that)",
             "matchManagers": [
                 "github-actions"
             ],
             "automerge": false
         },
         {
-            "description": "The Renovate image (.gitlab-ci.yml, .github/workflows/renovate.yml) releases several times a day: one weekly PR, majors included; not automerged, as it receives the Renovate token",
+            "description": "The Renovate image (.gitlab-ci.yml, .github/workflows/renovate.yml) releases several times a day: one weekly PR, majors included; not automerged, as it receives the Renovate app token",
             "matchDatasources": [
                 "docker"
             ],
