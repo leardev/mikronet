@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { mdiRefresh, mdiDownload } from '@mdi/js';
 import { api, errorMessage } from '../../api';
-import { Card, Button, SkeletonTable } from '../../components/ui';
+import { Card, Button, SkeletonTable, LoadError } from '../../components/ui';
 import { MdiIcon } from '../../components/MdiIcon';
 import { useToast } from '../../hooks/useToast';
 import styles from '../SecurityPage.module.css';
@@ -11,7 +11,7 @@ import { formatDateTime } from './shared';
 export function RulesTab({ isAdmin }: { isAdmin: boolean }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const { data: rules, isLoading } = useQuery({ queryKey: ['ids', 'rules'], queryFn: () => api.getIdsRules() });
+  const { data: rules, isLoading, error, refetch } = useQuery({ queryKey: ['ids', 'rules'], queryFn: () => api.getIdsRules() });
   const { data: status } = useQuery({ queryKey: ['ids', 'rules', 'status'], queryFn: () => api.getIdsRuleStatus(), refetchInterval: 30_000 });
 
   const reload = useMutation({
@@ -70,7 +70,9 @@ export function RulesTab({ isAdmin }: { isAdmin: boolean }) {
       </Card>
 
       <Card title="Rules">
-        {isLoading ? <SkeletonTable cols={4} rows={8} /> : (
+        {isLoading ? <SkeletonTable cols={4} rows={8} /> : error && !rules ? (
+          <LoadError what="rules" error={error} onRetry={() => void refetch()} />
+        ) : (
           <div className={styles.tableWrap}>
             <table className={styles.table}>
               <thead>

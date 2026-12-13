@@ -60,6 +60,9 @@ to this installation then have none: enter them on the Devices page. If such a f
 or weaker encryption for a device, or another SMTP server, MikroNet refuses it: a saved password is
 never used with an address it wasn't entered for. Change those settings to match first.
 
+While sign-in is off, importing a file that changes the sign-in settings also needs the
+[setup code](authentication.md#the-setup-code) from the server log.
+
 If the file would turn sign-in **off** on an installation where it is on, MikroNet stops and asks
 first: **Import and turn sign-in off** opens MikroNet to everyone on your network. Note also that
 the file's sign-in settings replace yours, so make sure its OIDC client also accepts this

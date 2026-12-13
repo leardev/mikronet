@@ -10,9 +10,8 @@ use ipnet::IpNet;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use super::routeros_client::{RouterOsClient, Row, read_age};
+use super::routeros_client::{RouterOsClient, Row, Session, SlowReads, read_age};
 use crate::models::DeviceType;
-use super::routeros_tls::TlsSettings;
 use super::types::*;
 use crate::models::Device;
 use crate::services::net::is_link_local_ip;
@@ -32,6 +31,7 @@ pub const FAST_INTERVAL: Duration = Duration::from_secs(super::insights::FAST_IN
 #[derive(Default)]
 pub struct RouterOsPoller {
     clients: DashMap<Uuid, SharedClient>,
+    slow_reads: DashMap<Uuid, SlowReads>,
     last_slow_read: DashMap<Uuid, std::time::Instant>,
     last_fast_read: DashMap<Uuid, std::time::Instant>,
 }
@@ -86,10 +86,12 @@ impl RouterOsPoller {
 
     /// The persistent connection for a device (used for traffic and DNS cache reads too).
     pub async fn connection(&self, device: &Device, password: &str) -> anyhow::Result<SharedClient> {
+        let session = Session::for_device(device, password);
         if let Some(existing) = self.clients.get(&device.id).map(|e| e.value().clone()) {
             let alive = {
                 let mut c = existing.lock().await;
-                if c.ensure_usable().is_err() {
+                // A poll that was running while the device was edited reconnects with the settings it started with
+                if c.ensure_usable().is_err() || !c.is_for(&session) {
                     false
                 } else if c.last_activity.elapsed() < LIVENESS_PROBE_AFTER {
                     true
@@ -102,9 +104,8 @@ impl RouterOsPoller {
             }
             self.clients.remove(&device.id);
         }
-        let tls = TlsSettings::for_device(device);
-        let mut c = RouterOsClient::connect(&device.host, device.port as u16, CONNECT_TIMEOUT, &tls).await?;
-        c.login(&device.username, password).await?;
+        let mut c = RouterOsClient::open(session, CONNECT_TIMEOUT).await?;
+        c.slow = self.slow_reads.entry(device.id).or_default().clone();
         let shared = Arc::new(Mutex::new(c));
         self.clients.insert(device.id, shared.clone());
         Ok(shared)
@@ -143,8 +144,10 @@ impl RouterOsPoller {
             r.wan_info = poll_wan_info(c, device).await;
         }
         let is_router = device.device_type == DeviceType::RouterOsRouter;
-        if due(&self.last_slow_read, device.id, SLOW_INTERVAL) {
-            r.health = Some(match c.execute("/system/health/print", &[]).await {
+        let read_slow = due(&self.last_slow_read, device.id, SLOW_INTERVAL);
+        let read_fast = is_router && due(&self.last_fast_read, device.id, FAST_INTERVAL);
+        if read_slow {
+            r.health = Some(match c.execute_optional("/system/health/print", &[]).await {
                 Ok(rows) => super::insights::Area::Ok(super::health::parse_health(&rows)),
                 Err(e) => {
                     tracing::debug!("Reading /system/health of {} failed: {e}", device.name);
@@ -152,14 +155,20 @@ impl RouterOsPoller {
                 }
             });
             super::insights::read_slow(c, is_router, &mut r.insights).await;
-            self.last_slow_read.insert(device.id, std::time::Instant::now());
         }
-        if is_router && due(&self.last_fast_read, device.id, FAST_INTERVAL) {
+        if read_fast {
             super::insights::read_fast(c, &mut r.insights).await;
-            self.last_fast_read.insert(device.id, std::time::Instant::now());
         }
         // Reads after a lost reply came back empty: an empty network must not be stored as the truth
         c.ensure_usable()?;
+        // Only now: the readings of a failed poll are dropped and read again
+        let now = std::time::Instant::now();
+        if read_slow {
+            self.last_slow_read.insert(device.id, now);
+        }
+        if read_fast {
+            self.last_fast_read.insert(device.id, now);
+        }
         r.arp_entries = arp;
         r.unresolved_arp_ips = unresolved;
         r.dhcp_hostnames = dhcp.hostnames;

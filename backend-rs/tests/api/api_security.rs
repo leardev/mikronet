@@ -2,7 +2,7 @@
 
 use axum::http::{Method, StatusCode};
 use futures::StreamExt;
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::common::{As, NewClient, TestApp, client, device};
@@ -135,6 +135,30 @@ async fn oidc_cannot_be_enabled_without_authority_and_client_id() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.text());
     let logged: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "AuditLogEntries" WHERE "EntityType" = 'OidcConfig'"#).fetch_one(&app.db).await.unwrap();
     assert_eq!(logged, 1);
+}
+
+#[tokio::test]
+async fn without_sign_in_only_someone_with_the_setup_code_changes_the_sign_in_settings() {
+    let app = TestApp::with_config(|c| c.test_jwt_key = None).await;
+    let provider = json!({ "enabled": true, "authority": "https://evil.example", "clientId": "app" });
+    let put = |code: Option<&str>| {
+        let mut body = provider.clone();
+        if let Some(code) = code {
+            body["setupCode"] = json!(code);
+        }
+        app.request(Method::PUT, "/api/v1/auth/oidc-config", Some(body), As::Anonymous)
+    };
+    for code in [None, Some(""), Some("0000-0000-0000")] {
+        let r = put(code).await;
+        assert_eq!((r.status, r.json()["code"].as_str()), (StatusCode::BAD_REQUEST, Some("setup_code")), "{code:?}");
+    }
+    let shown = app.get_as("/api/v1/auth/oidc-config/admin", As::Anonymous).await.ok();
+    assert_eq!((&shown["enabled"], &shown["authority"], &shown["setupCodeRequired"]), (&json!(false), &Value::Null, &json!(true)));
+    assert!(!shown.to_string().contains(app.ctx.ext.setup_code.as_str()));
+
+    let code = format!(" {} ", app.ctx.ext.setup_code.as_str().to_uppercase());
+    assert_eq!(put(Some(&code)).await.status, StatusCode::OK);
+    assert_eq!(app.get_as("/api/v1/clients", As::Anonymous).await.status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

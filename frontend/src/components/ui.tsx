@@ -597,9 +597,21 @@ export function Modal({ open, onClose, title, children, footer, className, size 
     };
   }, [open]);
 
+  // A click counts as "outside" only when it also started there: selecting text in a field and letting go
+  // outside the dialog must not throw the form away
+  const pressedOutside = useRef(false);
+
   if (!open) return null;
   return (
-    <div className={styles.overlay} onClick={onClose}>
+    <div
+      className={styles.overlay}
+      onMouseDown={(e) => { pressedOutside.current = e.target === e.currentTarget; }}
+      onClick={(e) => {
+        // A dialog may be rendered inside something clickable
+        e.stopPropagation();
+        if (pressedOutside.current && e.target === e.currentTarget) onClose();
+      }}
+    >
       <div
         ref={ref}
         tabIndex={-1}
@@ -607,7 +619,6 @@ export function Modal({ open, onClose, title, children, footer, className, size 
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        onClick={(e) => e.stopPropagation()}
       >
         <div className={styles.modalHeader}>{title}</div>
         <div className={styles.modalBody}>{children}</div>
@@ -618,11 +629,12 @@ export function Modal({ open, onClose, title, children, footer, className, size 
 }
 
 /** Asks before something is deleted; the body says what is lost. */
-export function ConfirmModal({ open, title, confirmLabel, pending, error, onConfirm, onClose, children }: {
+export function ConfirmModal({ open, title, confirmLabel, pendingLabel = 'Deleting…', pending, error, onConfirm, onClose, children }: {
   open: boolean;
   title: string;
   /** Verb and object, like "Delete rule" */
   confirmLabel: string;
+  pendingLabel?: string;
   pending?: boolean;
   /** Why the last try failed, unless a toast says so */
   error?: string;
@@ -637,7 +649,7 @@ export function ConfirmModal({ open, title, confirmLabel, pending, error, onConf
       title={title}
       footer={<>
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button variant="danger" disabled={pending} onClick={onConfirm}>{pending ? 'Deleting…' : confirmLabel}</Button>
+        <Button variant="danger" disabled={pending} onClick={onConfirm}>{pending ? pendingLabel : confirmLabel}</Button>
       </>}
     >
       <div className={styles.confirmText}>{children}</div>
@@ -715,6 +727,11 @@ export function EmptyState({ icon, title, description, children, compact }: {
       {children && <div className={styles.emptyActions}>{children}</div>}
     </div>
   );
+}
+
+/** The keyboard way to open a table row that is clickable as a whole; goes around the row's name. */
+export function RowButton({ className, onClick, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" className={`${styles.rowButton} ${className ?? ''}`} onClick={(e) => { e.stopPropagation(); onClick?.(e); }} {...props} />;
 }
 
 /** In place of the content when it couldn't be fetched: an empty state would blame the setup. */

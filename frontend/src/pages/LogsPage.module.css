@@ -95,6 +95,12 @@
   word-break: break-word;
 }
 
+.olderHint {
+  padding: 8px 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 .empty {
   color: var(--text-tertiary);
   text-align: center;

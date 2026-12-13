@@ -337,7 +337,7 @@ function ChannelHeader({ icon, title, expanded, onToggle }: { icon: string; titl
 function ChannelSettingsSection() {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const { data: settings, isLoading } = useQuery({ queryKey: ['alert-settings'], queryFn: api.getAlertSettings });
+  const { data: settings, isLoading, error, refetch } = useQuery({ queryKey: ['alert-settings'], queryFn: api.getAlertSettings });
   const [local, setLocal] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
 
@@ -376,6 +376,8 @@ function ChannelSettingsSection() {
   const smtpEncryption = merged['alert.smtp.encryption'] || (merged['alert.smtp.ssl'] === 'false' ? 'none' : 'starttls');
 
   if (isLoading) return <SkeletonChart height={120} />;
+  // Blank fields would look like channels that aren't set up
+  if (error && !settings) return <Card title="Channel Settings"><LoadError what="the channel settings" error={error} onRetry={() => void refetch()} /></Card>;
 
   return (
     <Card title="Channel Settings" actions={<DocsLink page="alerts.md#1-channels" topic="alert channels" />}>
@@ -461,11 +463,13 @@ function DeliveryStatus({ n }: { n: AlertNotificationDto }) {
 /* ────────────────── Notification History ────────────────── */
 
 function NotificationHistorySection() {
-  const { data: notifications, isLoading } = useQuery({ queryKey: ['alert-notifications'], queryFn: () => api.getAlertNotifications(50) });
+  const { data: notifications, isLoading, error, refetch } = useQuery({ queryKey: ['alert-notifications'], queryFn: () => api.getAlertNotifications(50) });
 
   return (
     <Card title="Notification History">
-      {isLoading ? <SkeletonTable cols={6} rows={5} /> : !notifications?.length ? (
+      {isLoading ? <SkeletonTable cols={6} rows={5} /> : error && !notifications ? (
+        <LoadError what="notifications" error={error} onRetry={() => void refetch()} />
+      ) : !notifications?.length ? (
         <EmptyState icon={<MdiIcon path={mdiBellOutline} size={32} />} title="No notifications" description="Notifications will appear here when alert rules fire." />
       ) : (
         <div className={styles.tableWrap}>

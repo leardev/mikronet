@@ -163,6 +163,8 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
   const [password, setPassword] = useState('');
   const [fileError, setFileError] = useState<string>();
   const [passwordMissing, setPasswordMissing] = useState(false);
+  const [setupCode, setSetupCode] = useState('');
+  const [needsSetupCode, setNeedsSetupCode] = useState(false);
   const importMut = useMutation({
     mutationFn: async (allowSignInOff: boolean) => {
       let backup: unknown;
@@ -171,8 +173,9 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
       } catch {
         throw new ApiError(NOT_A_BACKUP, 400, 'file');
       }
-      return api.importSettings(password, backup, allowSignInOff);
+      return api.importSettings(password, backup, allowSignInOff, setupCode || undefined);
     },
+    onError: (e) => { if (e instanceof ApiError && e.code === 'setup_code') setNeedsSetupCode(true); },
     onSuccess: (r) => {
       // Devices, sign-in and retention all may have changed
       queryClient.invalidateQueries();
@@ -223,6 +226,24 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
           onChange={(e) => { setPassword(e.target.value); setPasswordMissing(false); importMut.reset(); }}
           error={passwordMissing ? 'Enter the password the backup was exported with.' : errField === 'password' ? errorMessage(err) : undefined}
         />
+        {needsSetupCode && (
+          <>
+            <Input
+              label="Setup code"
+              autoFocus
+              value={setupCode}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="xxxx-xxxx-xxxx"
+              onChange={(e) => { setSetupCode(e.target.value); importMut.reset(); }}
+              error={errField === 'setupCode' ? errorMessage(err) : undefined}
+            />
+            <p className={styles.desc}>
+              This backup changes the sign-in settings, and sign-in is off. Run <code>docker compose logs backend</code> on
+              the server and copy the last setup code.
+            </p>
+          </>
+        )}
         {signInOff && (
           <Notice
             tone="error"
@@ -236,7 +257,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
             Anyone on your network could then open MikroNet, and export these passwords, without signing in.
           </Notice>
         )}
-        {err && !signInOff && errField !== 'file' && errField !== 'password' && <Notice tone="error">{errorMessage(err)}</Notice>}
+        {err && !signInOff && errField !== 'file' && errField !== 'password' && errField !== 'setupCode' && <Notice tone="error">{errorMessage(err)}</Notice>}
       </form>
     </Modal>
   );

@@ -58,6 +58,11 @@ test('traffic: Cloudflare configuration saves, edits, clears its cache and is re
   await page.getByRole('button', { name: 'Clear Cache' }).click();
   await clear;
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  const confirm = dialog(page, 'Remove Cloudflare?');
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('main')).toContainText('e2e-account');
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await confirm.getByRole('button', { name: 'Remove Cloudflare' }).click();
   await expect(page.getByLabel('Account ID')).toBeVisible();
   await expect(page.getByLabel('Account ID')).toHaveValue('');
 });

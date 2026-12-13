@@ -156,6 +156,11 @@ pub fn is_secret_key(k: &str) -> bool {
 
 const SEALED_PREFIX: &str = "enc:";
 
+/// The encrypted part of a stored secret; `None` for one in plain text, which may start with the prefix too.
+fn sealed_part(stored: &str) -> Option<&str> {
+    stored.strip_prefix(SEALED_PREFIX).filter(|s| !CredentialProtection::is_legacy(s))
+}
+
 /// A setting's value as it is stored: secrets encrypted, others (and empty ones) as they are.
 pub fn seal_setting(creds: &CredentialProtection, key: &str, value: &str) -> anyhow::Result<String> {
     if !is_secret_key(key) || value.is_empty() {
@@ -169,7 +174,7 @@ pub fn seal_setting(creds: &CredentialProtection, key: &str, value: &str) -> any
 /// The value of a stored setting. Secrets saved before they were encrypted are returned as they are; one that
 /// can't be decrypted (a lost key ring) counts as empty.
 pub fn open_setting(creds: &CredentialProtection, key: &str, stored: String) -> String {
-    match stored.strip_prefix(SEALED_PREFIX) {
+    match sealed_part(&stored) {
         Some(sealed) if is_secret_key(key) => creds.unprotect(sealed),
         _ => stored,
     }
@@ -179,7 +184,7 @@ pub fn open_setting(creds: &CredentialProtection, key: &str, stored: String) -> 
 pub async fn seal_stored_secrets(db: &PgPool, creds: &CredentialProtection) -> anyhow::Result<usize> {
     let mut n = 0;
     for (k, v) in crate::services::settings::with_prefix(db, "alert.").await? {
-        if is_secret_key(&k) && !v.is_empty() && !v.starts_with(SEALED_PREFIX) {
+        if is_secret_key(&k) && !v.is_empty() && sealed_part(&v).is_none() {
             crate::services::settings::upsert(db, &k, &seal_setting(creds, &k, &v)?).await?;
             n += 1;
         }

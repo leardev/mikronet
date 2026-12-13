@@ -66,7 +66,7 @@ async fn oidc_config(State(ctx): State<AppCtx>) -> ApiResult<Response> {
     }))
 }
 
-fn admin_dto(s: &std::collections::HashMap<String, String>) -> Value {
+fn admin_dto(s: &std::collections::HashMap<String, String>, setup_code_required: bool) -> Value {
     json!({
         "enabled": s.get("oidc.enabled").map(String::as_str) == Some("true"),
         "authority": s.get("oidc.authority"),
@@ -74,11 +74,12 @@ fn admin_dto(s: &std::collections::HashMap<String, String>) -> Value {
         "adminGroups": s.get("oidc.adminGroups"),
         "viewerGroups": s.get("oidc.viewerGroups"),
         "groupsClaim": s.get("oidc.groupsClaim").cloned().unwrap_or_else(|| "groups".into()),
+        "setupCodeRequired": setup_code_required,
     })
 }
 
-async fn admin_oidc_config(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
-    ok(admin_dto(&oidc_settings(&ctx.db).await?))
+async fn admin_oidc_config(State(ctx): State<AppCtx>, Admin(user): Admin) -> ApiResult<Response> {
+    ok(admin_dto(&oidc_settings(&ctx.db).await?, user.bootstrap))
 }
 
 #[derive(Deserialize)]
@@ -90,9 +91,12 @@ struct OidcConfigUpdateDto {
     admin_groups: Option<String>,
     viewer_groups: Option<String>,
     groups_claim: Option<String>,
+    /// From the server log; needed while sign-in is off
+    setup_code: Option<String>,
 }
 
 async fn update_oidc_config(State(ctx): State<AppCtx>, Admin(user): Admin, Body(dto): Body<OidcConfigUpdateDto>) -> ApiResult<Response> {
+    ctx.ext.setup_code.check(&user, dto.setup_code.as_deref())?;
     let mut tx = ctx.db.begin().await?;
     if let Some(e) = dto.enabled {
         settings::upsert_bool(&mut *tx, "oidc.enabled", e).await?;
@@ -111,7 +115,7 @@ async fn update_oidc_config(State(ctx): State<AppCtx>, Admin(user): Admin, Body(
     let enabled = check_oidc_complete(&mut tx).await?;
     tx.commit().await?;
     audit(&ctx, &user, "Update", "OidcConfig", None, Some(format!("Updated the authentication settings ({})", if enabled { "enabled" } else { "disabled" }))).await?;
-    ok(admin_dto(&oidc_settings(&ctx.db).await?))
+    ok(admin_dto(&oidc_settings(&ctx.db).await?, !enabled && !ctx.config.is_test_mode()))
 }
 
 /// Whether sign-in is on after the pending changes; turning it on without an authority and a client ID

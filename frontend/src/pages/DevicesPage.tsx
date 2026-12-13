@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { mdiServerNetwork, mdiMagnify, mdiCloseCircle, mdiAlert, mdiLockOpenVariant, mdiPencil, mdiDelete } from '@mdi/js';
+import { mdiServerNetwork, mdiMagnify, mdiAlert, mdiLockOpenVariant, mdiPencil, mdiDelete } from '@mdi/js';
 import { api, type DeviceDto } from '../api';
-import { Card, Button, IconButton, EmptyState, SearchInput, FilterChip, SkeletonTable, StatusBadge, DeviceTypeIcon } from '../components/ui';
+import { Card, Button, IconButton, EmptyState, SearchInput, FilterChip, SkeletonTable, StatusBadge, DeviceTypeIcon, LoadError } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { SortableHeader } from '../components/SortableHeader';
@@ -115,9 +115,7 @@ function DevicesView() {
         {isLoading ? (
           <SkeletonTable cols={9} rows={4} />
         ) : error && !devices ? (
-          <EmptyState icon={<MdiIcon path={mdiCloseCircle} size={24} />} title="Couldn't load devices" description={error instanceof Error ? error.message : undefined}>
-            <Button variant="secondary" size="small" onClick={() => refetch()}>Try again</Button>
-          </EmptyState>
+          <LoadError what="devices" error={error} onRetry={() => void refetch()} />
         ) : !devices || devices.length === 0 ? (
           <EmptyState icon={<MdiIcon path={mdiServerNetwork} size={24} />} title="No devices yet" description="Add a RouterOS, SwitchOS or TP-Link device, or connect a UniFi controller.">
             {manage?.addButton}

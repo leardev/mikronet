@@ -598,6 +598,8 @@ async fn tls_trust(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path
 async fn reset_clients(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uuid>) -> ApiResult<Response> {
     let Some(d) = load_device(&ctx, id).await? else { return Err(ApiError::NotFound) };
     sqlx::query(r#"DELETE FROM "ArpEntries" WHERE "DeviceId" = $1"#).bind(id).execute(&ctx.db).await?;
+    // A running sync writes back the state it loaded
+    let _no_sync = ctx.ext.polling.client_sync.lock().await;
     sqlx::query(r#"UPDATE "Clients" SET "IsConnected" = false, "TxRate" = 0, "RxRate" = 0 WHERE "Source" IN ('Mikrotik','Multiple')"#)
         .execute(&ctx.db)
         .await?;

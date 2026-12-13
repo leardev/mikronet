@@ -132,10 +132,8 @@ async fn export(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Exp
     let rules = sqlx::query_as::<_, AlertRule>(r#"SELECT * FROM "AlertRules" ORDER BY "Name""#).fetch_all(&ctx.db).await?;
     let retention_keys = retention::keys();
     let all_settings = settings::all(&ctx.db).await?;
-    // Without sign-in (bootstrap mode: no OIDC and no test issuer, see auth.rs) anyone on the network can
-    // call this, so secrets stay out unless the server allows them
-    let sign_in_required = all_settings.get("oidc.enabled").map(String::as_str) == Some("true") || ctx.config.test_jwt_key.is_some();
-    let secrets = sign_in_required || ctx.config.export_secrets_without_sign_in;
+    // Without sign-in anyone on the network can call this, so secrets stay out unless the server allows them
+    let secrets = !user.bootstrap || ctx.config.export_secrets_without_sign_in;
     // `None` for a value that can't be decrypted (e.g. a lost key ring); an empty password is kept as ""
     let passwords: Vec<Option<String>> = devices.iter().map(|d| if secrets { ctx.creds.try_unprotect(&d.encrypted_password) } else { None }).collect();
     let unreadable: Vec<&str> =
@@ -205,6 +203,8 @@ struct ImportDto {
     /// Confirmed in the UI: the file may turn sign-in off
     #[serde(default)]
     allow_sign_in_off: bool,
+    /// From the server log; needed while sign-in is off and the file changes the sign-in settings
+    setup_code: Option<String>,
 }
 
 /// A setting from the file, checked like the settings forms check it; `None` for keys this import ignores.
@@ -372,6 +372,9 @@ async fn import(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Imp
         .map(|(k, _)| k.as_str())
         .chain(after.keys().copied().filter(|k| !before.contains_key(*k)))
         .collect();
+    if changed.iter().any(|k| k.starts_with(OIDC_PREFIX)) {
+        ctx.ext.setup_code.check(&user, d.setup_code.as_deref())?;
+    }
     for k in before.keys().filter(|k| removed(k)) {
         sqlx::query(r#"DELETE FROM "AppSettings" WHERE "Key" = $1"#).bind(k).execute(&mut *tx).await?;
     }

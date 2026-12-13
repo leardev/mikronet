@@ -1,5 +1,5 @@
 import { type ClientDto } from '../../api';
-import { LiveNumber } from '../../components/ui';
+import { LiveNumber, RowButton } from '../../components/ui';
 import { ClientIcon } from '../../components/ClientIcon';
 import { formatBytes, formatBitsPerSec } from '../../utils';
 import { MdiIcon } from '../../components/MdiIcon';
@@ -50,7 +50,7 @@ export function ClientRow({ client: c, active, onClick, hiddenCols }: { client: 
       <td className={styles.nameCell}>
         <span className={`${styles.statusDot} ${styles.nameDot} ${c.isConnected ? styles.online : styles.offline}`} />
         <ClientIcon client={c} size={16} className={styles.nameIcon} />
-        <button type="button" className={`${styles.clientName} ${styles.nameButton}`} title={name} aria-expanded={active} onClick={e => { e.stopPropagation(); onClick(); }}>{name}</button>
+        <RowButton className={`${styles.clientName} ${styles.nameButton}`} title={name} aria-expanded={active} onClick={onClick}>{name}</RowButton>
         {' '}
         <span className={styles.macSuffix}>{suffix}</span>
       </td>

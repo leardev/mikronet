@@ -3,7 +3,7 @@ import { createContext, useContext, useState, useRef, useEffect, type ReactNode 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorMessage, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type UnifiSiteDto, type UnifiSitesRequestDto, type DeviceCreateDto, type DeviceDto } from '../../api';
 
-import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, Modal, ConfirmModal, Tabs, IconButton } from '../ui';
+import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, Modal, ConfirmModal, Tabs, IconButton, LoadError } from '../ui';
 import { MdiIcon } from '../MdiIcon';
 import { mdiRefresh, mdiDelete, mdiWifi, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork, mdiLanConnect, mdiChevronUp, mdiChevronDown } from '@mdi/js';
 import { DeviceTypes, type DeviceType, defaultPortForType } from '../../deviceTypes';
@@ -15,11 +15,13 @@ import { Notice } from '../ui';
 import { RouterOsDeviceModal } from './RouterOsDeviceModal';
 import { CertChangedModal } from './CertChangedModal';
 import { UnifiCertificateField, UnifiCertificateChangedNotice } from './UnifiCertificate';
+import { useToast } from '../../hooks/useToast';
 import { connectionState, isRouterOs } from './deviceInsights';
 import styles from '../../pages/SettingsPage.module.css';
 
 function SyncButton() {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const syncMut = useMutation({
     mutationFn: () => api.syncUnifi(),
     onSuccess: () => {
@@ -29,6 +31,7 @@ function SyncButton() {
       queryClient.invalidateQueries({ queryKey: ['unifi-wifi'] });
       queryClient.invalidateQueries({ queryKey: ['unifi-config'] });
     },
+    onError: (e) => toast.error(`Couldn't sync: ${errorMessage(e)}`),
   });
 
   return (
@@ -204,6 +207,7 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
   }
   const passwordError = updateMut.error instanceof ApiError && updateMut.error.field === 'password' ? updateMut.error.message : undefined;
 
+  const toast = useToast();
   const resetClientsMut = useMutation({
     mutationFn: (id: string) => api.resetDeviceClients(id),
     onSuccess: () => {
@@ -211,6 +215,7 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
       setShowResetPrompt(false);
       setPendingResetId(null);
     },
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const [deleting, setDeleting] = useState<DeviceDto | null>(null);
@@ -353,7 +358,7 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
           health and port history, issues, events and its reports. Clients it discovered stay. Nothing is changed on
           the device itself.
         </p>
-        {deleteMut.isError && <p className={styles.error}>Couldn't delete the device: {String(deleteMut.error)}</p>}
+        {deleteMut.isError && <p className={styles.error}>Couldn't delete the device: {errorMessage(deleteMut.error)}</p>}
       </Modal>
 
       <ConfirmModal
@@ -864,10 +869,11 @@ function UnifiStatusBadge({ status }: { status: string }) {
 }
 
 function UnifiClientsSubTable() {
-  const { data: clients, isLoading } = useQuery({ queryKey: ['unifi-clients'], queryFn: api.getUnifiClients });
+  const { data: clients, isLoading, error, refetch } = useQuery({ queryKey: ['unifi-clients'], queryFn: api.getUnifiClients });
   const { widths: colWidths, startResize, activeCol } = useResizableColumns('unifi-clients-cols', [200, 130, 140, 100, 180]);
 
   if (isLoading) return <SkeletonTable cols={5} rows={6} />;
+  if (error && !clients) return <LoadError what="UniFi clients" error={error} onRetry={() => void refetch()} />;
   if (!clients || clients.length === 0) {
     return <EmptyState icon={<MdiIcon path={mdiWifi} size={24} />} title="No UniFi clients" description="Run a sync to fetch clients from the UniFi controller." />;
   }
@@ -904,10 +910,11 @@ function UnifiClientsSubTable() {
 }
 
 function UnifiNetworksSubTable() {
-  const { data: networks, isLoading } = useQuery({ queryKey: ['unifi-networks'], queryFn: api.getUnifiNetworks });
+  const { data: networks, isLoading, error, refetch } = useQuery({ queryKey: ['unifi-networks'], queryFn: api.getUnifiNetworks });
   const { widths: colWidths, startResize, activeCol } = useResizableColumns('unifi-networks-cols', [200, 120, 160, 100, 100]);
 
   if (isLoading) return <SkeletonTable cols={5} rows={6} />;
+  if (error && !networks) return <LoadError what="UniFi networks" error={error} onRetry={() => void refetch()} />;
   if (!networks || networks.length === 0) {
     return <EmptyState icon={<MdiIcon path={mdiWifi} size={24} />} title="No UniFi networks" description="Run a sync to fetch networks from the UniFi controller." />;
   }
@@ -961,10 +968,11 @@ function formatSecurity(type: string | null): string {
 }
 
 function UnifiWifiSubTable() {
-  const { data: broadcasts, isLoading } = useQuery({ queryKey: ['unifi-wifi'], queryFn: api.getUnifiWifiBroadcasts });
+  const { data: broadcasts, isLoading, error, refetch } = useQuery({ queryKey: ['unifi-wifi'], queryFn: api.getUnifiWifiBroadcasts });
   const { widths: colWidths, startResize, activeCol } = useResizableColumns('unifi-wifi-cols', [180, 110, 130, 150, 90, 90, 100]);
 
   if (isLoading) return <SkeletonTable cols={7} rows={6} />;
+  if (error && !broadcasts) return <LoadError what="WiFi broadcasts" error={error} onRetry={() => void refetch()} />;
   if (!broadcasts || broadcasts.length === 0) {
     return <EmptyState icon={<MdiIcon path={mdiWifi} size={24} />} title="No WiFi broadcasts" description="Run a sync to fetch WiFi broadcast information from the UniFi controller." />;
   }

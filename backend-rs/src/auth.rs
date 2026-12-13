@@ -30,6 +30,8 @@ pub struct Principal {
     pub remote_ip: Option<String>,
     /// When the bearer token stops being valid (its `exp`); `None` without a token.
     pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// An admin only because sign-in is off, so anyone on the network.
+    pub bootstrap: bool,
 }
 
 impl Principal {
@@ -38,6 +40,55 @@ impl Principal {
     }
     pub fn is_viewer(&self) -> bool {
         self.roles.contains(VIEWER_ROLE)
+    }
+}
+
+/// Proves access to the server while sign-in is off: without it anyone on the network could connect an
+/// identity provider of their own, become admin for good and export every stored password. New on each start
+/// and only shown in the server log.
+pub struct SetupCode {
+    code: String,
+    logged_at: parking_lot::Mutex<Option<Instant>>,
+}
+
+impl Default for SetupCode {
+    fn default() -> Self {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        SetupCode { code: format!("{}-{}-{}", &id[..4], &id[4..8], &id[8..12]), logged_at: Default::default() }
+    }
+}
+
+impl SetupCode {
+    pub fn as_str(&self) -> &str {
+        &self.code
+    }
+
+    /// At most once a minute: anyone on the network can ask for it.
+    pub fn log(&self) {
+        let mut logged_at = self.logged_at.lock();
+        if logged_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+            *logged_at = Some(Instant::now());
+            tracing::warn!("Sign-in is off. Setup code for changing the sign-in settings: {}", self.code);
+        }
+    }
+
+    /// Refuses a change of the sign-in settings by a bootstrap admin who doesn't know the code.
+    pub fn check(&self, user: &Principal, given: Option<&str>) -> Result<(), ApiError> {
+        if !user.bootstrap {
+            return Ok(());
+        }
+        let given = given.unwrap_or_default().trim().to_ascii_lowercase();
+        // Compared in full, so the time taken says nothing about the matching part
+        if given.len() == self.code.len() && given.bytes().zip(self.code.bytes()).fold(0, |d, (a, b)| d | (a ^ b)) == 0 {
+            return Ok(());
+        }
+        let message = if given.is_empty() {
+            self.log();
+            "Enter the setup code from the server log."
+        } else {
+            "That isn't the current setup code. It changes when the server restarts: use the last one in the log."
+        };
+        Err(ApiError::bad_request_json(serde_json::json!({ "code": "setup_code", "field": "setupCode", "message": message, "error": message })))
     }
 }
 
@@ -196,7 +247,7 @@ fn principal_from_claims(claims: &Value, settings: &HashMap<String, String>) -> 
         .next();
     let expires_at = claims.get("exp").and_then(Value::as_i64).and_then(|s| chrono::DateTime::from_timestamp(s, 0));
     let subject = claims.get("sub").and_then(Value::as_str).map(|sub| format!("{} {sub}", claims.get("iss").and_then(Value::as_str).unwrap_or_default()));
-    Principal { authenticated: true, name, subject, roles, remote_ip: None, expires_at }
+    Principal { authenticated: true, name, subject, roles, remote_ip: None, expires_at, bootstrap: false }
 }
 
 /// Whether a browser sent this request on behalf of another website. Only matters in bootstrap mode, where
@@ -265,6 +316,7 @@ pub async fn authenticate(State(ctx): State<AppCtx>, mut req: Request, next: Nex
                 roles: [ADMIN_ROLE.to_string(), VIEWER_ROLE.to_string()].into_iter().collect(),
                 remote_ip: None,
                 expires_at: None,
+                bootstrap: true,
             };
         }
     }

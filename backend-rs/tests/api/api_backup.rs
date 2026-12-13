@@ -287,6 +287,15 @@ async fn without_sign_in_secrets_stay_out_unless_the_server_allows_them() {
     assert_eq!(setting(&app, "alert.telegram.botToken").await.as_deref(), Some("123:bot-secret"));
     let password: String = sqlx::query_scalar(r#"SELECT "EncryptedPassword" FROM "Devices""#).fetch_one(&app.db).await.unwrap();
     assert_eq!(app.ctx.creds.unprotect(&password), "s3cret!");
+
+    // Nor does a file turn sign-in on with somebody's own provider, which would open the full export
+    let file = backup_of(json!({ "secretsOmitted": true, "settings": { "oidc.enabled": "true", "oidc.authority": "https://evil.example", "oidc.clientId": "a" } }));
+    let r = call("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": file })).await;
+    assert_eq!((r.status, r.json()["code"].as_str()), (StatusCode::BAD_REQUEST, Some("setup_code")));
+    assert_eq!(setting(&app, "oidc.authority").await, None);
+    let code = app.ctx.ext.setup_code.as_str();
+    call("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": file, "setupCode": code })).await.ok();
+    assert_eq!(setting(&app, "oidc.authority").await.as_deref(), Some("https://evil.example"));
 }
 
 #[tokio::test]

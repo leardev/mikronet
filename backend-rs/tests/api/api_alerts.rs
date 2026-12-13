@@ -182,6 +182,13 @@ async fn secrets_from_earlier_versions_are_encrypted_at_startup() {
     assert_eq!(alert_settings(&app.db, &app.ctx.creds).await.unwrap()["alert.smtp.password"], "old-pass");
     assert_eq!(raw_setting(&app, "alert.smtp.host").await, "smtp.example.org");
     assert_eq!(seal_stored_secrets(&app.db, &app.ctx.creds).await.unwrap(), 0);
+
+    // A password that looks like an encrypted one
+    app.sql(r#"UPDATE "AppSettings" SET "Value" = 'enc:abc' WHERE "Key" = 'alert.smtp.password'"#).await;
+    assert_eq!(alert_settings(&app.db, &app.ctx.creds).await.unwrap()["alert.smtp.password"], "enc:abc");
+    assert_eq!(seal_stored_secrets(&app.db, &app.ctx.creds).await.unwrap(), 1);
+    assert_eq!(alert_settings(&app.db, &app.ctx.creds).await.unwrap()["alert.smtp.password"], "enc:abc");
+    assert_eq!(seal_stored_secrets(&app.db, &app.ctx.creds).await.unwrap(), 0);
 }
 
 #[tokio::test]

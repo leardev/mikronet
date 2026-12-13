@@ -703,7 +703,7 @@ impl Insights {
 }
 
 async fn rows(c: &mut RouterOsClient, command: &str, words: &[&str]) -> Result<Vec<Row>, String> {
-    c.execute_words(command, words).await.map_err(|e| e.to_string())
+    c.execute_optional(command, words).await.map_err(|e| e.to_string())
 }
 
 fn area<T>(r: Result<T, String>) -> Option<Area<T>> {

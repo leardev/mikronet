@@ -12,9 +12,23 @@ A fresh installation starts with sign-in off (shown as "Bootstrap mode" in the s
   export backups;
 - requests that another website makes from a visitor's browser are refused, so a malicious page
   can't change your settings through your browser;
-- [settings backups](backup-and-export.md) leave out passwords and secrets unless you opt in.
+- [settings backups](backup-and-export.md) leave out passwords and secrets unless you opt in;
+- changing the **sign-in settings** needs the [setup code](#the-setup-code) from the server log, so that
+  nobody else on the network can connect their own provider and take MikroNet over.
 
 Keep MikroNet on a trusted network until sign-in is on.
+
+### The setup code
+
+It proves that you have access to the server. MikroNet writes it to the backend's log when it starts,
+and again when you try to save without it:
+
+```bash
+docker compose logs backend | grep "Setup code"     # or: docker logs mikronet-backend 2>&1 | grep "Setup code"
+```
+
+Use the last one: it changes with every start. Importing a [backup](backup-and-export.md) that changes
+the sign-in settings asks for it too. Once sign-in is on, no code is needed.
 
 ## Roles
 
@@ -90,7 +104,7 @@ Go to **Settings → Authentication → OIDC Authentication**:
 | **Admin Groups** | `network-admins, infra-team` (comma-separated) |
 | **Viewer Groups** | `network-viewers, all-staff` |
 
-Turn on **Enabled** and save. MikroNet refuses to turn sign-in on without an authority and a client
+Turn on **Enabled**, enter the [setup code](#the-setup-code) and save. MikroNet refuses to turn sign-in on without an authority and a client
 ID, because nobody could sign in. Reload the page: you are sent to your provider to sign in.
 
 Test it in a private window with an admin and a viewer account before you close your current

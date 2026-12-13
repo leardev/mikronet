@@ -215,6 +215,8 @@ async fn sessions(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i64>, Q(
 }
 
 async fn reset_all(State(ctx): State<AppCtx>, Admin(user): Admin) -> ApiResult<Response> {
+    // A running sync writes back the clients it loaded
+    let _no_sync = ctx.ext.polling.client_sync.lock().await;
     let n = sqlx::query(r#"DELETE FROM "Clients""#).execute(&ctx.db).await?.rows_affected();
     ctx.clients.invalidate();
     audit(&ctx, &user, "Reset", "Client", None, Some(format!("Deleted all {n} clients"))).await?;

@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { feature } from 'topojson-client';
 import type { Topology } from 'topojson-specification';
 import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto } from '../api';
-import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable, LoadError } from '../components/ui';
+import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable, LoadError, RowButton } from '../components/ui';
 import { AppIcon, DestinationIcon, AsnIcon } from '../components/AppIcons';
 import { formatBytes, compareSortValues, themeColor } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
@@ -655,7 +655,7 @@ function MobileCountryRow({ g, total, pctOfTotal, isExpanded, onToggle, totalByt
   totalBytes: number;
   hours: number;
 }) {
-  const { data: detail, isLoading: detailLoading } = useQuery({
+  const { data: detail, isLoading: detailLoading, error, refetch } = useQuery({
     queryKey: ['geo-country-detail', g.countryCode],
     queryFn: () => api.getGeoCountryDetail(g.countryCode, hours),
     enabled: isExpanded,
@@ -680,6 +680,8 @@ function MobileCountryRow({ g, total, pctOfTotal, isExpanded, onToggle, totalByt
         <div className={styles.detailLoading}><MdiIcon path={mdiLoading} size={16} className={styles.spinner} /> Loading details…</div>
       ) : detail ? (
         <CountryDetail detail={detail} totalBytes={totalBytes} />
+      ) : error ? (
+        <LoadError what="the country's details" error={error} onRetry={() => void refetch()} />
       ) : null)}
     </MobileListRow>
   );
@@ -698,7 +700,7 @@ function CountryRow({
   totalBytes: number;
   hours: number;
 }) {
-  const { data: detail, isLoading: detailLoading } = useQuery({
+  const { data: detail, isLoading: detailLoading, error, refetch } = useQuery({
     queryKey: ['geo-country-detail', g.countryCode],
     queryFn: () => api.getGeoCountryDetail(g.countryCode, hours),
     enabled: isExpanded,
@@ -724,7 +726,7 @@ function CountryRow({
             />
           </span>
           <span className={styles.countryCode}>{g.countryCode}</span>
-          <span className={styles.countryName} title={g.countryName ?? g.countryCode}>{g.countryName ?? g.countryCode}</span>
+          <RowButton className={styles.countryName} title={g.countryName ?? g.countryCode} aria-expanded={isExpanded} onClick={onToggle}>{g.countryName ?? g.countryCode}</RowButton>
           <span className={styles.pctBadge}>{pctOfTotal}%</span>
         </td>
         <td className={styles.thRight}>
@@ -751,6 +753,8 @@ function CountryRow({
               <div className={styles.detailLoading}><MdiIcon path={mdiLoading} size={16} className={styles.spinner} /> Loading details…</div>
             ) : detail ? (
               <CountryDetail detail={detail} totalBytes={totalBytes} />
+            ) : error ? (
+              <LoadError what="the country's details" error={error} onRetry={() => void refetch()} />
             ) : null}
           </td>
         </tr>

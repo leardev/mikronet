@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
 import { api, errorMessage, type NetworkReportSummaryDto, type NetworkReportDetailDto, type ReportSettingsDto } from '../api';
-import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, StatCard, IconButton } from '../components/ui';
+import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, StatCard, IconButton, LoadError, RowButton } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { MdiIcon } from '../components/MdiIcon';
 import { ClientIcon } from '../components/ClientIcon';
@@ -32,13 +32,13 @@ export function ReportsPage() {
 
   const { data: devices } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices });
 
-  const { data: reports, isLoading: reportsLoading } = useQuery({
+  const { data: reports, isLoading: reportsLoading, error: reportsError, refetch: refetchReports } = useQuery({
     queryKey: ['reports', deviceId],
     queryFn: () => api.getReports(deviceId || null, 26),
   });
 
   const selectedId = reportId ?? reports?.[0]?.id ?? null;
-  const { data: detail, isLoading: detailLoading } = useQuery({
+  const { data: detail, isLoading: detailLoading, error: detailError, refetch: refetchDetail } = useQuery({
     queryKey: ['report-detail', selectedId],
     queryFn: () => api.getReport(selectedId!),
     enabled: !!selectedId,
@@ -90,6 +90,8 @@ export function ReportsPage() {
       <Card title="Past Reports">
           {reportsLoading ? (
             <SkeletonTable cols={4} rows={5} />
+          ) : reportsError && !reports ? (
+            <LoadError what="reports" error={reportsError} onRetry={() => void refetchReports()} />
           ) : !reports?.length ? (
             <EmptyState
               icon={<MdiIcon path={mdiChartBoxOutline} size={32} />}
@@ -130,6 +132,8 @@ export function ReportsPage() {
 
       {detailLoading ? (
         <SkeletonChart height={240} />
+      ) : detailError && !detail ? (
+        <Card><LoadError what="the report" error={detailError} onRetry={() => void refetchDetail()} /></Card>
       ) : detail ? (
         <ReportDetail detail={detail} />
       ) : null}
@@ -165,7 +169,7 @@ function ReportsTable({ reports, selectedId, onSelect, onDelete }: {
               onClick={() => onSelect(r.id)}
             >
               <td>
-                {formatPeriod(r.periodStart, r.periodEnd)}
+                <RowButton aria-current={r.id === selectedId ? 'true' : undefined} onClick={() => onSelect(r.id)}>{formatPeriod(r.periodStart, r.periodEnd)}</RowButton>
                 {r.isManual && <span className={styles.manualTag} title="Created with “Generate now” — a rolling 7-day window, not a scheduled week">Manual</span>}
               </td>
               <td>{formatBytes(r.totalTxBytes + r.totalRxBytes)}</td>
@@ -197,7 +201,7 @@ function ReportsTable({ reports, selectedId, onSelect, onDelete }: {
 function ReportSettingsCard() {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const { data: settings, isLoading } = useQuery({ queryKey: ['report-settings'], queryFn: api.getReportSettings });
+  const { data: settings, isLoading, error, refetch } = useQuery({ queryKey: ['report-settings'], queryFn: api.getReportSettings });
   const [local, setLocal] = useState<{ enabled?: boolean; emailTo?: string }>({});
 
   const enabled = local.enabled ?? settings?.enabled ?? false;
@@ -214,6 +218,8 @@ function ReportSettingsCard() {
   });
 
   if (isLoading) return <SkeletonChart height={80} />;
+  // An empty form would overwrite the stored settings
+  if (error && !settings) return <Card title="Email Delivery"><LoadError what="the delivery settings" error={error} onRetry={() => void refetch()} /></Card>;
 
   return (
     <Card title="Email Delivery">

@@ -24,6 +24,36 @@ test('topic chips filter the stream and write the URL', async ({ page }) => {
   await expect(page).not.toHaveURL(/topic=/);
 });
 
+test('a new line is added at the bottom, where the newest lines are', async ({ page }) => {
+  const line = (message: string, time: string) => ({ timestamp: `2026-12-01T${time}Z`, time, topics: 'system,info', message });
+  let release!: () => void;
+  const released = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/v1/logs*', r => r.fulfill({ json: { connected: true, entries: [line('oldest line', '10:00:00'), line('second line', '10:00:01')] } }));
+  let served = false;
+  await page.route('**/api/v1/events', async (route) => {
+    if (served) return route.abort();
+    await released;
+    served = true;
+    await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: `event: RouterLog\ndata: ${JSON.stringify(line('newest line', '10:00:02'))}\n\n` }).catch(() => {});
+  });
+  await page.reload();
+  await expect(stream(page)).toContainText('second line');
+  release();
+  await expect(page.locator('[class*="_logRow_"]')).toContainText(['oldest line', 'second line', 'newest line']);
+});
+
+test('a long log shows its newest lines, and the filter finds older ones', async ({ page }) => {
+  const entries = Array.from({ length: 800 }, (_, i) => ({ timestamp: new Date(1_790_000_000_000 + i * 1000).toISOString(), time: '', topics: 'system', message: `line no ${i};` }));
+  await page.route('**/api/v1/events', r => r.abort());
+  await page.route('**/api/v1/logs*', r => r.fulfill({ json: { connected: true, entries } }));
+  await page.reload();
+  await expect(stream(page)).toContainText('Showing the newest 500 of 800 entries');
+  await expect(page.locator('[class*="_logRow_"]')).toHaveCount(500);
+  await expect(stream(page)).toContainText('line no 799;');
+  await page.getByRole('searchbox', { name: 'Filter messages…' }).fill('line no 7;');
+  await expect(page.locator('[class*="_logRow_"]')).toHaveCount(1);
+});
+
 test('message filter narrows the stream', async ({ page }) => {
   await page.getByRole('searchbox', { name: 'Filter messages…' }).fill('logged in');
   await expect(stream(page)).toContainText('logged in');

@@ -235,11 +235,13 @@ pub fn diff(old: &Config, new: &Config) -> Vec<Change> {
     out
 }
 
+const MAX_SLOW_MENUS: usize = 2;
+
 /// Reads all menus; returns the configuration and the labels of menus the API user may not read.
 async fn read(ctx: &AppCtx, device: &Device) -> anyhow::Result<(Config, Vec<String>)> {
     let password = ctx.creds.unprotect(&device.encrypted_password);
     let shared = ctx.ext.polling.routeros.connection(device, &password).await?;
-    let (mut config, mut unreadable) = (Config::new(), vec![]);
+    let (mut config, mut unreadable, mut slow) = (Config::new(), vec![], 0);
     for m in MENUS {
         let props = format!("=.proplist=.id,dynamic,{}", m.props);
         let mut words = vec![props.as_str()];
@@ -248,7 +250,7 @@ async fn read(ctx: &AppCtx, device: &Device) -> anyhow::Result<(Config, Vec<Stri
             words.extend(["?dynamic=true", "?#!"]);
         }
         // The connection is released between menus, so polling continues meanwhile
-        let res = shared.lock().await.execute_words(&format!("{}/print", m.path), &words).await;
+        let res = shared.lock().await.execute_optional(&format!("{}/print", m.path), &words).await;
         match res {
             Ok(rows) => {
                 config.insert(m.path.into(), normalize(m, &rows));
@@ -256,9 +258,13 @@ async fn read(ctx: &AppCtx, device: &Device) -> anyhow::Result<(Config, Vec<Stri
             Err(e) => {
                 let msg = e.to_string();
                 if !msg.starts_with("Command error") {
-                    // The connection broke; a half-read configuration must not be compared
-                    ctx.ext.polling.routeros.dispose_connection(device.id);
-                    return Err(e);
+                    // A menu that is only too slow keeps its last state. Once the connection broke, or the whole
+                    // router is slow, the rest isn't worth trying
+                    slow += 1;
+                    if slow > MAX_SLOW_MENUS || shared.lock().await.ensure_usable().is_err() {
+                        return Err(e);
+                    }
+                    tracing::debug!("Configuration of {}: {msg}", device.name);
                 }
                 if msg.contains("permission") {
                     unreadable.push(m.label.to_string());

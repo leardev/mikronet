@@ -1,7 +1,7 @@
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type TrafficByClientDto, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
-import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable, SearchInput, Tabs, SegmentedControl, LoadError } from '../components/ui';
+import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable, SearchInput, Tabs, SegmentedControl, LoadError, RowButton } from '../components/ui';
 import { PortProtocolBadge } from '../components/PortProtocolBadge';
 import { formatBytes, formatShare, compareSortValues } from '../utils';
 import { getDomainCategory } from '../domainCategories';
@@ -177,14 +177,14 @@ export function TrafficPage() {
 
   // Responses carry the app they belong to so a late/cached payload for a previously
   // selected app can never be rendered against the current selection.
-  const { data: appClients } = useQuery({
+  const { data: appClients, error: appClientsError, refetch: refetchAppClients } = useQuery({
     queryKey: ['traffic-app-clients', selectedApp, hours, externalOnly],
     queryFn: async () => ({ app: selectedApp!, rows: await api.getTrafficAppClients(selectedApp!, hours, externalOnly) }),
     enabled: !!selectedApp && !isSearchMode,
     refetchInterval: pollIntervalFor(hours),
   });
 
-  const { data: appDestinations } = useQuery({
+  const { data: appDestinations, error: appDestinationsError, refetch: refetchAppDestinations } = useQuery({
     queryKey: ['traffic-app-destinations', selectedApp, hours, externalOnly],
     queryFn: async () => ({ app: selectedApp!, rows: await api.getTrafficAppDestinations(selectedApp!, hours, externalOnly) }),
     enabled: !!selectedApp && !isSearchMode,
@@ -193,6 +193,8 @@ export function TrafficPage() {
 
   const clientsReady = !!selectedApp && appClients?.app === selectedApp;
   const destinationsReady = !!selectedApp && appDestinations?.app === selectedApp;
+  const destinationsError = (!isSearchMode && !destinationsReady && appDestinationsError) || null;
+  const clientsError = (!isSearchMode && !clientsReady && appClientsError) || null;
 
   // In search mode, get destinations/clients from the search response directly
   const searchSelectedApp = useMemo(() => {
@@ -454,7 +456,7 @@ export function TrafficPage() {
                           <td className={styles.appName} title={a.application}>
                             <MdiIcon path={mdiChevronRight} size={12} className={`${styles.rowChevron} ${selectedApp === a.application ? styles.rowChevronActive : ''}`} />
                             <AppIcon name={a.application} />
-                            <span>{a.application}</span>
+                            <RowButton aria-expanded={selectedApp === a.application} onClick={() => selectApp(selectedApp === a.application ? null : a.application)}>{a.application}</RowButton>
                           </td>
                           <td className={styles.thRight}>
                             <span className={styles.download}><MdiIcon path={mdiArrowDown} size={11} />{formatBytes(a.rxBytes)}</span>
@@ -483,8 +485,10 @@ export function TrafficPage() {
                   destinations={selectedDestinations}
                   clients={selectedClients}
                   ports={selectedPorts}
-                  destinationsLoading={!isSearchMode && !destinationsReady}
-                  clientsLoading={!isSearchMode && !clientsReady}
+                  destinationsLoading={!isSearchMode && !destinationsReady && !destinationsError}
+                  clientsLoading={!isSearchMode && !clientsReady && !clientsError}
+                  destinationsError={destinationsError && <LoadError what="destinations" error={destinationsError} onRetry={() => void refetchAppDestinations()} />}
+                  clientsError={clientsError && <LoadError what="clients" error={clientsError} onRetry={() => void refetchAppClients()} />}
                   hours={hours}
                   expanded={detailExpanded}
                   onToggleExpand={() => setDetailExpanded(e => !e)}
@@ -568,13 +572,16 @@ interface AppDetailPanelProps {
   ports: PortRow[];
   destinationsLoading: boolean;
   clientsLoading: boolean;
+  /** Shown in place of the data that couldn't be fetched */
+  destinationsError: ReactNode;
+  clientsError: ReactNode;
   hours: number;
   expanded: boolean;
   onToggleExpand: () => void;
   onClose: () => void;
 }
 
-function AppDetailPanel({ appName, summary, destinations, clients, ports, destinationsLoading, clientsLoading, hours, expanded, onToggleExpand, onClose }: AppDetailPanelProps) {
+function AppDetailPanel({ appName, summary, destinations, clients, ports, destinationsLoading, clientsLoading, destinationsError, clientsError, hours, expanded, onToggleExpand, onClose }: AppDetailPanelProps) {
   const [tab, setTab] = useUrlState<AppDetailTab>('tab', 'overview');
 
   const total = summary?.totalBytes ?? 0;
@@ -631,7 +638,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
       onClose={onClose}
     >
       <div className={styles.detailHeaderMeta}>
-        {formatTimeRange(hours)} · {destinationsLoading ? '…' : destinations.length} destinations · {clientsLoading ? '…' : clients.length} clients
+        {formatTimeRange(hours)} · {destinationsError ? '—' : destinationsLoading ? '…' : destinations.length} destinations · {clientsError ? '—' : clientsLoading ? '…' : clients.length} clients
       </div>
 
       <div className={styles.summaryStrip}>
@@ -742,7 +749,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
                     </div>
                   ))}
                 </div>
-              ) : destinations.length === 0 ? (
+              ) : destinationsError ? destinationsError : destinations.length === 0 ? (
                 <div className={styles.emptyDetail}>No destination data yet.</div>
               ) : (
                 <div className={styles.detailList}>
@@ -770,7 +777,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
                     </div>
                   ))}
                 </div>
-              ) : clientsSorted.length === 0 ? (
+              ) : clientsError ? clientsError : clientsSorted.length === 0 ? (
                 <div className={styles.emptyDetail}>No client data available.</div>
               ) : (
                 <div className={styles.clientBars}>
@@ -792,7 +799,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
       {tab === 'destinations' && (
         destinationsLoading ? (
           <CardSkeletons count={6} />
-        ) : destinations.length === 0 ? (
+        ) : destinationsError ? destinationsError : destinations.length === 0 ? (
           <div className={styles.emptyTab}>
             <MdiIcon path={mdiEarth} size={20} className={styles.emptyTabIcon} />
             <span>No destination data for {formatTimeRange(hours)}</span>
@@ -809,7 +816,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
       {tab === 'clients' && (
         clientsLoading ? (
           <CardSkeletons count={4} />
-        ) : clientsSorted.length === 0 ? (
+        ) : clientsError ? clientsError : clientsSorted.length === 0 ? (
           <div className={styles.emptyTab}>
             <MdiIcon path={mdiAccountMultiple} size={20} className={styles.emptyTabIcon} />
             <span>No client data for {formatTimeRange(hours)}</span>

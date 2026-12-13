@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, keepPreviousData } from '@tanstack/react-query';
-import { api, type ClientDto, type ClientUpdateDto } from '../../api';
-import { Button, SourceBadge, Skeleton, Tabs, LiveNumber } from '../../components/ui';
+import { api, errorMessage, type ClientDto, type ClientUpdateDto } from '../../api';
+import { Button, SourceBadge, Skeleton, Tabs, LiveNumber, LoadError } from '../../components/ui';
 import { PortProtocolBadge } from '../../components/PortProtocolBadge';
 import { DeviceIcon, ALL_ICONS, effectiveIcon } from '../../components/DeviceIcon';
 import { ClientIcon } from '../../components/ClientIcon';
@@ -15,6 +15,7 @@ import { ClientTrafficGraph } from '../../components/ClientTrafficGraph';
 import { ClientTimeline, type TimeWindow } from '../../components/ClientTimeline';
 import { useUrlState } from '../../hooks/useUrlState';
 import { useAuth } from '../../hooks/useAuth';
+import { useToast } from '../../hooks/useToast';
 import { getDomainCategory } from '../../domainCategories';
 import styles from '../ClientsPage.module.css';
 import { VendorLabel } from './VendorLabel';
@@ -101,9 +102,11 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
   const [editIcon, setEditIcon] = useState(effectiveIcon(client));
   const [activeTab, setActiveTab] = useUrlState<DetailTab>('tab', 'overview');
 
+  const toast = useToast();
   const updateMut = useMutation({
     mutationFn: (dto: ClientUpdateDto) => api.updateClient(client.id, dto),
     onSuccess: onSaved,
+    onError: (e) => toast.error(`Couldn't save the client: ${errorMessage(e)}`),
   });
 
   // Window picked on the timeline; it belongs to the range it was picked in, so changing the range returns to live
@@ -111,7 +114,7 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
   const timeWindow = picked?.hours === hours ? picked.window : null;
   const rangeLabel = timeWindow ? formatWindow(timeWindow, hours) : formatTimeRange(hours);
 
-  const { data: trafficData, isLoading: trafficLoading } = useQuery({
+  const { data: trafficData, isLoading: trafficLoading, error: trafficError, refetch: refetchTraffic } = useQuery({
     queryKey: ['client-traffic', client.id, hours, externalOnly, timeWindow?.from, timeWindow?.to],
     queryFn: () => api.getClientTraffic(client.id, hours, externalOnly, timeWindow),
     // A window that has fully passed won't change any more
@@ -119,7 +122,7 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
     placeholderData: keepPreviousData,
   });
 
-  const { data: sessions } = useQuery({
+  const { data: sessions, error: sessionsError, refetch: refetchSessions } = useQuery({
     queryKey: ['client-sessions', client.id],
     queryFn: () => api.getClientSessions(client.id, 50),
     refetchInterval: 5_000,
@@ -406,7 +409,9 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
       {/* Traffic Tab */}
       {activeTab === 'traffic' && (
         <>
-          {trafficLoading ? (
+          {trafficError && !trafficData ? (
+            <LoadError what="the client's traffic" error={trafficError} onRetry={() => void refetchTraffic()} />
+          ) : trafficLoading ? (
             <div className={styles.detailSection}>
               <div className={styles.detailSectionTitle}>
                 <Skeleton width={160} height={12} />
@@ -513,7 +518,9 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
       {/* Destinations Tab */}
       {activeTab === 'destinations' && (
         <>
-          {trafficLoading ? (
+          {trafficError && !trafficData ? (
+            <LoadError what="the client's traffic" error={trafficError} onRetry={() => void refetchTraffic()} />
+          ) : trafficLoading ? (
             <div className={styles.detailSection}>
               <div className={styles.detailSectionTitle}>
                 <Skeleton width={180} height={12} />
@@ -610,7 +617,9 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
       {/* Sessions Tab */}
       {activeTab === 'sessions' && (
         <>
-          {sessions && sessions.length > 0 ? (
+          {sessionsError && !sessions ? (
+            <LoadError what="the connection history" error={sessionsError} onRetry={() => void refetchSessions()} />
+          ) : sessions && sessions.length > 0 ? (
             <div className={styles.detailSection}>
               <div className={styles.detailSectionTitle}>
                 Connection History

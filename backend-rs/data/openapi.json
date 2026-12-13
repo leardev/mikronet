@@ -11068,12 +11068,17 @@
           "clientId",
           "adminGroups",
           "viewerGroups",
-          "groupsClaim"
+          "groupsClaim",
+          "setupCodeRequired"
         ],
         "type": "object",
         "properties": {
           "enabled": {
             "type": "boolean"
+          },
+          "setupCodeRequired": {
+            "type": "boolean",
+            "description": "Changes need the setup code from the server log, because sign-in is off"
           },
           "authority": {
             "type": [
@@ -11115,6 +11120,13 @@
         ],
         "type": "object",
         "properties": {
+          "setupCode": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "From the server log; needed while sign-in is off, otherwise the change is refused with code setup_code"
+          },
           "enabled": {
             "type": [
               "null",
@@ -13161,6 +13173,13 @@
           "allowSignInOff": {
             "type": "boolean",
             "description": "Confirms that the backup may turn sign-in off; without it such an import is refused with code sign_in_off"
+          },
+          "setupCode": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "From the server log; needed while sign-in is off and the backup changes the sign-in settings, otherwise the import is refused with code setup_code"
           }
         },
         "additionalProperties": false

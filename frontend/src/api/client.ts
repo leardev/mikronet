@@ -271,8 +271,8 @@ export const api = {
   /** Devices with their passwords, sign-in, retention, alert rules and channels, encrypted with `password` */
   exportSettings: (password: string) => postJson<SettingsExportResultDto>('/settings/export', { password }),
   /** `backup` is the parsed file; the server checks its format. A file that turns sign-in off needs `allowSignInOff`. */
-  importSettings: (password: string, backup: unknown, allowSignInOff = false) =>
-    postJson<SettingsImportResultDto>('/settings/import', { password, backup, allowSignInOff }),
+  importSettings: (password: string, backup: unknown, allowSignInOff = false, setupCode?: string) =>
+    postJson<SettingsImportResultDto>('/settings/import', { password, backup, allowSignInOff, setupCode }),
 
   // === Modules ===
   getModules: () => fetchJson<ModuleStateDto[]>('/modules'),

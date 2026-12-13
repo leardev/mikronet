@@ -481,7 +481,8 @@ impl PollingService {
             }
         }
 
-        // Merge leftover synthetic duplicates sharing an IP with a real client
+        // Merge leftover synthetic duplicates into the client now using their IP. Clients with a MAC of their own
+        // stay apart: an address moves on to the next device, and other sites use the same private ranges
         let mut by_ip: Vec<(String, Vec<String>)> = vec![];
         for mac in &order {
             let Some(c) = clients.get(mac) else { continue };
@@ -495,13 +496,10 @@ impl PollingService {
             if macs.len() < 2 {
                 continue;
             }
-            let real = macs
-                .iter()
-                .find(|m| !clients[*m].mac_address.to_uppercase().starts_with(SYNTHETIC_MAC_PREFIX))
-                .cloned()
-                .unwrap_or_else(|| macs.iter().max_by_key(|m| clients[*m].last_seen_at).cloned().unwrap());
+            let synthetic = |m: &String| m.starts_with(SYNTHETIC_MAC_PREFIX);
+            let Some(real) = macs.iter().max_by_key(|m| (!synthetic(m), clients[*m].is_connected, clients[*m].last_seen_at)).cloned() else { continue };
             let (mut tx, mut rx) = (0, 0);
-            for m in macs.iter().filter(|m| **m != real) {
+            for m in macs.iter().filter(|m| **m != real && synthetic(m)) {
                 tx += clients[m].tx_bytes;
                 rx += clients[m].rx_bytes;
                 remove(&mut clients, &mut deleted, m);
@@ -629,7 +627,6 @@ pub(super) fn client_eq(a: &Client, b: &Client) -> bool {
         && a.link_local_ipv6 == b.link_local_ipv6
         && a.hostname == b.hostname
         && a.display_name == b.display_name
-        && a.icon == b.icon
         && a.mac_vendor == b.mac_vendor
         && a.dhcp_vendor_class == b.dhcp_vendor_class
         && a.source == b.source
@@ -711,19 +708,19 @@ pub(super) async fn insert_client(tx: &mut sqlx::Transaction<'_, Postgres>, c: &
     .await?)
 }
 
+/// Writes what polling finds out. The name and icon are the user's: they may have changed since the client was loaded.
 pub(super) async fn update_client(tx: &mut sqlx::Transaction<'_, Postgres>, c: &Client) -> anyhow::Result<()> {
     sqlx::query(
-        r#"UPDATE "Clients" SET "IpAddress"=$2,"Ipv6Address"=$3,"LinkLocalIpv6"=$4,"Hostname"=$5,"Icon"=$6,"MacVendor"=$7,"DhcpVendorClass"=$8,
-             "Source"=$9,"Interface"=$10,"IsWired"=$11,"WifiTechnology"=$12,"WifiChannel"=$13,"LinkSpeedMbps"=$14,"Rssi"=$15,"Signal"=$16,
-             "IsConnected"=$17,"TxRate"=$18,"RxRate"=$19,"TxBytes"=$20,"RxBytes"=$21,"PrevTxBytes"=$22,"PrevRxBytes"=$23,"UptimeSeconds"=$24,
-             "UplinkDeviceMac"=$25,"LastSeenAt"=$26 WHERE "Id"=$1"#,
+        r#"UPDATE "Clients" SET "IpAddress"=$2,"Ipv6Address"=$3,"LinkLocalIpv6"=$4,"Hostname"=$5,"MacVendor"=$6,"DhcpVendorClass"=$7,
+             "Source"=$8,"Interface"=$9,"IsWired"=$10,"WifiTechnology"=$11,"WifiChannel"=$12,"LinkSpeedMbps"=$13,"Rssi"=$14,"Signal"=$15,
+             "IsConnected"=$16,"TxRate"=$17,"RxRate"=$18,"TxBytes"=$19,"RxBytes"=$20,"PrevTxBytes"=$21,"PrevRxBytes"=$22,"UptimeSeconds"=$23,
+             "UplinkDeviceMac"=$24,"LastSeenAt"=$25 WHERE "Id"=$1"#,
     )
     .bind(c.id)
     .bind(&c.ip_address)
     .bind(&c.ipv6_address)
     .bind(&c.link_local_ipv6)
     .bind(c.hostname.as_deref().map(|s| truncate(s, 200)))
-    .bind(&c.icon)
     .bind(c.mac_vendor.as_deref().map(|s| truncate(s, 200)))
     .bind(c.dhcp_vendor_class.as_deref().map(|s| truncate(s, 100)))
     .bind(&c.source)

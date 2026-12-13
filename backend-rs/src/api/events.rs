@@ -113,6 +113,7 @@ mod tests {
             roles: Default::default(),
             remote_ip: Some(ip.into()),
             expires_at: None,
+            bootstrap: false,
         };
         // Same display name, different people
         assert_ne!(stream_owner(&user(Some("iss a"), "10.0.0.1")), stream_owner(&user(Some("iss b"), "10.0.0.1")));

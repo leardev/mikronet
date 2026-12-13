@@ -160,7 +160,7 @@ pub struct PollingService {
     unifi_connected_macs: ArcSwap<HashSet<String>>,
     wan_cache: tokio::sync::Mutex<WanCache>,
     /// Held while the `Clients` table is loaded, merged and written back.
-    client_sync: tokio::sync::Mutex<()>,
+    pub(crate) client_sync: tokio::sync::Mutex<()>,
 }
 
 /// Marks a device's poll as finished however it ends, so the next one can start.
@@ -660,17 +660,21 @@ impl PollingService {
 
     async fn poll_dns_cache(&self, c: &mut RouterOsClient) {
         // `cache/all` also lists the CNAME records; older RouterOS versions only have `cache`.
-        let mut rows = match c.execute_words("/ip/dns/cache/all/print", &[DNS_PROPLIST]).await {
+        let mut rows = match c.execute_optional("/ip/dns/cache/all/print", &[DNS_PROPLIST]).await {
             Ok(r) => r,
+            Err(err) if !err.to_string().starts_with("Command error") => {
+                tracing::debug!("Failed to poll DNS cache/all (non-critical): {err}");
+                Vec::new()
+            }
             Err(err) => {
                 tracing::debug!("Failed to poll DNS cache/all, falling back to cache (non-critical): {err}");
-                c.execute_words("/ip/dns/cache/print", &[DNS_PROPLIST]).await.unwrap_or_else(|err| {
+                c.execute_optional("/ip/dns/cache/print", &[DNS_PROPLIST]).await.unwrap_or_else(|err| {
                     tracing::debug!("Failed to poll DNS cache (non-critical): {err}");
                     Vec::new()
                 })
             }
         };
-        match c.execute_words("/ip/dns/static/print", &[DNS_PROPLIST]).await {
+        match c.execute_optional("/ip/dns/static/print", &[DNS_PROPLIST]).await {
             Ok(r) => rows.extend(r),
             Err(err) => tracing::debug!("Failed to poll DNS static (non-critical): {err}"),
         }
@@ -686,20 +690,20 @@ impl PollingService {
         }
         self.last_address_list_poll.insert(device.id, now);
         let words = ["?dynamic=true", "=.proplist=list,address,dynamic,timeout,comment"];
-        let mut rows = match c.execute_words("/ip/firewall/address-list/print", &words).await {
+        let mut rows = match c.execute_optional("/ip/firewall/address-list/print", &words).await {
             Ok(r) => r,
             Err(e) => {
                 tracing::debug!("Device {}: address-list poll failed: {e}", device.name);
                 return;
             }
         };
-        if let Ok(r6) = c.execute_words("/ipv6/firewall/address-list/print", &words).await {
+        if let Ok(r6) = c.execute_optional("/ipv6/firewall/address-list/print", &words).await {
             rows.extend(r6);
         }
         ctx.ext.ids.observe_address_lists(ctx, device.id, &rows, now);
         let mut tables: HashMap<String, Vec<Row>> = HashMap::new();
         for path in crate::ids::router_state::PATHS {
-            if let Ok(t) = c.execute(path, &[]).await {
+            if let Ok(t) = c.execute_optional(path, &[]).await {
                 tables.insert(path.to_string(), t);
             }
         }

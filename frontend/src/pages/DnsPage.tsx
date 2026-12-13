@@ -168,14 +168,14 @@ export function DnsPage() {
     enabled: scope !== 'all' && stats?.totalQueries === 0,
   });
 
-  const { data: topDomains, isLoading: topDomainsLoading } = useQuery({
+  const { data: topDomains, isLoading: topDomainsLoading, error: topDomainsError, refetch: refetchTopDomains } = useQuery({
     queryKey: ['dns-top-domains', hours, domainPage, scope],
     queryFn: () => api.getDnsTopDomains(hours, domainPage, DOMAINS_PAGE_SIZE, undefined, scope),
     refetchInterval: 30_000,
     placeholderData: keepPreviousData,
   });
 
-  const { data: topClients } = useQuery({
+  const { data: topClients, error: topClientsError, refetch: refetchTopClients } = useQuery({
     queryKey: ['dns-top-clients', hours, scope],
     queryFn: () => api.getDnsTopClients(hours, scope),
     refetchInterval: 30_000,
@@ -188,7 +188,7 @@ export function DnsPage() {
   });
   const selectedClientLabel = selectedClientIp ? (clientNames[selectedClientIp] ?? selectedClientIp) : null;
 
-  const { data: queries, isLoading: queriesLoading } = useQuery({
+  const { data: queries, isLoading: queriesLoading, error: queriesError, refetch: refetchQueries } = useQuery({
     queryKey: ['dns-queries', hours, queryPage, debouncedFilter, selectedClient, scope],
     queryFn: () => api.getDnsQueries({
       hours,
@@ -201,20 +201,20 @@ export function DnsPage() {
     refetchInterval: 15_000,
   });
 
-  const { data: domainClients } = useQuery({
+  const { data: domainClients, error: domainClientsError, refetch: refetchDomainClients } = useQuery({
     queryKey: ['dns-domain-clients', selectedDomain, hours],
     queryFn: () => selectedDomain ? api.getDnsDomainClients(selectedDomain, hours) : null,
     enabled: !!selectedDomain,
   });
 
-  const { data: clientDomains } = useQuery({
+  const { data: clientDomains, error: clientDomainsError, refetch: refetchClientDomains } = useQuery({
     queryKey: ['dns-client-domains', selectedClient, hours, scope],
     queryFn: () => selectedClient ? api.getDnsClientDomains(selectedClient, hours, scope) : null,
     enabled: !!selectedClient,
   });
 
   // The top domains the category chips and the category filter work on
-  const { data: sampleDomains, isLoading: sampleLoading } = useQuery({
+  const { data: sampleDomains, isLoading: sampleLoading, error: sampleError, refetch: refetchSample } = useQuery({
     queryKey: ['dns-all-domains-categories', hours, scope],
     queryFn: () => api.getDnsTopDomains(hours, 1, CATEGORY_SAMPLE, undefined, scope),
     staleTime: 60_000,
@@ -287,6 +287,7 @@ export function DnsPage() {
     ? categoryMatches.slice((domainPage - 1) * DOMAINS_PAGE_SIZE, domainPage * DOMAINS_PAGE_SIZE)
     : topDomains?.items ?? [];
   const domainsLoading = activeCategory ? sampleLoading : topDomainsLoading;
+  const domainsError = activeCategory ? !sampleDomains && sampleError : !topDomains && topDomainsError;
   const maxDomainCount = domainRows[0]?.queryCount ?? 1;
   const maxClientCount = topClients?.items[0]?.queryCount ?? 1;
   const totalQueryPages = queries ? Math.ceil(queries.total / PAGE_SIZE) : 1;
@@ -388,7 +389,9 @@ export function DnsPage() {
                 title={<>Domains queried by <span className={styles.detailTitle}>{selectedClientLabel}</span></>}
                 actions={<Button variant="secondary" size="small" onClick={() => selectClient(null)}>Show top domains</Button>}
               >
-                {!clientDomains ? (
+                {clientDomainsError && !clientDomains ? (
+                  <LoadError what="domains" error={clientDomainsError} onRetry={() => void refetchClientDomains()} />
+                ) : !clientDomains ? (
                   <SkeletonTable cols={2} rows={8} />
                 ) : clientDomains.length === 0 ? (
                   <div className={styles.noData}>{EMPTY_DOMAINS[scope]}</div>
@@ -427,6 +430,8 @@ export function DnsPage() {
               >
                 {domainsLoading ? (
                   <SkeletonTable cols={2} rows={8} />
+                ) : domainsError ? (
+                  <LoadError what="domains" error={domainsError} onRetry={() => void (activeCategory ? refetchSample() : refetchTopDomains())} />
                 ) : !domainRows.length ? (
                   <div className={styles.noData}>{activeCategory ? 'No domains in this category' : EMPTY_DOMAINS[scope]}</div>
                 ) : (
@@ -477,7 +482,9 @@ export function DnsPage() {
                 title={<>Clients querying <span className={styles.detailTitle}>{selectedDomain}</span></>}
                 actions={<Button variant="secondary" size="small" onClick={() => selectDomain(null)}>Show top clients</Button>}
               >
-                {!domainClients ? (
+                {domainClientsError && !domainClients ? (
+                  <LoadError what="clients" error={domainClientsError} onRetry={() => void refetchDomainClients()} />
+                ) : !domainClients ? (
                   <SkeletonTable cols={2} rows={4} />
                 ) : domainClients.length === 0 ? (
                   <div className={styles.noData}>No lookups of this domain in this time range</div>
@@ -507,7 +514,9 @@ export function DnsPage() {
               </Card>
             ) : (
               <Card title="Top Clients">
-                {!topClients?.items.length ? (
+                {topClientsError && !topClients ? (
+                  <LoadError what="clients" error={topClientsError} onRetry={() => void refetchTopClients()} />
+                ) : !topClients?.items.length ? (
                   <div className={styles.noData}>{EMPTY_DOMAINS[scope]}</div>
                 ) : (
                   <div className={styles.rankList}>
@@ -564,6 +573,8 @@ export function DnsPage() {
 
             {queriesLoading ? (
               <SkeletonTable cols={5} rows={8} />
+            ) : queriesError && !queries ? (
+              <LoadError what="the query log" error={queriesError} onRetry={() => void refetchQueries()} />
             ) : (
               <>
                 <div className={styles.tableWrap}>

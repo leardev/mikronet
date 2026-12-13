@@ -1068,3 +1068,26 @@
   line-height: 1.5;
   color: var(--text-secondary);
 }
+
+/* Looks like the text it wraps; no specificity, so the page's own class for that text wins */
+:where(.rowButton) {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  text-align: left;
+  vertical-align: bottom;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.rowButton:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

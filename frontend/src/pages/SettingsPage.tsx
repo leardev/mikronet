@@ -1,8 +1,8 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, errorMessage, type DataPurgeResultDto, type OidcConfigUpdateDto, type CloudflareConfigUpsertDto } from '../api';
+import { api, ApiError, errorMessage, type DataPurgeResultDto, type OidcConfigUpdateDto, type CloudflareConfigUpsertDto } from '../api';
 
-import { Card, Button, Input, SkeletonChart, NumberStepper, Tabs, Toggle } from '../components/ui';
+import { Card, Button, Input, SkeletonChart, NumberStepper, Tabs, Toggle, ConfirmModal, LoadError, Notice } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { PageHeader } from '../components/PageHeader';
 import { mdiRefresh, mdiDelete, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiPencil, mdiCloudSearch, mdiPuzzleOutline, mdiCog } from '@mdi/js';
@@ -96,10 +96,12 @@ function GeneralTab() {
 
 function ModulesTab() {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const { isEnabled, isLoading } = useModules();
   const updateMut = useMutation({
     mutationFn: api.updateModules,
     onSuccess: (data) => queryClient.setQueryData(['modules'], data),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   return (
@@ -140,10 +142,12 @@ function ModulesTab() {
 
 function TrafficSettingsTab() {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const { data: settings } = useQuery({ queryKey: ['app-settings'], queryFn: api.getAppSettings });
   const updateMut = useMutation({
     mutationFn: api.updateAppSettings,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['app-settings'] }),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   return (
@@ -230,7 +234,8 @@ function LocalDomainsSection() {
 
 function CloudflareConfigSection() {
   const queryClient = useQueryClient();
-  const { data: cfConfig } = useQuery({ queryKey: ['cloudflare-config'], queryFn: api.getCloudflareConfig });
+  const toast = useToast();
+  const { data: cfConfig, error: cfError, refetch: refetchConfig } = useQuery({ queryKey: ['cloudflare-config'], queryFn: api.getCloudflareConfig });
   const { data: cacheStats } = useQuery({ queryKey: ['cloudflare-cache-stats'], queryFn: api.getCloudflareCacheStats, enabled: !!cfConfig?.configured });
 
   const [accountId, setAccountId] = useState('');
@@ -238,6 +243,7 @@ function CloudflareConfigSection() {
   const [editing, setEditing] = useState(false);
   const [testResult, setTestResult] = useState<boolean | null>(null);
   const [testing, setTesting] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
   const saveMut = useMutation({
     mutationFn: (dto: CloudflareConfigUpsertDto) => api.upsertCloudflareConfig(dto),
@@ -247,6 +253,7 @@ function CloudflareConfigSection() {
       setEditing(false);
       setApiToken('');
     },
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const deleteMut = useMutation({
@@ -256,12 +263,14 @@ function CloudflareConfigSection() {
       queryClient.invalidateQueries({ queryKey: ['cloudflare-cache-stats'] });
       setAccountId('');
       setApiToken('');
+      setRemoving(false);
     },
   });
 
   const clearCacheMut = useMutation({
     mutationFn: () => api.clearCloudflareCache(),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['cloudflare-cache-stats'] }),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const handleTest = async () => {
@@ -305,7 +314,9 @@ function CloudflareConfigSection() {
           </div>
         </div>
 
-        {cfConfig?.configured && !editing ? (
+        {cfError && !cfConfig ? (
+          <LoadError what="the Cloudflare settings" error={cfError} onRetry={() => void refetchConfig()} />
+        ) : cfConfig?.configured && !editing ? (
           <div className={styles.cfConfigured}>
             <div className={styles.cfRow}>
               <span className={styles.cfLabel}>Account ID:</span>
@@ -324,7 +335,7 @@ function CloudflareConfigSection() {
               <Button size="small" variant="secondary" onClick={() => clearCacheMut.mutate()} disabled={clearCacheMut.isPending}>
                 <MdiIcon path={mdiRotateLeft} size={13} /> Clear Cache
               </Button>
-              <Button size="small" variant="danger" onClick={() => deleteMut.mutate()} disabled={deleteMut.isPending}>
+              <Button size="small" variant="danger" onClick={() => { deleteMut.reset(); setRemoving(true); }}>
                 <MdiIcon path={mdiDelete} size={13} /> Remove
               </Button>
             </div>
@@ -363,6 +374,19 @@ function CloudflareConfigSection() {
           </div>
         )}
       </div>
+      <ConfirmModal
+        open={removing}
+        title="Remove Cloudflare?"
+        confirmLabel="Remove Cloudflare"
+        pendingLabel="Removing…"
+        pending={deleteMut.isPending}
+        error={deleteMut.isError ? `Couldn't remove it: ${errorMessage(deleteMut.error)}` : undefined}
+        onConfirm={() => deleteMut.mutate()}
+        onClose={() => setRemoving(false)}
+      >
+        MikroNet deletes the API token and the cached categories, and categorizes domains with its built-in list only.
+        To use Cloudflare again, you need the API token.
+      </ConfirmModal>
     </Card>
   );
 }
@@ -399,16 +423,19 @@ function DataRetentionTab() {
       queryClient.invalidateQueries({ queryKey: ['clients'] });
       setConfirmResetClients(false);
     },
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const clearIconCacheMut = useMutation({
     mutationFn: () => api.clearIconCache(),
     onSuccess: () => setIconCacheCleared(true),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const updateMut = useMutation({
     mutationFn: api.updateAppSettings,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['app-settings'] }),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const purgeMut = useMutation({
@@ -432,6 +459,7 @@ function DataRetentionTab() {
       setConfirmPurgeIds(false);
       queryClient.invalidateQueries({ queryKey: ['ids'] });
     },
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   function handleDaysChange(key: typeof RETENTION_FIELDS[number]['key'], value: string) {
@@ -618,13 +646,14 @@ function DataRetentionTab() {
 function AuthenticationTab() {
   const queryClient = useQueryClient();
   const { reinitialize } = useAuth();
-  const { data: oidcConfig, isLoading } = useQuery({
+  const { data: oidcConfig, isLoading, error, refetch } = useQuery({
     queryKey: ['oidc-admin-config'],
     queryFn: api.getOidcAdminConfig,
     staleTime: 60_000,
   });
 
   const [hasChanges, setHasChanges] = useState(false);
+  const [setupCode, setSetupCode] = useState('');
   const [formDraft, setFormDraft] = useState<OidcConfigUpdateDto>({});
 
   const baseForm = useMemo<OidcConfigUpdateDto>(() => {
@@ -642,10 +671,11 @@ function AuthenticationTab() {
   const form = hasChanges ? formDraft : baseForm;
 
   const updateMut = useMutation({
-    mutationFn: (dto: OidcConfigUpdateDto) => api.updateOidcConfig(dto),
+    mutationFn: (dto: OidcConfigUpdateDto) => api.updateOidcConfig({ ...dto, setupCode: setupCode || undefined }),
     onSuccess: (_data, dto) => {
       queryClient.invalidateQueries({ queryKey: ['oidc-admin-config'] });
       setHasChanges(false);
+      setSetupCode('');
       // If OIDC was just enabled with valid config, re-init auth (triggers auto-redirect to IdP)
       if (dto.enabled && dto.authority && dto.clientId) {
         reinitialize();
@@ -659,6 +689,10 @@ function AuthenticationTab() {
   }
 
   if (isLoading) return <SkeletonChart height={200} />;
+  // Saving a blank form would replace the stored settings
+  if (error && !oidcConfig) return <Card title="OIDC Authentication"><LoadError what="the sign-in settings" error={error} onRetry={() => void refetch()} /></Card>;
+
+  const setupCodeError = updateMut.error instanceof ApiError && updateMut.error.field === 'setupCode' ? updateMut.error.message : undefined;
 
   return (
     <Card title="OIDC Authentication" actions={<DocsLink page="authentication.md" topic="setting up sign-in" />}>
@@ -731,6 +765,27 @@ function AuthenticationTab() {
         </label>
       </div>
 
+      {oidcConfig?.setupCodeRequired && (
+        <div className={styles.formGrid}>
+          <div className={styles.label}>
+            <Input
+              label="Setup code"
+              value={setupCode}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="xxxx-xxxx-xxxx"
+              onChange={e => { setSetupCode(e.target.value); if (updateMut.isError) updateMut.reset(); }}
+              error={setupCodeError}
+            />
+            <span className={styles.hint}>
+              While sign-in is off, anyone on your network can open this page. The code shows that you have access to the
+              server: run <code>docker compose logs backend</code> and copy the last setup code.
+            </span>
+          </div>
+        </div>
+      )}
+      {updateMut.isError && !setupCodeError && <Notice tone="error" title="Couldn't save the configuration">{errorMessage(updateMut.error)}</Notice>}
+
       <div className={styles.actions}>
         <Button
           variant="primary"
@@ -740,7 +795,6 @@ function AuthenticationTab() {
           {updateMut.isPending ? 'Saving...' : 'Save Configuration'}
         </Button>
         {updateMut.isSuccess && <span className={styles.success}>Configuration saved</span>}
-        {updateMut.isError && <span className={styles.error}>Failed to save configuration</span>}
       </div>
     </Card>
   );

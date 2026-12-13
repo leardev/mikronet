@@ -245,6 +245,73 @@ test('devices: the edit dialog shows the device and cancels', async ({ page }) =
   await expect(d).toHaveCount(0);
 });
 
+test('a change that fails to save says so', async ({ page }) => {
+  await page.route('**/api/v1/modules', r => (r.request().method() === 'PUT' ? r.fulfill({ status: 500, json: { title: 'Internal error', status: 500 } }) : r.fallback()));
+  await navigateTo(page, '/settings?tab=modules');
+  const toggle = page.getByRole('switch', { name: 'Clients module' });
+  await toggle.click();
+  await expect(page.getByText('Something went wrong on the server.')).toBeVisible();
+  await expect(toggle).toBeChecked();
+});
+
+test('authentication: without sign-in, changes need the setup code', async ({ page }) => {
+  const config = { enabled: false, authority: null, clientId: null, adminGroups: null, viewerGroups: null, groupsClaim: 'groups', setupCodeRequired: true };
+  await page.route('**/api/v1/auth/oidc-config/admin', r => r.fulfill({ json: config }));
+  await page.route('**/api/v1/auth/oidc-config', r => {
+    if (r.request().method() !== 'PUT') return r.fallback();
+    if (r.request().postDataJSON().setupCode === 'abcd-ef01-2345') return r.fulfill({ json: config });
+    const message = 'Enter the setup code from the server log.';
+    return r.fulfill({ status: 400, json: { code: 'setup_code', field: 'setupCode', message, error: message } });
+  });
+  await navigateTo(page, '/settings?tab=auth');
+  await page.getByPlaceholder('my-app-client-id').fill('app');
+  await page.getByRole('button', { name: 'Save Configuration' }).click();
+  await expect(page.locator('main')).toContainText('Enter the setup code from the server log.');
+  await page.getByLabel('Setup code').fill('abcd-ef01-2345');
+  await page.getByRole('button', { name: 'Save Configuration' }).click();
+  await expect(page.locator('main')).toContainText('Configuration saved');
+});
+
+test('a backup that changes the sign-in settings asks for the setup code', async ({ page }) => {
+  const sent: (string | undefined)[] = [];
+  await page.route('**/api/v1/settings/import', r => {
+    const { setupCode } = r.request().postDataJSON();
+    sent.push(setupCode);
+    const message = 'Enter the setup code from the server log.';
+    return setupCode
+      ? r.fulfill({ json: { devicesAdded: 0, devicesUpdated: 0, alertRulesRestored: 0, settingsRestored: 1, secretsIncluded: true } })
+      : r.fulfill({ status: 400, json: { code: 'setup_code', field: 'setupCode', message, error: message } });
+  });
+  await navigateTo(page, '/settings');
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  const d = dialog(page, 'Import settings');
+  await d.getByLabel('Backup file').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+  await d.getByLabel('Password').fill('a long password');
+  await d.getByRole('button', { name: 'Import', exact: true }).click();
+  const code = d.getByLabel('Setup code');
+  await expect(code).toBeFocused();
+  await expect(d).toContainText('Enter the setup code from the server log.');
+  await code.fill('abcd-ef01-2345');
+  await d.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(d).toHaveCount(0);
+  expect(sent).toEqual([undefined, 'abcd-ef01-2345']);
+});
+
+test('a dialog stays open when text is selected beyond its edge, and closes on a click outside', async ({ page }) => {
+  await navigateTo(page, '/settings?tab=alerts&maintenance=new');
+  const plan = dialog(page, 'Plan maintenance');
+  const name = plan.getByLabel('Name');
+  await name.fill('Switch upgrade');
+  const box = (await name.boundingBox())!;
+  await page.mouse.move(box.x + 60, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(10, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect(name).toHaveValue('Switch upgrade');
+  await page.mouse.click(10, 10);
+  await expect(plan).toHaveCount(0);
+});
+
 test('modules and traffic: every module and DNS enrichment has a switch', async ({ page }) => {
   await openSettingsTab(page, 'Modules');
   for (const m of ['Clients', 'Traffic', 'Connections', 'Security', 'Map', 'Topology', 'DNS', 'Watchdog', 'Logs', 'Reports']) {

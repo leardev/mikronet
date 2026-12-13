@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tansta
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { mdiShieldCheckOutline, mdiCheck, mdiCheckAll, mdiBellOffOutline, mdiSwapHorizontal } from '@mdi/js';
 import { api, errorMessage, type IdsEvidenceDto, type IdsIncidentDto, type IdsIncidentFilter, type IdsRuleDto, type IdsSeverity, type IdsSuppressionSaveDto } from '../../api';
-import { Card, StatCard, Button, Modal, EmptyState, SkeletonTable, SkeletonStatRow, SegmentedControl, SearchInput, Input, Pagination, LoadError } from '../../components/ui';
+import { Card, StatCard, Button, Modal, EmptyState, SkeletonTable, SkeletonStatRow, SegmentedControl, SearchInput, Input, Pagination, LoadError, RowButton } from '../../components/ui';
 import { DetailPanel } from '../../components/DetailPanel';
 import { MobileList, MobileListRow, MobileFilters, Facts } from '../../components/MobileList';
 import { useIsMobile } from '../../hooks/useIsMobile';
@@ -289,7 +289,7 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
                         <td><SeverityIcon severity={i.severity} /></td>
                         <td className={styles.titleCell}>
                           <div className={styles.incTitle}>
-                            {i.title}
+                            <RowButton aria-expanded={selectedId === i.id} onClick={() => setSelectedId(selectedId === i.id ? null : i.id)}>{i.title}</RowButton>
                             {i.isOpen && <span className={styles.liveBadge}>Active</span>}
                           </div>
                           <div className={styles.incDetail}>{i.detail}</div>

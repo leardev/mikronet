@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { mdiRefresh, mdiOpenInNew } from '@mdi/js';
 import { api, errorMessage } from '../../api';
-import { Card, Button, SkeletonTable, Toggle } from '../../components/ui';
+import { Card, Button, SkeletonTable, Toggle, LoadError } from '../../components/ui';
 import { MdiIcon } from '../../components/MdiIcon';
 import { useToast } from '../../hooks/useToast';
 import styles from '../SecurityPage.module.css';
@@ -12,7 +12,7 @@ import { formatDateTime } from './shared';
 export function FeedsTab({ isAdmin }: { isAdmin: boolean }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const { data: feeds, isLoading } = useQuery({ queryKey: ['ids', 'feeds'], queryFn: () => api.getIdsFeeds(), refetchInterval: 30_000 });
+  const { data: feeds, isLoading, error, refetch } = useQuery({ queryKey: ['ids', 'feeds'], queryFn: () => api.getIdsFeeds(), refetchInterval: 30_000 });
   const { data: settings } = useQuery({ queryKey: ['ids', 'settings'], queryFn: () => api.getIdsSettings() });
   const [patternsDraft, setPatternsDraft] = useState<string | null>(null);
   const [authKeyDraft, setAuthKeyDraft] = useState('');
@@ -63,7 +63,9 @@ export function FeedsTab({ isAdmin }: { isAdmin: boolean }) {
           </Button>
         )}
       >
-        {isLoading ? <SkeletonTable cols={5} rows={6} /> : (
+        {isLoading ? <SkeletonTable cols={5} rows={6} /> : error && !feeds ? (
+          <LoadError what="feeds" error={error} onRetry={() => void refetch()} />
+        ) : (
           <div className={styles.tableWrap}>
             <table className={styles.table}>
               <thead>

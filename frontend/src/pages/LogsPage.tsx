@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { memo, useState, useEffect, useRef, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card, SearchInput, FilterChip, Button, LoadError } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
@@ -61,6 +61,33 @@ async function fetchLogs(): Promise<LogsResponse> {
   return api.getLogs();
 }
 
+/** As many as the server keeps */
+const MAX_ENTRIES = 5000;
+/** Rows drawn at once; a busy router adds several a second */
+const MAX_ROWS = 500;
+
+// Takes the values, not the entry: a full list gets new entry objects with every line
+const LogRow = memo(function LogRow({ timestamp, time, topics, message }: RouterLogEntry) {
+  return (
+    <div className={`${styles.logRow} ${getSeverityClass(topics)}`}>
+      <span className={styles.logTime}>{time || new Date(timestamp).toLocaleTimeString()}</span>
+      <span className={styles.logTopics} style={{ color: getTopicColor(topics) }}>{topics}</span>
+      <span className={styles.logMessage}>{message}</span>
+    </div>
+  );
+});
+
+/** Entries with a key that stays the same when older ones are dropped from the list. */
+function keyed(entries: RouterLogEntry[]) {
+  const seen = new Map<string, number>();
+  return entries.map(entry => {
+    const id = `${entry.timestamp}|${entry.topics}|${entry.message}`;
+    const n = (seen.get(id) ?? 0) + 1;
+    seen.set(id, n);
+    return { key: `${id}|${n}`, entry };
+  });
+}
+
 export function LogsPage() {
   const queryClient = useQueryClient();
   const paused = useLivePaused();
@@ -87,18 +114,21 @@ export function LogsPage() {
     // Entries that arrive while paused come with the refetch on resume
     if (isLivePaused()) return;
     queryClient.setQueryData<LogsResponse>(['router-logs'], (old) => {
-      if (!old) return { entries: [entry], connected: true };
-      const entries = [entry, ...old.entries].slice(0, 500);
+      // Without the list, one line would pass for the whole log
+      if (!old) return undefined;
+      // Oldest first, like the server sends them
+      const entries = [...old.entries, entry].slice(-MAX_ENTRIES);
       return { entries, connected: true };
     });
   }), [queryClient]);
 
-  // Auto-scroll to bottom when new entries arrive
+  // Auto-scroll to bottom when new entries arrive (a full list keeps its length)
+  const newest = data?.entries.at(-1);
   useEffect(() => {
     if (autoScroll) {
       scrollLogToEnd();
     }
-  }, [data?.entries?.length, autoScroll, scrollLogToEnd]);
+  }, [newest, autoScroll, scrollLogToEnd]);
 
   const handleScroll = useCallback(() => {
     if (!containerRef.current) return;
@@ -176,13 +206,14 @@ export function LogsPage() {
           ) : filtered.length === 0 ? (
             <div className={styles.empty}>No log entries{filter || topicFilter ? ' match the filter' : ' yet'}</div>
           ) : (
-            filtered.map((entry, i) => (
-              <div key={`${entry.timestamp}-${i}`} className={`${styles.logRow} ${getSeverityClass(entry.topics)}`}>
-                <span className={styles.logTime}>{entry.time || new Date(entry.timestamp).toLocaleTimeString()}</span>
-                <span className={styles.logTopics} style={{ color: getTopicColor(entry.topics) }}>{entry.topics}</span>
-                <span className={styles.logMessage}>{entry.message}</span>
-              </div>
-            ))
+            <>
+              {filtered.length > MAX_ROWS && (
+                <div className={styles.olderHint}>
+                  Showing the newest {MAX_ROWS} of {filtered.length.toLocaleString()} entries. Filter to find older ones.
+                </div>
+              )}
+              {keyed(filtered.slice(-MAX_ROWS)).map(({ key, entry }) => <LogRow key={key} {...entry} />)}
+            </>
           )}
         </div>
       </Card>

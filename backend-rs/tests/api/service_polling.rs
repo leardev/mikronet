@@ -74,13 +74,32 @@ async fn a_poll_that_hangs_or_crashes_is_recorded_on_the_device() {
     assert!(error.unwrap().contains("crashed"));
 }
 
+type Commands = Arc<parking_lot::Mutex<Vec<String>>>;
+
 /// Answers every command with an empty list, but hangs up on `fatal`.
 async fn router_that_drops(fatal: &'static str) -> u16 {
+    router(fatal, &[]).await.0
+}
+
+/// A network with one host in its ARP table: 10.9.0.50 belongs to `LAPTOP`. It answers pings after a while.
+const LAPTOP: &str = "AA:BB:CC:00:00:02";
+const LAN: &[(&str, &[&str])] = &[
+    ("/interface/print", &["!re", "=name=bridge", "=type=bridge"]),
+    ("/ip/address/print", &["!re", "=address=10.9.0.1/24", "=network=10.9.0.0", "=interface=bridge"]),
+    ("/ip/arp/print", &["!re", "=address=10.9.0.50", "=mac-address=AA:BB:CC:00:00:02", "=interface=bridge", "=complete=true"]),
+    ("/ping", &["!re", "=received=1", "=time=1ms"]),
+];
+
+/// A router with one row for each command in `rows` and none for others, and the commands it got.
+async fn router(fatal: &'static str, rows: &'static [(&str, &[&str])]) -> (u16, Commands) {
+    let commands = Commands::default();
+    let log = commands.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         loop {
             let (mut socket, _) = listener.accept().await.unwrap();
+            let log = log.clone();
             tokio::spawn(async move {
                 let mut command = String::new();
                 while let Ok(first) = socket.read_u8().await {
@@ -96,13 +115,88 @@ async fn router_that_drops(fatal: &'static str) -> u16 {
                     if command == fatal {
                         return;
                     }
+                    log.lock().push(command.clone());
+                    if command == "/ping" {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                    }
+                    for (_, row) in rows.iter().filter(|(c, _)| *c == command) {
+                        socket.write_all(&encode_sentence(row)).await.unwrap();
+                    }
                     command.clear();
                     socket.write_all(&encode_sentence(&["!done"])).await.unwrap();
                 }
             });
         }
     });
-    port
+    (port, commands)
+}
+
+async fn add_router(app: &TestApp, port: u16) -> Uuid {
+    let body = json!({ "name": "Router", "host": "127.0.0.1", "port": port, "username": "u", "password": "p", "deviceType": "RouterOsRouter" });
+    app.post("/api/v1/devices", body).await.json()["id"].as_str().unwrap().parse().unwrap()
+}
+
+#[tokio::test]
+async fn a_client_whose_address_moved_on_is_kept_next_to_the_new_owner() {
+    let app = TestApp::new().await;
+    let (port, _) = router("", LAN).await;
+    let id = add_router(&app, port).await;
+    let phone = NewClient { ip: Some("10.9.0.50"), display_name: Some("Phone"), connected: false, ..NewClient::new("AA:BB:CC:00:00:01") };
+    client(&app, phone).await;
+    // Seen only by its traffic so far; now its real MAC is known
+    client(&app, NewClient { ip: Some("10.9.0.50"), ..NewClient::new("02:00:0A:09:00:32") }).await;
+    app.sql(r#"UPDATE "Clients" SET "TxBytes" = 7 WHERE "MacAddress" LIKE '02:00:%'"#).await;
+
+    for _ in 0..2 {
+        for poll in PollingService::start_device_polls(&app.ctx).await.unwrap() {
+            poll.await.unwrap();
+        }
+        assert_eq!(status(&app, id).await, ("Online".into(), None));
+        let clients: Vec<(String, Option<String>, i64, bool)> =
+            sqlx::query_as(r#"SELECT "MacAddress","DisplayName","TxBytes","IsConnected" FROM "Clients" ORDER BY "MacAddress""#).fetch_all(&app.db).await.unwrap();
+        assert_eq!(clients, [("AA:BB:CC:00:00:01".into(), Some("Phone".into()), 0, false), (LAPTOP.into(), None, 7, true)]);
+        app.sql(r#"UPDATE "Devices" SET "PollingIntervalSeconds" = 1"#).await;
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
+}
+
+#[tokio::test]
+async fn an_icon_chosen_while_clients_are_synced_is_kept() {
+    let app = TestApp::new().await;
+    let (port, commands) = router("", LAN).await;
+    add_router(&app, port).await;
+    let id = client(&app, NewClient { ip: Some("10.9.0.50"), ..NewClient::new(LAPTOP) }).await;
+    let polls = PollingService::start_device_polls(&app.ctx).await.unwrap();
+    // The sync has loaded the clients and now pings the idle ones
+    let started = Instant::now();
+    while !commands.lock().iter().any(|c| c == "/ping") {
+        assert!(started.elapsed() < Duration::from_secs(10), "{:?}", commands.lock());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    app.put(&format!("/api/v1/clients/{id}"), json!({ "icon": "laptop" })).await.ok();
+    for poll in polls {
+        poll.await.unwrap();
+    }
+    let icon: String = sqlx::query_scalar(r#"SELECT "Icon" FROM "Clients" WHERE "Id" = $1"#).bind(id).fetch_one(&app.db).await.unwrap();
+    assert_eq!(icon, "laptop");
+}
+
+#[tokio::test]
+async fn a_connection_opened_with_old_settings_is_replaced() {
+    let app = TestApp::new().await;
+    let ((old_port, _), (new_port, commands)) = (router("", LAN).await, router("", LAN).await);
+    let id = add_router(&app, old_port).await;
+    let before = load_device(&app.ctx, id).await.unwrap().unwrap();
+    let poller = mikrotik_network::polling::routeros::RouterOsPoller::default();
+    // A poll that started before the edit reconnects after it
+    let old = poller.connection(&before, "p").await.unwrap();
+    let mut after = before.clone();
+    after.port = i32::from(new_port);
+    let new = poller.connection(&after, "p").await.unwrap();
+    assert!(!Arc::ptr_eq(&old, &new));
+    assert_eq!(*commands.lock(), ["/login"]);
+    assert!(Arc::ptr_eq(&new, &poller.connection(&after, "p").await.unwrap()));
+    assert!(!Arc::ptr_eq(&new, &poller.connection(&after, "changed").await.unwrap()));
 }
 
 #[tokio::test]

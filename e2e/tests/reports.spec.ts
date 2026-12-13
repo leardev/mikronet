@@ -30,7 +30,8 @@ test('a past report opens, and delete asks first', async ({ page, request, authH
   page.on('request', r => { if (r.method() === 'DELETE' && r.url().includes('/api/v1/reports/')) deletes.push(r.url()); });
   const rows = page.locator('tbody tr').filter({ has: page.getByRole('button', { name: /^Delete report / }) });
   const last = rows.last();
-  await last.locator('td').first().click();
+  await last.locator('td').first().getByRole('button').focus();
+  await page.keyboard.press('Enter');
   await expect(last).toHaveClass(/rowSelected/);
 
   await del.click();

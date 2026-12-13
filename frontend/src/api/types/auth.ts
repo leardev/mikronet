@@ -20,6 +20,8 @@ export interface OidcConfigDto {
   adminGroups: string | null;
   viewerGroups: string | null;
   groupsClaim: string;
+  /** Sign-in is off: changes need the setup code from the server log */
+  setupCodeRequired: boolean;
 }
 
 export interface OidcConfigUpdateDto {
@@ -29,4 +31,5 @@ export interface OidcConfigUpdateDto {
   adminGroups?: string;
   viewerGroups?: string;
   groupsClaim?: string;
+  setupCode?: string;
 }

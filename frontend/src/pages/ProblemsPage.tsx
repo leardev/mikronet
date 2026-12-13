@@ -12,7 +12,7 @@ import { MdiIcon } from '../components/MdiIcon';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector';
-import { Button, Card, EmptyState, Notice, SegmentedControl, SkeletonTable, StatusBadge } from '../components/ui';
+import { Button, Card, EmptyState, LoadError, Notice, SegmentedControl, SkeletonTable, StatusBadge } from '../components/ui';
 import { useModules } from '../hooks/useModules';
 import { useToast } from '../hooks/useToast';
 import { useDetailSelection, useUrlNumberState, useUrlState } from '../hooks/useUrlState';
@@ -82,9 +82,7 @@ export function ProblemsPage() {
       <div className={`${styles.split} ${selectedId !== null ? (expanded ? styles.splitExpanded : styles.splitOpen) : ''}`}>
         <Card>
           {isLoading ? <SkeletonTable cols={4} rows={6} /> : error && !data ? (
-            <EmptyState icon={<MdiIcon path={mdiBellAlertOutline} size={32} />} title="Couldn't load problems" description={error.message}>
-              <Button size="small" variant="secondary" onClick={() => refetch()}>Try again</Button>
-            </EmptyState>
+            <LoadError what="problems" error={error} onRetry={() => void refetch()} />
           ) : !data?.items.length ? (
             <EmptyState
               icon={<MdiIcon path={mdiCheckCircleOutline} size={32} />}

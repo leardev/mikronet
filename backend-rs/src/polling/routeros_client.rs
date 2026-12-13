@@ -15,6 +15,11 @@ pub type Row = HashMap<String, String>;
 pub type Rows = Arc<Vec<Row>>;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+/// Limit for reads a poll can do without (see [`RouterOsClient::execute_optional`]); several may run out in one poll.
+const OPTIONAL_TIMEOUT: Duration = Duration::from_secs(20);
+const REOPEN_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long an optional read that ran out of time is left out.
+const SLOW_COMMAND_PAUSE: Duration = Duration::from_secs(600);
 
 /// How long a read may be answered from memory.
 pub mod read_age {
@@ -32,7 +37,30 @@ trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Io for T {}
 type BoxIo = Box<dyn Io>;
 
+/// Where and how to log in: kept with a connection, to open it again and to notice changed settings.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Session {
+    pub host: String,
+    pub port: u16,
+    pub tls: TlsSettings,
+    pub user: String,
+    pub password: String,
+}
+
+impl Session {
+    pub fn for_device(d: &crate::models::Device, password: &str) -> Session {
+        Session { host: d.host.clone(), port: d.port as u16, tls: TlsSettings::for_device(d), user: d.username.clone(), password: password.into() }
+    }
+}
+
+/// Optional reads that ran out of time (keyed like [`ReadCache`]), and when.
+pub type SlowReads = Arc<parking_lot::Mutex<HashMap<String, Instant>>>;
+
 pub struct RouterOsClient {
+    session: Option<Session>,
+    /// Shared with the device's next connection, so a poll that fails over several slow reads doesn't start over.
+    pub slow: SlowReads,
+    optional_timeout: Duration,
     reader: BufReader<ReadHalf<BoxIo>>,
     writer: WriteHalf<BoxIo>,
     cache: ReadCache,
@@ -112,6 +140,18 @@ fn parse_attrs<'a>(words: impl Iterator<Item = &'a String>) -> Row {
 }
 
 impl RouterOsClient {
+    /// Connects and logs in. Only such a connection survives a slow [`Self::execute_optional`].
+    pub async fn open(session: Session, timeout: Duration) -> anyhow::Result<RouterOsClient> {
+        let mut c = RouterOsClient::connect(&session.host, session.port, timeout, &session.tls).await?;
+        c.login(&session.user, &session.password).await?;
+        c.session = Some(session);
+        Ok(c)
+    }
+
+    pub fn is_for(&self, session: &Session) -> bool {
+        self.session.as_ref() == Some(session)
+    }
+
     /// Connects over plain TCP or, unless `tls` is [`TlsSettings::Off`], TLS. A changed pinned
     /// certificate fails with [`routeros_tls::CertificateChanged`], any other handshake failure with
     /// [`routeros_tls::TlsHandshakeFailed`].
@@ -153,6 +193,9 @@ impl RouterOsClient {
         };
         let (r, w) = tokio::io::split(io);
         Ok(RouterOsClient {
+            session: None,
+            slow: SlowReads::default(),
+            optional_timeout: OPTIONAL_TIMEOUT,
             reader: BufReader::with_capacity(64 * 1024, r),
             writer: w,
             cache: ReadCache::default(),
@@ -198,6 +241,35 @@ impl RouterOsClient {
         let mut all = vec![command.to_string()];
         all.extend(words.iter().map(|w| w.to_string()));
         self.execute_raw(all).await
+    }
+
+    /// For reads the caller can do without. One that takes too long doesn't cost the connection: it is opened
+    /// again, and the command is left out for a while.
+    pub async fn execute_optional(&mut self, command: &str, words: &[&str]) -> anyhow::Result<Vec<Row>> {
+        let key = ReadCache::key(command, words);
+        if self.slow.lock().get(&key).is_some_and(|t| t.elapsed() < SLOW_COMMAND_PAUSE) {
+            bail!("'{command}' took too long and is paused for {} minutes", SLOW_COMMAND_PAUSE.as_secs() / 60);
+        }
+        self.slow.lock().remove(&key);
+        match tokio::time::timeout(self.optional_timeout, self.execute_words(command, words)).await {
+            Ok(result) => result,
+            Err(_) => {
+                self.slow.lock().insert(key, Instant::now());
+                if let Some(mut session) = self.session.clone() {
+                    // Before a certificate is pinned, hold the router to the one it just showed: the password is sent again
+                    if let (TlsSettings::Pinned(None), Some(der)) = (&session.tls, &self.tls_certificate) {
+                        session.tls = TlsSettings::Pinned(Some(routeros_tls::fingerprint(der)));
+                    }
+                    // If this fails, the device really is unreachable: the connection stays broken
+                    let fresh = tokio::time::timeout(REOPEN_TIMEOUT, RouterOsClient::open(session, REOPEN_TIMEOUT))
+                        .await
+                        .map_err(|_| anyhow!("Reconnecting after '{command}' timed out"))??;
+                    (self.reader, self.writer, self.broken) = (fresh.reader, fresh.writer, None);
+                    self.last_activity = Instant::now();
+                }
+                bail!("'{command}' took too long")
+            }
+        }
     }
 
     /// An error once a reply was lost: every later command fails until the caller reconnects.
@@ -413,7 +485,7 @@ mod tests {
 
     #[test]
     fn md5_challenge_produces_prefixed_hex() {
-        let hash = md5_challenge("password", "0123456789abcdef").unwrap();
+        let hash = md5_challenge("password", "0123456789abcdef").unwrap(); // gitleaks:allow (test value)
         assert_eq!(hash.len(), 34);
         assert!(hash.starts_with("00"));
         assert!(hash[2..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()), "{hash}");
@@ -423,9 +495,9 @@ mod tests {
 
     #[test]
     fn md5_challenge_depends_on_password_and_challenge() {
-        let base = md5_challenge("password", "0123456789abcdef").unwrap();
-        assert_ne!(base, md5_challenge("pass2", "0123456789abcdef").unwrap());
-        assert_ne!(base, md5_challenge("password", "fedcba9876543210").unwrap());
+        let base = md5_challenge("password", "0123456789abcdef").unwrap(); // gitleaks:allow (test value)
+        assert_ne!(base, md5_challenge("pass2", "0123456789abcdef").unwrap()); // gitleaks:allow (test value)
+        assert_ne!(base, md5_challenge("password", "fedcba9876543210").unwrap()); // gitleaks:allow (test value)
         assert_eq!(md5_challenge("", "0123456789abcdef").unwrap().len(), 34);
     }
 
@@ -572,6 +644,79 @@ mod tests {
         let err = client.execute("/ip/dhcp-server/lease/print", &[]).await.unwrap_err();
         assert!(err.to_string().contains("/ipv6/neighbor/print"), "{err}");
         assert!(client.ensure_usable().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_slow_optional_read_is_paused_and_keeps_the_connection() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut open = vec![];
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                open.push(tokio::spawn(async move {
+                    let mut sentence: Vec<String> = vec![];
+                    while let Ok(len) = socket.read_u8().await {
+                        if len > 0 {
+                            let mut word = vec![0u8; len as usize];
+                            socket.read_exact(&mut word).await.unwrap();
+                            sentence.push(String::from_utf8(word).unwrap());
+                            continue;
+                        }
+                        // Never answers the DNS dump
+                        if !sentence[0].starts_with("/ip/dns") {
+                            socket.write_all(&encode_sentence(&["!done"])).await.unwrap();
+                        }
+                        sentence.clear();
+                    }
+                }));
+            }
+        });
+        let session = Session { host: "127.0.0.1".into(), port, tls: TlsSettings::Off, user: "u".into(), password: "p".into() };
+        let mut client = RouterOsClient::open(session, Duration::from_secs(5)).await.unwrap();
+        client.optional_timeout = Duration::from_millis(100);
+
+        assert!(client.execute_optional("/ip/dns/cache/print", &[]).await.unwrap_err().to_string().contains("took too long"));
+        client.ensure_usable().unwrap();
+        client.execute("/ip/arp/print", &[]).await.unwrap();
+        assert!(client.execute_optional("/ip/dns/cache/print", &[]).await.unwrap_err().to_string().contains("paused"));
+        client.execute_optional("/ppp/active/print", &[]).await.unwrap();
+        // The same menu read another way isn't paused
+        let other = client.execute_optional("/ip/dns/cache/print", &["=.proplist=name"]).await.unwrap_err();
+        assert!(!other.to_string().contains("paused"), "{other}");
+
+        // Without a session to open again (never logged in here) the loss is reported
+        let mut plain = RouterOsClient::connect("127.0.0.1", port, Duration::from_secs(5), &TlsSettings::Off).await.unwrap();
+        plain.optional_timeout = Duration::from_millis(100);
+        plain.execute_optional("/ip/dns/cache/print", &[]).await.unwrap_err();
+        assert!(plain.ensure_usable().is_err());
+    }
+
+    #[tokio::test]
+    async fn reopening_holds_an_unpinned_router_to_the_certificate_it_showed() {
+        use routeros_tls::tests::{ca_and_leaf, tls_listener};
+        let ((_, cert, key), (_, other_cert, other_key)) = (ca_and_leaf(), ca_and_leaf());
+        let (listener, router) = tls_listener(cert, key).await;
+        let (_, attacker) = tls_listener(other_cert, other_key).await;
+        let port = listener.local_addr().unwrap().port();
+        let attacker_got_in = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut s = router.accept(tcp).await.unwrap();
+            // Answers the login, then nothing
+            while s.read_u8().await.unwrap() != 0 {}
+            s.write_all(&encode_sentence(&["!done"])).await.unwrap();
+            let (tcp, _) = listener.accept().await.unwrap();
+            let Ok(mut other) = attacker.accept(tcp).await else { return false };
+            other.read_u8().await.is_ok()
+        });
+        let session = Session { host: "127.0.0.1".into(), port, tls: TlsSettings::Pinned(None), user: "u".into(), password: "p".into() };
+        let mut client = RouterOsClient::open(session.clone(), Duration::from_secs(5)).await.unwrap();
+        client.optional_timeout = Duration::from_millis(100);
+
+        let err = client.execute_optional("/ip/dns/cache/print", &[]).await.unwrap_err();
+        assert!(err.downcast_ref::<routeros_tls::CertificateChanged>().is_some(), "{err:#}");
+        assert!(!attacker_got_in.await.unwrap());
+        assert!(client.ensure_usable().is_err() && client.is_for(&session));
     }
 
     #[tokio::test]
