@@ -262,6 +262,7 @@ function ReportDetail({ detail }: { detail: NetworkReportDetailDto }) {
           <StatCard
             label="Uptime"
             value={`${data.uptimePercent.toFixed(2)}%`}
+            hint={detail.deviceId ? "As seen by MikroNet; its own downtime counts too" : undefined}
             trend={data.outageCount > 0 ? { direction: 'down', text: `${data.outageCount} interruption(s)` } : { direction: 'neutral', text: 'No interruptions' }}
           />
         )}

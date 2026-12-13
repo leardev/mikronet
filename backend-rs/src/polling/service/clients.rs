@@ -368,6 +368,10 @@ impl PollingService {
             }
         }
         handled.insert(router_mac.clone());
+        let polled = Instant::now();
+        for mac in &handled {
+            self.client_polled.insert(mac.clone(), polled);
+        }
         let mut device_known: HashSet<String> = arps.iter().map(|a| a.mac_address.to_uppercase()).collect();
         device_known.insert(router_mac.clone());
         for (ip, _) in &per_client_sorted {
@@ -380,8 +384,9 @@ impl PollingService {
                 device_known.insert(mac.clone());
             }
         }
-        let unifi_macs = self.unifi_connected_macs.load();
-        let grace = Utc::now() - Duration::minutes(30);
+        let unifi = self.unifi_connected_macs.load();
+        let in_unifi = |mac: &String| unifi.as_ref().as_ref().is_some_and(|(at, macs)| still_counts(at.elapsed()) && macs.contains(mac));
+        let grace = Utc::now() - offline_after();
         for (mac, c) in clients.iter_mut() {
             if handled.contains(mac) || !device_known.contains(mac) {
                 continue;
@@ -389,7 +394,7 @@ impl PollingService {
             if c.source != "Mikrotik" && c.source != "Multiple" {
                 continue;
             }
-            if c.source == "Multiple" && unifi_macs.contains(mac) {
+            if c.source == "Multiple" && in_unifi(mac) {
                 continue;
             }
             if c.last_seen_at < grace {
@@ -706,6 +711,75 @@ pub(super) async fn insert_client(tx: &mut sqlx::Transaction<'_, Postgres>, c: &
     .bind(c.last_seen_at)
     .fetch_one(&mut **tx)
     .await?)
+}
+
+/// Whether what UniFi reported this long ago still holds.
+pub(super) fn still_counts(age: StdDuration) -> bool {
+    age < UNIFI_MAX_AGE
+}
+
+/// A client's rates are out of date after this long without an update: every device had three chances to poll.
+pub(super) async fn idle_after(ctx: &AppCtx) -> anyhow::Result<Duration> {
+    let slowest: i32 = sqlx::query_scalar(r#"SELECT COALESCE(MAX("PollingIntervalSeconds"), 0) FROM "Devices""#).fetch_one(&ctx.db).await?;
+    Ok(Duration::minutes(2).max(Duration::seconds(3 * slowest as i64)))
+}
+
+/// A client nobody reports any more counts as connected for this long.
+fn offline_after() -> Duration {
+    Duration::minutes(30)
+}
+
+impl PollingService {
+    /// Clients are otherwise only updated by polls that succeed: without this, those of a router that went offline
+    /// or was deleted (or of UniFi) stay connected with their last rates. `running` is how long polling has been
+    /// going on: after a start, every client looks abandoned until the first polls are through.
+    pub async fn expire_stale_clients(ctx: &AppCtx, running: StdDuration) -> anyhow::Result<()> {
+        // Demo clients are never polled
+        if ctx.config.seed_demo_data {
+            return Ok(());
+        }
+        let idle_after = idle_after(ctx).await?;
+        let offline_after = offline_after().max(idle_after);
+        let running = Duration::from_std(running)?;
+        if running < idle_after {
+            return Ok(());
+        }
+        let _one_at_a_time = ctx.ext.polling.client_sync.lock().await;
+        // Older entries say the same as none
+        let idle = idle_after.to_std()?;
+        ctx.ext.polling.client_polled.retain(|_, at| at.elapsed() < idle);
+        let now = Utc::now();
+        let mut tx = ctx.db.begin().await?;
+        sqlx::query(r#"UPDATE "Clients" SET "TxRate" = 0, "RxRate" = 0 WHERE ("TxRate" <> 0 OR "RxRate" <> 0) AND "LastSeenAt" < $1"#)
+            .bind(now - idle_after)
+            .execute(&mut *tx)
+            .await?;
+        let mut gone: Vec<(i64, String, Option<String>)> = vec![];
+        if running >= offline_after {
+            gone = sqlx::query_as(
+                r#"UPDATE "Clients" SET "IsConnected" = false WHERE "IsConnected" AND "LastSeenAt" < $1
+                   RETURNING "Id", "MacAddress", COALESCE("DisplayName", "Hostname")"#,
+            )
+            .bind(now - offline_after)
+            .fetch_all(&mut *tx)
+            .await?;
+            sqlx::query(
+                r#"UPDATE "ClientSessions" s SET "DisconnectedAt" = GREATEST(c."LastSeenAt", s."ConnectedAt")
+                   FROM "Clients" c WHERE c."Id" = s."ClientId" AND s."DisconnectedAt" IS NULL AND c."Id" = ANY($1)"#,
+            )
+            .bind(gone.iter().map(|g| g.0).collect::<Vec<_>>())
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        if !gone.is_empty() {
+            ctx.clients.invalidate();
+        }
+        for (_, mac, name) in gone {
+            ctx.hub.client_disconnected(&mac, name.as_deref());
+        }
+        Ok(())
+    }
 }
 
 /// Writes what polling finds out. The name and icon are the user's: they may have changed since the client was loaded.

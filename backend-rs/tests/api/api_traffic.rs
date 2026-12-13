@@ -3,7 +3,7 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::common::{NewClient, TestApp, client, device};
+use crate::common::{NewClient, TestApp, Traffic, client, device, traffic};
 
 struct Row<'a> {
     device: Uuid,
@@ -205,6 +205,35 @@ async fn client_activity_rejects_invalid_slot_counts() {
     let app = TestApp::new().await;
     let id = client_window(&app).await;
     assert_eq!(app.get(&format!("/api/v1/traffic/clients/{id}/activity?hours=1&slots=0")).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(app.get(&format!("/api/v1/traffic/clients/{id}/activity?hours=0.000000001")).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn talkers_are_added_up_per_bucket_and_the_rest_is_other() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Router").await;
+    client(&app, NewClient { display_name: Some("Laptop"), ..NewClient::new("AA:BB:CC:00:00:01") }).await;
+    for (mac, ip, tx) in [(Some("AA:BB:CC:00:00:01"), "10.0.0.1", 6000), (Some("aa:bb:cc:00:00:01"), "10.0.0.1", 3000), (None, "10.0.0.2", 600), (None, "10.0.0.3", 300)] {
+        // Ten minutes apart from the other bucket
+        for minutes_ago in [5, 15] {
+            traffic(&app, Traffic { source_mac: mac, source_ip: Some(ip), minutes_ago, ..Traffic::new(router, "HTTPS", tx, 0) }).await;
+        }
+    }
+    let r = app.get("/api/v1/traffic/timeseries/talkers?hours=1&topN=1").await.ok();
+    assert_eq!(r["bucketSeconds"], 30);
+    assert_eq!((r["talkers"][0]["hostname"].as_str(), r["talkers"][0]["totalBytes"].as_i64()), (Some("Laptop"), Some(18000)));
+    let points = r["points"].as_array().unwrap();
+    // Usually two, but the inserts may straddle a bucket's end
+    assert!((2..=4).contains(&points.len()), "{points:?}");
+    let mut per_name = std::collections::BTreeMap::new();
+    for s in points.iter().flat_map(|p| p["series"].as_array().unwrap()) {
+        *per_name.entry(s["name"].as_str().unwrap()).or_insert(0) += s["txBytes"].as_i64().unwrap();
+    }
+    assert_eq!(per_name, [("Laptop", 600), ("Other", 60)].into());
+    for (top_n, named) in [("-5", 1), ("0", 1), ("1000", 3)] {
+        let r = app.get(&format!("/api/v1/traffic/timeseries/talkers?hours=1&topN={top_n}")).await.ok();
+        assert_eq!(r["talkers"].as_array().unwrap().len(), named, "topN={top_n}");
+    }
 }
 
 #[tokio::test]

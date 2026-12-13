@@ -1,6 +1,7 @@
 //! Shared, cached MAC/IP → client index.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,7 +11,7 @@ use sqlx::{FromRow, PgPool};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::models::Ts;
-use crate::services::net::normalize_ip;
+use crate::services::net::{is_private_ip, normalize_ip};
 
 #[derive(Debug, Clone)]
 pub struct ClientIdentity {
@@ -43,6 +44,13 @@ pub struct ClientDirectorySnapshot {
     by_ip: HashMap<String, Arc<ClientIdentity>>,
     /// Insertion order of addresses (for Addresses enumeration)
     addresses: Vec<(String, Arc<ClientIdentity>)>,
+    /// The /64 networks of the clients' global IPv6 addresses
+    ipv6_networks: HashSet<[u16; 4]>,
+}
+
+fn ipv6_network(ip: &Ipv6Addr) -> [u16; 4] {
+    let s = ip.segments();
+    [s[0], s[1], s[2], s[3]]
 }
 
 pub fn is_placeholder_mac(mac: &str) -> bool {
@@ -87,12 +95,25 @@ impl ClientDirectorySnapshot {
         let lower = key.to_lowercase();
         if let std::collections::hash_map::Entry::Vacant(e) = self.by_ip.entry(lower) {
             e.insert(identity.clone());
+            if let Ok(v6) = key.parse::<Ipv6Addr>() {
+                self.ipv6_networks.insert(ipv6_network(&v6));
+            }
             self.addresses.push((key, identity.clone()));
         }
     }
 
     pub fn addresses(&self) -> &[(String, Arc<ClientIdentity>)] {
         &self.addresses
+    }
+
+    /// Whether an address belongs to the local network: a private one, one a client has, or an IPv6 address in a
+    /// client's network (devices change their global addresses all the time).
+    pub fn is_local(&self, ip: &IpAddr) -> bool {
+        is_private_ip(ip)
+            || match ip {
+                IpAddr::V6(v6) => self.ipv6_networks.contains(&ipv6_network(v6)),
+                IpAddr::V4(v4) => self.by_ip.contains_key(&v4.to_string()),
+            }
     }
 
     pub fn find_mac(&self, mac: Option<&str>) -> Option<Arc<ClientIdentity>> {
@@ -232,6 +253,18 @@ mod tests {
             R { ip: Some("192.168.40.50"), name: Some("dock-desk-3"), ..r(2, "DD:DD:DD:00:00:02") }.row(),
         ]);
         assert_eq!(name(snapshot.find_ip(Some("192.168.40.50"))).as_deref(), Some("dock-desk-3"));
+    }
+
+    #[test]
+    fn global_ipv6_addresses_are_local_in_a_clients_network() {
+        let snapshot = ClientDirectorySnapshot::build(vec![R { ip: Some("198.51.100.7"), ip6: Some("2001:db8:1:2::5,fd00::5"), ..r(1, "AA:AA:AA:00:00:01") }.row()]);
+        // The second is the same network with another interface part, as privacy addresses have
+        for ip in ["192.168.1.9", "fe80::1", "198.51.100.7", "2001:db8:1:2::5", "2001:db8:1:2:a:b:c:d"] {
+            assert!(snapshot.is_local(&ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["8.8.8.8", "198.51.100.8", "2001:db8:1:3::5", "2606:4700::1111"] {
+            assert!(!snapshot.is_local(&ip.parse().unwrap()), "{ip}");
+        }
     }
 
     #[test]

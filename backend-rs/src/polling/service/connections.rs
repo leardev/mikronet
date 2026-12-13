@@ -25,7 +25,7 @@ impl PollingService {
             self.conn_last_active.remove(&device.id);
         }
         if !modules.map() {
-            self.active_geo.store(Arc::new(vec![]));
+            self.active_geo.remove(&device.id);
         }
         if device.device_type == DeviceType::RouterOsSwitch || !modules.needs_connection_table() {
             self.active_connections.remove(&device.id);
@@ -398,9 +398,7 @@ impl PollingService {
                         )),
                     }
                 }
-                let mut v: Vec<ActiveGeoCountryDto> = by_cc.into_iter().map(|(_, d)| d).collect();
-                v.sort_by_key(|a| std::cmp::Reverse(a.tx_bytes + a.rx_bytes));
-                self.active_geo.store(Arc::new(v));
+                self.publish_geo(device, by_cc.into_iter().map(|(_, d)| d).collect());
             }
 
             if modules.connections() || modules.security() {

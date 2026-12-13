@@ -657,30 +657,16 @@ async fn client_timeseries(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path
         h if h <= 24.0 => 300,
         _ => 900,
     };
-    let raw: Vec<(Ts, i64, i64)> =
-        sqlx::query_as(sqlx::AssertSqlSafe(format!(r#"SELECT "Timestamp","TxBytes","RxBytes" FROM "TrafficEntries" WHERE "Timestamp" >= $1 AND {CLIENT_MATCH}"#)))
-            .bind(since)
-            .bind(client.mac_address.to_uppercase())
-            .bind(client_ips(&client))
-            .fetch_all(&ctx.db)
-            .await?;
-    let mut buckets: Vec<(i64, i64, i64)> = vec![];
-    let mut idx: HashMap<i64, usize> = HashMap::new();
-    for (ts, tx, rx) in raw {
-        let epoch = ts.timestamp();
-        let b = epoch - epoch % bucket;
-        match idx.get(&b) {
-            Some(&i) => {
-                buckets[i].1 += tx;
-                buckets[i].2 += rx;
-            }
-            None => {
-                idx.insert(b, buckets.len());
-                buckets.push((b, tx, rx));
-            }
-        }
-    }
-    buckets.sort_by_key(|b| b.0);
+    let buckets: Vec<(i64, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        r#"SELECT floor(EXTRACT(EPOCH FROM "Timestamp"))::bigint / $4 * $4, SUM("TxBytes")::bigint, SUM("RxBytes")::bigint
+           FROM "TrafficEntries" WHERE "Timestamp" >= $1 AND {CLIENT_MATCH} GROUP BY 1 ORDER BY 1"#
+    )))
+    .bind(since)
+    .bind(client.mac_address.to_uppercase())
+    .bind(client_ips(&client))
+    .bind(bucket)
+    .fetch_all(&ctx.db)
+    .await?;
     ok(buckets
         .into_iter()
         .map(|(b, tx, rx)| {
@@ -709,40 +695,31 @@ async fn client_activity(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i
         return Err(ApiError::problem("'slots' must be between 1 and 500"));
     }
     let Some(client) = load_client(&ctx, id).await? else { return Err(ApiError::NotFound) };
-    let slot_ms = (hours * 3_600_000.0 / slots as f64).round_ties_even() as i64;
+    let slot_ms = (hours * 3_600_000.0 / slots as f64).round_ties_even().max(1.0) as i64;
     let now_ms = Utc::now().timestamp_millis();
     let first = now_ms / slot_ms * slot_ms - (slots - 1) * slot_ms;
     let since = DateTime::from_timestamp_millis(first).unwrap();
-    let per_poll: Vec<(Ts, String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        r#"SELECT "Timestamp", "Application", COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
+    let rows: Vec<(i64, String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        r#"SELECT (floor(EXTRACT(EPOCH FROM "Timestamp") * 1000)::bigint - $5) / $6 * $6 + $5, "Application",
+                  COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
            WHERE "Timestamp" >= $1 AND {CLIENT_MATCH} AND ($4 = false OR "DestinationCountry" IS NOT NULL)
-           GROUP BY "Timestamp", "Application""#
+           GROUP BY 1, 2 ORDER BY 1"#
     )))
     .bind(since)
     .bind(client.mac_address.to_uppercase())
     .bind(client_ips(&client))
     .bind(q.external_only)
+    .bind(first)
+    .bind(slot_ms)
     .fetch_all(&ctx.db)
     .await?;
     let mut by_slot: Vec<(i64, Vec<(String, i64, i64)>)> = vec![];
-    let mut idx: HashMap<i64, usize> = HashMap::new();
-    for (ts, app, tx, rx) in per_poll {
-        let ms = ts.timestamp_millis();
-        let key = ms - (ms - first) % slot_ms;
-        let i = *idx.entry(key).or_insert_with(|| {
-            by_slot.push((key, vec![]));
-            by_slot.len() - 1
-        });
-        let list = &mut by_slot[i].1;
-        match list.iter_mut().find(|(a, _, _)| *a == app) {
-            Some(e) => {
-                e.1 += tx;
-                e.2 += rx;
-            }
-            None => list.push((app, tx, rx)),
+    for (slot, app, tx, rx) in rows {
+        match by_slot.last_mut().filter(|(s, _)| *s == slot) {
+            Some((_, apps)) => apps.push((app, tx, rx)),
+            None => by_slot.push((slot, vec![(app, tx, rx)])),
         }
     }
-    by_slot.sort_by_key(|s| s.0);
     let out: Vec<serde_json::Value> = by_slot
         .into_iter()
         .filter_map(|(k, mut apps)| {
@@ -912,7 +889,7 @@ async fn geo(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiResult<Resp
 }
 
 async fn geo_active(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> {
-    ok(&*ctx.ext.polling.active_geo_countries())
+    ok(ctx.ext.polling.active_geo_countries())
 }
 
 // ---------------------------------------------------------------- timelines
@@ -967,7 +944,7 @@ const TIMELINE_TAIL: &str = r#"
 async fn timeline(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<TimelineQ>) -> ApiResult<Response> {
     let since = w.since;
     let bucket = timeline_bucket(w.hours);
-    let top_n = q.top_n.unwrap_or(10);
+    let top_n = q.top_n.unwrap_or(10).clamp(1, 50);
     let device_ids: Vec<Uuid> = q.device_id.into_iter().collect();
     let head = if bucket % 60 == 0 {
         r#"WITH bucket_agg AS MATERIALIZED (
@@ -1031,7 +1008,7 @@ async fn timeline(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Time
 
 async fn talkers(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<TimelineQ>) -> ApiResult<Response> {
     let since = w.since;
-    let top_n = q.top_n.unwrap_or(10);
+    let top_n = q.top_n.unwrap_or(10).clamp(1, 50);
     let bucket = timeline_bucket(w.hours);
     let filter = r#""Timestamp" >= $1 AND NOT "IsRouterOriginated" AND ("SourceMac" IS NOT NULL OR "SourceIp" IS NOT NULL)
         AND ($2::uuid IS NULL OR "DeviceId" = $2) AND ($3 = false OR "DestinationCountry" IS NOT NULL)"#;
@@ -1084,23 +1061,27 @@ async fn talkers(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Timel
         }
     }
     merged.sort_by_key(|a| std::cmp::Reverse(a.total));
-    merged.truncate(top_n.max(0) as usize);
+    merged.truncate(top_n as usize);
     let all_keys: HashSet<String> = merged.iter().flat_map(|m| m.keys.iter().cloned()).collect();
 
-    let raw: Vec<(Ts, String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        r#"SELECT "Timestamp", COALESCE("SourceMac","SourceIp"), "TxBytes", "RxBytes" FROM "TrafficEntries" WHERE {filter}"#
+    // Everybody else in one row per bucket (no key), so the result stays small however much was stored
+    let raw: Vec<(i64, Option<String>, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        r#"SELECT floor(EXTRACT(EPOCH FROM "Timestamp"))::bigint / $4 * $4,
+                  CASE WHEN lower(COALESCE("SourceMac","SourceIp")) = ANY($5) THEN lower(COALESCE("SourceMac","SourceIp")) END,
+                  SUM("TxBytes")::bigint, SUM("RxBytes")::bigint
+           FROM "TrafficEntries" WHERE {filter} GROUP BY 1, 2 ORDER BY 1, 2"#
     )))
     .bind(since)
     .bind(q.device_id)
     .bind(q.external_only)
+    .bind(bucket)
+    .bind(all_keys.iter().cloned().collect::<Vec<_>>())
     .fetch_all(&ctx.db)
     .await?;
     let mut groups: Vec<((i64, String), i64, i64)> = vec![];
     let mut gidx: HashMap<(i64, String), usize> = HashMap::new();
-    for (ts, k, tx, rx) in raw {
-        let e = ts.timestamp();
-        let b = e - e % bucket;
-        let key = if all_keys.contains(&lc(&k)) { key_to_name.get(&lc(&k)).cloned().unwrap_or(k) } else { "Other".into() };
+    for (b, k, tx, rx) in raw {
+        let key = k.map_or_else(|| "Other".into(), |k| key_to_name.get(&k).cloned().unwrap_or(k));
         let gk = (b, key);
         match gidx.get(&gk) {
             Some(&i) => {

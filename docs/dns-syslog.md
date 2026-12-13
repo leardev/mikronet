@@ -34,10 +34,9 @@ Lookups appear on the DNS page within a few seconds.
 
 ## What MikroNet keeps
 
-- Only queries from private client addresses count; others are dropped. For IPv6 that means
-  unique local (`fc00::/7`) and link-local addresses: queries from global IPv6 addresses are
-  dropped. On a dual-stack network where clients use global IPv6 addresses, only their IPv4
-  queries show up.
+- Only queries from your own network count; others are dropped. That means private addresses
+  (for IPv6: `fc00::/7` and link-local) and addresses MikroNet knows from the router: a client's
+  own address, or a global IPv6 address in the same /64 network as a client.
 - Reverse lookups (`in-addr.arpa`, `ip6.arpa`) are ignored.
 - MikroNet stores the time, client address, domain and query type, for 30 days by default
   (Settings → Data Retention → DNS Queries).
@@ -57,7 +56,8 @@ and the intrusion detection. Publish the port only on the address that faces the
 ```
 
 To limit it to the router's address as well, use a firewall rule in Docker's `DOCKER-USER` chain.
-Rules in ufw or firewalld's normal input chains don't apply to ports Docker publishes.
+Rules in ufw or firewalld's normal input chains don't apply to ports Docker publishes. If the server has
+a public IPv6 address, block the port there too: no NAT stands in front of it.
 
 The router sends syslog unencrypted, so the domains your clients look up cross the network between
 router and server in plain text.
@@ -69,5 +69,5 @@ router and server in plain text.
 | Nothing arrives | `docker compose logs backend \| grep -i syslog` should show `DNS syslog listener started on UDP :5353` |
 | Still nothing | On the router: `/log print where topics~"dns"`. No lines means the router isn't answering the queries itself |
 | Router logs, server receives nothing | Firewalls between router and server; on the server: `sudo tcpdump -ni any udp port 5354` |
-| Packets arrive, page stays empty | Is the DNS module on? Do the queries come from private addresses (for IPv6: `fc00::/7` or link-local, not global)? |
+| Packets arrive, page stays empty | Is the DNS module on? Do the queries come from your own network? Global IPv6 addresses count once the Clients page shows a client with an address in the same /64 (open the client to see its IPv6 addresses) |
 | Port 5354 is taken | Change the host side of `5354:5353/udp` in `docker-compose.yml` and `remote-port` on the router |

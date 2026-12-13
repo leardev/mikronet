@@ -161,6 +161,81 @@ async fn a_client_whose_address_moved_on_is_kept_next_to_the_new_owner() {
 }
 
 #[tokio::test]
+async fn polls_record_cpu_and_memory_once_a_minute() {
+    let app = TestApp::new().await;
+    let (port, _) = router("", &[("/system/resource/print", &["!re", "=cpu-load=7", "=free-memory=75", "=total-memory=100"])]).await;
+    let id = add_router(&app, port).await;
+    let poll = async || {
+        app.sql(r#"UPDATE "Devices" SET "PollingIntervalSeconds" = 1"#).await;
+        for poll in PollingService::start_device_polls(&app.ctx).await.unwrap() {
+            poll.await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    };
+    let metrics = || async { sqlx::query_as::<_, (f64, i64)>(r#"SELECT "CpuUsage","MemoryUsed" FROM "DeviceMetrics""#).fetch_all(&app.db).await.unwrap() };
+    poll().await;
+    poll().await;
+    assert_eq!(status(&app, id).await, ("Online".into(), None));
+    assert_eq!(metrics().await, [(7.0, 25)]);
+    // Back after an outage: recorded at once
+    app.sql(r#"UPDATE "Devices" SET "Status" = 'Offline'"#).await;
+    poll().await;
+    assert_eq!(metrics().await.len(), 2);
+}
+
+#[tokio::test]
+async fn clients_nobody_reports_any_more_go_offline() {
+    let app = TestApp::new().await;
+    let fresh = client(&app, NewClient::new("AA:BB:CC:00:00:01")).await;
+    let idle = client(&app, NewClient::new("AA:BB:CC:00:00:02")).await;
+    let gone = client(&app, NewClient::new("AA:BB:CC:00:00:03")).await;
+    app.sql(r#"UPDATE "Clients" SET "TxRate" = 100, "RxRate" = 200"#).await;
+    app.sql(&format!(r#"UPDATE "Clients" SET "LastSeenAt" = now() - interval '5 minutes' WHERE "Id" = {idle}"#)).await;
+    app.sql(&format!(r#"UPDATE "Clients" SET "LastSeenAt" = now() - interval '31 minutes' WHERE "Id" = {gone}"#)).await;
+    app.sql(&format!(r#"INSERT INTO "ClientSessions" ("ClientId","ConnectedAt","TxBytes","RxBytes") VALUES ({gone}, now() - interval '2 hours', 0, 0)"#)).await;
+    let state = async |id: i64| -> (bool, i64) {
+        sqlx::query_as(r#"SELECT "IsConnected","TxRate" + "RxRate" FROM "Clients" WHERE "Id" = $1"#).bind(id).fetch_one(&app.db).await.unwrap()
+    };
+    let minutes = |m: u64| Duration::from_secs(m * 60);
+
+    // Just started: nobody was polled yet
+    PollingService::expire_stale_clients(&app.ctx, minutes(1)).await.unwrap();
+    assert_eq!(state(gone).await, (true, 300));
+    PollingService::expire_stale_clients(&app.ctx, minutes(10)).await.unwrap();
+    assert_eq!((state(fresh).await, state(idle).await, state(gone).await), ((true, 300), (true, 0), (true, 0)));
+    PollingService::expire_stale_clients(&app.ctx, minutes(31)).await.unwrap();
+    assert_eq!((state(fresh).await, state(idle).await, state(gone).await), ((true, 300), (true, 0), (false, 0)));
+    let ended_minutes_ago: f64 = sqlx::query_scalar(r#"SELECT EXTRACT(EPOCH FROM now() - "DisconnectedAt")::float8 / 60 FROM "ClientSessions""#).fetch_one(&app.db).await.unwrap();
+    assert!((30.0..33.0).contains(&ended_minutes_ago), "{ended_minutes_ago}");
+
+    // A device polled every ten minutes doesn't refresh its clients more often
+    add_router(&app, 1).await;
+    app.sql(r#"UPDATE "Devices" SET "PollingIntervalSeconds" = 600"#).await;
+    app.sql(&format!(r#"UPDATE "Clients" SET "TxRate" = 100 WHERE "Id" = {idle}"#)).await;
+    PollingService::expire_stale_clients(&app.ctx, minutes(60)).await.unwrap();
+    assert_eq!(state(idle).await, (true, 100));
+}
+
+#[tokio::test]
+async fn the_live_map_adds_up_all_devices() {
+    use mikrotik_network::polling::dto::ActiveGeoCountryDto;
+    let app = TestApp::new().await;
+    let country = |code: &str, tx: i64| ActiveGeoCountryDto { country_code: code.into(), country_name: None, connection_count: 1, tx_bytes: tx, rx_bytes: 0 };
+    let ids = [add(&app, "A", "127.0.0.5", 1).await, add(&app, "B", "127.0.0.6", 1).await];
+    let polling = &app.ctx.ext.polling;
+    let devices = [load_device(&app.ctx, ids[0]).await.unwrap().unwrap(), load_device(&app.ctx, ids[1]).await.unwrap().unwrap()];
+    polling.publish_geo(&devices[0], vec![country("DE", 5), country("US", 1)]);
+    polling.publish_geo(&devices[1], vec![country("US", 10)]);
+    let seen: Vec<(String, i64)> = polling.active_geo_countries().into_iter().map(|c| (c.country_code, c.tx_bytes)).collect();
+    assert_eq!(seen, [("US".to_string(), 11), ("DE".to_string(), 5)]);
+    // A deleted device's traffic leaves the map
+    app.sql(&format!(r#"DELETE FROM "Devices" WHERE "Id" = '{}'"#, ids[1])).await;
+    drop(PollingService::start_device_polls(&app.ctx).await.unwrap());
+    assert_eq!(polling.active_geo_countries().len(), 2);
+    assert_eq!(polling.active_geo_countries()[0].country_code, "DE");
+}
+
+#[tokio::test]
 async fn an_icon_chosen_while_clients_are_synced_is_kept() {
     let app = TestApp::new().await;
     let (port, commands) = router("", LAN).await;

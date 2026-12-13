@@ -1,17 +1,18 @@
 //! UniFi Network Application: adopted devices, clients and networks.
 
 use super::*;
-use super::clients::{client_eq, insert_client, update_client};
+use super::clients::{client_eq, idle_after, insert_client, update_client};
 
 impl PollingService {
     pub(super) async fn poll_unifi(ctx: &AppCtx) {
         let cfg = match sqlx::query_as::<_, crate::models::UnifiConfig>(r#"SELECT * FROM "UnifiConfigs" LIMIT 1"#).fetch_optional(&ctx.db).await {
-            Ok(Some(c)) => c,
-            _ => return,
+            Ok(c) => c.filter(|c| c.enabled && c.site_name.is_some()),
+            Err(_) => return,
         };
-        if !cfg.enabled || cfg.site_name.is_none() {
+        let Some(cfg) = cfg else {
+            ctx.ext.polling.unifi_connected_macs.store(Arc::new(None));
             return;
-        }
+        };
         if let Err(e) = Self::poll_unifi_inner(ctx, &cfg).await {
             tracing::warn!("UniFi polling failed: {e:#}");
             let status = crate::services::unifi_api::error_status(&e);
@@ -56,6 +57,11 @@ impl PollingService {
             details.push(d);
         }
         let networks = api.networks(&site).await?;
+
+        let idle_after = idle_after(ctx).await?.to_std()?;
+        let polling = &ctx.ext.polling;
+        let polls_settled = polling.started.get().is_some_and(|s| s.elapsed() >= idle_after);
+        let no_device_reports = |mac: &str| polls_settled && polling.client_polled.get(mac).is_none_or(|at| at.elapsed() >= idle_after);
 
         // Same rows as the device polls write
         let _one_at_a_time = ctx.ext.polling.client_sync.lock().await;
@@ -125,10 +131,7 @@ impl PollingService {
                         u.hostname = c.name.clone();
                     }
                     u.is_wired = Some(wired);
-                    if u.source == "UniFi" {
-                        u.is_connected = true;
-                        u.last_seen_at = now;
-                    }
+                    mark_seen(u, no_device_reports(&mu), now);
                     if u.source == "Mikrotik" {
                         u.source = "Multiple".into();
                     } else if u.source != "Multiple" {
@@ -187,7 +190,7 @@ impl PollingService {
             u.tx_rate = 0;
             u.rx_rate = 0;
         }
-        ctx.ext.polling.unifi_connected_macs.store(Arc::new(current));
+        ctx.ext.polling.unifi_connected_macs.store(Arc::new(Some((Instant::now(), current))));
         let mut joined: Vec<Client> = vec![];
         for m in &order {
             let Some(c) = unified.get_mut(m) else { continue };
@@ -229,6 +232,19 @@ impl PollingService {
     }
 }
 
+/// UniFi lists the client as connected. A device that reports it too decides whether it is online (it pings idle
+/// clients) and how fast; once none does, that is UniFi's word, and the device's last rates are over.
+fn mark_seen(c: &mut Client, no_device_reports: bool, now: Ts) {
+    c.last_seen_at = now;
+    if c.source == "UniFi" {
+        c.is_connected = true;
+    } else if no_device_reports {
+        c.is_connected = true;
+        c.tx_rate = 0;
+        c.rx_rate = 0;
+    }
+}
+
 fn apply_unifi_detail(c: &mut Client, d: &crate::services::unifi_api::ClientDetailApi, wired: bool, dev: &HashMap<String, String>) {
     c.rssi = d.rssi;
     c.signal = d.signal;
@@ -255,5 +271,33 @@ fn apply_unifi_detail(c: &mut Client, d: &crate::services::unifi_api::ClientDeta
         }
         c.prev_tx_bytes = tx;
         c.prev_rx_bytes = rx;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_only_unifi_still_reports_is_online_without_the_routers_rates() {
+        let now = Utc::now();
+        let client = |source: &str, is_connected| Client { source: source.into(), is_connected, tx_rate: 5, rx_rate: 7, ..Default::default() };
+        let after = |mut c: Client, no_device_reports| {
+            mark_seen(&mut c, no_device_reports, now);
+            assert_eq!(c.last_seen_at, now);
+            (c.is_connected, c.tx_rate, c.rx_rate)
+        };
+        // The router still answers: its ping check and rates stand
+        assert_eq!(after(client("Multiple", false), false), (false, 5, 7));
+        assert_eq!(after(client("Multiple", true), false), (true, 5, 7));
+        assert_eq!(after(client("Multiple", false), true), (true, 0, 0));
+        assert_eq!(after(client("Mikrotik", true), true), (true, 0, 0));
+        assert_eq!(after(client("UniFi", false), true), (true, 5, 7));
+    }
+
+    #[test]
+    fn what_unifi_reported_expires() {
+        assert!(super::super::clients::still_counts(StdDuration::from_secs(60)));
+        assert!(!super::super::clients::still_counts(UNIFI_MAX_AGE));
     }
 }

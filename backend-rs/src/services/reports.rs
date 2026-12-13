@@ -379,11 +379,25 @@ async fn device_uptime(ctx: &AppCtx, device: Uuid, start: Ts, end: Ts, interval:
     .bind(end)
     .fetch_all(&ctx.db)
     .await?;
-    if ts.is_empty() {
-        return Ok((None, vec![]));
-    }
-    let gap = Duration::seconds((interval as i64 * 4).max(30));
+    let known_before: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "DeviceMetrics" WHERE "DeviceId" = $1 AND "Timestamp" < $2)"#)
+        .bind(device)
+        .bind(start)
+        .fetch_one(&ctx.db)
+        .await?;
     let end_capped = end.min(Utc::now());
+    // A device added during the period is only judged from then on
+    let start = match ts.first() {
+        Some(first) if !known_before => *first,
+        Some(_) => start,
+        None if known_before => {
+            let minutes = (end_capped - start).num_milliseconds() as f64 / 60_000.0;
+            return Ok((Some(0.0), vec![Outage { started_at: start, ended_at: end_capped, duration_minutes: minutes }]));
+        }
+        None => return Ok((None, vec![])),
+    };
+    // Samples come with the first poll after a minute, so up to a poll later. One may be missing
+    let every = crate::polling::service::METRIC_INTERVAL.as_secs() as i64 + (interval as i64).max(5) + 5;
+    let gap = Duration::seconds(every * 5 / 2);
     let mut outages = vec![];
     let mut down = Duration::zero();
     let mins = |d: Duration| d.num_milliseconds() as f64 / 60_000.0;

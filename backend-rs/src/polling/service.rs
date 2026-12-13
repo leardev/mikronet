@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration as StdDuration, Instant};
 
 use arc_swap::ArcSwap;
@@ -36,6 +36,10 @@ mod unifi;
 pub use clients::alert_new_clients;
 
 const POLL_INTERVAL: StdDuration = StdDuration::from_secs(5);
+/// How often a device's CPU and memory are stored for the weekly reports, which also take its uptime from them.
+pub const METRIC_INTERVAL: StdDuration = StdDuration::from_secs(60);
+/// After this long without an answer, what UniFi reported last no longer counts.
+const UNIFI_MAX_AGE: StdDuration = StdDuration::from_secs(300);
 const DEVICE_POLL_TIMEOUT: StdDuration = StdDuration::from_secs(120);
 /// For one ping of an idle client through the router, and for all the router work of verifying them in one
 /// poll, which the syncs of the other devices wait for.
@@ -151,13 +155,19 @@ pub struct PollingService {
     ptr_attempted: DashMap<String, Ts>,
     last_ping_time: DashMap<String, Ts>,
     ping_misses: DashMap<String, i32>,
-    active_geo: ArcSwap<Vec<ActiveGeoCountryDto>>,
+    /// Per device, with the time until which it counts as live
+    active_geo: DashMap<Uuid, (Ts, Vec<ActiveGeoCountryDto>)>,
+    last_metric: DashMap<Uuid, Instant>,
     active_connections: DashMap<Uuid, (Ts, Arc<Vec<ActiveConnectionDto>>)>,
     conn_last_active: DashMap<Uuid, HashMap<String, Ts>>,
     closed_connections: DashMap<Uuid, HashMap<String, (Ts, ActiveConnectionDto)>>,
     last_address_list_poll: DashMap<Uuid, Ts>,
     dns_schedule: DnsCacheSchedule,
-    unifi_connected_macs: ArcSwap<HashSet<String>>,
+    /// What UniFi last reported as connected, and when
+    unifi_connected_macs: ArcSwap<Option<(Instant, HashSet<String>)>>,
+    /// When a device poll last updated a client (upper-case MAC)
+    client_polled: DashMap<String, Instant>,
+    started: OnceLock<Instant>,
     wan_cache: tokio::sync::Mutex<WanCache>,
     /// Held while the `Clients` table is loaded, merged and written back.
     pub(crate) client_sync: tokio::sync::Mutex<()>,
@@ -176,8 +186,31 @@ impl Drop for RunningPoll {
 type ClientBytes = HashMap<String, (i64, i64)>;
 
 impl PollingService {
-    pub fn active_geo_countries(&self) -> Arc<Vec<ActiveGeoCountryDto>> {
-        self.active_geo.load_full()
+    /// Traffic per country of all devices whose last poll is recent.
+    pub fn active_geo_countries(&self) -> Vec<ActiveGeoCountryDto> {
+        let now = Utc::now();
+        let mut all: Vec<ActiveGeoCountryDto> = vec![];
+        for e in self.active_geo.iter().filter(|e| e.value().0 >= now) {
+            for c in &e.value().1 {
+                match all.iter_mut().find(|a| a.country_code == c.country_code) {
+                    Some(a) => {
+                        a.country_name = a.country_name.take().or_else(|| c.country_name.clone());
+                        a.connection_count += c.connection_count;
+                        a.tx_bytes += c.tx_bytes;
+                        a.rx_bytes += c.rx_bytes;
+                    }
+                    None => all.push(c.clone()),
+                }
+            }
+        }
+        all.sort_by_key(|a| std::cmp::Reverse(a.tx_bytes + a.rx_bytes));
+        all
+    }
+
+    /// Replaces a device's countries on the live map; they expire when its next polls don't come.
+    pub fn publish_geo(&self, device: &Device, countries: Vec<ActiveGeoCountryDto>) {
+        let max_age = connection_snapshot_max_age().max(Duration::seconds(3 * device.polling_interval_seconds as i64));
+        self.active_geo.insert(device.id, (Utc::now() + max_age, countries));
     }
 
     /// Replaces a device's live connection snapshot (demo mode feeds this instead of a router).
@@ -225,12 +258,14 @@ impl PollingService {
         let mv = ctx.mac_vendor.clone();
         tokio::spawn(async move { mv.try_load_full_database().await });
         Self::close_sessions_left_open(&ctx).await;
+        let started = *ctx.ext.polling.started.get_or_init(Instant::now);
         // Side by side: a slow UniFi console or latency target doesn't delay the devices
         tokio::join!(
             Self::repeat(&ctx, "UniFi", |c| async move {
                 Self::poll_unifi(&c).await;
                 Ok(())
             }),
+            Self::repeat(&ctx, "stale client", move |c| async move { Self::expire_stale_clients(&c, started.elapsed()).await }),
             Self::repeat(&ctx, "latency", |c| async move { Self::poll_latency(&c).await }),
             Self::repeat(&ctx, "device", |c| async move { Self::start_device_polls(&c).await.map(drop) }),
         );
@@ -331,6 +366,8 @@ impl PollingService {
         self.conn_last_active.retain(|k, _| known.contains(k));
         self.prev_connection_bytes.retain(|k, _| known.contains(k));
         self.last_poll_time.retain(|k, _| known.contains(k));
+        self.last_metric.retain(|k, _| known.contains(k));
+        self.active_geo.retain(|k, _| known.contains(k));
         self.last_poll_start.retain(|k, _| known.contains(k));
         self.dns_schedule.retain_devices(known);
         let gone: Vec<Uuid> = self.last_address_list_poll.iter().map(|e| *e.key()).filter(|k| !known.contains(k)).collect();
@@ -615,6 +652,16 @@ impl PollingService {
             }
         }
         Self::save_device(ctx, device).await?;
+        // A device that is back gets one at once, so the report sees when
+        if prev_status != "Online" || me.last_metric.get(&device.id).is_none_or(|t| t.elapsed() >= METRIC_INTERVAL) {
+            sqlx::query(r#"INSERT INTO "DeviceMetrics" ("DeviceId","Timestamp","CpuUsage","MemoryUsed") VALUES ($1,now(),$2,$3)"#)
+                .bind(device.id)
+                .bind(result.cpu_usage)
+                .bind(result.memory_used)
+                .execute(&ctx.db)
+                .await?;
+            me.last_metric.insert(device.id, Instant::now());
+        }
         ctx.hub.metrics_updated(device.id);
         Ok(transitions)
     }

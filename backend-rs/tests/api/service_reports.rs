@@ -107,6 +107,36 @@ async fn generate_now_computes_wan_uptime_from_latency_measurements() {
 }
 
 #[tokio::test]
+async fn a_devices_uptime_counts_from_when_it_was_added() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Router1").await;
+    let sample = async |minutes: std::ops::RangeInclusive<i32>| {
+        for m in minutes {
+            app.sql(&format!(r#"INSERT INTO "DeviceMetrics" ("DeviceId","Timestamp","CpuUsage") VALUES ('{router}', now() - interval '{m} minutes', 20)"#)).await;
+        }
+    };
+    let report = async || {
+        app.sql(r#"DELETE FROM "NetworkReports""#).await;
+        reports::generate_now(&app.ctx).await.unwrap();
+        reports(&app).await.into_iter().find(|r| r.device_id == Some(router)).unwrap().data()
+    };
+    // Added 100 minutes ago, offline for 20 of them; the six days before say nothing about it
+    sample(0..=40).await;
+    sample(60..=100).await;
+    let data = report().await;
+    assert_eq!(data.avg_cpu_usage, Some(20.0));
+    assert_eq!(data.outage_count, 1);
+    let uptime = data.uptime_percent.unwrap();
+    assert!((79.0..81.0).contains(&uptime), "{uptime}");
+
+    // Known before the period and silent all week
+    app.sql(r#"DELETE FROM "DeviceMetrics""#).await;
+    sample(8 * 24 * 60..=8 * 24 * 60).await;
+    let data = report().await;
+    assert_eq!((data.uptime_percent, data.outage_count), (Some(0.0), 1));
+}
+
+#[tokio::test]
 async fn manual_report_does_not_shift_the_weekly_schedule() {
     let app = TestApp::new().await;
     let aug16 = Utc.with_ymd_and_hms(2026, 8, 16, 0, 0, 0).unwrap();
