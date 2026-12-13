@@ -492,30 +492,6 @@ pub struct DeviceVlan {
 
 #[derive(Debug, Clone, FromRow)]
 #[sqlx(rename_all = "PascalCase")]
-pub struct CloudflareConfig {
-    pub id: Uuid,
-    pub account_id: String,
-    pub encrypted_api_token: String,
-    pub enabled: bool,
-    pub created_at: Ts,
-}
-
-#[derive(Debug, Clone, FromRow)]
-#[sqlx(rename_all = "PascalCase")]
-pub struct DomainCategoryCache {
-    pub id: i64,
-    pub domain: String,
-    pub categories_json: String,
-    pub risk_types_json: String,
-    pub application: Option<String>,
-    pub popularity_rank: Option<i32>,
-    pub risk_score: Option<f64>,
-    pub fetched_at: Ts,
-    pub expires_at: Ts,
-}
-
-#[derive(Debug, Clone, FromRow)]
-#[sqlx(rename_all = "PascalCase")]
 pub struct NetworkReport {
     pub id: Uuid,
     pub device_id: Option<Uuid>,

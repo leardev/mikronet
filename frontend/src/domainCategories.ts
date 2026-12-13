@@ -1,5 +1,5 @@
 /**
- * Domain categorization based on Cloudflare One domain categories.
+ * Built-in domain categorization (the category names follow Cloudflare One's list; nothing is fetched).
  * Maps well-known domains to their primary content/security category.
  * Uses suffix matching — e.g., "cdn.google.com" matches "google.com".
  *
@@ -502,6 +502,32 @@ const DOMAIN_MAP: [string, string][] = [
   ['cdn-apple.com', 'cdn'],
   ['itunes.apple.com', 'entertainment'],
   ['apps.apple.com', 'technology'],
+
+  // ── Developer tools and package sources ──
+  ['githubcopilot.com', 'ai'],
+  ['ghcr.io', 'technology'],
+  ['dev.to', 'news'],
+  ['daily.dev', 'news'],
+
+  // ── Internet infrastructure ──
+  ['ntp.org', 'technology'],
+  ['ripe.net', 'technology'],
+  ['arin.net', 'technology'],
+  ['apnic.net', 'technology'],
+  ['icann.org', 'technology'],
+  ['ietf.org', 'technology'],
+  ['ipinfo.io', 'technology'],
+
+  // ── Hosting and content delivery ──
+  ['awsstatic.com', 'cloud'],
+  ['a2z.com', 'cloud'],
+  ['fastly.com', 'cdn'],
+  ['b-cdn.net', 'cdn'],
+  ['flagcdn.com', 'cdn'],
+
+  // ── Other services ──
+  ['redditspace.com', 'social_networks'],
+  ['teamspeak-services.com', 'messaging'],
 ];
 
 // Sort by domain length descending for longest-match-first

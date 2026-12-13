@@ -6,4 +6,5 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("20261211130000_CompressionAndDnsRollup", include_str!("../migrations/20261211130000_CompressionAndDnsRollup.sql")),
     ("20261211130001_FillDnsRollup", include_str!("../migrations/20261211130001_FillDnsRollup.sql")),
     ("20261212090000_UnifiCertificatePin", include_str!("../migrations/20261212090000_UnifiCertificatePin.sql")),
+    ("20261213220000_RemoveCloudflare", include_str!("../migrations/20261213220000_RemoveCloudflare.sql")),
 ];

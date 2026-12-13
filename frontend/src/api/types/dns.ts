@@ -45,6 +45,13 @@ export interface DnsClientDomainDto {
   lastSeen: string;
 }
 
+/** What the traffic signatures say about a looked-up domain. */
+export interface DnsDomainCategoryDto {
+  application: string;
+  /** Category key of domainCategories.ts */
+  category: string;
+}
+
 export interface DnsDomainInfoDto {
   countryCode: string;
   countryName: string;

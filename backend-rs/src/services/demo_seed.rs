@@ -381,7 +381,7 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
         .execute(&mut *tx)
         .await?;
     }
-    // ── DNS queries (the router's syslog feed) and Cloudflare categories for some domains ──
+    // ── DNS queries (the router's syslog feed) ──
     #[rustfmt::skip]
     let domains: [(&str, &[&str]); 12] = [
         ("www.netflix.com", &["A", "AAAA", "HTTPS"]),
@@ -414,28 +414,6 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
                     .await?;
             }
         }
-    }
-    #[rustfmt::skip]
-    let categories: [(&str, &str, Option<&str>); 6] = [
-        ("www.netflix.com", r#"[{"id":96,"name":"Video Streaming","super_category_id":89},{"id":89,"name":"Entertainment"}]"#, Some("Netflix")),
-        ("api.spotify.com", r#"[{"id":90,"name":"Music","super_category_id":89},{"id":89,"name":"Entertainment"}]"#, Some("Spotify")),
-        ("github.com", r#"[{"id":81,"name":"Technology"}]"#, Some("GitHub")),
-        ("steamcommunity.com", r#"[{"id":5,"name":"Gaming"}]"#, Some("Steam")),
-        ("graph.facebook.com", r#"[{"id":122,"name":"Social Networks"}]"#, Some("Facebook")),
-        ("cdn.discordapp.com", r#"[{"id":122,"name":"Social Networks"}]"#, Some("Discord")),
-    ];
-    for (domain, cats, app) in categories {
-        sqlx::query(
-            r#"INSERT INTO "DomainCategoryCache" ("Domain","CategoriesJson","Application","FetchedAt","ExpiresAt")
-               VALUES ($1,$2,$3,$4,$5)"#,
-        )
-        .bind(domain)
-        .bind(cats)
-        .bind(app)
-        .bind(now)
-        .bind(now + Duration::days(7))
-        .execute(&mut *tx)
-        .await?;
     }
 
     // ── Security incidents: open, acknowledged and resolved, across severities ──

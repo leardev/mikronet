@@ -22,10 +22,6 @@ async fn viewers_cannot_change_anything() {
         (Method::DELETE, "/api/v1/clients".into()),
         (Method::POST, "/api/v1/latency/hosts".into()),
         (Method::DELETE, format!("/api/v1/latency/hosts/{}", Uuid::new_v4())),
-        (Method::PUT, "/api/v1/cloudflare/config".into()),
-        (Method::DELETE, "/api/v1/cloudflare/config".into()),
-        (Method::POST, "/api/v1/cloudflare/config/test".into()),
-        (Method::DELETE, "/api/v1/cloudflare/cache".into()),
         (Method::POST, "/api/v1/unifi/sites".into()),
     ];
     for (method, path) in cases {
@@ -35,15 +31,6 @@ async fn viewers_cannot_change_anything() {
         }
     }
     assert_eq!((app.count("Devices").await, app.count("Clients").await), (1, 1));
-}
-
-#[tokio::test]
-async fn cloudflare_lookups_need_a_viewer() {
-    let app = TestApp::new().await;
-    for (who, expected) in [(As::Anonymous, StatusCode::UNAUTHORIZED), (As::Viewer, StatusCode::OK)] {
-        assert_eq!(app.request(Method::POST, "/api/v1/cloudflare/domains", Some(json!({ "domains": ["example.com"] })), who).await.status, expected);
-        assert_eq!(app.get_as("/api/v1/cloudflare/domain?domain=example.com", who).await.status, expected);
-    }
 }
 
 #[tokio::test]

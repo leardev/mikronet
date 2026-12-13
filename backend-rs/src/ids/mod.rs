@@ -415,7 +415,6 @@ impl IdsService {
         tokio::time::sleep(StdDuration::from_secs(5)).await;
         let me = &ctx.ext.ids;
         let mut last_roster = chrono::DateTime::<Utc>::MIN_UTC;
-        let mut last_category = Utc::now();
         loop {
             let r: anyhow::Result<()> = async {
                 if !ctx.modules.get().await.security() {
@@ -439,10 +438,6 @@ impl IdsService {
                     let set = me.rules.current();
                     me.dns.prune(&set, now);
                     me.log.prune(&set, now);
-                }
-                if now - last_category > me.rules.current().params(rule_ids::DNS_CATEGORY).minutes("scanIntervalMinutes", 5.0) {
-                    last_category = now;
-                    me.scan_domain_categories(&ctx).await?;
                 }
                 me.flush(&ctx).await
             }
@@ -513,72 +508,6 @@ impl IdsService {
             infrastructure_ips: devices.iter().map(|d| d.1.to_lowercase()).collect(),
             address_list_patterns,
         }));
-        Ok(())
-    }
-
-    async fn scan_domain_categories(&self, ctx: &AppCtx) -> anyhow::Result<()> {
-        let recent = self.dns.drain_recent();
-        if recent.is_empty() {
-            return Ok(());
-        }
-        let now = Utc::now();
-        let set = self.rules.current();
-        let p = set.params(rule_ids::DNS_CATEGORY).clone();
-        let budget = p.int("fetchPerScan", 10);
-        let cf_enabled: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "CloudflareConfigs" WHERE "Enabled")"#).fetch_one(&ctx.db).await?;
-        if budget > 0 && cf_enabled && crate::services::cloudflare::paused().is_none() {
-            let mut local = crate::services::cloudflare::local_suffixes(ctx).await;
-            local.extend(p.strings("ignoreSuffixes").iter().map(|s| s.to_lowercase()));
-            let mut sorted = recent.clone();
-            sorted.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
-            let cands: Vec<String> = sorted.into_iter().map(|r| r.0).filter(|d| !crate::services::cloudflare::is_local(&crate::services::cloudflare::normalize(d), &local)).collect();
-            match crate::services::cloudflare::uncached(ctx, &cands).await {
-                Ok(unknown) if !unknown.is_empty() => {
-                    let _ = crate::services::cloudflare::bulk(ctx, &unknown, budget as usize).await;
-                }
-                Ok(_) => {}
-                Err(e) => tracing::debug!("Cloudflare prefetch for the dns-category rule failed: {e}"),
-            }
-        }
-        for chunk in recent.chunks(500) {
-            let names: Vec<String> = chunk.iter().map(|r| r.0.clone()).collect();
-            let cached: Vec<(String, String, String)> = sqlx::query_as(
-                r#"SELECT "Domain","CategoriesJson","RiskTypesJson" FROM "DomainCategoryCache" WHERE "Domain" = ANY($1)"#,
-            )
-            .bind(&names)
-            .fetch_all(&ctx.db)
-            .await?;
-            for (domain, cats, risks) in cached {
-                let a = risk_of(&risks, &p);
-                let b = risk_of(&cats, &p);
-                // Risk wins unless missing or outranked by the category
-                let (sev, category) = if a.0.is_none() || b.0 > a.0 { b } else { a };
-                let Some(sev) = sev else { continue };
-                let Some((_, clients)) = chunk.iter().find(|r| r.0.eq_ignore_ascii_case(&domain)) else { continue };
-                let mut fs = vec![];
-                for ip in clients {
-                    let c = Self::resolve_ip(ctx, ip);
-                    let mut f = IdsFinding::new(
-                        format!("dns-cat|{}|{domain}", c.key),
-                        rule_ids::DNS_CATEGORY,
-                        sev,
-                        format!("{category} domain lookup"),
-                        format!("{} looked up {domain}, categorised as {category} by Cloudflare", c.label),
-                    );
-                    f.client_key = Some(c.key);
-                    f.client_ip = Some(ip.clone());
-                    f.client_mac = c.mac;
-                    f.peer_domain = Some(domain.clone());
-                    let mut e = IdsEvidence::at(now);
-                    e.client_ip = Some(ip.clone());
-                    e.domain = Some(domain.clone());
-                    e.note = Some(category.clone());
-                    f.evidence = vec![e];
-                    fs.push(f);
-                }
-                self.report(fs, now);
-            }
-        }
         Ok(())
     }
 
@@ -804,7 +733,6 @@ fn snapshot(i: &OpenIncident, resolve: bool) -> IdsIncident {
     }
 }
 
-/// Worst Cloudflare category by the dns-category rule's keyword lists.
 /// Runs every connection rule over the open, client-originated flows and drops findings that
 /// another rule firing for the same client suppresses (`suppressedBy`). `label_of` names a client,
 /// `first_seen_of` tells when a flow (by id) was first polled.
@@ -842,30 +770,6 @@ pub fn evaluate_connection_rules(
         .filter(|(r, f)| !r.suppressed_by.iter().any(|o| fired.contains(&(o.clone(), f.client_key.clone()))))
         .map(|(_, f)| f)
         .collect()
-}
-
-pub fn risk_of(json: &str, p: &rules::RuleParams) -> (Option<i32>, String) {
-    let Ok(serde_json::Value::Array(arr)) = serde_json::from_str::<serde_json::Value>(json) else { return (None, String::new()) };
-    let critical: Vec<String> = p.strings("critical").iter().map(|s| s.to_lowercase()).collect();
-    let warning: Vec<String> = p.strings("warning").iter().map(|s| s.to_lowercase()).collect();
-    let mut worst: Option<i32> = None;
-    let mut label = String::new();
-    for el in arr {
-        let Some(name) = el.get("name").and_then(|n| n.as_str()) else { continue };
-        let l = name.to_lowercase();
-        let sev = if critical.iter().any(|c| l.contains(c.as_str())) {
-            Some(CRITICAL)
-        } else if warning.iter().any(|c| l.contains(c.as_str())) {
-            Some(WARNING)
-        } else {
-            None
-        };
-        if sev.is_some() && (worst.is_none() || sev > worst) {
-            worst = sev;
-            label = name.to_string();
-        }
-    }
-    (worst, label)
 }
 
 #[cfg(test)]

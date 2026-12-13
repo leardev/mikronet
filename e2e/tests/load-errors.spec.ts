@@ -18,7 +18,6 @@ const PAGES = [
   { path: '/reports', api: /\/api\/v1\/reports\?/, what: 'reports', empty: 'No reports yet' },
   { path: '/settings?tab=alerts', api: '**/api/v1/alerts/notifications*', what: 'notifications', empty: 'Notifications will appear here' },
   { path: '/settings?tab=alerts', api: '**/api/v1/alerts/settings', what: 'the channel settings', empty: 'Email (SMTP)' },
-  { path: '/settings?tab=traffic', api: '**/api/v1/cloudflare/config', what: 'the Cloudflare settings', empty: 'Account ID' },
   { path: '/settings?tab=auth', api: '**/api/v1/auth/oidc-config/admin', what: 'the sign-in settings', empty: 'Client ID' },
   { path: '/devices', api: '**/api/v1/devices', what: 'devices', empty: 'No devices yet' },
   { path: '/problems', api: '**/api/v1/incidents?*', what: 'problems', empty: 'No open problems' },

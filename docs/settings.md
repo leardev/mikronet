@@ -46,24 +46,13 @@ Your own domains, e.g. `example.com, home.example.net`. The DNS page counts thes
 subdomains as local lookups, together with single-label names and names ending in `.lan`,
 `.local` or `.arpa`.
 
-### Cloudflare domain categorization
+### Domain categories
 
-Optional. Sorts DNS lookups into content categories (social media, streaming, adult content …)
-with the Cloudflare Intel API.
-
-1. In the Cloudflare dashboard, copy your **Account ID**.
-2. Create an API token with the account permission **Intel: Read**.
-3. Enter both under **Cloudflare Domain Intelligence** and save. MikroNet stores the token encrypted.
-
-Each domain is looked up once and cached for 7 days, including domains Cloudflare knows nothing
-about. Local domains and the DNS suffixes of your clients' names are never sent. Note that this
-sends the other domain names your clients look up to Cloudflare.
-
-The Cloudflare account has a quota for Intel lookups. If Cloudflare refuses lookups because the
-quota is used up, the token is rejected or the rate limit is reached, MikroNet stops looking domains
-up for an hour, then for twice as long each time Cloudflare refuses again, up to a day. The settings
-card then shows **Paused** with the reason. Saving a new API token tries again right away. Until
-then, domains are categorized with the built-in list.
+The DNS page sorts lookups into categories (social media, streaming, gaming …) without asking an
+outside service: first by a built-in list of well-known domains, then by the application the
+[traffic signatures](traffic-classification.md) recognise in the name (each application has a
+category). Malware, phishing and similar domains are detected by the IDS with its blocklists
+(**Security → Feeds**).
 
 ## Data retention
 

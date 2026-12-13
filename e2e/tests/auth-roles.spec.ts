@@ -81,9 +81,7 @@ test.describe('hardening', () => {
     expect((await request.delete('/api/v1/clients', { headers })).status()).toBe(403);
   });
 
-  test('Cloudflare settings and live updates need a signed-in user', async ({ request }) => {
-    expect((await request.get('/api/v1/cloudflare/config')).status()).toBe(401);
-    expect((await request.put('/api/v1/cloudflare/config', { data: { accountId: 'a', apiToken: 'b' } })).status()).toBe(401);
+  test('live updates need a signed-in user', async ({ request }) => {
     // Only the status: an accepted stream would never end
     expect((await request.get('/api/v1/events')).status()).toBe(401);
   });

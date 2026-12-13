@@ -7,7 +7,6 @@ mod api_auth;
 mod api_backup;
 mod api_audit;
 mod api_clients;
-mod api_cloudflare;
 mod api_config_changes;
 mod api_dashboard;
 mod api_devices;

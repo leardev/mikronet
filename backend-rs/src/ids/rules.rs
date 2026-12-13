@@ -284,7 +284,6 @@ fn param_schema(rule: &str) -> Option<&'static [(&'static str, bool)]> {
     // (name, is_number)
     Some(match rule {
         rule_ids::DNS_THREAT => &[("ignoreSuffixes", false)],
-        rule_ids::DNS_CATEGORY => &[("critical", false), ("warning", false), ("scanIntervalMinutes", true), ("fetchPerScan", true), ("ignoreSuffixes", false)],
         rule_ids::DNS_TUNNEL => &[("windowMinutes", true), ("uniqueNames", true), ("avgLength", true), ("minLabelLength", true), ("allowlist", false)],
         rule_ids::DGA => &[("windowMinutes", true), ("domains", true), ("minLabelLength", true), ("minEntropy", true), ("maxVowelRatio", true), ("minDigitRatio", true)],
         rule_ids::LOGIN_FAILURE => &[("windowMinutes", true), ("warningCount", true), ("criticalCount", true)],
@@ -299,9 +298,11 @@ fn param_schema(rule: &str) -> Option<&'static [(&'static str, bool)]> {
     })
 }
 
+/// Built-in rules that were removed: dns-category needed the Cloudflare integration, which is gone.
+const RETIRED_RULES: &[&str] = &["dns-category"];
+
 const DETECTORS: &[&str] = &[
     rule_ids::DNS_THREAT,
-    rule_ids::DNS_CATEGORY,
     rule_ids::DNS_TUNNEL,
     rule_ids::DGA,
     rule_ids::LOGIN_FAILURE,
@@ -1767,6 +1768,8 @@ impl IdsRuleSet {
         })
     }
 
+    /// Merges a rules file over the built-in rules. Overrides of retired rules are skipped, so a file
+    /// written for an older version still loads.
     pub fn merge(defaults: &Value, overlay: &Value) -> R<Value> {
         let mut result = defaults.clone();
         let Value::Object(ov) = overlay else { return err("the file must contain a JSON object") };
@@ -1805,6 +1808,9 @@ impl IdsRuleSet {
                     for (i, patch) in or.iter().enumerate() {
                         let id = patch.as_object().and_then(|o| o.get("id")).and_then(|v| v.as_str());
                         let Some(id) = id else { return err(format!("rules[{i}]: each override needs an \"id\"")) };
+                        if RETIRED_RULES.contains(&id) {
+                            continue;
+                        }
                         match rules.iter_mut().find(|r| r.get("id").and_then(|v| v.as_str()) == Some(id)) {
                             Some(existing) => merge_patch(existing, patch),
                             None => rules.push(patch.clone()),
@@ -1974,7 +1980,7 @@ mod tests {
     #[test]
     fn builtin_rules_parse() {
         let s = IdsRuleSet::parse(&IdsRuleSet::default_json()).unwrap();
-        assert_eq!(s.rules.len(), 30);
+        assert_eq!(s.rules.len(), 29);
         assert!(s.connection_rules().count() >= 15);
         assert!(!s.params(rule_ids::ADDRESS_LIST).strings("patterns").is_empty());
     }

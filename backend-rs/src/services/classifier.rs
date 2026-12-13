@@ -211,6 +211,8 @@ pub struct Classifier {
     unindexed_rules: Vec<usize>,
     portless_protocols: HashMap<String, String>,
     cdn_suffixes: Vec<String>,
+    /// Application → content category key (appCategories)
+    app_categories: HashMap<String, String>,
     cache: CacheMap,
     cache_size: AtomicUsize,
     as_name_matches: DashMap<String, Arc<[usize]>>,
@@ -399,7 +401,16 @@ impl Classifier {
             _ => vec![],
         };
 
-        let mut c = Classifier { portless_protocols: portless, cdn_suffixes, ..Default::default() };
+        let mut app_categories = HashMap::new();
+        if let Some(Value::Object(o)) = root.get("appCategories") {
+            for (category, apps) in o {
+                for app in apps.as_array().into_iter().flatten().filter_map(|a| a.as_str()) {
+                    app_categories.insert(app.to_string(), category.clone());
+                }
+            }
+        }
+
+        let mut c = Classifier { portless_protocols: portless, cdn_suffixes, app_categories, ..Default::default() };
         c.build_index(rules);
         tracing::info!(
             "[ApplicationClassifier] Compiled {} rules ({} explicit), {} portless protocols, {} CDN suffixes",
@@ -446,6 +457,24 @@ impl Classifier {
 
     pub fn rule_count(&self) -> usize {
         self.rules.len()
+    }
+
+    /// The content category key of an application, as listed in appCategories.
+    pub fn category_of_app(&self, app: &str) -> Option<&str> {
+        self.app_categories.get(app).map(String::as_str)
+    }
+
+    /// The application a looked-up domain belongs to and its content category, from the hostname signatures
+    /// alone (as an HTTPS connection to it). None when no hostname signature knows the domain. Bypasses the
+    /// classification cache, so names sent to the API can't evict the entries the pollers rely on.
+    pub fn categorize_domain(&self, domain: &str) -> Option<(String, String)> {
+        let ctx = self.build_ctx("TCP", 443, 0, None, None, Some(domain), false);
+        let rule = &self.rules[self.select_best(&ctx, None).rule?];
+        if !rule.matches_host() {
+            return None;
+        }
+        let category = self.category_of_app(&rule.app)?.to_string();
+        Some((rule.app.clone(), category))
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -38,3 +38,29 @@ test('shows the query log table', async ({ page }) => {
   const table = page.locator('table');
   if ((await table.count()) > 0) await expect(table.first()).toBeVisible();
 });
+
+test.describe('categories without outside lookups', () => {
+  const domain = (name: string, queryCount: number) => ({ domain: name, queryCount, clientCount: 1, lastSeen: new Date().toISOString() });
+
+  test.beforeEach(async ({ page }) => {
+    // One name the built-in list knows, one only the traffic signatures know, one nobody knows
+    const items = [domain('www.netflix.com', 30), domain('voice.example-chat.test', 20), domain('nothing.example.test', 10)];
+    await page.route('**/api/v1/dns/top-domains*', route => route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 200 } }));
+    await page.route('**/api/v1/dns/categories', route =>
+      route.fulfill({ json: { 'voice.example-chat.test': { application: 'TeamSpeak', category: 'messaging' } } }));
+    await navigateTo(page, '/dns');
+  });
+
+  test('labels domains from the built-in list and from the traffic signatures', async ({ page }) => {
+    await expect(page.getByRole('button', { name: 'Video Streaming, 1 domain' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Messaging, 1 domain' })).toBeVisible();
+    const row = page.getByRole('row').filter({ hasText: 'voice.example-chat.test' }).first();
+    await expect(row).toContainText('Messaging');
+  });
+
+  test('a category chip filters the domains', async ({ page }) => {
+    await page.getByRole('button', { name: 'Messaging, 1 domain' }).click();
+    await expect(page.getByRole('row').filter({ hasText: 'voice.example-chat.test' }).first()).toBeVisible();
+    await expect(page.getByRole('row').filter({ hasText: 'www.netflix.com' })).toHaveCount(0);
+  });
+});

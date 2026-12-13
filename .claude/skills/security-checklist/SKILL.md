@@ -8,7 +8,7 @@ description: "Security review checklist for this repository — trust boundaries
 ## What is at stake
 
 The backend holds **admin credentials for the user's MikroTik routers and switches** (RouterOS API
-8728/8729, SwOS HTTP), a UniFi API key, a Cloudflare token and alert-channel secrets, and it stores
+8728/8729, SwOS HTTP), a UniFi API key and alert-channel secrets, and it stores
 every LAN client's traffic, DNS queries and identity. Treat a credential leak or an auth bypass as
 critical.
 
@@ -19,8 +19,8 @@ critical.
 | HTTP API (browser, any LAN host)        | `src/api/*.rs`, `src/auth.rs`, `src/server.rs`         | authz, injection, mass assignment, DoS                 |
 | Device API responses (RouterOS/SwOS/TP-Link) | `src/polling/`                                    | parsing, injection into UI/DB, oversized data          |
 | DNS syslog UDP listener (spoofable)     | `src/services/dns_syslog.rs`                           | forged lines, flooding, log/UI injection               |
-| UniFi / Cloudflare / threat-intel / firmware / GeoIP / MAC-vendor / favicon fetches | `src/services/*`, `src/ids/threat_intel.rs`, `src/api/icons.rs` | SSRF, TLS bypass, malicious responses |
-| Settings entered by admins (URLs, hosts) | `src/api/settings.rs`, `unifi.rs`, `cloudflare.rs`, `alerts.rs` | SSRF to internal services, credential exfiltration |
+| UniFi / threat-intel / firmware / GeoIP / MAC-vendor / favicon fetches | `src/services/*`, `src/ids/threat_intel.rs`, `src/api/icons.rs` | SSRF, TLS bypass, malicious responses |
+| Settings entered by admins (URLs, hosts) | `src/api/settings.rs`, `unifi.rs`, `alerts.rs` | SSRF to internal services, credential exfiltration |
 | Browser rendering of device/DNS/hostname strings | `frontend/src/**`                             | XSS, spoofed UI text                                   |
 
 ## Checks

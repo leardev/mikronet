@@ -6,11 +6,11 @@ use std::time::Duration as StdDuration;
 use axum::Router;
 use axum::extract::State;
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::api::Q;
+use crate::api::{Body, Q};
 use crate::api::query::{Paging, Window};
 use crate::auth::Viewer;
 use crate::error::{ApiError, ApiResult, no_content, ok};
@@ -31,6 +31,35 @@ pub fn routes() -> Router<AppCtx> {
         .route("/api/v1/dns/query-types", get(query_types))
         .route("/api/v1/dns/client-names", get(client_names))
         .route("/api/v1/dns/domain-info", get(domain_info))
+        .route("/api/v1/dns/categories", post(categories))
+}
+
+#[derive(Deserialize)]
+struct CategoriesDto {
+    domains: Vec<String>,
+}
+
+/// Most domains one categories request may name (the DNS page asks for one page of names at a time).
+const MAX_CATEGORY_DOMAINS: usize = 500;
+
+/// The application and content category of each domain the traffic signatures know, by the name as given.
+/// Works offline: nothing is looked up outside MikroNet.
+async fn categories(_v: Viewer, Body(d): Body<CategoriesDto>) -> ApiResult<Response> {
+    if d.domains.len() > MAX_CATEGORY_DOMAINS {
+        return Err(ApiError::bad_request(format!("Ask for at most {MAX_CATEGORY_DOMAINS} domains at a time.")));
+    }
+    let c = crate::services::classifier::global();
+    let mut out = serde_json::Map::new();
+    for domain in d.domains {
+        let name = domain.trim().trim_end_matches('.').to_lowercase();
+        if name.is_empty() || name.len() > 253 {
+            continue;
+        }
+        if let Some((app, category)) = c.categorize_domain(&name) {
+            out.insert(domain, json!({ "application": app, "category": category }));
+        }
+    }
+    ok(serde_json::Value::Object(out))
 }
 
 /// Which names a DNS view covers: names on the internet, names of the local network, or both.

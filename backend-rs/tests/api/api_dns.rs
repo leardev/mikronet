@@ -290,3 +290,39 @@ async fn rollup_retention_follows_the_setting() {
     .unwrap();
     assert_eq!(days, ["7 days"]);
 }
+
+#[tokio::test]
+async fn categories_come_from_the_traffic_signatures_and_leave_unknown_domains_out() {
+    let app = TestApp::new().await;
+    let r = app
+        .post("/api/v1/dns/categories", serde_json::json!({ "domains": ["www.netflix.com.", "Chat.TeamSpeak.com", "unknown.example", ""] }))
+        .await
+        .ok();
+    assert_eq!(r["www.netflix.com."], serde_json::json!({ "application": "Netflix", "category": "streaming" }));
+    assert_eq!(r["Chat.TeamSpeak.com"]["category"], "messaging");
+    assert_eq!(r.as_object().unwrap().len(), 2, "{r}");
+
+    let long = format!("{}.netflix.com", "a".repeat(250));
+    let cases = [
+        (serde_json::json!([]), serde_json::json!({})),
+        (serde_json::json!(["  WWW.YouTube.COM.  "]), serde_json::json!({ "  WWW.YouTube.COM.  ": { "application": "YouTube", "category": "streaming" } })),
+        (serde_json::json!(["Unknown.Example."]), serde_json::json!({})),
+        (serde_json::json!([long]), serde_json::json!({})),
+    ];
+    for (domains, expected) in cases {
+        let r = app.post("/api/v1/dns/categories", serde_json::json!({ "domains": domains })).await.ok();
+        assert_eq!(r, expected, "{domains}");
+    }
+}
+
+#[tokio::test]
+async fn categories_take_at_most_500_domains_and_need_a_viewer() {
+    use crate::common::As;
+    use axum::http::{Method, StatusCode};
+    let app = TestApp::new().await;
+    let many: Vec<String> = (0..501).map(|i| format!("d{i}.example")).collect();
+    assert_eq!(app.post("/api/v1/dns/categories", serde_json::json!({ "domains": many })).await.status, StatusCode::BAD_REQUEST);
+    let body = Some(serde_json::json!({ "domains": ["github.com"] }));
+    assert_eq!(app.request(Method::POST, "/api/v1/dns/categories", body.clone(), As::Anonymous).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(app.request(Method::POST, "/api/v1/dns/categories", body, As::Viewer).await.status, StatusCode::OK);
+}

@@ -2,7 +2,6 @@ pub mod alerts;
 pub mod cache;
 pub mod classifier;
 pub mod client_directory;
-pub mod cloudflare;
 pub mod config_history;
 pub mod dataprotection;
 pub mod demo_insights;

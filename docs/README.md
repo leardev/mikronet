@@ -20,7 +20,7 @@ turn on what you need.
 | [UniFi integration](unifi.md) | Showing UniFi devices, clients and networks next to MikroTik |
 | [Alerts and maintenance](alerts.md) | Email, Telegram and webhook alerts, problems, maintenance windows |
 | [Backup and restore](backup-and-export.md) | The encrypted settings backup, and when it includes passwords |
-| [Settings reference](settings.md) | Modules, retention, DNS enrichment, local domains, Cloudflare |
+| [Settings reference](settings.md) | Modules, retention, DNS enrichment, local domains, domain categories |
 
 ## Customising detection
 

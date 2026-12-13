@@ -916,167 +916,6 @@
         }
       }
     },
-    "/api/v1/cloudflare/config": {
-      "get": {
-        "tags": [
-          "Cloudflare"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "Cloudflare"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CloudflareConfigDto"
-              }
-            },
-            "text/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CloudflareConfigDto"
-              }
-            },
-            "application/*+json": {
-              "schema": {
-                "$ref": "#/components/schemas/CloudflareConfigDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "Cloudflare"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/cloudflare/config/test": {
-      "post": {
-        "tags": [
-          "Cloudflare"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CloudflareConfigDto"
-              }
-            },
-            "text/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CloudflareConfigDto"
-              }
-            },
-            "application/*+json": {
-              "schema": {
-                "$ref": "#/components/schemas/CloudflareConfigDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/cloudflare/domain": {
-      "get": {
-        "tags": [
-          "Cloudflare"
-        ],
-        "parameters": [
-          {
-            "name": "domain",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/cloudflare/domains": {
-      "post": {
-        "tags": [
-          "Cloudflare"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BulkDomainRequestDto"
-              }
-            },
-            "text/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BulkDomainRequestDto"
-              }
-            },
-            "application/*+json": {
-              "schema": {
-                "$ref": "#/components/schemas/BulkDomainRequestDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/cloudflare/cache": {
-      "delete": {
-        "tags": [
-          "Cloudflare"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
-    "/api/v1/cloudflare/cache/stats": {
-      "get": {
-        "tags": [
-          "Cloudflare"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          }
-        }
-      }
-    },
     "/api/v1/connections/active": {
       "get": {
         "tags": [
@@ -2246,6 +2085,67 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/dns/categories": {
+      "post": {
+        "tags": [
+          "Dns"
+        ],
+        "summary": "Application and content category of domains, from the traffic signatures (no outside lookups)",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "domains"
+                ],
+                "properties": {
+                  "domains": {
+                    "type": "array",
+                    "maxItems": 500,
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Domains the signatures know, keyed by the name as given; unknown domains are left out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "required": [
+                      "application",
+                      "category"
+                    ],
+                    "properties": {
+                      "application": {
+                        "type": "string"
+                      },
+                      "category": {
+                        "type": "string",
+                        "description": "Category key, as in the frontend's domainCategories.ts"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "More than 500 domains"
           }
         }
       }
@@ -8453,28 +8353,6 @@
           }
         }
       },
-      "CloudflareConfigDto": {
-        "required": [
-          "accountId",
-          "apiToken",
-          "enabled"
-        ],
-        "type": "object",
-        "properties": {
-          "accountId": {
-            "type": "string"
-          },
-          "apiToken": {
-            "type": "string"
-          },
-          "enabled": {
-            "type": [
-              "null",
-              "boolean"
-            ]
-          }
-        }
-      },
       "DailyVolumeDto": {
         "required": [
           "date",
@@ -13271,9 +13149,6 @@
     },
     {
       "name": "Clients"
-    },
-    {
-      "name": "Cloudflare"
     },
     {
       "name": "Connections"

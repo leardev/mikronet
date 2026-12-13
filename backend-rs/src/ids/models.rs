@@ -143,7 +143,6 @@ pub mod rule_ids {
     pub const LATERAL_MOVEMENT: &str = "lateral-movement";
     pub const LONG_LIVED: &str = "long-lived";
     pub const DNS_THREAT: &str = "dns-threat";
-    pub const DNS_CATEGORY: &str = "dns-category";
     pub const DNS_TUNNEL: &str = "dns-tunnel";
     pub const DGA: &str = "dns-dga";
     pub const LOGIN_FAILURE: &str = "login-failure";

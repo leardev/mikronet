@@ -16,8 +16,6 @@ import type {
   ClientSessionDto,
   ClientTrafficSummaryDto,
   ClientUpdateDto,
-  CloudflareConfigDto,
-  CloudflareConfigUpsertDto,
   ConfigChangeSet,
   DashboardDto,
   DashboardLayoutDto,
@@ -35,13 +33,13 @@ import type {
   DeviceVpn,
   DnsClientDomainDto,
   DnsDomainClientDto,
+  DnsDomainCategoryDto,
   DnsDomainInfoDto,
   DnsQueryDto,
   DnsScope,
   DnsStatsDto,
   DnsTopClientDto,
   DnsTopDomainDto,
-  DomainIntelResultDto,
   FirmwareStatusDto,
   FleetIssues,
   GeoCountryDetailDto,
@@ -352,15 +350,6 @@ export const api = {
   saveDashboardLayout: (layoutJson: string) => putJson<DashboardLayoutDto>('/dashboard/layout', { layoutJson }),
   resetDashboardLayout: () => deleteReq('/dashboard/layout'),
 
-  // === Cloudflare Domain Intel ===
-  getCloudflareConfig: () => fetchJson<CloudflareConfigDto>('/cloudflare/config'),
-  upsertCloudflareConfig: (dto: CloudflareConfigUpsertDto) => putJson<CloudflareConfigDto>('/cloudflare/config', dto),
-  deleteCloudflareConfig: () => deleteReq('/cloudflare/config'),
-  testCloudflareConfig: (dto: CloudflareConfigUpsertDto) => postJson<{ success: boolean; error?: string }>('/cloudflare/config/test', dto),
-  getDomainCategories: (domains: string[]) => postJson<Record<string, DomainIntelResultDto>>('/cloudflare/domains', { domains }),
-  getCloudflareCacheStats: () => fetchJson<{ total: number; expired: number; valid: number }>('/cloudflare/cache/stats'),
-  clearCloudflareCache: () => deleteReq('/cloudflare/cache'),
-
   // === DNS Analytics ===
   getDnsStats: (hours?: number, scope?: DnsScope) =>
     fetchJson<DnsStatsDto>(`/dns/stats${qs({ hours, scope })}`),
@@ -376,6 +365,8 @@ export const api = {
     fetchJson<DnsClientDomainDto[]>(`/dns/client-domains${qs({ client, hours, scope })}`),
   getDnsQueryTypes: (hours?: number) =>
     fetchJson<{ type: string; count: number }[]>(`/dns/query-types${qs({ hours })}`),
+  getDnsCategories: (domains: string[]) =>
+    postJson<Record<string, DnsDomainCategoryDto>>('/dns/categories', { domains }),
   getDnsDomainInfo: (domain: string) =>
     // 204 (no location known) parses as undefined, which React Query rejects as a result
     fetchJson<DnsDomainInfoDto | undefined>(`/dns/domain-info${qs({ domain })}`).then(r => r ?? null),

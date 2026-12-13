@@ -66,7 +66,7 @@ your devices is enough for monitoring.
 - **Problems & alerts** — one list of everything that is wrong, root causes first; alerts by email (SMTP), Telegram and webhooks, with retries and maintenance windows.
 - **Intrusion detection** — JSON-defined rules over connections, DNS, router logs and ARP, overridable at runtime.
 - **Reports, logs and audit** — exportable reports, router logs and an audit trail of who changed what.
-- **Integrations** — UniFi Network Application (devices, clients, networks), Cloudflare and TP-Link Easy Smart switches.
+- **Integrations** — UniFi Network Application (devices, clients, networks) and TP-Link Easy Smart switches.
 - **Security** — OIDC single sign-on with admin and viewer roles, credentials encrypted at rest, TLS certificate pinning for the RouterOS API.
 - **Dual stack** — IPv4 and IPv6 throughout.
 - **Live updates** — the UI updates in real time over Server-Sent Events; light and dark themes; installable as a PWA.

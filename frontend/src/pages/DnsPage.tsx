@@ -5,7 +5,6 @@ import {
   type DnsDomainClientDto,
   type DnsClientDomainDto,
   type DnsScope,
-  type DomainIntelResultDto,
 } from '../api';
 import { Card, StatCard, SkeletonStatRow, SkeletonTable, SearchInput, Pagination, Button, FilterChip, SegmentedControl, LoadError } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
@@ -20,7 +19,7 @@ import { MdiIcon } from '../components/MdiIcon';
 import { DestinationIcon, AsnIcon } from '../components/AppIcons';
 import { ClientIcon } from '../components/ClientIcon';
 import { formatRelative } from '../utils';
-import { getDomainCategory, CATEGORIES } from '../domainCategories';
+import { categorizeDomain, CATEGORIES } from '../domainCategories';
 import { mdiTag, mdiDns } from '@mdi/js';
 import styles from './DnsPage.module.css';
 
@@ -30,8 +29,8 @@ const DOMAINS_PAGE_SIZE = 30;
 const CATEGORY_SAMPLE = 200;
 /** Category chips shown before "More". */
 const VISIBLE_CHIPS = 8;
-/** Domains per Cloudflare bulk lookup (the API's limit). */
-const CF_BATCH = 100;
+/** Most names one /dns/categories request may carry (the backend's limit). */
+const MAX_CATEGORY_DOMAINS = 500;
 
 const SCOPES: { value: DnsScope; label: string }[] = [
   { value: 'internet', label: 'Internet' },
@@ -221,46 +220,32 @@ export function DnsPage() {
     placeholderData: keepPreviousData,
   });
 
-  // Cloudflare categories (enriching the local fallback) for those and the visible page
+  // Categories of the domains shown: the built-in list first, then the category of the application the
+  // traffic signatures name (worked out by MikroNet itself, nothing is looked up outside)
   const categoryDomains = useMemo(
-    () => [...new Set([...(sampleDomains?.items ?? []), ...(topDomains?.items ?? [])].map(d => d.domain))].sort(),
-    [sampleDomains?.items, topDomains?.items],
+    () => [...new Set([...(sampleDomains?.items ?? []), ...(topDomains?.items ?? []), ...(queries?.items ?? [])].map(d => d.domain))]
+      .sort()
+      .slice(0, MAX_CATEGORY_DOMAINS),
+    [sampleDomains?.items, topDomains?.items, queries?.items],
   );
-  const { data: cfCategories } = useQuery({
-    queryKey: ['cf-domain-categories', categoryDomains],
-    queryFn: async () => {
-      const batches: string[][] = [];
-      for (let i = 0; i < categoryDomains.length; i += CF_BATCH) batches.push(categoryDomains.slice(i, i + CF_BATCH));
-      const results = await Promise.all(batches.map(b => api.getDomainCategories(b)));
-      return Object.assign({}, ...results) as Record<string, DomainIntelResultDto>;
-    },
+  const { data: appCategories } = useQuery({
+    queryKey: ['dns-domain-categories', categoryDomains],
+    queryFn: () => api.getDnsCategories(categoryDomains),
     enabled: categoryDomains.length > 0,
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
     placeholderData: keepPreviousData,
   });
-
-  // Resolve category: prefer Cloudflare API result, fall back to local
-  const resolveCategory = useCallback((domain: string): { name: string; color: string } | null => {
-    const cfResult = cfCategories?.[domain.toLowerCase()];
-    // A security verdict outranks what the site is about
-    const risk = cfResult?.riskTypes?.[0];
-    if (risk) return { name: risk.name, color: 'var(--color-error)' };
-    if (cfResult && cfResult.categories.length > 0) {
-      const cat = cfResult.categories[0];
-      // Map Cloudflare category to a local color if available, otherwise use a default
-      const localMatch = Object.values(CATEGORIES).find(c => c.name === cat.name);
-      return { name: cat.name, color: localMatch?.color ?? 'var(--color-primary)' };
-    }
-    // Fall back to local static map
-    const local = getDomainCategory(domain);
-    return local ? { name: local.name, color: local.color } : null;
-  }, [cfCategories]);
-
-  // Category key of each sampled domain, the chips with their domain counts, and the filter's matches
   const categoryKeyOf = useCallback((domain: string): string | null => {
-    const name = resolveCategory(domain)?.name;
-    return name ? Object.entries(CATEGORIES).find(([, v]) => v.name === name)?.[0] ?? null : null;
-  }, [resolveCategory]);
+    // The answer is keyed by each name exactly as it was sent
+    const key = categorizeDomain(domain) ?? appCategories?.[domain]?.category ?? null;
+    return key && CATEGORIES[key] ? key : null;
+  }, [appCategories]);
+  const resolveCategory = useCallback((domain: string) => {
+    const key = categoryKeyOf(domain);
+    return key ? CATEGORIES[key] : null;
+  }, [categoryKeyOf]);
+
+  // The chips with their domain counts, and the filter's matches
   const sampleItems = sampleDomains?.items;
   const categoryCounts = useMemo(() => {
     const counts = new Map<string, number>();

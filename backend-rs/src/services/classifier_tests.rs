@@ -503,6 +503,49 @@ fn every_named_service_has_an_icon_domain() {
     assert!(missing.is_empty(), "missing iconDomains entries for: {}", missing.join(", "));
 }
 
+#[test]
+fn every_named_service_has_a_category() {
+    let root = root();
+    let protocol_labels: HashSet<&str> =
+        root["portRules"]["rules"].as_array().unwrap().iter().map(|r| r["app"].as_str().unwrap()).collect();
+    let mut named: HashSet<&str> = HashSet::new();
+    named.extend(named_keys(&root["domainPatterns"]).map(|(k, _)| k.as_str()));
+    named.extend(named_keys(&root["asDomains"]).map(|(_, v)| v.as_str().unwrap()));
+    named.extend(named_keys(&root["asNameKeywords"]).map(|(_, v)| v.as_str().unwrap()));
+    named.extend(root["rules"].as_array().unwrap().iter().map(|r| r["app"].as_str().unwrap()));
+    let c = Classifier::from_json(EMBEDDED_SIGNATURES).unwrap();
+    let mut missing: Vec<&str> = named.into_iter().filter(|a| !protocol_labels.contains(a) && c.category_of_app(a).is_none()).collect();
+    missing.sort();
+    assert!(missing.is_empty(), "missing appCategories entries for: {}", missing.join(", "));
+    // The keys of CATEGORIES in frontend/src/domainCategories.ts: keep both in sync, the DNS page drops unknown keys
+    const FRONTEND_CATEGORIES: &[&str] = &[
+        "ads", "adult", "business", "education", "entertainment", "gambling", "government", "health", "communication", "jobs",
+        "misc", "questionable", "realestate", "religion", "security_threats", "shopping", "social", "sports", "technology",
+        "travel", "vehicles", "weather", "streaming", "gaming", "social_networks", "search", "messaging", "cdn", "ai", "dns",
+        "email", "news", "iot", "vpn", "music", "cloud", "filehosting",
+    ];
+    for key in root["appCategories"].as_object().unwrap().keys() {
+        assert!(FRONTEND_CATEGORIES.contains(&key.as_str()), "appCategories key {key} is not a category of domainCategories.ts");
+    }
+}
+
+#[test]
+fn a_domain_is_categorized_by_the_application_its_name_belongs_to() {
+    let c = Classifier::from_json(EMBEDDED_SIGNATURES).unwrap();
+    let cases = [
+        ("ipv4-c001.fra001.ix.nflxvideo.net", Some(("Netflix", "streaming"))),
+        ("chat.teamspeak.com", Some(("TeamSpeak", "messaging"))),
+        ("registry.npmjs.org", Some(("npm", "technology"))),
+        ("unknown.example", None),
+        // A name only a port rule could claim is no evidence of an application
+        ("", None),
+    ];
+    for (domain, expected) in cases {
+        let got = c.categorize_domain(domain);
+        assert_eq!(got.as_ref().map(|(a, k)| (a.as_str(), k.as_str())), expected, "{domain}");
+    }
+}
+
 // ── Throughput: the classifier runs for every connection of every poll cycle ──
 
 const HOSTS: [&str; 8] = [

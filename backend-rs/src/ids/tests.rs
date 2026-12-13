@@ -11,7 +11,7 @@ use super::analyzers::*;
 use super::models::*;
 use super::rules::*;
 use super::threat_intel::{NoThreatIntel, ThreatLookup, contains_domain_or_parent};
-use super::{evaluate_connection_rules, risk_of};
+use super::evaluate_connection_rules;
 use crate::models::{IdsSuppression, Ts};
 use crate::polling::dto::ActiveConnectionDto;
 use crate::polling::routeros_client::Row;
@@ -161,7 +161,7 @@ fn default_rules_cover_every_rule_the_code_raises() {
     let set = defaults();
     let ids = [
         PORT_SCAN, HOST_SWEEP, UNANSWERED, CONNECTION_FLOOD, DNS_BYPASS, DNS_OVER_HTTPS, RISKY_PORT, LARGE_UPLOAD, UNCLASSIFIED,
-        THREAT_INTEL, TOR, OUTBOUND_SMTP, MINING, LATERAL_MOVEMENT, LONG_LIVED, DNS_THREAT, DNS_CATEGORY, DNS_TUNNEL, DGA,
+        THREAT_INTEL, TOR, OUTBOUND_SMTP, MINING, LATERAL_MOVEMENT, LONG_LIVED, DNS_THREAT, DNS_TUNNEL, DGA,
         LOGIN_FAILURE, ROUTER_LOGIN, CONFIG_CHANGE, FIREWALL_LOG, ADDRESS_LIST, ARP_CONFLICT, ARP_MULTI_IP, ROUTER_HARDENING,
     ];
     for id in ids.into_iter().chain(["vpn-tunnel", "remote-desktop", "port-forward"]) {
@@ -1065,19 +1065,8 @@ fn port_spec_is_normalized() {
 }
 
 #[test]
-fn risk_of_cloudflare_categories_and_risk_types() {
-    let set = defaults();
-    let p = set.params(rule_ids::DNS_CATEGORY);
-    let cases = [
-        (r#"[{"id":80,"name":"Malware"}]"#, Some(CRITICAL)),
-        (r#"[{"id":1,"name":"Technology"},{"id":2,"name":"Cryptomining"}]"#, Some(WARNING)),
-        (r#"[{"id":1,"name":"Technology"}]"#, None),
-        (r#"[{"id":117,"name":"Command and Control & Botnet","super_category_id":21}]"#, Some(CRITICAL)),
-        (r#"[{"id":176,"name":"DNS Tunneling"}]"#, Some(WARNING)),
-        ("", None),
-        ("{}", None),
-    ];
-    for (json, expected) in cases {
-        assert_eq!(risk_of(json, p).0, expected, "{json}");
-    }
+fn a_rules_file_that_still_customizes_the_retired_cloudflare_rule_loads() {
+    let set = with_override(r#"{"rules":[{"id":"dns-category","enabled":false,"params":{"fetchPerScan":0}}]}"#).unwrap();
+    assert!(set.find("dns-category").is_none());
+    assert!(set.find(rule_ids::DNS_THREAT).is_some());
 }

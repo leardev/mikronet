@@ -34,7 +34,6 @@ pub mod icons;
 pub mod ids;
 pub mod insights;
 pub mod dns;
-pub mod cloudflare;
 
 /// JSON body; malformed bodies become 400 validation problems like [ApiController] does.
 pub struct Body<T>(pub T);
@@ -131,7 +130,6 @@ pub fn router(ctx: AppCtx) -> axum::Router<AppCtx> {
         .merge(events::routes())
         .merge(maintenance::routes())
         .merge(traffic::routes())
-        .merge(cloudflare::routes())
         .merge(dns::routes())
         .merge(icons::routes())
         .merge(ids::routes())

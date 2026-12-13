@@ -52,7 +52,7 @@ reviewers, and the **only one who runs the test suites**.
      mobile; use the fixtures in `e2e/tests/fixtures.ts` (roles, auth headers).
    - Bug fix → a regression test that fails without the fix.
 4. **Edge cases** — list the ones the change must handle and check the code or tests for each: empty
-   data, huge data, IPv6, offline/unreachable device, slow or failing upstream (UniFi, Cloudflare),
+   data, huge data, IPv6, offline/unreachable device, slow or failing upstream (UniFi, threat feeds),
    concurrent live updates, viewer role, time zones/DST, retention boundaries, first run with an empty
    database.
 

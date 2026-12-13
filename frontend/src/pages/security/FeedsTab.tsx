@@ -170,7 +170,7 @@ export function FeedsTab({ isAdmin }: { isAdmin: boolean }) {
       <Card title="What Feeds the IDS">
         <ul className={styles.sourceList}>
           <li><strong>Connection table</strong> — every poll, the router's full conntrack table: scans, sweeps, threat-intel and Tor peers, risky services, DNS bypass, lateral movement, mining pools, SMTP, bulk uploads.</li>
-          <li><strong>DNS log</strong> — blocklisted domains, tunnelling, DGA-style lookups and Cloudflare high-risk categories. Needs <span className="mono">/system logging add topics=dns action=remote</span> pointed at MikroNet.</li>
+          <li><strong>DNS log</strong> — blocklisted domains, tunnelling and DGA-style lookups. Needs <span className="mono">/system logging add topics=dns action=remote</span> pointed at MikroNet.</li>
           <li><strong>Router log</strong> — login failures and brute force, logins from the internet, configuration changes, and every firewall rule with <span className="mono">log=yes</span> (the log prefix becomes the incident name).</li>
           <li><strong>ARP table</strong> — an IP moving to another MAC while the old one is still present, and one MAC answering for many IPs.</li>
         </ul>

@@ -79,7 +79,6 @@ struct TunnelState {
 struct DnsInner {
     tunnel: HashMap<(String, String), TunnelState>,
     dga: HashMap<String, (Ts, HashSet<String>)>,
-    recent: HashMap<String, (Ts, Vec<String>)>,
 }
 
 #[derive(Default)]
@@ -146,13 +145,6 @@ impl DnsAnalyzer {
         }
         let bd = base_domain(&domain);
         let mut g = self.inner.lock();
-        if g.recent.len() < MAX_TRACKED_KEYS || g.recent.contains_key(&domain) {
-            let e = g.recent.entry(domain.clone()).or_insert_with(|| (now, vec![]));
-            if e.1.len() < 5 && !e.1.iter().any(|c| c.eq_ignore_ascii_case(client_ip)) {
-                e.1.push(client_ip.to_string());
-            }
-            e.0 = now;
-        }
         let sub_len = domain.len().saturating_sub(bd.len() + 1);
         if domain.len() > bd.len() && sub_len as i64 >= tunnel.int("minLabelLength", 10) && !tunnel.set_contains("allowlist", &bd) {
             let key = (client_ip.to_lowercase(), bd.clone());
@@ -225,11 +217,6 @@ impl DnsAnalyzer {
             }
         }
         out
-    }
-
-    pub fn drain_recent(&self) -> Vec<(String, Vec<String>)> {
-        let mut g = self.inner.lock();
-        g.recent.drain().map(|(k, (_, c))| (k, c)).collect()
     }
 
     pub fn prune(&self, set: &IdsRuleSet, now: Ts) {

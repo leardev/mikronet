@@ -83,6 +83,8 @@ Notes:
 - Mark ports that everything uses (`80`, `443`, `8080`) with `"generic": true` so ASN and host name
   evidence can override them, and never claim a shared port for a single product.
 - Add an `iconDomains` entry for every new application name so the UI can show its favicon.
+- Add every new application name to `appCategories` under its content category (the keys of the
+  frontend's `domainCategories.ts`); the DNS page shows it for the application's domains.
 - Rebuild the backend (`docker compose up -d --build backend`): the file is embedded at compile time.
 
 ## 3. Add a regression test

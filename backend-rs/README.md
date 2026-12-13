@@ -130,7 +130,7 @@ databases, key rings and API clients carried over from it.
 - **Data Protection**: AES-256-CBC + HMAC-SHA256 with the SP800-108 KDF and the purpose chain
   `MikrotikNetwork` → `MikrotikNetwork.Credentials.v1`, so passwords encrypted by the .NET backend
   still decrypt.
-- **Stricter than .NET**: viewers only read; the Cloudflare endpoints and live updates need a signed-in user,
+- **Stricter than .NET**: viewers only read; live updates need a signed-in user,
   and no route takes a token from the URL; OIDC needs a client id, which is the expected audience; in bootstrap
   mode, browser requests from other websites get no role (allow origins with `CORS_ORIGIN`);
   `GET /unifi/sites` no longer takes a key in the URL (use `POST`).

@@ -4519,5 +4519,31 @@
     "goodwe": "goodwe.com",
     "unifi": "ui.com",
     "mikrotik swos": "mikrotik.com"
+  },
+  "_appCategories": "Content category of each application, by the category keys of the frontend's domainCategories.ts. The DNS page shows it for domains the built-in category list doesn't know. Every application needs one (a test checks).",
+  "appCategories": {
+    "streaming": ["Amazon Prime Video", "Apple TV+", "ARD Mediathek", "BIGO Live", "Crunchyroll", "DAZN", "Disney+", "HBO Max", "Hulu", "Jellyfin / Emby", "Joyn", "MagentaTV", "Netflix", "Paramount+", "Peacock", "Plex", "RNDFNK", "Roku", "Rumble", "Twitch", "Vimeo", "WOW / Sky", "YouTube", "ZDF Mediathek"],
+    "music": ["Apple Music", "Deezer", "Internet Radio", "SoundCloud", "Spotify", "Tidal"],
+    "entertainment": ["Audible"],
+    "gaming": ["Amazon Luna", "Battle.net", "Bethesda", "EA / Origin", "Epic Games", "Faceit", "Genshin / HoYoverse", "GOG", "GTA V", "Meta Quest", "Minecraft", "Nintendo", "PlayStation", "Riot Games", "Roblox", "Rockstar Games", "Steam", "Supercell", "Ubisoft", "Wargaming", "Xbox Live"],
+    "social_networks": ["Bluesky", "Facebook / Meta", "Instagram", "LinkedIn", "Mastodon", "Pinterest", "Reddit", "Snapchat", "Threads", "TikTok", "X / Twitter"],
+    "messaging": ["Discord", "KakaoTalk", "LINE", "Matrix / Element", "Messenger", "Signal", "Skype", "TeamSpeak", "Telegram", "Viber", "WeChat", "WhatsApp"],
+    "communication": ["3CX Phone System", "Easybell VoIP", "Google Meet", "GoToMeeting", "Jitsi", "Microsoft Teams", "Slack", "Webex", "Wi-Fi Calling", "Zoom"],
+    "email": ["Apple Mail", "Gmail", "GMX", "Mailchimp", "Mailgun", "Outlook", "Proton Mail", "SendGrid", "Tutanota", "WEB.DE"],
+    "ai": ["Anthropic / Claude", "Cohere", "DeepSeek", "ElevenLabs", "Google Gemini", "Groq", "Hugging Face", "Microsoft Copilot", "Midjourney", "Mistral AI", "OpenAI / ChatGPT", "Perplexity", "Stability AI", "xAI / Grok"],
+    "search": ["Bing", "DuckDuckGo", "Google Search"],
+    "dns": ["AdGuard", "Cisco Umbrella / OpenDNS", "Google DNS", "NextDNS", "Quad9 DNS"],
+    "vpn": ["Cloudflare WARP", "ExpressVPN", "iCloud Private Relay", "MASQUE Proxy (Fastly)", "Mullvad VPN", "NordVPN", "ProtonVPN", "Surfshark", "Tailscale", "Tor Network", "ZeroTier"],
+    "cdn": ["Akamai CDN", "Bunny CDN", "CDN77", "cdnjs", "Cloudflare", "Cloudinary", "Edgecast CDN", "Fastly CDN", "Gcore CDN", "Google Fonts", "imgix", "jsDelivr", "Limelight CDN", "StackPath CDN", "unpkg"],
+    "cloud": ["1&1 / IONOS", "Alibaba Cloud", "Amazon / AWS", "Cloudflare Pages / Workers", "Contabo", "DataPacket", "DigitalOcean", "Firebase", "Fly.io", "Heroku", "Hetzner", "Leaseweb", "Linode / Akamai", "M247", "Microsoft / Azure", "netcup", "Netlify", "Oracle Cloud", "OVHcloud", "Scaleway", "Supabase", "Tencent Cloud", "Vercel", "Vultr"],
+    "filehosting": ["BitTorrent", "Box", "Dropbox", "Google Drive", "iCloud", "Nextcloud", "OneDrive / SharePoint", "Syncthing"],
+    "iot": ["Alexa", "AVM / FRITZ!Box", "Chromecast", "Home Assistant", "Home Connect", "Netatmo", "Philips Hue", "Ring", "Shelly", "Sonos", "Synology Surveillance Station", "Tado", "Tuya Smart"],
+    "ads": ["Adjust", "Amazon Ads", "AppLovin", "Criteo", "Google Ads / Analytics", "Xandr (Microsoft Advertising)"],
+    "shopping": ["AliExpress", "Amazon", "App Store", "eBay", "IKEA", "Kleinanzeigen", "Lidl", "Lieferando", "MediaMarkt / Saturn", "Otto", "Shein", "Shopify", "Temu", "Zalando"],
+    "business": ["Binance", "Coinbase", "Deutsche Telekom", "DHL", "FinTS / HBCI Banking", "HubSpot", "Klarna", "Kraken", "PayPal", "Revolut", "Stripe", "Telefónica / O2", "Trade Republic", "Vodafone"],
+    "news": ["BBC", "Golem", "Heise", "Reuters", "Spiegel", "The New York Times"],
+    "travel": ["Airbnb", "Apple Maps", "Booking.com", "Flightradar24", "Google Earth", "Google Maps", "Life360", "Mapbox", "Uber"],
+    "education": ["Internet Archive", "Wikipedia"],
+    "technology": ["Algolia", "Alpine Linux", "AnyDesk", "Apple", "Apple Push Notifications", "Apple Updates", "Arch Linux", "Asana", "Atlassian", "Automattic / WordPress", "Canva", "Certificate Validation", "CheckMK", "CheckMK Agent", "Cloudflare Speed Test", "crates.io", "Datadog", "Debian", "Docker Hub", "Elastic", "Fedora / Red Hat", "Figma", "Firebase Cloud Messaging", "Flathub", "GitHub", "GitLab", "Godot Engine", "Google", "Google APIs", "Google Play", "Google Update", "Grafana", "Grafana Cloud", "Gravatar", "Homebrew", "Huawei", "IPify", "JetBrains", "Let's Encrypt", "Maven Central", "Microsoft 365", "MikroTik", "Mozilla / Firefox", "New Relic", "Notion", "npm", "NuGet", "NVIDIA", "OnePlus", "OPPO", "PagerDuty", "Proxmox", "PyPI", "QNAP", "RoboForm", "RubyGems", "RustDesk", "Samsung", "Sentry", "Speedtest.net", "Splunk", "Stack Exchange", "Stack Overflow", "Synology", "TeamViewer", "Trello", "Ubiquiti Cloud", "Ubuntu / Canonical", "UniFi", "Unity", "Unreal Engine", "Visual Studio Code", "Vivo", "Windows Update", "Xiaomi", "Zabbix"]
   }
 }

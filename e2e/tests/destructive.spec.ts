@@ -42,31 +42,6 @@ test('traffic: DNS enrichment switches off and on', async ({ page }) => {
   await expect(toggle).toBeChecked({ checked: initial });
 });
 
-test('traffic: Cloudflare configuration saves, edits, clears its cache and is removed', async ({ page }) => {
-  await openSettingsTab(page, 'Traffic');
-  await page.getByLabel('Account ID').fill('e2e-account');
-  await page.getByLabel('API Token').fill('e2e-token');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.locator('main')).toContainText('Account ID:');
-  await expect(page.locator('main')).toContainText('e2e-account');
-
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
-  await expect(page.getByLabel('Account ID')).toHaveValue('e2e-account');
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-
-  const clear = apiRequest(page, '/api/v1/cloudflare/cache', 'DELETE');
-  await page.getByRole('button', { name: 'Clear Cache' }).click();
-  await clear;
-  await page.getByRole('button', { name: 'Remove', exact: true }).click();
-  const confirm = dialog(page, 'Remove Cloudflare?');
-  await confirm.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.locator('main')).toContainText('e2e-account');
-  await page.getByRole('button', { name: 'Remove', exact: true }).click();
-  await confirm.getByRole('button', { name: 'Remove Cloudflare' }).click();
-  await expect(page.getByLabel('Account ID')).toBeVisible();
-  await expect(page.getByLabel('Account ID')).toHaveValue('');
-});
-
 test('devices: add, edit and delete a RouterOS device', async ({ page }) => {
   await navigateTo(page, '/devices');
   const name = unique('e2e router');

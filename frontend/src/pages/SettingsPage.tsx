@@ -1,11 +1,11 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError, errorMessage, type DataPurgeResultDto, type OidcConfigUpdateDto, type CloudflareConfigUpsertDto } from '../api';
+import { api, ApiError, errorMessage, type DataPurgeResultDto, type OidcConfigUpdateDto } from '../api';
 
-import { Card, Button, Input, SkeletonChart, NumberStepper, Tabs, Toggle, ConfirmModal, LoadError, Notice } from '../components/ui';
+import { Card, Button, Input, SkeletonChart, NumberStepper, Tabs, Toggle, LoadError, Notice } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { PageHeader } from '../components/PageHeader';
-import { mdiRefresh, mdiDelete, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiPencil, mdiCloudSearch, mdiPuzzleOutline, mdiCog } from '@mdi/js';
+import { mdiRefresh, mdiDelete, mdiPulse, mdiDatabase, mdiAlertOutline, mdiRotateLeft, mdiAccountMultiple, mdiPuzzleOutline, mdiCog } from '@mdi/js';
 import { useUrlState } from '../hooks/useUrlState';
 import { useAuth } from '../hooks/useAuth';
 import { useModules, MODULES } from '../hooks/useModules';
@@ -18,7 +18,6 @@ import { Navigate, useSearchParams } from 'react-router';
 import { SETTINGS_TABS, type SettingsTab } from '../settingsTabs';
 import styles from './SettingsPage.module.css';
 import { DocsLink } from '../components/DocsLink';
-import { formatClock } from '../utils';
 
 export function SettingsPage() {
   const [tab, setTab] = useUrlState<SettingsTab>('tab', 'general');
@@ -180,7 +179,6 @@ function TrafficSettingsTab() {
       </Card>
 
       <LocalDomainsSection />
-      <CloudflareConfigSection />
     </>
   );
 }
@@ -229,175 +227,6 @@ function LocalDomainsSection() {
           Save local domains
         </Button>
       </div>
-    </Card>
-  );
-}
-
-function CloudflareConfigSection() {
-  const queryClient = useQueryClient();
-  const toast = useToast();
-  // Refetched so a pause that starts or ends while the page is open shows up
-  const { data: cfConfig, error: cfError, refetch: refetchConfig } = useQuery({ queryKey: ['cloudflare-config'], queryFn: api.getCloudflareConfig, refetchInterval: 60_000 });
-  const { data: cacheStats } = useQuery({ queryKey: ['cloudflare-cache-stats'], queryFn: api.getCloudflareCacheStats, enabled: !!cfConfig?.configured });
-
-  const [accountId, setAccountId] = useState('');
-  const [apiToken, setApiToken] = useState('');
-  const [editing, setEditing] = useState(false);
-  const [testResult, setTestResult] = useState<{ success: boolean; error?: string } | null>(null);
-  const [testing, setTesting] = useState(false);
-  const [removing, setRemoving] = useState(false);
-
-  const saveMut = useMutation({
-    mutationFn: (dto: CloudflareConfigUpsertDto) => api.upsertCloudflareConfig(dto),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['cloudflare-config'] });
-      queryClient.invalidateQueries({ queryKey: ['cloudflare-cache-stats'] });
-      setEditing(false);
-      setApiToken('');
-    },
-    onError: (e) => toast.error(errorMessage(e)),
-  });
-
-  const deleteMut = useMutation({
-    mutationFn: () => api.deleteCloudflareConfig(),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['cloudflare-config'] });
-      queryClient.invalidateQueries({ queryKey: ['cloudflare-cache-stats'] });
-      setAccountId('');
-      setApiToken('');
-      setRemoving(false);
-    },
-  });
-
-  const clearCacheMut = useMutation({
-    mutationFn: () => api.clearCloudflareCache(),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['cloudflare-cache-stats'] }),
-    onError: (e) => toast.error(errorMessage(e)),
-  });
-
-  const handleTest = async () => {
-    if (!accountId.trim() || !apiToken.trim()) return;
-    setTesting(true);
-    setTestResult(null);
-    try {
-      const res = await api.testCloudflareConfig({ accountId: accountId.trim(), apiToken: apiToken.trim() });
-      setTestResult(res);
-    } catch (e) {
-      setTestResult({ success: false, error: errorMessage(e) });
-    } finally {
-      setTesting(false);
-    }
-  };
-
-  const paused = cfConfig?.enabled && !!cfConfig.lookupsPausedReason;
-
-  const handleSave = () => {
-    if (!accountId.trim() || !apiToken.trim()) return;
-    saveMut.mutate({ accountId: accountId.trim(), apiToken: apiToken.trim(), enabled: true });
-  };
-
-  return (
-    <Card title="Cloudflare Domain Intelligence" actions={<DocsLink page="settings.md#cloudflare-domain-categorization" topic="Cloudflare domain categorization" />}>
-      <div className={styles.settingsList}>
-        <div className={styles.settingItem}>
-          <div className={styles.settingInfo}>
-            <div className={styles.settingHeader}>
-              <MdiIcon path={mdiCloudSearch} size={15} className={styles.settingIcon} />
-              <span className={styles.settingLabel}>Domain Categorization</span>
-              {cfConfig?.configured && (
-                <span className={`${styles.settingStatus} ${!cfConfig.enabled ? styles.disabled : paused ? styles.paused : styles.enabled}`}>
-                  {!cfConfig.enabled ? 'Disabled' : paused ? 'Paused' : 'Active'}
-                </span>
-              )}
-            </div>
-            <p className={styles.settingDesc}>
-              Use the Cloudflare Intel API to categorize DNS queries by content type (e.g. Social Media, Streaming, Adult Content).
-              Requires a Cloudflare account with Intel API access. Results are cached for 7 days.
-              A local fallback database is used when the API is unavailable.
-            </p>
-          </div>
-        </div>
-
-        {paused && (
-          <Notice tone="warning" title="Cloudflare is refusing lookups">
-            {cfConfig?.lookupsPausedReason} MikroNet tries again
-            {cfConfig?.lookupsPausedUntil ? ` at ${formatClock(cfConfig.lookupsPausedUntil, 48)}` : ' later'} or when you save a
-            new API token. Until then, domains are categorized with the built-in list.
-          </Notice>
-        )}
-        {cfError && !cfConfig ? (
-          <LoadError what="the Cloudflare settings" error={cfError} onRetry={() => void refetchConfig()} />
-        ) : cfConfig?.configured && !editing ? (
-          <div className={styles.cfConfigured}>
-            <div className={styles.cfRow}>
-              <span className={styles.cfLabel}>Account ID:</span>
-              <code className={styles.cfValue}>{cfConfig.accountId}</code>
-            </div>
-            {cacheStats && (
-              <div className={styles.cfRow}>
-                <span className={styles.cfLabel}>Cached domains:</span>
-                <span className={styles.cfValue}>{cacheStats.valid} valid, {cacheStats.expired} expired</span>
-              </div>
-            )}
-            <div className={styles.cfActions}>
-              <Button size="small" variant="secondary" onClick={() => { setAccountId(cfConfig.accountId ?? ''); setApiToken(''); setEditing(true); }}>
-                <MdiIcon path={mdiPencil} size={13} /> Edit
-              </Button>
-              <Button size="small" variant="secondary" onClick={() => clearCacheMut.mutate()} disabled={clearCacheMut.isPending}>
-                <MdiIcon path={mdiRotateLeft} size={13} /> Clear Cache
-              </Button>
-              <Button size="small" variant="danger" onClick={() => { deleteMut.reset(); setRemoving(true); }}>
-                <MdiIcon path={mdiDelete} size={13} /> Remove
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className={styles.cfForm}>
-            <Input
-              label="Account ID"
-              placeholder="e.g. a1b2c3d4e5f6..."
-              value={accountId}
-              onChange={e => setAccountId(e.target.value)}
-            />
-            <Input
-              label="API Token"
-              placeholder="Bearer token with Intel Read permission"
-              type="password"
-              value={apiToken}
-              onChange={e => setApiToken(e.target.value)}
-            />
-            {testResult !== null && (
-              <div className={testResult.success ? styles.testSuccess : styles.testFail} role={testResult.success ? 'status' : 'alert'}>
-                {testResult.success ? '✓ Connection successful' : `✗ Connection failed. ${testResult.error ?? 'Check the account ID and API token.'}`}
-              </div>
-            )}
-            <div className={styles.cfActions}>
-              <Button size="small" variant="secondary" onClick={handleTest} disabled={testing || !accountId || !apiToken}>
-                {testing ? 'Testing…' : 'Test Connection'}
-              </Button>
-              <Button size="small" variant="primary" onClick={handleSave} disabled={saveMut.isPending || !accountId || !apiToken}>
-                {saveMut.isPending ? 'Saving…' : 'Save'}
-              </Button>
-              {editing && (
-                <Button size="small" variant="secondary" onClick={() => setEditing(false)}>Cancel</Button>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-      <ConfirmModal
-        open={removing}
-        title="Remove Cloudflare?"
-        confirmLabel="Remove Cloudflare"
-        pendingLabel="Removing…"
-        pending={deleteMut.isPending}
-        error={deleteMut.isError ? `Couldn't remove it: ${errorMessage(deleteMut.error)}` : undefined}
-        onConfirm={() => deleteMut.mutate()}
-        onClose={() => setRemoving(false)}
-      >
-        MikroNet deletes the API token and the cached categories, and categorizes domains with its built-in list only.
-        To use Cloudflare again, you need the API token.
-      </ConfirmModal>
     </Card>
   );
 }

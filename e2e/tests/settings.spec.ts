@@ -340,20 +340,6 @@ test('traffic: local domains validate, save and clear', async ({ page }) => {
   await expect(field).toHaveValue('');
 });
 
-test('traffic: Cloudflare form validates and tests the connection', async ({ page }) => {
-  await openSettingsTab(page, 'Traffic');
-  const test_ = page.getByRole('button', { name: 'Test Connection' });
-  const save = page.getByRole('button', { name: 'Save', exact: true });
-  await expect(test_).toBeDisabled();
-  await expect(save).toBeDisabled();
-  await page.getByLabel('Account ID').fill('e2e-account');
-  await page.getByLabel('API Token').fill('e2e-token');
-  await expect(save).toBeEnabled();
-  await test_.click();
-  // No internet in the e2e stack, so the check fails
-  await expect(page.locator('main')).toContainText('Connection failed');
-});
-
 test('retention: steppers save, confirmations cancel', async ({ page }) => {
   await openSettingsTab(page, 'Data Retention');
   const input = page.getByRole('spinbutton', { name: 'Router Logs' });

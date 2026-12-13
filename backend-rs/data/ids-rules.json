@@ -356,21 +356,6 @@
       "params": { "ignoreSuffixes": "@localDnsSuffixes" }
     },
     {
-      "id": "dns-category",
-      "title": "High-risk domain category",
-      "source": "DNS",
-      "description": "Cloudflare categorises a looked-up domain as malware, phishing, C2 or similar. Needs the Cloudflare integration; up to fetchPerScan unknown domains are looked up per scan.",
-      "severity": "warning",
-      "detector": true,
-      "params": {
-        "critical": ["malware", "phishing", "command and control", "botnet", "spyware"],
-        "warning": ["cryptomining", "dga", "spam", "unwanted", "dns tunneling", "brand embedding"],
-        "scanIntervalMinutes": 5,
-        "fetchPerScan": 10,
-        "ignoreSuffixes": "@localDnsSuffixes"
-      }
-    },
-    {
       "id": "dns-tunnel",
       "title": "Possible DNS tunnelling",
       "source": "DNS",

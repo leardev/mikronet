@@ -31,7 +31,7 @@ data — never commit it.
 - `src/api/<area>.rs` — HTTP handlers and route registration per area; `src/api/dto.rs` DTOs;
   `src/api/query.rs` shared `Window` (`?hours`/`from`/`to`, clamped) and `Paging` extractors — use them
   instead of parsing these by hand.
-- `src/services/` — logic (classifier, alerts, reports, settings, geoip, cloudflare, unifi_api,
+- `src/services/` — logic (classifier, alerts, reports, settings, geoip, unifi_api,
   dataprotection, demo_seed …). `src/polling/` — RouterOS/SwOS/TP-Link pollers. `src/ids/` — intrusion
   detection. `src/auth.rs` — JWT (OIDC via JWKS, or the `TEST_JWT_KEY` HS256 test issuer).
 - `src/error.rs` — `ApiError`, rendered as RFC 7807 problem details.
@@ -57,7 +57,7 @@ data — never commit it.
   `20261211000000_Initial` is the full initial schema. Never edit a released migration.
 - **IPv4 + IPv6** everywhere: parse with `str::parse::<IpAddr>()`, query `/ip/...` and `/ipv6/...` with
   graceful fallback, `varchar(45)` columns.
-- **Secrets**: device/UniFi/Cloudflare credentials are encrypted with `services::dataprotection` before
+- **Secrets**: device/UniFi credentials are encrypted with `services::dataprotection` before
   storage and never returned by the API or written to logs.
 - **Errors**: no `unwrap()`/`expect()` on device, network or DB data; propagate with `?` and context.
 - Keep `cargo clippy --all-targets` clean.
