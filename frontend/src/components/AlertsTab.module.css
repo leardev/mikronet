@@ -116,7 +116,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
   padding: 12px 16px;
+  border: none;
+  font: inherit;
+  color: var(--text-secondary);
+  text-align: left;
   background: var(--bg-surface);
   cursor: pointer;
   user-select: none;
@@ -125,6 +131,12 @@
 
 .channelHeader:hover {
   background: var(--bg-hover);
+}
+
+/* Inside: the section clips what overflows it */
+.channelHeader:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
 }
 
 .channelTitle {

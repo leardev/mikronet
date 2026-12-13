@@ -14,6 +14,7 @@ use sqlx::PgPool;
 use crate::hub::Hub;
 use crate::ids::models::severity_name;
 use crate::models::{ALERT_EVENT_TYPES, AlertRule, Ts};
+use crate::services::dataprotection::CredentialProtection;
 
 #[derive(Debug, Clone)]
 pub struct AlertEvent {
@@ -63,6 +64,7 @@ pub struct AlertService {
     db: PgPool,
     http: reqwest::Client,
     hub: Hub,
+    creds: Arc<CredentialProtection>,
     queue: Mutex<Vec<AlertEvent>>,
     cooldowns: DashMap<String, Ts>,
     /// Channels that just failed, and when to try them again.
@@ -146,21 +148,81 @@ impl PendingNotification {
     }
 }
 
-pub async fn alert_settings(db: &PgPool) -> anyhow::Result<HashMap<String, String>> {
-    crate::services::settings::with_prefix(db, "alert.").await
+/// Alert settings that hold a password, a token or a URL with a secret in it: encrypted in the database,
+/// masked in the settings API and left out of exports without sign-in.
+pub fn is_secret_key(k: &str) -> bool {
+    k.starts_with("alert.") && (k.contains("password") || k.contains("token") || k.contains("Token") || k == "alert.webhook.url")
+}
+
+const SEALED_PREFIX: &str = "enc:";
+
+/// A setting's value as it is stored: secrets encrypted, others (and empty ones) as they are.
+pub fn seal_setting(creds: &CredentialProtection, key: &str, value: &str) -> anyhow::Result<String> {
+    if !is_secret_key(key) || value.is_empty() {
+        return Ok(value.to_string());
+    }
+    let sealed = creds.protect(value);
+    anyhow::ensure!(!sealed.is_empty(), "{key} could not be encrypted");
+    Ok(format!("{SEALED_PREFIX}{sealed}"))
+}
+
+/// The value of a stored setting. Secrets saved before they were encrypted are returned as they are; one that
+/// can't be decrypted (a lost key ring) counts as empty.
+pub fn open_setting(creds: &CredentialProtection, key: &str, stored: String) -> String {
+    match stored.strip_prefix(SEALED_PREFIX) {
+        Some(sealed) if is_secret_key(key) => creds.unprotect(sealed),
+        _ => stored,
+    }
+}
+
+/// Encrypts the secrets that earlier versions stored in plain text.
+pub async fn seal_stored_secrets(db: &PgPool, creds: &CredentialProtection) -> anyhow::Result<usize> {
+    let mut n = 0;
+    for (k, v) in crate::services::settings::with_prefix(db, "alert.").await? {
+        if is_secret_key(&k) && !v.is_empty() && !v.starts_with(SEALED_PREFIX) {
+            crate::services::settings::upsert(db, &k, &seal_setting(creds, &k, &v)?).await?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+pub async fn alert_settings(db: &PgPool, creds: &CredentialProtection) -> anyhow::Result<HashMap<String, String>> {
+    let stored = crate::services::settings::with_prefix(db, "alert.").await?;
+    Ok(stored.into_iter().map(|(k, v)| (k.clone(), open_setting(creds, &k, v))).collect())
+}
+
+/// Whether going from the settings `old` to `new` would send the stored SMTP password somewhere it wasn't
+/// entered for: to another server, or unencrypted. Without encryption nothing proves that the server is the
+/// same one, so another port counts as another server then.
+pub fn moves_smtp_password(old: &HashMap<String, String>, new: &HashMap<String, String>) -> bool {
+    let get = |s: &HashMap<String, String>, k: &str| s.get(k).map(|v| v.trim().to_ascii_lowercase()).unwrap_or_default();
+    let plain_port = |s: &HashMap<String, String>| match smtp_connection(s) {
+        Ok((SmtpEncryption::None, port)) => Some(port),
+        _ => None,
+    };
+    !get(old, "alert.smtp.password").is_empty()
+        && (get(old, "alert.smtp.host") != get(new, "alert.smtp.host") || plain_port(new).is_some_and(|p| plain_port(old) != Some(p)))
 }
 
 impl AlertService {
-    pub fn new(db: PgPool, http: reqwest::Client, hub: Hub) -> Arc<Self> {
-        Self::with_telegram_api(db, http, hub, "https://api.telegram.org")
+    pub fn new(db: PgPool, http: reqwest::Client, hub: Hub, creds: Arc<CredentialProtection>) -> Arc<Self> {
+        Self::with_telegram_api(db, http, hub, creds, "https://api.telegram.org")
     }
 
     /// Like [`AlertService::new`], sending Telegram messages to another Bot API base URL.
-    pub fn with_telegram_api(db: PgPool, http: reqwest::Client, hub: Hub, telegram_api: impl Into<String>) -> Arc<Self> {
+    pub fn with_telegram_api(
+        db: PgPool,
+        http: reqwest::Client,
+        hub: Hub,
+        creds: Arc<CredentialProtection>,
+        telegram_api: impl Into<String>,
+    ) -> Arc<Self> {
         Arc::new(AlertService {
             db,
             http,
             hub,
+            creds,
             queue: Mutex::new(vec![]),
             cooldowns: DashMap::new(),
             paused: DashMap::new(),
@@ -193,7 +255,7 @@ impl AlertService {
     }
 
     pub async fn send_test(&self, channel: &str) -> anyhow::Result<()> {
-        let settings = alert_settings(&self.db).await?;
+        let settings = alert_settings(&self.db, &self.creds).await?;
         let evt = AlertEvent {
             event_type: "DeviceOnline",
             message: format!("Test alert from MikroNet at {}", Utc::now().format("%Y-%m-%d %H:%M:%SZ")),
@@ -300,7 +362,7 @@ impl AlertService {
         if due.is_empty() {
             return Ok(());
         }
-        let settings = alert_settings(&self.db).await?;
+        let settings = alert_settings(&self.db, &self.creds).await?;
         let mut channels: HashMap<&str, Vec<&PendingNotification>> = HashMap::new();
         for n in &due {
             channels.entry(n.channel.as_str()).or_default().push(n);

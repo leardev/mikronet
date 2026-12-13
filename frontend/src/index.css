@@ -33,6 +33,12 @@
   --color-error-subtle: rgba(239, 68, 68, 0.12);
   --color-info: #06b6d4;
 
+  /* DNS record types (text) */
+  --dns-a: #38bdf8;
+  --dns-aaaa: #f472b6;
+  --dns-mx: #f59e0b;
+  --dns-txt: #34d399;
+
   /* Text */
   --text-primary: #eef0f4;
   --text-secondary: #9aa3b2;
@@ -108,6 +114,11 @@
   --color-error: #dc2626;
   --color-error-subtle: rgba(220, 38, 38, 0.08);
   --color-info: #0891b2;
+
+  --dns-a: #0369a1;
+  --dns-aaaa: #be185d;
+  --dns-mx: #b45309;
+  --dns-txt: #047857;
 
   --text-primary: #0f172a;
   --text-secondary: #556070;

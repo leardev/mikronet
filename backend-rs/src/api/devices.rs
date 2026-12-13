@@ -20,7 +20,7 @@ use crate::error::{ApiError, ApiResult, created, no_content, ok};
 use crate::models::{DEVICE_COLUMNS, Device, DeviceType, UnifiDevice};
 use crate::polling::routeros_client::RouterOsClient;
 use crate::polling::routeros_tls::{
-    CertificateChanged, TlsFailure, TlsHandshakeFailed, TlsSettings, VERIFY_CA, VERIFY_PINNED, certificate_info, normalize_fingerprint, parse_ca_pem,
+    CertificateChanged, DEFAULT_TLS_PORT, TlsFailure, TlsHandshakeFailed, TlsSettings, VERIFY_CA, VERIFY_PINNED, certificate_info, normalize_fingerprint, parse_ca_pem,
 };
 use crate::polling::service::DeviceErrorKind;
 use crate::state::AppCtx;
@@ -157,6 +157,20 @@ pub(crate) fn validate_basics(name: &str, host: &str, port: i32) -> Result<(), A
     Ok(())
 }
 
+/// Whether the stored password may be used for a connection to `host`:`port` with `tls`. It was entered for
+/// the saved one: another address or weaker encryption could hand it to somebody else.
+pub(crate) fn stored_password_allowed(saved: &Device, host: &str, port: i32, tls: &TlsSettings) -> bool {
+    let current = TlsSettings::for_device(saved);
+    // Turning encryption on moves the router's API to its other port. Only to the standard one: what answers on
+    // any other port of the address may be another machine behind it
+    let same_port = saved.port == port || current == TlsSettings::Off && *tls != TlsSettings::Off && port == i32::from(DEFAULT_TLS_PORT);
+    saved.host.trim().eq_ignore_ascii_case(host.trim()) && same_port && current.password_may_move_to(tls)
+}
+
+fn password_again() -> ApiError {
+    field_error("password", "Enter the password again. The saved one is only used with the address and encryption it was saved for.")
+}
+
 pub(crate) fn expected_fingerprint(v: Option<&str>) -> Result<Option<String>, ApiError> {
     match v.map(normalize_fingerprint).filter(|f| !f.is_empty()) {
         Some(f) if f.len() == 64 => Ok(Some(f)),
@@ -265,6 +279,7 @@ struct DeviceUpdateDto {
 
 async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uuid>, Body(dto): Body<DeviceUpdateDto>) -> ApiResult<Response> {
     let Some(mut d) = load_device(&ctx, id).await? else { return Err(ApiError::NotFound) };
+    let saved = d.clone();
     let before = (d.host.clone(), d.port, d.username.clone(), d.encrypted_password.clone(), TlsSettings::for_device(&d));
     if dto.use_tls.is_some() || dto.tls_verify_mode.is_some() || dto.tls_ca_certificate.is_some() {
         let use_tls = dto.use_tls.unwrap_or(d.use_tls) && d.device_type.is_routeros();
@@ -310,6 +325,8 @@ async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uu
     }
     if let Some(v) = dto.password {
         d.encrypted_password = ctx.creds.protect(&v);
+    } else if !stored_password_allowed(&saved, &d.host, d.port, &TlsSettings::for_device(&d)) && !ctx.creds.unprotect(&saved.encrypted_password).is_empty() {
+        return Err(password_again());
     }
     d.lan_interface_list = trimmed(dto.lan_interface_list);
     d.wan_interface_list = trimmed(dto.wan_interface_list);
@@ -472,16 +489,24 @@ async fn try_connect(host: &str, port: u16, tls: &TlsSettings, user: &str, passw
 async fn test_connection(State(ctx): State<AppCtx>, _a: Admin, Body(dto): Body<TestConnectionDto>) -> ApiResult<Response> {
     validate_basics("x", &dto.host, dto.port)?;
     let (mode, ca) = tls_verify_input(dto.tls_verify_mode.as_deref(), dto.tls_ca_certificate.as_deref())?;
+    // Pin mode shows whatever the router presents, so the user can confirm it
+    let mut tls = TlsSettings::new(dto.use_tls, mode, None, ca.as_deref());
     let password = match (dto.password.filter(|p| !p.is_empty()), dto.device_id) {
         (Some(p), _) => p,
-        (None, Some(id)) => match load_device(&ctx, id).await? {
-            Some(d) => ctx.creds.unprotect(&d.encrypted_password),
-            None => return Err(ApiError::NotFound),
-        },
+        (None, Some(id)) => {
+            let Some(d) = load_device(&ctx, id).await? else { return Err(ApiError::NotFound) };
+            // The stored password only goes to the certificate that is trusted already
+            if let (TlsSettings::Pinned(None), pinned @ TlsSettings::Pinned(Some(_))) = (&tls, TlsSettings::for_device(&d)) {
+                tls = pinned;
+            }
+            let password = ctx.creds.unprotect(&d.encrypted_password);
+            if !password.is_empty() && !stored_password_allowed(&d, &dto.host, dto.port, &tls) {
+                return Err(password_again());
+            }
+            password
+        }
         (None, None) => String::new(),
     };
-    // Pin mode shows whatever the router presents, so the user can confirm it
-    let tls = TlsSettings::new(dto.use_tls, mode, None, ca.as_deref());
     let host = dto.host.trim();
     let port = dto.port as u16;
     let result = tokio::time::timeout(TEST_TIMEOUT * 2, try_connect(host, port, &tls, &dto.username, &password))
@@ -497,7 +522,10 @@ async fn test_connection(State(ctx): State<AppCtx>, _a: Admin, Body(dto): Body<T
         })),
         Err(e) => {
             let mut code = connection_error_code(&e);
-            let certificate = e.downcast_ref::<TlsHandshakeFailed>().and_then(|h| h.certificate.as_deref()).map(certificate_info);
+            let certificate = match e.downcast_ref::<CertificateChanged>() {
+                Some(c) => Some(certificate_info(&c.certificate)),
+                None => e.downcast_ref::<TlsHandshakeFailed>().and_then(|h| h.certificate.as_deref()).map(certificate_info),
+            };
             // Plain API against an api-ssl port: the router hangs up on the login. Check for TLS there.
             if !dto.use_tls && matches!(code, "connection_refused" | "other" | "timeout") && !format!("{e:#}").contains("refused") {
                 let probe = RouterOsClient::connect(host, port, Duration::from_secs(5), &TlsSettings::Pinned(None)).await;

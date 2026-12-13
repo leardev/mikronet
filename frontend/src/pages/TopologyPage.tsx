@@ -19,7 +19,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import ELK, { type ElkNode, type ElkExtendedEdge } from 'elkjs/lib/elk.bundled.js';
 import { api, type TopologyDto, type TopologyNodeDto, type TopologyLinkDto } from '../api';
-import { SkeletonChart, EmptyState, SegmentedControl } from '../components/ui';
+import { SkeletonChart, EmptyState, SegmentedControl, LoadError } from '../components/ui';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { MdiIcon } from '../components/MdiIcon';
 import { PageHeader } from '../components/PageHeader';
@@ -103,7 +103,7 @@ export function TopologyPage() {
       .then(() => setTimeout(() => queryClient.invalidateQueries({ queryKey: ['topology'] }), CONFIG_REREAD_MS))
       .catch(() => { /* the immediate refetch still runs */ });
   }, [queryClient]);
-  const { data, isLoading, dataUpdatedAt } = useQuery({
+  const { data, isLoading, dataUpdatedAt, error, refetch } = useQuery({
     queryKey: ['topology'],
     queryFn: async () => {
       const dto = await api.getTopology();
@@ -140,6 +140,8 @@ export function TopologyPage() {
       </PageHeader>
       {isLoading ? (
         <SkeletonChart height={500} />
+      ) : error && !data ? (
+        <LoadError what="the topology" error={error} onRetry={() => void refetch()} />
       ) : !data || data.nodeCount === 0 ? (
         <EmptyState icon={<MdiIcon path={mdiLan} size={32} />} title="No topology data" description="Add devices to see the network topology." />
       ) : showList ? (

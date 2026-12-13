@@ -132,7 +132,7 @@ async fn telegram_channel_dispatches_to_the_bot_api() {
     rule(&app, "Telegram Alert", "HighMemory", "Telegram", 0, true).await;
     setting(&app, "alert.telegram.botToken", "123456:ABC-DEF").await;
     setting(&app, "alert.telegram.chatId", "-1001234567890").await;
-    let alerts = AlertService::with_telegram_api(app.db.clone(), reqwest::Client::new(), app.ctx.hub.clone(), &telegram.url);
+    let alerts = AlertService::with_telegram_api(app.db.clone(), reqwest::Client::new(), app.ctx.hub.clone(), app.ctx.creds.clone(), &telegram.url);
 
     alerts.enqueue_simple("HighMemory", "Memory at 92%", None);
     alerts.process_queue().await.unwrap();
@@ -223,7 +223,7 @@ async fn undelivered_alerts_survive_a_restart_and_say_they_are_late() {
     let hook = sink(200).await;
     app.sql(&format!(r#"UPDATE "AppSettings" SET "Value" = '{}/hook' WHERE "Key" = 'alert.webhook.url'"#, hook.url)).await;
     app.sql(r#"UPDATE "AlertNotifications" SET "NextAttemptAt" = now() - interval '1 second', "CreatedAt" = now() - interval '10 minutes'"#).await;
-    let restarted = AlertService::new(app.db.clone(), reqwest::Client::new(), app.ctx.hub.clone());
+    let restarted = AlertService::new(app.db.clone(), reqwest::Client::new(), app.ctx.hub.clone(), app.ctx.creds.clone());
     restarted.process_queue().await.unwrap();
     restarted.process_queue().await.unwrap();
 

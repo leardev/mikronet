@@ -57,6 +57,8 @@ impl PollingService {
         }
         let networks = api.networks(&site).await?;
 
+        // Same rows as the device polls write
+        let _one_at_a_time = ctx.ext.polling.client_sync.lock().await;
         let now = Utc::now();
         let mut tx = ctx.db.begin().await?;
         sqlx::query(r#"DELETE FROM "UnifiDevices" WHERE "UnifiConfigId" = $1"#).bind(cfg.id).execute(&mut *tx).await?;

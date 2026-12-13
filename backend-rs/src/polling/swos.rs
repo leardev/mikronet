@@ -26,9 +26,12 @@ static OBJ_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{[^}]+\}").unwra
 static ITEM_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:'[^']*'|0x[\da-fA-F]+|\d+)").unwrap());
 static DIGEST_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(\w+)="?([^",]+)"?"#).unwrap());
 
+/// More ports than any switch has. The count comes from the device, and looping to a corrupt one never ends.
+pub(super) const MAX_PORTS: i64 = 256;
+
 fn parse_scalar(v: &str) -> JsValue {
-    if v.len() > 2 && v[..2].eq_ignore_ascii_case("0x")
-        && let Ok(h) = i64::from_str_radix(&v[2..], 16)
+    if let Some(digits) = v.strip_prefix("0x").or_else(|| v.strip_prefix("0X"))
+        && let Ok(h) = i64::from_str_radix(digits, 16)
     {
         return JsValue::Int(h);
     }
@@ -82,7 +85,7 @@ pub fn decode_hex_string(v: Option<&JsValue>) -> String {
 
 pub fn decode_mac(v: Option<&JsValue>) -> Option<String> {
     let Some(JsValue::Str(h)) = v else { return None };
-    if h.len() != 12 {
+    if h.len() != 12 || !h.is_ascii() {
         return None;
     }
     Some((0..6).map(|i| h[i * 2..i * 2 + 2].to_uppercase()).collect::<Vec<_>>().join(":"))
@@ -219,9 +222,9 @@ pub async fn poll(ctx: &DevicePollContext<'_>) -> anyhow::Result<DevicePollResul
     let ip = decode_ip(sys.get("ip"));
 
     let link = c.fetch_object(&base, "/link.b", u, p).await?;
-    let port_count = get_long(&link, "prt", 0);
-    let sfp_count = get_long(&link, "sfp", 0);
-    let sfp_offset = get_long(&link, "sfpo", port_count - sfp_count);
+    let port_count = get_long(&link, "prt", 0).clamp(0, MAX_PORTS);
+    let sfp_count = get_long(&link, "sfp", 0).clamp(0, MAX_PORTS);
+    let sfp_offset = get_long(&link, "sfpo", port_count - sfp_count).clamp(0, MAX_PORTS);
     let link_bits = get_long(&link, "lnk", 0);
     let names = get_list(&link, "nm").to_vec();
 
@@ -258,7 +261,7 @@ pub async fn poll(ctx: &DevicePollContext<'_>) -> anyhow::Result<DevicePollResul
             let iface = if idx >= 0 && idx < port_count {
                 port_name(&names, idx, port_count, sfp_offset, sfp_count)
             } else {
-                format!("Port{}", idx + 1)
+                format!("Port{}", idx.saturating_add(1))
             };
             if mac.as_ref().is_some_and(|m| m.eq_ignore_ascii_case(&hmac)) {
                 continue;
@@ -308,6 +311,13 @@ mod tests {
         let a = parse_js_array("[{adr:'744d2820005f',prt:0x01},{adr:'744d2820005e',prt:0x02}]");
         assert_eq!(a.len(), 2);
         assert_eq!(decode_mac(a[0].get("adr")).as_deref(), Some("74:4D:28:20:00:5F"));
+    }
+
+    #[test]
+    fn non_ascii_replies_do_not_panic() {
+        let o = parse_js_object("{a:'é',b:['é','ü'],mac:'éééééé'}");
+        assert!(matches!(o.get("a"), Some(JsValue::Str(s)) if s == "é"));
+        assert_eq!(decode_mac(o.get("mac")), None);
     }
 
     fn int(o: &JsObject, k: &str) -> i64 {

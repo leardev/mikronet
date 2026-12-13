@@ -61,6 +61,24 @@ async fn an_unpinned_console_keeps_its_saved_key_and_hosts_must_be_https() {
 }
 
 #[tokio::test]
+async fn the_saved_key_does_not_move_to_another_console() {
+    let app = TestApp::new().await;
+    // Checked by a public CA, or pinned: a valid certificate for another address proves nothing about it
+    app.post("/api/v1/unifi/config", json!({ "apiHost": HOST, "apiKey": "k" })).await;
+    for change in [
+        json!({ "apiHost": "https://127.0.0.2:1" }),
+        json!({ "apiHost": "https://127.0.0.2:1", "apiKey": "" }),
+        json!({ "apiHost": "https://127.0.0.2:1", "trustSelfSignedCert": true, "tlsFingerprint": FP }),
+    ] {
+        let r = app.put("/api/v1/unifi/config", change.clone()).await;
+        assert_eq!((r.status, r.json()["field"].as_str()), (StatusCode::BAD_REQUEST, Some("apiKey")), "{change}");
+    }
+    assert_eq!(app.get("/api/v1/unifi/config").await.ok()["apiHost"], HOST);
+    let moved = app.put("/api/v1/unifi/config", json!({ "apiHost": "https://127.0.0.2:1", "apiKey": "k2" })).await.ok();
+    assert_eq!(moved["apiHost"], "https://127.0.0.2:1");
+}
+
+#[tokio::test]
 async fn the_saved_key_is_withheld_until_the_certificate_is_checked() {
     let app = TestApp::new().await;
     app.post("/api/v1/unifi/config", json!({ "apiHost": HOST, "apiKey": "k", "trustSelfSignedCert": true, "tlsFingerprint": FP })).await;

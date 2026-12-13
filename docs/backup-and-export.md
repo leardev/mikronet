@@ -56,7 +56,9 @@ fix.
    - replaces the sign-in, retention and alert channel settings with the file's.
 
 A file exported without passwords keeps the passwords already stored here. Devices that are new
-to this installation then have none: enter them on the Devices page.
+to this installation then have none: enter them on the Devices page. If such a file has another port
+or weaker encryption for a device, or another SMTP server, MikroNet refuses it: a saved password is
+never used with an address it wasn't entered for. Change those settings to match first.
 
 If the file would turn sign-in **off** on an installation where it is on, MikroNet stops and asks
 first: **Import and turn sign-in off** opens MikroNet to everyone on your network. Note also that

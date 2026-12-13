@@ -617,6 +617,35 @@ export function Modal({ open, onClose, title, children, footer, className, size 
   );
 }
 
+/** Asks before something is deleted; the body says what is lost. */
+export function ConfirmModal({ open, title, confirmLabel, pending, error, onConfirm, onClose, children }: {
+  open: boolean;
+  title: string;
+  /** Verb and object, like "Delete rule" */
+  confirmLabel: string;
+  pending?: boolean;
+  /** Why the last try failed, unless a toast says so */
+  error?: string;
+  onConfirm: () => void;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={title}
+      footer={<>
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button variant="danger" disabled={pending} onClick={onConfirm}>{pending ? 'Deleting…' : confirmLabel}</Button>
+      </>}
+    >
+      <div className={styles.confirmText}>{children}</div>
+      {error && <Notice tone="error">{error}</Notice>}
+    </Modal>
+  );
+}
+
 /* ---- Skeleton Loading ---- */
 export function Skeleton({ width, height = 14, style }: { width?: string | number; height?: string | number; style?: React.CSSProperties }) {
   return <div className={styles.skeleton} style={{ width, height, ...style }} />;
@@ -684,6 +713,22 @@ export function EmptyState({ icon, title, description, children, compact }: {
       <div className={styles.emptyTitle}>{title}</div>
       {description && <div className={styles.emptyDesc}>{description}</div>}
       {children && <div className={styles.emptyActions}>{children}</div>}
+    </div>
+  );
+}
+
+/** In place of the content when it couldn't be fetched: an empty state would blame the setup. */
+export function LoadError({ what, error, onRetry }: {
+  /** What is missing, like "clients" */
+  what: string;
+  error: Error;
+  onRetry: () => void;
+}) {
+  return (
+    <div role="alert">
+      <EmptyState icon={<MdiIcon path={mdiAlert} size={24} />} title={`Couldn't load ${what}`} description={error.message}>
+        <Button size="small" variant="secondary" onClick={onRetry}>Try again</Button>
+      </EmptyState>
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type DashboardLatencyDto, type DeviceDto } from '../api';
 import { LIVE_FALLBACK_MS } from '../liveEvents';
-import { StatCard, Card, StatusBadge, EmptyState, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonTable, SkeletonChart, LiveNumber } from '../components/ui';
+import { StatCard, Card, StatusBadge, EmptyState, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonTable, SkeletonChart, LiveNumber, LoadError } from '../components/ui';
 import { formatBitsPerSec, formatClock, formatUptime, formatLatency, compareSortValues } from '../utils';
 import { mdiServer, mdiArrowDown, mdiArrowUp, mdiViewDashboard } from '@mdi/js';
 import { MdiIcon } from '../components/MdiIcon';
@@ -23,7 +23,7 @@ import { DeviceIssuesCard } from '../components/DeviceIssuesCard';
 export function DashboardPage() {
   const isMobile = useIsMobile();
   const [hours, setHours] = useTimeRange();
-  const { data, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: api.getDashboard, refetchInterval: LIVE_FALLBACK_MS });
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: ['dashboard'], queryFn: api.getDashboard, refetchInterval: LIVE_FALLBACK_MS });
 
   const configMarkers = useConfigChangeMarkers(hours);
 
@@ -45,7 +45,9 @@ export function DashboardPage() {
   if (!data) return (
     <div className={styles.page}>
       {header}
-      <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No data" description="Connect a device to get started." />
+      {error
+        ? <LoadError what="the dashboard" error={error} onRetry={() => void refetch()} />
+        : <EmptyState icon={<MdiIcon path={mdiServer} size={24} />} title="No data" description="Connect a device to get started." />}
     </div>
   );
 

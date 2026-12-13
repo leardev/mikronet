@@ -89,6 +89,12 @@ pub async fn startup(ctx: &AppCtx) -> anyhow::Result<()> {
             configs.len()
         );
     }
+    // Alerts still read the plain values, so a failure here must not stop the server
+    match crate::services::alerts::seal_stored_secrets(&ctx.db, &ctx.creds).await {
+        Ok(n) if n > 0 => tracing::info!("[Startup] Encrypted {n} alert channel secrets"),
+        Ok(_) => {}
+        Err(e) => tracing::error!("[Startup] Encrypting the alert channel secrets failed: {e:#}"),
+    }
     Ok(())
 }
 

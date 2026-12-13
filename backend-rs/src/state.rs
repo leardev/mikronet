@@ -20,7 +20,7 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub hub: Hub,
     pub jwks: JwksCache,
-    pub creds: CredentialProtection,
+    pub creds: Arc<CredentialProtection>,
     pub modules: Arc<ModuleSettings>,
     pub clients: ClientDirectory,
     pub geo: Arc<GeoIpService>,

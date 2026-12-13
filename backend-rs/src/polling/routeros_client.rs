@@ -36,6 +36,9 @@ pub struct RouterOsClient {
     reader: BufReader<ReadHalf<BoxIo>>,
     writer: WriteHalf<BoxIo>,
     cache: ReadCache,
+    /// Why the connection can't be used any more: a reply that wasn't read to its end (timeout, I/O error,
+    /// cancelled caller) would be taken for the next command's answer.
+    broken: Option<String>,
     pub last_activity: Instant,
     /// The DER certificate the router presented (TLS connections only).
     pub tls_certificate: Option<Vec<u8>>,
@@ -153,6 +156,7 @@ impl RouterOsClient {
             reader: BufReader::with_capacity(64 * 1024, r),
             writer: w,
             cache: ReadCache::default(),
+            broken: None,
             last_activity: Instant::now(),
             tls_certificate,
             tls_version,
@@ -160,6 +164,10 @@ impl RouterOsClient {
     }
 
     pub async fn login(&mut self, user: &str, password: &str) -> anyhow::Result<()> {
+        tokio::time::timeout(COMMAND_TIMEOUT, self.login_inner(user, password)).await.map_err(|_| anyhow!("Login timed out"))?
+    }
+
+    async fn login_inner(&mut self, user: &str, password: &str) -> anyhow::Result<()> {
         self.send(&["/login".to_string(), format!("=name={user}"), format!("=password={password}")]).await?;
         let mut resp = self.read_sentence().await?;
         if resp.is_empty() {
@@ -192,13 +200,28 @@ impl RouterOsClient {
         self.execute_raw(all).await
     }
 
+    /// An error once a reply was lost: every later command fails until the caller reconnects.
+    pub fn ensure_usable(&self) -> anyhow::Result<()> {
+        match &self.broken {
+            Some(why) => Err(anyhow!("{why}")),
+            None => Ok(()),
+        }
+    }
+
     async fn execute_raw(&mut self, words: Vec<String>) -> anyhow::Result<Vec<Row>> {
-        tokio::time::timeout(COMMAND_TIMEOUT, async {
+        self.ensure_usable()?;
+        // Cleared by read_response at the end of the reply; stays set when this future is dropped before that
+        self.broken = Some(format!("Command '{}' was interrupted", words[0]));
+        let result = tokio::time::timeout(COMMAND_TIMEOUT, async {
             self.send(&words).await?;
             self.read_response().await
         })
         .await
-        .map_err(|_| anyhow!("Command '{}' timed out", words[0]))?
+        .unwrap_or_else(|_| Err(anyhow!("Command '{}' timed out", words[0])));
+        if let (Err(e), Some(why)) = (&result, &mut self.broken) {
+            *why = format!("{e:#}");
+        }
+        result
     }
 
     /// Answered from memory while the last identical read is younger than `max_age`.
@@ -232,6 +255,7 @@ impl RouterOsClient {
                 "!re" => results.push(parse_attrs(s.iter().skip(1))),
                 "!done" => {
                     self.last_activity = Instant::now();
+                    self.broken = None;
                     if s.len() > 1 && results.is_empty() {
                         let r = parse_attrs(s.iter().skip(1));
                         if !r.is_empty() {
@@ -245,7 +269,10 @@ impl RouterOsClient {
                     // Drain the !done that always follows, keeping the stream in sync
                     loop {
                         match self.read_sentence().await {
-                            Ok(d) if d.first().map(String::as_str) == Some("!done") => break,
+                            Ok(d) if d.first().map(String::as_str) == Some("!done") => {
+                                self.broken = None;
+                                break;
+                            }
                             Ok(_) => continue,
                             Err(_) => break,
                         }
@@ -527,12 +554,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_command_after_a_lost_reply_fails_instead_of_reading_it() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (answer, wait) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            wait.await.unwrap();
+            // The reply to the first command, sent after its caller gave up
+            socket.write_all(&[encode_sentence(&["!re", "=address=fe80::1"]), encode_sentence(&["!done"])].concat()).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let mut client = RouterOsClient::connect("127.0.0.1", port, Duration::from_secs(5), &TlsSettings::Off).await.unwrap();
+        assert!(tokio::time::timeout(Duration::from_millis(50), client.execute("/ipv6/neighbor/print", &[])).await.is_err());
+        answer.send(()).unwrap();
+
+        let err = client.execute("/ip/dhcp-server/lease/print", &[]).await.unwrap_err();
+        assert!(err.to_string().contains("/ipv6/neighbor/print"), "{err}");
+        assert!(client.ensure_usable().is_err());
+    }
+
+    #[tokio::test]
     async fn execute_cached_does_not_remember_a_failed_read() {
         let (port, received) = fake_router_with(1).await;
         let mut client = RouterOsClient::connect("127.0.0.1", port, Duration::from_secs(5), &TlsSettings::Off).await.unwrap();
 
         let err = client.execute_cached("/ip/route/print", read_age::DYNAMIC, &[]).await.unwrap_err();
         assert!(err.to_string().contains("router went away"), "{err}");
+        // A refused command was answered in full: the connection stays usable
+        client.ensure_usable().unwrap();
         let rows = client.execute_cached("/ip/route/print", read_age::DYNAMIC, &[]).await.unwrap();
 
         assert_eq!(rows.len(), 2);

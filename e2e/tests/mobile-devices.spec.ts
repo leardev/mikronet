@@ -32,6 +32,44 @@ test('the UniFi controller card keeps its actions on screen', async ({ page }) =
     await expect(button).toBeInViewport({ ratio: 1 });
   }
   await expectNoHorizontalOverflow(page);
+
+  // Deleting asks first, and says what is lost
+  let deleted = false;
+  await page.route('**/api/v1/unifi/config', (route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    deleted = true;
+    return route.fulfill({ status: 204 });
+  });
+  const remove = page.getByRole('button', { name: 'Delete UniFi Controller' });
+  const confirm = dialog(page, 'Delete UniFi controller?');
+  await remove.click();
+  await expect(confirm).toContainText('unifi.home.example.net');
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirm).toHaveCount(0);
+  expect(deleted).toBe(false);
+  await remove.click();
+  await confirm.getByRole('button', { name: 'Delete controller' }).click();
+  await expect(confirm).toHaveCount(0);
+  expect(deleted).toBe(true);
+});
+
+test('another UniFi console needs its own API key', async ({ page }) => {
+  await page.route('**/api/v1/unifi/config', (route) => route.fulfill({
+    json: {
+      id: '00000000-0000-0000-0000-000000000001', apiHost: 'https://unifi.home.example.net:8443', siteName: 'Default',
+      enabled: true, pollingIntervalSeconds: 30, connectionStatus: 'Connected', trustSelfSignedCert: false,
+      createdAt: new Date().toISOString(), lastPolledAt: null,
+    },
+  }));
+  await navigateTo(page, '/devices');
+  await page.getByRole('button', { name: 'Edit UniFi Controller' }).click();
+  const save = page.getByRole('button', { name: 'Save Changes' });
+  await expect(save).toBeEnabled();
+  await page.getByLabel('API Host').fill('https://other.example.net');
+  await expect(save).toBeDisabled();
+  await expect(page.getByLabel('API Key')).toHaveAccessibleDescription(/Enter the API key for the new address/);
+  await page.getByLabel('API Key').fill('new-key');
+  await expect(save).toBeEnabled();
 });
 
 test('device page: the tab strip scrolls inside itself', async ({ page }) => {

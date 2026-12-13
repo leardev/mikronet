@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, errorMessage, type AlertRuleCreateDto, type AlertNotificationDto, type AlertRuleDto, type MonitoringThresholds, type Pair } from '../api';
-import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, Toggle, IconButton, NumberStepper } from './ui';
+import { api, ApiError, errorMessage, type AlertRuleCreateDto, type AlertNotificationDto, type AlertRuleDto, type MonitoringThresholds, type Pair } from '../api';
+import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, Toggle, IconButton, NumberStepper, ConfirmModal, LoadError } from './ui';
 import { MdiIcon } from './MdiIcon';
 import { mdiPlus, mdiDelete, mdiPencil, mdiChevronDown, mdiChevronRight, mdiEmail, mdiWebhook, mdiSend, mdiBellOutline } from '@mdi/js';
 import { MaintenanceCard } from './Maintenance';
@@ -170,12 +170,13 @@ function AlertRulesSection() {
   const toast = useToast();
   const [showAdd, setShowAdd] = useState(false);
   const [editing, setEditing] = useState<AlertRuleDto | null>(null);
+  const [deleting, setDeleting] = useState<AlertRuleDto | null>(null);
 
-  const { data: rules, isLoading } = useQuery({ queryKey: ['alert-rules'], queryFn: api.getAlertRules });
+  const { data: rules, isLoading, error, refetch } = useQuery({ queryKey: ['alert-rules'], queryFn: api.getAlertRules });
 
   const deleteMut = useMutation({
     mutationFn: (id: string) => api.deleteAlertRule(id),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['alert-rules'] }); toast.success('Rule deleted'); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['alert-rules'] }); setDeleting(null); toast.success('Rule deleted'); },
     onError: (e) => toast.error(errorMessage(e)),
   });
 
@@ -187,7 +188,9 @@ function AlertRulesSection() {
 
   return (
     <Card title="Alert Rules" actions={<><DocsLink page="alerts.md#2-rules" topic="alert rules" /><Button size="small" onClick={() => setShowAdd(true)}><MdiIcon path={mdiPlus} size={14} /> Add Rule</Button></>}>
-      {isLoading ? <SkeletonTable cols={7} rows={4} /> : !rules?.length ? (
+      {isLoading ? <SkeletonTable cols={7} rows={4} /> : error && !rules ? (
+        <LoadError what="alert rules" error={error} onRetry={() => void refetch()} />
+      ) : !rules?.length ? (
         <EmptyState icon={<MdiIcon path={mdiBellOutline} size={32} />} title="No alert rules" description="Create a rule to get notified about network events." />
       ) : (
         <div className={styles.tableWrap}>
@@ -221,7 +224,7 @@ function AlertRulesSection() {
                   <td>
                     <div className={styles.rowActions}>
                       <IconButton icon={mdiPencil} label="Edit" onClick={() => setEditing(r)} />
-                      <IconButton icon={mdiDelete} label="Delete" danger onClick={() => deleteMut.mutate(r.id)} />
+                      <IconButton icon={mdiDelete} label={`Delete ${r.name}`} danger onClick={() => setDeleting(r)} />
                     </div>
                   </td>
                 </tr>
@@ -233,6 +236,16 @@ function AlertRulesSection() {
 
       {showAdd && <RuleModal onClose={() => setShowAdd(false)} />}
       {editing && <RuleModal rule={editing} onClose={() => setEditing(null)} />}
+      <ConfirmModal
+        open={deleting !== null}
+        title={`Delete ${deleting?.name ?? 'rule'}?`}
+        confirmLabel="Delete rule"
+        pending={deleteMut.isPending}
+        onConfirm={() => deleting && deleteMut.mutate(deleting.id)}
+        onClose={() => setDeleting(null)}
+      >
+        You won&apos;t get {deleting?.channel} alerts from this rule any more. To silence it for a while, turn it off instead.
+      </ConfirmModal>
     </Card>
   );
 }
@@ -307,6 +320,20 @@ function RuleModal({ rule, onClose }: { rule?: AlertRuleDto; onClose: () => void
 
 /* ────────────────── Channel Settings ────────────────── */
 
+const SMTP_PASSWORD = 'alert.smtp.password';
+
+/** Stored secrets are shown as a mask: typing replaces it as a whole. */
+const selectMask = (e: React.FocusEvent<HTMLInputElement>) => { if (e.target.value === '***') e.target.select(); };
+
+function ChannelHeader({ icon, title, expanded, onToggle }: { icon: string; title: string; expanded: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" className={styles.channelHeader} aria-expanded={expanded} onClick={onToggle}>
+      <span className={styles.channelTitle}><MdiIcon path={icon} size={16} /> {title}</span>
+      <MdiIcon path={expanded ? mdiChevronDown : mdiChevronRight} size={16} />
+    </button>
+  );
+}
+
 function ChannelSettingsSection() {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -315,16 +342,27 @@ function ChannelSettingsSection() {
   const [expanded, setExpanded] = useState<string | null>(null);
 
   const merged = { ...settings, ...local };
-  const set = (key: string, val: string) => setLocal(prev => ({ ...prev, [key]: val }));
+  const [passwordError, setPasswordError] = useState<string>();
+  const set = (key: string, val: string) => {
+    if (key === SMTP_PASSWORD) setPasswordError(undefined);
+    setLocal(prev => ({ ...prev, [key]: val }));
+  };
 
   const saveMut = useMutation({
     mutationFn: () => api.updateAlertSettings(merged),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['alert-settings'] });
       setLocal({});
+      setPasswordError(undefined);
       toast.success('Channel settings saved');
     },
-    onError: (e) => toast.error(errorMessage(e)),
+    onError: (e) => {
+      if (e instanceof ApiError && e.field === SMTP_PASSWORD) {
+        setPasswordError(e.message);
+        setExpanded('email');
+        setTimeout(() => document.getElementById('smtp-password')?.focus(), 0);
+      } else toast.error(errorMessage(e));
+    },
   });
 
   const testMut = useMutation({
@@ -343,10 +381,7 @@ function ChannelSettingsSection() {
     <Card title="Channel Settings" actions={<DocsLink page="alerts.md#1-channels" topic="alert channels" />}>
       {/* Email */}
       <div className={styles.channelSection}>
-        <div className={styles.channelHeader} onClick={() => toggle('email')}>
-          <span className={styles.channelTitle}><MdiIcon path={mdiEmail} size={16} /> Email (SMTP)</span>
-          <MdiIcon path={expanded === 'email' ? mdiChevronDown : mdiChevronRight} size={16} />
-        </div>
+        <ChannelHeader icon={mdiEmail} title="Email (SMTP)" expanded={expanded === 'email'} onToggle={() => toggle('email')} />
         {expanded === 'email' && (
           <div className={styles.channelBody}>
             <Input label="SMTP Host" value={merged['alert.smtp.host'] ?? ''} onChange={e => set('alert.smtp.host', e.target.value)} />
@@ -368,7 +403,7 @@ function ChannelSettingsSection() {
               onChange={e => set('alert.smtp.port', e.target.value)}
             />
             <Input label="Username" value={merged['alert.smtp.username'] ?? ''} onChange={e => set('alert.smtp.username', e.target.value)} />
-            <Input label="Password" type="password" value={merged['alert.smtp.password'] ?? ''} onChange={e => set('alert.smtp.password', e.target.value)} />
+            <Input id="smtp-password" label="Password" type="password" autoComplete="new-password" error={passwordError} onFocus={selectMask} value={merged[SMTP_PASSWORD] ?? ''} onChange={e => set('alert.smtp.password', e.target.value)} />
             <Input label="From Address" value={merged['alert.smtp.from'] ?? ''} onChange={e => set('alert.smtp.from', e.target.value)} />
             <Input label="Recipient (To)" value={merged['alert.email.to'] ?? ''} onChange={e => set('alert.email.to', e.target.value)} />
             <div className={styles.channelActions}>
@@ -381,13 +416,10 @@ function ChannelSettingsSection() {
 
       {/* Webhook */}
       <div className={styles.channelSection}>
-        <div className={styles.channelHeader} onClick={() => toggle('webhook')}>
-          <span className={styles.channelTitle}><MdiIcon path={mdiWebhook} size={16} /> Webhook</span>
-          <MdiIcon path={expanded === 'webhook' ? mdiChevronDown : mdiChevronRight} size={16} />
-        </div>
+        <ChannelHeader icon={mdiWebhook} title="Webhook" expanded={expanded === 'webhook'} onToggle={() => toggle('webhook')} />
         {expanded === 'webhook' && (
           <div className={styles.channelBody}>
-            <Input label="Webhook URL" value={merged['alert.webhook.url'] ?? ''} onChange={e => set('alert.webhook.url', e.target.value)} placeholder="https://..." />
+            <Input label="Webhook URL" onFocus={selectMask} value={merged['alert.webhook.url'] ?? ''} onChange={e => set('alert.webhook.url', e.target.value)} placeholder="https://..." />
             <div className={styles.channelActions}>
               <Button size="small" onClick={() => saveMut.mutate()} disabled={saveMut.isPending}>Save</Button>
               <Button size="small" variant="secondary" onClick={() => testMut.mutate('Webhook')} disabled={testMut.isPending}>Test</Button>
@@ -398,13 +430,10 @@ function ChannelSettingsSection() {
 
       {/* Telegram */}
       <div className={styles.channelSection}>
-        <div className={styles.channelHeader} onClick={() => toggle('telegram')}>
-          <span className={styles.channelTitle}><MdiIcon path={mdiSend} size={16} /> Telegram</span>
-          <MdiIcon path={expanded === 'telegram' ? mdiChevronDown : mdiChevronRight} size={16} />
-        </div>
+        <ChannelHeader icon={mdiSend} title="Telegram" expanded={expanded === 'telegram'} onToggle={() => toggle('telegram')} />
         {expanded === 'telegram' && (
           <div className={styles.channelBody}>
-            <Input label="Bot Token" value={merged['alert.telegram.botToken'] ?? ''} onChange={e => set('alert.telegram.botToken', e.target.value)} />
+            <Input label="Bot Token" onFocus={selectMask} value={merged['alert.telegram.botToken'] ?? ''} onChange={e => set('alert.telegram.botToken', e.target.value)} />
             <Input label="Chat ID" value={merged['alert.telegram.chatId'] ?? ''} onChange={e => set('alert.telegram.chatId', e.target.value)} />
             <div className={styles.channelActions}>
               <Button size="small" onClick={() => saveMut.mutate()} disabled={saveMut.isPending}>Save</Button>

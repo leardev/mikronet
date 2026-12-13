@@ -87,6 +87,7 @@ pub async fn build_state(config: Config, db: sqlx::PgPool, icons: services::geoi
         .user_agent("MikroNet/1.0")
         .build()?;
     let hub = Hub::new();
+    let creds = Arc::new(services::dataprotection::CredentialProtection::new(&config.dpapi_keys_path));
     let modules = services::modules::ModuleSettings::new(db.clone());
     modules.set(services::modules::load(&db).await?);
 
@@ -95,13 +96,13 @@ pub async fn build_state(config: Config, db: sqlx::PgPool, icons: services::geoi
         http: http.clone(),
         hub: hub.clone(),
         jwks: Default::default(),
-        creds: services::dataprotection::CredentialProtection::new(&config.dpapi_keys_path),
+        creds: creds.clone(),
         modules,
         clients: services::client_directory::ClientDirectory::new(db.clone()),
         geo: Arc::new(services::geoip::GeoIpService::new(config.geoip_mmdb_path.clone())),
         mac_vendor: Arc::new(services::mac_vendor::MacVendorService::new()),
         icons,
-        alerts: services::alerts::AlertService::new(db.clone(), http.clone(), hub.clone()),
+        alerts: services::alerts::AlertService::new(db.clone(), http.clone(), hub.clone(), creds),
         ext: crate::state_ext::Ext::new(&config),
         config,
     }))

@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { feature } from 'topojson-client';
 import type { Topology } from 'topojson-specification';
 import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto } from '../api';
-import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable } from '../components/ui';
+import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable, LoadError } from '../components/ui';
 import { AppIcon, DestinationIcon, AsnIcon } from '../components/AppIcons';
 import { formatBytes, compareSortValues, themeColor } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
@@ -121,7 +121,7 @@ export function MapPage() {
   const [hours, setHours] = useTimeRange();
   const [externalOnly, setExternalOnly] = useExternalOnly();
 
-  const { data: geoData, isLoading: isGeoLoading } = useQuery({
+  const { data: geoData, isLoading: isGeoLoading, error, refetch } = useQuery({
     queryKey: ['geo-traffic', hours],
     queryFn: () => api.getGeoTraffic(hours),
     refetchInterval: pollIntervalFor(hours),
@@ -461,6 +461,8 @@ export function MapPage() {
           <SkeletonChart height={globeHeight} />
           <SkeletonTable cols={7} rows={6} />
         </>
+      ) : error && effectiveGeoData.length === 0 && !geoData ? (
+        <Card><LoadError what="traffic by country" error={error} onRetry={() => void refetch()} /></Card>
       ) : effectiveGeoData.length === 0 ? (
         <Card>
           <EmptyState icon={<MdiIcon path={mdiEarth} size={24} />} title="No geo traffic data" description="Country-level traffic data will appear once traffic analysis is running." />

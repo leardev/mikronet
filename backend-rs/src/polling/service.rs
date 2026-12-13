@@ -9,6 +9,7 @@ use std::time::{Duration as StdDuration, Instant};
 use arc_swap::ArcSwap;
 use chrono::{DateTime, Duration, Timelike, Utc};
 use dashmap::DashMap;
+use futures::FutureExt;
 use regex::Regex;
 use sqlx::{Postgres, QueryBuilder};
 use uuid::Uuid;
@@ -36,6 +37,10 @@ pub use clients::alert_new_clients;
 
 const POLL_INTERVAL: StdDuration = StdDuration::from_secs(5);
 const DEVICE_POLL_TIMEOUT: StdDuration = StdDuration::from_secs(120);
+/// For one ping of an idle client through the router, and for all the router work of verifying them in one
+/// poll, which the syncs of the other devices wait for.
+const PING_TIMEOUT: StdDuration = StdDuration::from_secs(5);
+const PING_BUDGET: StdDuration = StdDuration::from_secs(10);
 const MAX_PTR_LOOKUPS_PER_POLL: usize = 250;
 const PTR_LOOKUP_TIMEOUT: StdDuration = StdDuration::from_secs(10);
 const PING_MISSES_FOR_OFFLINE: i32 = 3;
@@ -154,6 +159,17 @@ pub struct PollingService {
     dns_schedule: DnsCacheSchedule,
     unifi_connected_macs: ArcSwap<HashSet<String>>,
     wan_cache: tokio::sync::Mutex<WanCache>,
+    /// Held while the `Clients` table is loaded, merged and written back.
+    client_sync: tokio::sync::Mutex<()>,
+}
+
+/// Marks a device's poll as finished however it ends, so the next one can start.
+struct RunningPoll(AppCtx, Uuid);
+
+impl Drop for RunningPoll {
+    fn drop(&mut self) {
+        self.0.ext.polling.running.remove(&self.1);
+    }
 }
 
 /// Per-client byte deltas for one poll, keyed by lower-cased IP.
@@ -209,9 +225,24 @@ impl PollingService {
         let mv = ctx.mac_vendor.clone();
         tokio::spawn(async move { mv.try_load_full_database().await });
         Self::close_sessions_left_open(&ctx).await;
+        // Side by side: a slow UniFi console or latency target doesn't delay the devices
+        tokio::join!(
+            Self::repeat(&ctx, "UniFi", |c| async move {
+                Self::poll_unifi(&c).await;
+                Ok(())
+            }),
+            Self::repeat(&ctx, "latency", |c| async move { Self::poll_latency(&c).await }),
+            Self::repeat(&ctx, "device", |c| async move { Self::start_device_polls(&c).await.map(drop) }),
+        );
+    }
+
+    async fn repeat<F: Future<Output = anyhow::Result<()>> + Send + 'static>(ctx: &AppCtx, what: &str, poll: impl Fn(AppCtx) -> F) {
         loop {
-            if let Err(e) = Self::poll_all(&ctx).await {
-                tracing::error!("Error during device polling cycle: {e:#}");
+            // A task of its own, so a panic ends only this round
+            match tokio::spawn(poll(ctx.clone())).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => tracing::error!("Error during {what} polling: {e:#}"),
+                Err(e) => tracing::error!("{what} polling crashed: {e}"),
             }
             tokio::time::sleep(POLL_INTERVAL).await;
         }
@@ -236,13 +267,12 @@ impl PollingService {
         }
     }
 
-    async fn poll_all(ctx: &AppCtx) -> anyhow::Result<()> {
+    /// Starts a poll of every device that is due and not being polled already, without waiting for them.
+    pub async fn start_device_polls(ctx: &AppCtx) -> anyhow::Result<Vec<tokio::task::JoinHandle<()>>> {
         let me = &ctx.ext.polling;
         let devices = sqlx::query_as::<_, Device>(sqlx::AssertSqlSafe(format!(r#"SELECT {DEVICE_COLUMNS} FROM "Devices""#))).fetch_all(&ctx.db).await?;
         ctx.modules.get().await;
         me.prune_removed(ctx, &devices.iter().map(|d| d.id).collect());
-
-        Self::poll_unifi(ctx).await;
 
         let mut handles = vec![];
         for d in devices {
@@ -262,31 +292,37 @@ impl PollingService {
             }
             me.last_poll_start.insert(d.id, Instant::now());
             me.running.insert(d.id, Instant::now());
-            let c = ctx.clone();
+            let running = RunningPoll(ctx.clone(), d.id);
             handles.push(tokio::spawn(async move {
-                let id = d.id;
-                let name = d.name.clone();
-                match tokio::time::timeout(DEVICE_POLL_TIMEOUT, Self::poll_device_own_scope(&c, id)).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(e)) => tracing::warn!("Device {name}: poll task failed unexpectedly: {e:#}"),
-                    Err(_) => {
-                        c.ext.polling.routeros.dispose_connection(id);
-                        tracing::warn!("Device {name}: poll timed out after 120s — connection disposed");
-                    }
-                }
-                c.ext.polling.running.remove(&id);
+                let ctx = &running.0;
+                Self::supervise(ctx, d.id, DEVICE_POLL_TIMEOUT, Self::poll_device_own_scope(ctx, d.id)).await;
             }));
         }
-        let c = ctx.clone();
-        handles.push(tokio::spawn(async move {
-            if let Err(e) = Self::poll_latency(&c).await {
-                tracing::debug!("Latency poll failed: {e}");
+        Ok(handles)
+    }
+
+    /// Runs a device's poll; one that hangs or panics is recorded on the device like any other failure.
+    pub async fn supervise(ctx: &AppCtx, id: Uuid, limit: StdDuration, poll: impl Future<Output = anyhow::Result<()>>) {
+        let failure = match std::panic::AssertUnwindSafe(tokio::time::timeout(limit, poll)).catch_unwind().await {
+            Ok(Ok(Ok(()))) => return,
+            // Failures of the device itself were recorded by then: this is the database
+            Ok(Ok(Err(e))) => {
+                tracing::warn!("Device {id}: poll task failed unexpectedly: {e:#}");
+                return;
             }
-        }));
-        for h in handles {
-            let _ = h.await;
+            Ok(Err(_)) => anyhow::anyhow!("The poll timed out after {} seconds", limit.as_secs()),
+            Err(_) => anyhow::anyhow!("The poll crashed; see the server log"),
+        };
+        tracing::warn!("Device {id}: {failure}");
+        let recorded = async {
+            match crate::api::devices::load_device(ctx, id).await? {
+                Some(mut device) => Self::record_failure(ctx, &mut device, failure).await,
+                None => Ok(()),
+            }
+        };
+        if let Err(e) = recorded.await {
+            tracing::warn!("Device {id}: could not save its state: {e:#}");
         }
-        Ok(())
     }
 
     fn prune_removed(&self, ctx: &AppCtx, known: &HashSet<Uuid>) {
@@ -349,54 +385,58 @@ impl PollingService {
 
     /// Returns (change, mac, hostname, ip) for every client transition.
     async fn poll_device(ctx: &AppCtx, device: &mut Device) -> anyhow::Result<Vec<(Change, String, Option<String>, Option<String>)>> {
-        let me = &ctx.ext.polling;
-        let prev_status = device.status.clone();
-        let res = Self::poll_device_inner(ctx, device).await;
-        match res {
+        match Self::poll_device_inner(ctx, device).await {
             Ok(t) => Ok(t),
             Err(e) => {
-                me.dispose_connection(device);
-                let msg = e.to_string();
-                let kind = DeviceErrorKind::classify(&e);
-                let status = kind.status();
-                let text = match kind {
-                    DeviceErrorKind::Timeout => format!("Device '{}' timed out", device.name),
-                    DeviceErrorKind::Unreachable => format!("Device '{}' is offline (socket error)", device.name),
-                    _ => format!("Device '{}' error: {msg}", device.name),
-                };
-                device.status = status.into();
-                device.last_error = Some(truncate(&msg, 500));
-                device.last_error_kind = Some(kind.as_str().into());
-                if let Some(cc) = e.downcast_ref::<CertificateChanged>() {
-                    // Once per new presented certificate
-                    if device.tls_presented_fingerprint.as_deref() != Some(cc.presented.as_str()) {
-                        tracing::warn!("Device {} presented an untrusted TLS certificate {}", device.name, cc.presented);
-                        device.tls_presented_at = Some(Utc::now());
-                        device.tls_presented_certificate = Some(cc.certificate.clone());
-                        ctx.alerts.enqueue(
-                            "TlsCertificateChanged",
-                            format!("Device '{}' presented a different TLS certificate; polling is stopped until an administrator reviews it", device.name),
-                            Some(device.id.to_string()),
-                            None,
-                            Some(format!("TLS certificate changed: {}", device.name)),
-                            Some(2.0),
-                        );
-                    }
-                    device.tls_presented_fingerprint = Some(cc.presented.clone());
-                }
-                ctx.alerts.enqueue_simple("DeviceOffline", text, Some(device.id.to_string()));
-                if prev_status != status {
-                    ctx.hub.device_status_changed(device.id, &device.name, status);
-                }
-                if status == "Error" {
-                    tracing::warn!("Error polling device {}: {e:#}", device.name);
-                } else {
-                    tracing::debug!("Device {} is offline: {e}", device.name);
-                }
-                Self::save_device(ctx, device).await?;
+                Self::record_failure(ctx, device, e).await?;
                 Ok(vec![])
             }
         }
+    }
+
+    /// Stores why a poll failed as the device's state, and alerts.
+    async fn record_failure(ctx: &AppCtx, device: &mut Device, e: anyhow::Error) -> anyhow::Result<()> {
+        let me = &ctx.ext.polling;
+        let prev_status = device.status.clone();
+        me.dispose_connection(device);
+        let msg = e.to_string();
+        let kind = DeviceErrorKind::classify(&e);
+        let status = kind.status();
+        let text = match kind {
+            DeviceErrorKind::Timeout => format!("Device '{}' timed out", device.name),
+            DeviceErrorKind::Unreachable => format!("Device '{}' is offline (socket error)", device.name),
+            _ => format!("Device '{}' error: {msg}", device.name),
+        };
+        device.status = status.into();
+        device.last_error = Some(truncate(&msg, 500));
+        device.last_error_kind = Some(kind.as_str().into());
+        if let Some(cc) = e.downcast_ref::<CertificateChanged>() {
+            // Once per new presented certificate
+            if device.tls_presented_fingerprint.as_deref() != Some(cc.presented.as_str()) {
+                tracing::warn!("Device {} presented an untrusted TLS certificate {}", device.name, cc.presented);
+                device.tls_presented_at = Some(Utc::now());
+                device.tls_presented_certificate = Some(cc.certificate.clone());
+                ctx.alerts.enqueue(
+                    "TlsCertificateChanged",
+                    format!("Device '{}' presented a different TLS certificate; polling is stopped until an administrator reviews it", device.name),
+                    Some(device.id.to_string()),
+                    None,
+                    Some(format!("TLS certificate changed: {}", device.name)),
+                    Some(2.0),
+                );
+            }
+            device.tls_presented_fingerprint = Some(cc.presented.clone());
+        }
+        ctx.alerts.enqueue_simple("DeviceOffline", text, Some(device.id.to_string()));
+        if prev_status != status {
+            ctx.hub.device_status_changed(device.id, &device.name, status);
+        }
+        if status == "Error" {
+            tracing::warn!("Error polling device {}: {e:#}", device.name);
+        } else {
+            tracing::debug!("Device {} is offline: {e}", device.name);
+        }
+        Self::save_device(ctx, device).await
     }
 
     async fn poll_device_inner(ctx: &AppCtx, device: &mut Device) -> anyhow::Result<Vec<(Change, String, Option<String>, Option<String>)>> {
@@ -530,8 +570,10 @@ impl PollingService {
                 let mut c = shared.lock().await;
                 (per_client, subnets, router_own) =
                     me.poll_connections(ctx, &mut c, device, &result.lan_interfaces, &result.own_ip_addresses, &ip_to_mac, elapsed, &modules, read_dns).await;
+                c.ensure_usable()?;
                 if device.device_type == DeviceType::RouterOsRouter && modules.security() {
                     me.poll_address_lists(ctx, &mut c, device).await;
+                    c.ensure_usable()?;
                 }
             }
             ros_client = Some(shared);

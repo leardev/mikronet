@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { api, type ActiveConnectionDto } from '../api';
-import { Card, EmptyState, SkeletonTable, NumberStepper, SearchInput, Button, Select, Tabs, StatCard } from '../components/ui';
+import { Card, EmptyState, SkeletonTable, NumberStepper, SearchInput, Button, Select, Tabs, StatCard, LoadError } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiSwapHorizontal, mdiClose } from '@mdi/js';
 import { AppIcon, AsnIcon } from '../components/AppIcons';
@@ -197,7 +197,7 @@ export function ConnectionsPage() {
   // Only included clients narrow the server's query; excluded ones are dropped from what it returns
   const clientFilterParam = useMemo(() => includedValues(clientFilter).sort(), [clientFilter]);
 
-  const { data, isLoading, isFetching, isPlaceholderData, dataUpdatedAt } = useQuery({
+  const { data, isLoading, isFetching, isPlaceholderData, dataUpdatedAt, error, refetch } = useQuery({
     queryKey: ['connections-active', closedLimit, clientFilterParam],
     queryFn: () => api.getActiveConnections(2000, Number(closedLimit ?? DEFAULT_CLOSED_LIMIT), false, clientFilterParam),
     refetchInterval: paused ? false : REFRESH_SECONDS * 1000,
@@ -568,6 +568,7 @@ export function ConnectionsPage() {
         </div>
       )}
 
+      {!(error && !data) && (
       <div className={`${styles.stats} stat-strip`}>
         <StatCard label="Connections" value={totals.connections.toLocaleString()} />
         <StatCard label="Flows" value={sorted.length.toLocaleString()} />
@@ -575,19 +576,20 @@ export function ConnectionsPage() {
         <StatCard label="Download" value={<span className={styles.download}>{formatBitsPerSec(totals.rxRate)}</span>} />
         <StatCard label="Upload" value={<span className={styles.upload}>{formatBitsPerSec(totals.txRate)}</span>} />
       </div>
+      )}
 
       {!isMobile && (
         <Tabs
           value={view}
           onChange={setView}
           items={[
-            { id: 'flows', label: 'Flows', count: sorted.length },
-            { id: 'insights', label: 'Insights', count: detections.length, tone: detections.some(d => d.severity === 'critical') ? 'error' : undefined },
+            { id: 'flows', label: 'Flows', count: data ? sorted.length : undefined },
+            { id: 'insights', label: 'Insights', count: data ? detections.length : undefined, tone: detections.some(d => d.severity === 'critical') ? 'error' : undefined },
           ]}
         />
       )}
 
-      {!isLoading && (isMobile || view === 'insights') && (
+      {!isLoading && data && (isMobile || view === 'insights') && (
       <ConnectionInsights
         alwaysOpen={!isMobile}
         rows={filtered}
@@ -604,11 +606,17 @@ export function ConnectionsPage() {
       />
       )}
 
+      {view === 'insights' && !isMobile && error && !data && (
+        <Card><LoadError what="connections" error={error} onRetry={() => void refetch()} /></Card>
+      )}
+
       {view === 'flows' && (
       <div ref={tableRef} className={styles.tableAnchor}>
       <Card>
         {isLoading ? (
           <SkeletonTable cols={columns.length + 1} rows={12} />
+        ) : error && !data ? (
+          <LoadError what="connections" error={error} onRetry={() => void refetch()} />
         ) : sorted.length === 0 ? (
           <EmptyState
             icon={<MdiIcon path={mdiSwapHorizontal} size={24} />}

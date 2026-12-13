@@ -385,6 +385,7 @@ const RETENTION_FIELDS = [
 ];
 
 function DataRetentionTab() {
+  const toast = useToast();
   const queryClient = useQueryClient();
   const { data: settings } = useQuery({ queryKey: ['app-settings'], queryFn: api.getAppSettings });
   const [purgeResult, setPurgeResult] = useState<DataPurgeResultDto | null>(null);
@@ -413,11 +414,13 @@ function DataRetentionTab() {
   const purgeMut = useMutation({
     mutationFn: api.purgeExpiredData,
     onSuccess: (data) => setPurgeResult(data),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const purgeAllMut = useMutation({
     mutationFn: api.purgeAllData,
     onSuccess: (data) => { setPurgeResult(data); setConfirmReset(false); },
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const [confirmPurgeIds, setConfirmPurgeIds] = useState(false);

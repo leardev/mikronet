@@ -9,7 +9,7 @@ import {
     type WatchdogCheckType,
     type WatchdogEventKind,
 } from '../api';
-import { Card, StatCard, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonStatRow, Toggle, IconButton } from '../components/ui';
+import { Card, StatCard, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonStatRow, Toggle, IconButton, ConfirmModal, LoadError } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector';
@@ -59,11 +59,12 @@ export function WatchdogPage() {
     const [targetFilter, setTargetFilter] = useUrlState('target');
     const [editing, setEditing] = useState<WatchdogTargetDto | null>(null);
     const [showAdd, setShowAdd] = useState(false);
+    const [deleting, setDeleting] = useState<WatchdogTargetDto | null>(null);
 
     const queryClient = useQueryClient();
     const toast = useToast();
 
-    const { data, isLoading } = useQuery({
+    const { data, isLoading, error, refetch } = useQuery({
         queryKey: ['watchdog', hours],
         queryFn: () => api.getWatchdogOverview(hours, 300),
         refetchInterval: 15_000,
@@ -79,7 +80,7 @@ export function WatchdogPage() {
 
     const deleteMut = useMutation({
         mutationFn: (id: string) => api.deleteWatchdogTarget(id),
-        onSuccess: () => { invalidate(); toast.success('Watchdog target deleted'); },
+        onSuccess: () => { invalidate(); setDeleting(null); toast.success('Watchdog target deleted'); },
         onError: (e) => toast.error(errorMessage(e)),
     });
 
@@ -105,6 +106,7 @@ export function WatchdogPage() {
                 <RefreshButton queryKeys={['watchdog']} />
             </PageHeader>
 
+            {error && !data ? <Card><LoadError what="watchdog targets" error={error} onRetry={() => void refetch()} /></Card> : <>
             <div className={`${styles.stats} stat-strip`}>
                 {isLoading ? <SkeletonStatRow count={4} /> : (
                     <>
@@ -192,9 +194,9 @@ export function WatchdogPage() {
                                                 />
                                                 <IconButton
                                                     icon={mdiDelete}
-                                                    label="Delete"
+                                                    label={`Delete ${t.label}`}
                                                     danger
-                                                    onClick={(e) => { e.stopPropagation(); deleteMut.mutate(t.id); }}
+                                                    onClick={(e) => { e.stopPropagation(); setDeleting(t); }}
                                                 />
                                             </div>
                                         </td>
@@ -231,6 +233,18 @@ export function WatchdogPage() {
                     <Timeline events={events} />
                 )}
             </Card>
+            </>}
+
+            <ConfirmModal
+                open={deleting !== null}
+                title={`Delete ${deleting?.label ?? 'target'}?`}
+                confirmLabel="Delete target"
+                pending={deleteMut.isPending}
+                onConfirm={() => deleting && deleteMut.mutate(deleting.id)}
+                onClose={() => setDeleting(null)}
+            >
+                MikroNet stops checking {deleting?.hostname} and deletes its recorded checks and changes.
+            </ConfirmModal>
 
             <TargetModal
                 open={showAdd}

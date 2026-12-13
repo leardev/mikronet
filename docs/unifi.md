@@ -53,8 +53,8 @@ when someone intercepts the connection. After a renewal:
 3. Compare the fingerprint with the certificate on the console. If it matches, click **Fetch**
    again to trust it and load the sites, then save.
 
-The same check applies when you point MikroNet at another console or turn pinning on, unless you
-enter the API key again.
+The same check applies when you turn pinning on, unless you enter the API key again. Pointing MikroNet
+at another console always needs the API key: the saved one is only sent to the console it was saved for.
 
 ## What you get
 

@@ -1,7 +1,7 @@
 //! /api/v1/settings/export and /import: devices (with their passwords), sign-in, retention, alert rules
 //! and alert channels in one password-encrypted file, to restore or move an installation.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use axum::Router;
 use axum::extract::State;
@@ -12,14 +12,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::api::alerts::is_secret_key;
 use crate::api::auth::check_oidc_complete;
-use crate::api::devices::{expected_fingerprint, tls_verify_input, trimmed, validate_basics};
+use crate::api::devices::{expected_fingerprint, stored_password_allowed, tls_verify_input, trimmed, validate_basics};
 use crate::api::{Body, audit};
 use crate::auth::Admin;
 use crate::error::{ApiError, ApiResult, ok};
 use crate::models::{ALERT_CHANNELS, ALERT_EVENT_TYPES, AlertRule, DEVICE_COLUMNS, Device, DeviceType, parse_enum};
-use crate::polling::routeros_tls::VERIFY_PINNED;
+use crate::polling::routeros_tls::{TlsSettings, VERIFY_PINNED};
+use crate::services::alerts::{is_secret_key, moves_smtp_password, open_setting, seal_setting};
 use crate::services::settings_backup::{self as backup, Envelope, OpenError};
 use crate::services::{retention, settings};
 use crate::state::AppCtx;
@@ -175,7 +175,12 @@ async fn export(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Exp
                 enabled: r.enabled,
             })
             .collect(),
-        settings: all_settings.into_iter().filter(|(k, _)| is_backed_up(k, &retention_keys) && (secrets || !is_secret_key(k))).collect(),
+        // In the clear inside the encrypted file: the key ring stays on this server
+        settings: all_settings
+            .into_iter()
+            .filter(|(k, _)| is_backed_up(k, &retention_keys) && (secrets || !is_secret_key(k)))
+            .map(|(k, v)| (k.clone(), open_setting(&ctx.creds, &k, v)))
+            .collect(),
     };
     let plaintext = serde_json::to_vec(&contents).map_err(anyhow::Error::from)?;
     let envelope = blocking(move || backup::seal(&d.password, &plaintext)).await?;
@@ -327,6 +332,7 @@ async fn import(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Imp
         .await?
         .into_iter()
         .filter(|(k, _)| is_backed_up(k, &retention_keys))
+        .map(|(k, v)| (k.clone(), open_setting(&ctx.creds, &k, v)))
         .collect();
     let after: BTreeMap<&str, &str> = values.iter().map(|(k, v)| (*k, v.as_str())).collect();
     // Turning sign-in off opens every page and this export to anyone on the network: only on purpose
@@ -337,6 +343,26 @@ async fn import(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Imp
     }
     // A file without secrets keeps the ones stored here
     let removed = |k: &str| !after.contains_key(k) && !(contents.secrets_omitted && is_secret_key(k));
+    // Secrets that stay must not follow the file to another address
+    let old: HashMap<String, String> = before.clone().into_iter().collect();
+    let new: HashMap<String, String> = contents.settings.clone().into_iter().collect();
+    if !after.contains_key("alert.smtp.password") && !removed("alert.smtp.password") && moves_smtp_password(&old, &new) {
+        return Err(file_error(
+            "The backup has another SMTP server or encryption, but not its password. Change the SMTP settings under Alerts to match the backup first, then import it again.",
+        ));
+    }
+    let saved_devices = sqlx::query_as::<_, Device>(sqlx::AssertSqlSafe(format!(r#"SELECT {DEVICE_COLUMNS} FROM "Devices""#))).fetch_all(&mut *tx).await?;
+    for d in devices.iter().filter(|d| d.encrypted_password.is_none()) {
+        let Some(saved) = saved_devices.iter().find(|s| s.host == d.host) else { continue };
+        // As it will be stored: an existing device keeps its type, and with it whether it speaks TLS
+        let tls = TlsSettings::new(d.use_tls && saved.device_type.is_routeros(), d.tls_verify_mode, d.tls_fingerprint.as_deref(), d.tls_ca_certificate.as_deref());
+        if !ctx.creds.unprotect(&saved.encrypted_password).is_empty() && !stored_password_allowed(saved, &d.host, d.port, &tls) {
+            let name: String = d.name.chars().take(60).collect();
+            return Err(file_error(&format!(
+                "The backup has another port or weaker encryption for device \"{name}\", but not its password. Edit the device to match the backup first, then import it again."
+            )));
+        }
+    }
     let changed: BTreeSet<&str> = before
         .iter()
         .filter(|(k, v)| match after.get(k.as_str()) {
@@ -350,7 +376,7 @@ async fn import(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Imp
         sqlx::query(r#"DELETE FROM "AppSettings" WHERE "Key" = $1"#).bind(k).execute(&mut *tx).await?;
     }
     for (k, v) in &values {
-        settings::upsert(&mut *tx, k, v).await?;
+        settings::upsert(&mut *tx, k, &seal_setting(&ctx.creds, k, v)?).await?;
     }
     let oidc_enabled = check_oidc_complete(&mut tx).await?;
     let (mut added, mut updated, now, secrets_omitted) = (0, vec![], Utc::now(), contents.secrets_omitted);

@@ -39,7 +39,8 @@ test('add, edit, check, disable and delete a target', async ({ page }) => {
   await page.locator('main select').last().selectOption({ label: 'All targets' });
   await expect(page).not.toHaveURL(/target=/);
 
-  await edited.getByRole('button', { name: 'Delete' }).click();
+  await edited.getByRole('button', { name: `Delete ${label} edited` }).click();
+  await dialog(page, `Delete ${label} edited?`).getByRole('button', { name: 'Delete target' }).click();
   await expect(edited).toHaveCount(0);
 });
 

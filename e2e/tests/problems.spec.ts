@@ -74,6 +74,7 @@ test('plans, ends and deletes maintenance for a device', async ({ page }) => {
   await expect(row).toContainText('Active');
   await row.getByRole('button', { name: 'End now' }).click();
   await expect(row).toContainText('Over');
-  await row.getByRole('button', { name: 'Delete' }).click();
+  await row.getByRole('button', { name: `Delete ${name}` }).click();
+  await page.getByRole('dialog', { name: `Delete ${name}?` }).getByRole('button', { name: 'Delete window' }).click();
   await expect(row).toHaveCount(0);
 });

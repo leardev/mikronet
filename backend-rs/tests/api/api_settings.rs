@@ -64,6 +64,9 @@ async fn purge_all_deletes_the_time_series() {
     app.sql(r#"INSERT INTO "DnsQueries" ("Timestamp","ClientIp","Domain","QueryType") VALUES (now() - INTERVAL '2 hours', '10.0.0.1', 'a.example.com', 'A')"#).await;
     app.sql(r#"CALL refresh_continuous_aggregate('"DnsQueries5Min"', NULL, NULL)"#).await;
     assert_eq!(app.count("DnsQueries5Min").await, 1);
+    app.sql(r#"UPDATE "TrafficEntries" SET "Timestamp" = now() - INTERVAL '2 hours'"#).await;
+    app.sql(r#"CALL refresh_continuous_aggregate('"TrafficEntries1Min"', NULL, NULL)"#).await;
+    assert_eq!(app.count("TrafficEntries1Min").await, 1);
     let r = app.post_empty("/api/v1/settings/purge/all").await.ok();
     assert_eq!(r["deviceMetricsDeleted"], 1);
     assert_eq!(r["trafficDeleted"], 1);
@@ -71,6 +74,57 @@ async fn purge_all_deletes_the_time_series() {
     assert_eq!(app.count("TrafficEntries").await, 0);
     // The DNS rollup is emptied with the lookups it summarizes
     assert_eq!(app.count("DnsQueries5Min").await, 0);
+    // So is the long-term traffic rollup behind the Traffic timeline
+    assert_eq!(app.count("TrafficEntries1Min").await, 0);
+}
+
+/// Five days of traffic in compressed chunks, more than TimescaleDB decompresses per statement by default.
+async fn compressed_traffic(app: &TestApp) {
+    let id = device(app, "Busy").await;
+    app.sql(&format!(
+        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","TxBytes","RxBytes")
+           SELECT '{id}', now() - INTERVAL '5 days' + i * INTERVAL '2 seconds', 'HTTPS', 'TCP', 1, 1 FROM generate_series(0, 215999) i"#
+    ))
+    .await;
+    app.sql(r#"CALL refresh_continuous_aggregate('"TrafficEntries1Min"', NULL, NULL)"#).await;
+    app.sql(r#"SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('"TrafficEntries"') c"#).await;
+}
+
+#[tokio::test]
+async fn expired_rows_are_purged_from_large_compressed_chunks() {
+    let app = TestApp::new().await;
+    compressed_traffic(&app).await;
+    let rollup = app.count("TrafficEntries1Min").await;
+    update(&app, json!({ "retentionTrafficDays": 1 })).await;
+    let deleted = app.post_empty("/api/v1/settings/purge").await.ok()["trafficDeleted"].as_i64().unwrap();
+    let left = app.count("TrafficEntries").await;
+    assert_eq!(deleted + left, 216_000);
+    assert!((43_000..=43_200).contains(&left), "{left} rows left of one day");
+    let expired: i64 = sqlx::query_scalar(r#"SELECT count(*) FROM "TrafficEntries" WHERE "Timestamp" < now() - INTERVAL '1 day 1 minute'"#).fetch_one(&app.db).await.unwrap();
+    assert_eq!(expired, 0);
+    // The per-minute totals have a longer retention of their own
+    assert_eq!(app.count("TrafficEntries1Min").await, rollup);
+}
+
+#[tokio::test]
+async fn purge_all_empties_large_compressed_history() {
+    let app = TestApp::new().await;
+    compressed_traffic(&app).await;
+    assert_eq!(app.post_empty("/api/v1/settings/purge/all").await.ok()["trafficDeleted"], 216_000);
+    assert_eq!((app.count("TrafficEntries").await, app.count("TrafficEntries1Min").await), (0, 0));
+}
+
+#[tokio::test]
+async fn a_table_that_fails_does_not_keep_the_others_from_being_purged() {
+    let app = TestApp::new().await;
+    app.sql(r#"INSERT INTO "DnsQueries" ("Timestamp","ClientIp","Domain","QueryType") VALUES (now() - INTERVAL '2 hours', '10.0.0.1', 'a.example.com', 'A')"#).await;
+    app.sql(r#"ALTER TABLE "ArpEntries" RENAME TO "ArpEntriesGone""#).await;
+    let r = app.post_empty("/api/v1/settings/purge/all").await;
+    assert_eq!(r.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(r.json()["message"].as_str().unwrap().contains("couldn't be deleted"));
+    assert_eq!(app.count("DnsQueries").await, 0);
+    let details: String = sqlx::query_scalar(r#"SELECT "Details" FROM "AuditLogEntries" WHERE "Action" = 'PurgeAll'"#).fetch_one(&app.db).await.unwrap();
+    assert!(details.contains("failed: ArpEntries"), "{details}");
 }
 
 #[tokio::test]

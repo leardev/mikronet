@@ -1,6 +1,8 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
+use mikrotik_network::services::alerts::{alert_settings, seal_stored_secrets};
+
 use crate::common::{As, TestApp};
 
 async fn create(app: &TestApp, body: Value) -> Value {
@@ -151,10 +153,53 @@ async fn alert_settings_are_stored_and_read_back() {
 #[tokio::test]
 async fn alert_settings_mask_passwords_and_tokens() {
     let app = TestApp::new().await;
-    app.put("/api/v1/alerts/settings", json!({ "alert.smtp.password": "secretpass", "alert.telegram.botToken": "123:ABC" })).await;
+    let secrets = json!({ "alert.smtp.password": "secretpass", "alert.telegram.botToken": "123:ABC", "alert.webhook.url": "https://hooks.example.org/x" });
+    app.put("/api/v1/alerts/settings", secrets.clone()).await;
     let stored = app.get("/api/v1/alerts/settings").await.ok();
-    assert_eq!(stored["alert.smtp.password"], "***");
-    assert_eq!(stored["alert.telegram.botToken"], "***");
+    for (key, secret) in secrets.as_object().unwrap() {
+        assert_eq!(stored[key], "***", "{key}");
+        let raw = raw_setting(&app, key).await;
+        assert!(!raw.contains(secret.as_str().unwrap()), "{key} is readable in the database");
+    }
+    assert_eq!(alert_settings(&app.db, &app.ctx.creds).await.unwrap()["alert.webhook.url"], "https://hooks.example.org/x");
+    // A removed secret reads as empty, not as a masked one
+    app.put("/api/v1/alerts/settings", json!({ "alert.webhook.url": "" })).await;
+    assert_eq!(app.get("/api/v1/alerts/settings").await.ok()["alert.webhook.url"], "");
+}
+
+async fn raw_setting(app: &TestApp, key: &str) -> String {
+    sqlx::query_scalar(r#"SELECT "Value" FROM "AppSettings" WHERE "Key" = $1"#).bind(key).fetch_one(&app.db).await.unwrap()
+}
+
+#[tokio::test]
+async fn secrets_from_earlier_versions_are_encrypted_at_startup() {
+    let app = TestApp::new().await;
+    app.sql(r#"INSERT INTO "AppSettings" ("Key","Value") VALUES ('alert.smtp.password','old-pass'), ('alert.smtp.host','smtp.example.org'), ('alert.telegram.botToken','')"#).await;
+    // Readable before and after
+    assert_eq!(alert_settings(&app.db, &app.ctx.creds).await.unwrap()["alert.smtp.password"], "old-pass");
+    assert_eq!(seal_stored_secrets(&app.db, &app.ctx.creds).await.unwrap(), 1);
+    assert!(raw_setting(&app, "alert.smtp.password").await.starts_with("enc:"));
+    assert_eq!(alert_settings(&app.db, &app.ctx.creds).await.unwrap()["alert.smtp.password"], "old-pass");
+    assert_eq!(raw_setting(&app, "alert.smtp.host").await, "smtp.example.org");
+    assert_eq!(seal_stored_secrets(&app.db, &app.ctx.creds).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn the_smtp_password_stays_with_its_server() {
+    let app = TestApp::new().await;
+    let save = |body: serde_json::Value| app.put("/api/v1/alerts/settings", body);
+    assert_eq!(save(json!({ "alert.smtp.host": "smtp.example.org", "alert.smtp.password": "pass" })).await.status, StatusCode::NO_CONTENT);
+    for change in [json!({ "alert.smtp.host": "evil.example.net", "alert.smtp.password": "***" }), json!({ "alert.smtp.encryption": "none" })] {
+        let r = save(change.clone()).await;
+        assert_eq!((r.status, r.json()["field"].as_str()), (StatusCode::BAD_REQUEST, Some("alert.smtp.password")), "{change}");
+    }
+    assert_eq!(app.get("/api/v1/alerts/settings").await.ok()["alert.smtp.host"], "smtp.example.org");
+    assert_eq!(save(json!({ "alert.smtp.encryption": "tls", "alert.smtp.from": "a@example.org", "alert.smtp.password": "***" })).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(save(json!({ "alert.smtp.host": "mail.example.net", "alert.smtp.password": "new" })).await.status, StatusCode::NO_CONTENT);
+    // Unencrypted, another port may be anybody's on that host
+    assert_eq!(save(json!({ "alert.smtp.encryption": "none", "alert.smtp.port": "25", "alert.smtp.password": "new" })).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(save(json!({ "alert.smtp.port": "2525" })).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(save(json!({ "alert.smtp.encryption": "starttls", "alert.smtp.port": "587" })).await.status, StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]
@@ -175,11 +220,7 @@ async fn alert_settings_skip_masked_values() {
     app.put("/api/v1/alerts/settings", json!({ "alert.smtp.password": "realpassword" })).await;
     // Saving the form again sends the mask back; it must not overwrite the real value
     app.put("/api/v1/alerts/settings", json!({ "alert.smtp.password": "***" })).await;
-    let stored: String = sqlx::query_scalar(r#"SELECT "Value" FROM "AppSettings" WHERE "Key" = 'alert.smtp.password'"#)
-        .fetch_one(&app.db)
-        .await
-        .unwrap();
-    assert_eq!(stored, "realpassword");
+    assert_eq!(alert_settings(&app.db, &app.ctx.creds).await.unwrap()["alert.smtp.password"], "realpassword");
 }
 
 async fn notification(app: &TestApp, message: &str, minutes_ago: i32) {

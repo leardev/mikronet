@@ -163,6 +163,7 @@ struct UpdateDto {
 
 async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<UpdateDto>) -> ApiResult<Response> {
     let Some(mut c) = load(&ctx).await? else { return Err(ApiError::NotFound) };
+    let new_key = d.api_key.filter(|k| !k.is_empty());
     let key_was_protected = c.tls_fingerprint.is_some() || !c.trust_self_signed_cert;
     let mut host_changed = false;
     if let Some(h) = d.api_host {
@@ -195,15 +196,22 @@ async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Upd
     if !c.trust_self_signed_cert {
         c.tls_fingerprint = None;
     }
+    // The saved key was entered for the saved console: no certificate makes another address the same one
+    if host_changed && new_key.is_none() {
+        return Err(ApiError::bad_request_json(json!({
+            "field": "apiKey",
+            "error": "Enter the API key again. The saved one is only sent to the console it was saved for.",
+        })));
+    }
     // The saved key is never sent under trust on first use: whoever answers first would get it
-    if c.trust_self_signed_cert && c.tls_fingerprint.is_none() && (d.forget_pin || d.api_key.is_none() && (key_was_protected || host_changed)) {
+    if c.trust_self_signed_cert && c.tls_fingerprint.is_none() && (d.forget_pin || new_key.is_none() && key_was_protected) {
         return Err(ApiError::bad_request_json(json!({
             "field": "tlsFingerprint",
             "error": "Fetch the sites to check the console's certificate, then save.",
         })));
     }
     let mut key = ctx.creds.unprotect(&c.encrypted_api_key);
-    if let Some(k) = d.api_key {
+    if let Some(k) = new_key {
         c.encrypted_api_key = ctx.creds.protect(&k);
         key = k;
     }

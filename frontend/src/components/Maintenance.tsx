@@ -5,7 +5,7 @@ import { api, errorMessage, type MaintenanceSave, type MaintenanceWindow } from 
 import { useToast } from '../hooks/useToast';
 import { useUrlState } from '../hooks/useUrlState';
 import { MdiIcon } from './MdiIcon';
-import { Button, Card, EmptyState, IconButton, Input, Modal, SegmentedControl, SkeletonTable, StatusBadge } from './ui';
+import { Button, Card, ConfirmModal, EmptyState, IconButton, Input, LoadError, Modal, SegmentedControl, SkeletonTable, StatusBadge } from './ui';
 import { formatDateTime } from './device/deviceInsights';
 import { useTick } from './device/shared';
 import styles from './Maintenance.module.css';
@@ -26,9 +26,9 @@ const PHASE = {
 
 function useMaintenance() {
   const tick = useTick(30_000);
-  const { data, isLoading, dataUpdatedAt } = useQuery({ queryKey: ['maintenance'], queryFn: api.getMaintenance, refetchInterval: 60_000 });
+  const { data, isLoading, dataUpdatedAt, error, refetch } = useQuery({ queryKey: ['maintenance'], queryFn: api.getMaintenance, refetchInterval: 60_000 });
   // A window just saved or ended starts or ends after the last tick, but before it was fetched
-  return { data, isLoading, now: Math.max(tick, dataUpdatedAt) };
+  return { data, isLoading, error, refetch, now: Math.max(tick, dataUpdatedAt) };
 }
 
 /** Runs a change and refreshes everything that depends on maintenance windows. */
@@ -49,13 +49,14 @@ function useMaintenanceMutation<T>(fn: (arg: T) => Promise<unknown>, done: strin
 
 /** Settings → Alerts: every window with its state. */
 export function MaintenanceCard() {
-  const { data: windows, isLoading, now } = useMaintenance();
+  const { data: windows, isLoading, error, refetch, now } = useMaintenance();
   const { data: devices } = useQuery({ queryKey: ['devices'], queryFn: api.getDevices });
   const [editing, setEditing] = useState<MaintenanceWindow | null>(null);
+  const [deleting, setDeleting] = useState<MaintenanceWindow | null>(null);
   // In the URL, so the command palette can open the form
   const [planning, setPlanning] = useUrlState('maintenance');
   const end = useMaintenanceMutation((id: string) => api.endMaintenance(id), 'Maintenance ended');
-  const remove = useMaintenanceMutation((id: string) => api.deleteMaintenance(id), 'Maintenance window deleted');
+  const remove = useMaintenanceMutation((id: string) => api.deleteMaintenance(id), 'Maintenance window deleted', () => setDeleting(null));
   const deviceNames = (w: MaintenanceWindow) => w.allDevices
     ? 'Whole network'
     : w.deviceIds.map(id => devices?.find(d => d.id === id)?.name ?? 'Deleted device').join(', ');
@@ -65,7 +66,9 @@ export function MaintenanceCard() {
       <p className={styles.hint}>
         Device alerts stay quiet during planned work. A problem that is still there when the window ends alerts then. Security and certificate alerts are never silenced.
       </p>
-      {isLoading ? <SkeletonTable cols={4} rows={2} /> : !windows?.length ? (
+      {isLoading ? <SkeletonTable cols={4} rows={2} /> : error && !windows ? (
+        <LoadError what="maintenance windows" error={error} onRetry={() => void refetch()} />
+      ) : !windows?.length ? (
         <EmptyState icon={<MdiIcon path={mdiWrenchClock} size={32} />} title="No maintenance planned" description="Plan a window before you update or move devices." />
       ) : (
         <ul className={styles.list} aria-label="Maintenance windows">
@@ -81,7 +84,7 @@ export function MaintenanceCard() {
                 <div className={styles.actions}>
                   {phase === 'active' && <IconButton icon={mdiStopCircleOutline} label="End now" disabled={end.isPending} onClick={() => end.mutate(w.id)} />}
                   {phase !== 'over' && <IconButton icon={mdiPencil} label="Edit" onClick={() => setEditing(w)} />}
-                  <IconButton icon={mdiDelete} label="Delete" danger disabled={remove.isPending} onClick={() => remove.mutate(w.id)} />
+                  <IconButton icon={mdiDelete} label={`Delete ${w.name}`} danger onClick={() => setDeleting(w)} />
                 </div>
               </li>
             );
@@ -89,6 +92,18 @@ export function MaintenanceCard() {
         </ul>
       )}
       {editing && <MaintenanceModal window={editing} onClose={() => setEditing(null)} />}
+      <ConfirmModal
+        open={deleting !== null}
+        title={`Delete ${deleting?.name ?? 'maintenance window'}?`}
+        confirmLabel="Delete window"
+        pending={remove.isPending}
+        onConfirm={() => deleting && remove.mutate(deleting.id)}
+        onClose={() => setDeleting(null)}
+      >
+        {deleting && phaseOf(deleting, now) === 'over'
+          ? 'The window is over; only its entry in this list is removed.'
+          : 'Device alerts are no longer silenced for this window.'}
+      </ConfirmModal>
       {planning === 'new' && <MaintenanceModal onClose={() => setPlanning(null)} />}
     </Card>
   );

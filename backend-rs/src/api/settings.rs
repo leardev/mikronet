@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use axum::Router;
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use chrono::Utc;
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::api::{Body, audit};
-use crate::auth::{Admin, Viewer};
+use crate::auth::{Admin, Principal, Viewer};
 use crate::error::{ApiError, ApiResult, ok};
 use crate::services::modules::{self, ModuleState};
 use crate::services::retention::{self as ret, Retention};
@@ -218,42 +219,64 @@ impl DataPurgeResultDto {
 }
 
 /// Deletes by each setting's window, or everything when `settings` is `None` (IDS incidents are kept then).
-async fn purge(db: &sqlx::PgPool, settings: Option<&HashMap<String, String>>) -> anyhow::Result<DataPurgeResultDto> {
+/// A table that fails doesn't keep the others from being purged; its name is returned with the counts.
+async fn purge(db: &sqlx::PgPool, settings: Option<&HashMap<String, String>>) -> (DataPurgeResultDto, Vec<&'static str>) {
     let now = Utc::now();
+    let failed = parking_lot::Mutex::new(vec![]);
+    let failed_ref = &failed;
     let p = |r: &'static Retention| async move {
-        match settings {
+        let result = match settings {
             Some(s) => r.purge_expired(db, s, now).await,
             None => r.purge(db, None).await,
-        }
+        };
+        result.unwrap_or_else(|e| {
+            let table = r.target.as_ref().map_or(r.key, |t| t.table);
+            tracing::error!("Purging {table} failed: {e:#}");
+            failed_ref.lock().push(table);
+            0
+        })
     };
-    Ok(DataPurgeResultDto {
+    let counts = DataPurgeResultDto {
         // Insight history is counted with the device metrics
-        device_metrics_deleted: p(&ret::DEVICE_METRICS).await?
-            + p(&ret::DEVICE_HEALTH).await?
-            + p(&ret::PORT_STATS).await?
-            + p(&ret::COUNTERS).await?
-            + if settings.is_some() { p(&ret::DEVICE_EVENTS).await? + p(&ret::PROBLEMS).await? + p(&ret::CONFIG_CHANGES).await? } else { 0 },
-        latency_deleted: p(&ret::LATENCY).await?,
-        traffic_deleted: p(&ret::TRAFFIC).await?,
-        geo_traffic_deleted: p(&ret::GEO_TRAFFIC).await?,
-        arp_entries_deleted: p(&ret::ARP_ENTRIES).await?,
-        client_sessions_deleted: p(&ret::CLIENT_SESSIONS).await?,
-        dns_queries_deleted: p(&ret::DNS_QUERIES).await?,
-        ids_incidents_deleted: if settings.is_some() { p(&ret::IDS).await? } else { 0 },
-    })
+        device_metrics_deleted: p(&ret::DEVICE_METRICS).await
+            + p(&ret::DEVICE_HEALTH).await
+            + p(&ret::PORT_STATS).await
+            + p(&ret::COUNTERS).await
+            + if settings.is_some() { p(&ret::DEVICE_EVENTS).await + p(&ret::PROBLEMS).await + p(&ret::CONFIG_CHANGES).await } else { 0 },
+        latency_deleted: p(&ret::LATENCY).await,
+        traffic_deleted: p(&ret::TRAFFIC).await,
+        geo_traffic_deleted: p(&ret::GEO_TRAFFIC).await,
+        arp_entries_deleted: p(&ret::ARP_ENTRIES).await,
+        client_sessions_deleted: p(&ret::CLIENT_SESSIONS).await,
+        dns_queries_deleted: p(&ret::DNS_QUERIES).await,
+        ids_incidents_deleted: if settings.is_some() { p(&ret::IDS).await } else { 0 },
+    };
+    (counts, failed.into_inner())
+}
+
+/// Audits a purge and answers with its counts, or with what is left to purge when tables failed.
+async fn purged(ctx: &AppCtx, user: &Principal, action: &str, what: &str, (r, failed): (DataPurgeResultDto, Vec<&str>)) -> ApiResult<Response> {
+    let mut details = format!("Purged {what} data: {} rows", r.total());
+    if !failed.is_empty() {
+        details += &format!("; failed: {}", failed.join(", "));
+    }
+    audit(ctx, user, action, "Data", None, Some(details)).await?;
+    if !failed.is_empty() {
+        let message = "Some data couldn't be deleted. Try again, and check the server log if it keeps failing.";
+        return Err(ApiError::Status(StatusCode::INTERNAL_SERVER_ERROR, json!({ "message": message, "error": message })));
+    }
+    ok(r)
 }
 
 async fn purge_now(State(ctx): State<AppCtx>, Admin(user): Admin) -> ApiResult<Response> {
     let s = settings::all(&ctx.db).await?;
-    let r = purge(&ctx.db, Some(&s)).await?;
-    audit(&ctx, &user, "Purge", "Data", None, Some(format!("Purged expired data: {} rows", r.total()))).await?;
-    ok(r)
+    let r = purge(&ctx.db, Some(&s)).await;
+    purged(&ctx, &user, "Purge", "expired", r).await
 }
 
 async fn purge_all(State(ctx): State<AppCtx>, Admin(user): Admin) -> ApiResult<Response> {
-    let r = purge(&ctx.db, None).await?;
-    audit(&ctx, &user, "PurgeAll", "Data", None, Some(format!("Purged all data: {} rows", r.total()))).await?;
-    ok(r)
+    let r = purge(&ctx.db, None).await;
+    purged(&ctx, &user, "PurgeAll", "all", r).await
 }
 
 fn modules_dto(s: &ModuleState) -> serde_json::Value {

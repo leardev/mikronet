@@ -49,16 +49,75 @@ async fn a_confirmed_fingerprint_is_pinned_by_the_user_and_kept_across_host_chan
     let id = d["id"].as_str().unwrap().to_string();
 
     // A new host keeps the pin (a different certificate there stops polling for review)
-    let r = app.put(&format!("/api/v1/devices/{id}"), json!({ "host": "127.0.0.10" })).await.ok();
+    let r = app.put(&format!("/api/v1/devices/{id}"), json!({ "host": "127.0.0.10", "password": "p" })).await.ok();
     assert_eq!(r["tlsFingerprint"], "ab".repeat(32));
     // Forget drops it
-    let r = app.put(&format!("/api/v1/devices/{id}"), json!({ "forgetPin": true })).await.ok();
+    let r = app.put(&format!("/api/v1/devices/{id}"), json!({ "forgetPin": true, "password": "p" })).await.ok();
     assert!(r["tlsFingerprint"].is_null());
     // Plain API: no TLS state left
     app.put(&format!("/api/v1/devices/{id}"), json!({ "expectedFingerprint": "cd".repeat(32) })).await.ok();
-    let r = app.put(&format!("/api/v1/devices/{id}"), json!({ "useTls": false })).await.ok();
+    let r = app.put(&format!("/api/v1/devices/{id}"), json!({ "useTls": false, "password": "p" })).await.ok();
     assert_eq!(r["useTls"], false);
     assert!(r["tlsFingerprint"].is_null());
+}
+
+#[tokio::test]
+async fn the_stored_password_stays_with_the_saved_address_and_encryption() {
+    let app = TestApp::new().await;
+    // Anything that connects here would be sent the stored password
+    let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let other_port = other.local_addr().unwrap().port();
+    let mut body = router("guarded");
+    body["useTls"] = json!(true);
+    body["expectedFingerprint"] = json!("ab".repeat(32));
+    let id = app.post("/api/v1/devices", body).await.json()["id"].as_str().unwrap().to_string();
+
+    for change in [
+        json!({ "host": "127.0.0.1", "port": other_port }),
+        json!({ "port": other_port }),
+        json!({ "useTls": false }),
+        json!({ "forgetPin": true }),
+        json!({ "host": "127.0.0.1", "expectedFingerprint": "cd".repeat(32) }),
+    ] {
+        let r = app.put(&format!("/api/v1/devices/{id}"), change.clone()).await;
+        assert_eq!((r.status, r.json()["field"].as_str()), (StatusCode::BAD_REQUEST, Some("password")), "{change}");
+    }
+    // Refused updates change nothing; other settings still save without the password
+    let d = app.put(&format!("/api/v1/devices/{id}"), json!({ "name": "renamed", "host": " 127.0.0.9 ", "port": 1, "useTls": true })).await.ok();
+    assert_eq!((d["host"].as_str(), d["port"].as_i64(), d["tlsFingerprint"].as_str()), (Some("127.0.0.9"), Some(1), Some("ab".repeat(32).as_str())));
+
+    let test = |host: &str, port: u16, tls: bool| json!({ "deviceId": id, "host": host, "port": port, "useTls": tls, "username": "u" });
+    for body in [test("127.0.0.1", other_port, true), test("127.0.0.1", other_port, false), test("127.0.0.9", 1, false)] {
+        let r = app.post("/api/v1/devices/test-connection", body.clone()).await;
+        assert_eq!((r.status, r.json()["field"].as_str()), (StatusCode::BAD_REQUEST, Some("password")), "{body}");
+    }
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(100), other.accept()).await.is_err(), "something connected");
+    // The saved connection is tried with the stored password (nothing listens there)
+    let r = app.post("/api/v1/devices/test-connection", test("127.0.0.9", 1, true)).await.ok();
+    assert_eq!(r["error"]["code"], "connection_refused");
+}
+
+#[tokio::test]
+async fn turning_encryption_on_keeps_the_stored_password() {
+    let app = TestApp::new().await;
+    let id = app.post("/api/v1/devices", router("plain")).await.json()["id"].as_str().unwrap().to_string();
+    // API-SSL listens on another port of the same router
+    let d = app.put(&format!("/api/v1/devices/{id}"), json!({ "useTls": true, "port": 8729 })).await.ok();
+    assert_eq!((d["useTls"].as_bool(), d["port"].as_i64()), (Some(true), Some(8729)));
+    // Any other port could lead to another machine behind the same address
+    let mut body = router("forwarded");
+    body["host"] = json!("127.0.0.13");
+    let id = app.post("/api/v1/devices", body).await.json()["id"].as_str().unwrap().to_string();
+    let r = app.put(&format!("/api/v1/devices/{id}"), json!({ "useTls": true, "port": 2 })).await;
+    assert_eq!((r.status, r.json()["field"].as_str()), (StatusCode::BAD_REQUEST, Some("password")));
+    let r = app.post("/api/v1/devices/test-connection", json!({ "deviceId": id, "host": "127.0.0.13", "port": 2, "useTls": true, "username": "u" })).await;
+    assert_eq!((r.status, r.json()["field"].as_str()), (StatusCode::BAD_REQUEST, Some("password")));
+    // A device without a password has nothing to protect
+    let mut body = router("open");
+    body["host"] = json!("127.0.0.11");
+    body["password"] = json!("");
+    let id = app.post("/api/v1/devices", body).await.json()["id"].as_str().unwrap().to_string();
+    assert_eq!(app.put(&format!("/api/v1/devices/{id}"), json!({ "host": "127.0.0.12" })).await.ok()["host"], "127.0.0.12");
 }
 
 #[tokio::test]

@@ -89,7 +89,9 @@ impl RouterOsPoller {
         if let Some(existing) = self.clients.get(&device.id).map(|e| e.value().clone()) {
             let alive = {
                 let mut c = existing.lock().await;
-                if c.last_activity.elapsed() < LIVENESS_PROBE_AFTER {
+                if c.ensure_usable().is_err() {
+                    false
+                } else if c.last_activity.elapsed() < LIVENESS_PROBE_AFTER {
                     true
                 } else {
                     c.execute("/system/identity/print", &[]).await.is_ok()
@@ -156,6 +158,8 @@ impl RouterOsPoller {
             super::insights::read_fast(c, &mut r.insights).await;
             self.last_fast_read.insert(device.id, std::time::Instant::now());
         }
+        // Reads after a lost reply came back empty: an empty network must not be stored as the truth
+        c.ensure_usable()?;
         r.arp_entries = arp;
         r.unresolved_arp_ips = unresolved;
         r.dhcp_hostnames = dhcp.hostnames;

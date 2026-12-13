@@ -2,6 +2,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use mikrotik_network::api::devices::load_device;
+use mikrotik_network::services::alerts::open_setting;
 use mikrotik_network::services::settings_backup::{Envelope, open, seal};
 
 use crate::common::{As, TestApp};
@@ -37,7 +38,9 @@ async fn audits(app: &TestApp, action: &str) -> i64 {
 }
 
 async fn setting(app: &TestApp, key: &str) -> Option<String> {
-    sqlx::query_scalar(r#"SELECT "Value" FROM "AppSettings" WHERE "Key" = $1"#).bind(key).fetch_optional(&app.db).await.unwrap()
+    let stored: Option<String> =
+        sqlx::query_scalar(r#"SELECT "Value" FROM "AppSettings" WHERE "Key" = $1"#).bind(key).fetch_optional(&app.db).await.unwrap();
+    stored.map(|v| open_setting(&app.ctx.creds, key, v))
 }
 
 async fn last_audit(app: &TestApp, entity: &str) -> Option<String> {
@@ -273,7 +276,7 @@ async fn without_sign_in_secrets_stay_out_unless_the_server_allows_them() {
     let c = decrypt(&r["backup"]);
     assert_eq!((c["devices"][0]["password"].clone(), c["devices"][0]["username"].as_str()), (Value::Null, Some("api")));
     assert!(c["settings"].get("alert.telegram.botToken").is_none() && c["settings"].get("alert.smtp.password").is_none());
-    assert_eq!(c["settings"]["alert.webhook.url"], "https://hooks.example.org/x");
+    assert!(c["settings"].get("alert.webhook.url").is_none());
     assert!(last_audit(&app, "Settings").await.unwrap().contains("without passwords"));
 
     // Importing that file keeps the secrets stored here instead of deleting them
@@ -284,6 +287,36 @@ async fn without_sign_in_secrets_stay_out_unless_the_server_allows_them() {
     assert_eq!(setting(&app, "alert.telegram.botToken").await.as_deref(), Some("123:bot-secret"));
     let password: String = sqlx::query_scalar(r#"SELECT "EncryptedPassword" FROM "Devices""#).fetch_one(&app.db).await.unwrap();
     assert_eq!(app.ctx.creds.unprotect(&password), "s3cret!");
+}
+
+#[tokio::test]
+async fn kept_secrets_do_not_follow_a_file_to_another_address() {
+    let app = TestApp::new().await;
+    add_device(&app, json!({ "name": "Core", "host": "127.0.0.27", "port": 1, "username": "api", "password": "s3cret!", "deviceType": "RouterOsRouter",
+                             "useTls": true, "expectedFingerprint": FINGERPRINT })).await;
+    add_device(&app, json!({ "name": "Switch", "host": "127.0.0.28", "port": 80, "username": "admin", "password": "sw", "deviceType": "SwitchOsSwitch" })).await;
+    app.put("/api/v1/alerts/settings", json!({ "alert.smtp.host": "smtp.example.org", "alert.smtp.password": "mail-pass" })).await;
+    let import = |contents: Value| app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup_of(contents) }));
+    let core = |port: u16, tls: bool| json!({ "name": "Core", "host": "127.0.0.27", "port": port, "username": "api", "deviceType": "RouterOsRouter",
+                                              "pollingIntervalSeconds": 5, "useTls": tls, "tlsFingerprint": FINGERPRINT });
+
+    for contents in [
+        json!({ "secretsOmitted": true, "settings": { "alert.smtp.host": "evil.example.net" } }),
+        json!({ "secretsOmitted": true, "settings": { "alert.smtp.host": "smtp.example.org", "alert.smtp.encryption": "none" } }),
+        json!({ "settings": {}, "devices": [core(2, true)] }),
+        json!({ "settings": {}, "devices": [core(1, false)] }),
+        // A switch stays a switch, so its password would go to the new port without TLS
+        json!({ "settings": {}, "devices": [{ "name": "Switch", "host": "127.0.0.28", "port": 8729, "username": "admin",
+                "deviceType": "RouterOsRouter", "pollingIntervalSeconds": 5, "useTls": true }] }),
+    ] {
+        let r = import(contents.clone()).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{contents}");
+        assert!(r.text().contains("not its password"), "{}", r.text());
+    }
+    assert_eq!(setting(&app, "alert.smtp.host").await.as_deref(), Some("smtp.example.org"));
+    // The same addresses import, and the secrets stay
+    import(json!({ "secretsOmitted": true, "settings": { "alert.smtp.host": "smtp.example.org" }, "devices": [core(1, true)] })).await.ok();
+    assert_eq!(setting(&app, "alert.smtp.password").await.as_deref(), Some("mail-pass"));
 }
 
 #[tokio::test]

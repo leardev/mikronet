@@ -354,7 +354,13 @@ test('alerts: add, toggle, edit and delete a rule', async ({ page }) => {
   await edit.getByRole('button', { name: 'Save' }).or(edit.getByRole('button', { name: 'Update' })).click();
   const edited = tableRows(page).filter({ hasText: `${name} edited` });
   await expect(edited).toBeVisible();
-  await edited.getByRole('button', { name: 'Delete' }).click();
+  // Deleting asks first
+  const confirm = dialog(page, `Delete ${name} edited?`);
+  await edited.getByRole('button', { name: `Delete ${name} edited` }).click();
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await expect(edited).toBeVisible();
+  await edited.getByRole('button', { name: `Delete ${name} edited` }).click();
+  await confirm.getByRole('button', { name: 'Delete rule' }).click();
   await expect(edited).toHaveCount(0);
 });
 
@@ -389,6 +395,32 @@ test('alerts: channel sections expand, save and test', async ({ page }) => {
   await url.fill(original);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Notification History')).toBeVisible();
+});
+
+test('alerts: channel sections open with the keyboard', async ({ page }) => {
+  await openSettingsTab(page, 'Alerts');
+  const header = page.getByRole('button', { name: 'Telegram', exact: true });
+  await expect(header).toHaveAttribute('aria-expanded', 'false');
+  await header.focus();
+  await page.keyboard.press('Enter');
+  await expect(header).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByLabel('Bot Token')).toBeVisible();
+});
+
+test('alerts: a new SMTP server asks for the password next to the field', async ({ page }) => {
+  // Answered here: the saved settings are shared with the other tests
+  await page.route('**/api/v1/alerts/settings', (route) => route.request().method() === 'PUT'
+    ? route.fulfill({ status: 400, json: { field: 'alert.smtp.password', message: 'Enter the SMTP password again.', error: 'Enter the SMTP password again.' } })
+    : route.fulfill({ json: { 'alert.smtp.host': 'smtp.example.org', 'alert.smtp.password': '***' } }));
+  await openSettingsTab(page, 'Alerts');
+  await page.getByRole('button', { name: 'Email (SMTP)' }).click();
+  await page.getByLabel('SMTP Host').fill('mail.example.net');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const password = page.getByLabel('Password', { exact: true });
+  await expect(password).toBeFocused();
+  await expect(password).toHaveAccessibleDescription('Enter the SMTP password again.');
+  await password.fill('new');
+  await expect(password).toHaveAccessibleDescription('');
 });
 
 test('audit log lists recent changes and pages through them', async ({ page }) => {

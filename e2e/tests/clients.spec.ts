@@ -76,6 +76,17 @@ test('row opens the detail panel with all tabs; expand, collapse and close', asy
   await expect(page.getByRole('tab', { name: 'Sessions' })).toHaveCount(0);
 });
 
+test('a client opens and closes with the keyboard', async ({ page }) => {
+  const name = tableRows(page).getByRole('button', { name: 'Gaming PC', exact: true });
+  await expect(name).toHaveAttribute('aria-expanded', 'false');
+  await name.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('tab', { name: 'Overview' })).toBeVisible();
+  await expect(name).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('tab', { name: 'Overview' })).toHaveCount(0);
+});
+
 test('clicking the selected row again closes the panel', async ({ page }) => {
   const row = tableRows(page).filter({ hasText: 'iPad Air' });
   await row.click();

@@ -7,7 +7,7 @@ import {
   type DnsScope,
   type DomainIntelResultDto,
 } from '../api';
-import { Card, StatCard, SkeletonStatRow, SkeletonTable, SearchInput, Pagination, Button, FilterChip, SegmentedControl } from '../components/ui';
+import { Card, StatCard, SkeletonStatRow, SkeletonTable, SearchInput, Pagination, Button, FilterChip, SegmentedControl, LoadError } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { Link } from 'react-router';
@@ -156,7 +156,7 @@ export function DnsPage() {
     if (queryPage > 1) queryLogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [queryPage]);
 
-  const { data: stats, isLoading: statsLoading } = useQuery({
+  const { data: stats, isLoading: statsLoading, error: statsError, refetch: refetchStats } = useQuery({
     queryKey: ['dns-stats', hours, scope],
     queryFn: () => api.getDnsStats(hours, scope),
     refetchInterval: 15_000,
@@ -312,6 +312,9 @@ export function DnsPage() {
       </div>
 
       {/* ── Stats ── */}
+      {statsError && !stats ? (
+        <Card><LoadError what="DNS lookups" error={statsError} onRetry={() => void refetchStats()} /></Card>
+      ) : (
       <div className={`${styles.stats} stat-strip`}>
         {statsLoading ? (
           <SkeletonStatRow count={4} />
@@ -324,8 +327,9 @@ export function DnsPage() {
           </>
         )}
       </div>
+      )}
 
-      {noData ? (
+      {statsError && !stats ? null : noData ? (
         <Card title="RouterOS Configuration">
           <div className={styles.configBox}>
             <div className={styles.configTitle}>No DNS data yet. Set up RouterOS to send its DNS log here:</div>

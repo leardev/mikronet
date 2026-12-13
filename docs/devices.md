@@ -75,6 +75,10 @@ If a pinned router suddenly presents another certificate, MikroNet stops polling
 also when someone intercepts the connection. Check the new fingerprint on the router before you
 accept it. To start over, edit the device and choose **Forget pinned certificate**.
 
+MikroNet uses the saved password only with the address and encryption it was saved for. When you change
+the host or port, turn encryption off, or forget the pinned certificate, enter the password again.
+Turning encryption on with the standard API-SSL port (8729) keeps it.
+
 With **Unencrypted (API)**, the password and all data travel in plain text. The Devices page warns
 about every device that still uses it.
 

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tansta
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { mdiShieldCheckOutline, mdiCheck, mdiCheckAll, mdiBellOffOutline, mdiSwapHorizontal } from '@mdi/js';
 import { api, errorMessage, type IdsEvidenceDto, type IdsIncidentDto, type IdsIncidentFilter, type IdsRuleDto, type IdsSeverity, type IdsSuppressionSaveDto } from '../../api';
-import { Card, StatCard, Button, Modal, EmptyState, SkeletonTable, SkeletonStatRow, SegmentedControl, SearchInput, Input, Pagination } from '../../components/ui';
+import { Card, StatCard, Button, Modal, EmptyState, SkeletonTable, SkeletonStatRow, SegmentedControl, SearchInput, Input, Pagination, LoadError } from '../../components/ui';
 import { DetailPanel } from '../../components/DetailPanel';
 import { MobileList, MobileListRow, MobileFilters, Facts } from '../../components/MobileList';
 import { useIsMobile } from '../../hooks/useIsMobile';
@@ -90,7 +90,7 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
     refetchInterval: FALLBACK_POLL_MS,
   });
 
-  const { data: incidents, isLoading, dataUpdatedAt } = useQuery({
+  const { data: incidents, isLoading, dataUpdatedAt, error, refetch } = useQuery({
     queryKey: ['ids', 'incidents', filter, page],
     queryFn: () => api.getIdsIncidents(filter, page, PAGE_SIZE),
     refetchInterval: FALLBACK_POLL_MS,
@@ -131,7 +131,8 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
     setSearchDraft('');
   }
 
-  const overview = (
+  // Without the summary its charts would claim that nothing happened
+  const overview = (summary || summaryLoading) && (
       <div className={styles.overview}>
         <Card title="Incidents Over Time">
           {timeline.length === 0 ? <div className={styles.chartEmpty} /> : (
@@ -190,11 +191,11 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
       <div className={`${styles.stats} stat-strip`}>
         {summaryLoading ? <SkeletonStatRow count={5} /> : (
           <>
-            <StatCard label="Open critical" value={<span className={summary?.openCritical ? styles.textCritical : ''}>{summary?.openCritical ?? 0}</span>} />
-            <StatCard label="Open warnings" value={<span className={summary?.openWarning ? styles.textWarning : ''}>{summary?.openWarning ?? 0}</span>} />
-            <StatCard label="Open info" value={summary?.openInfo ?? 0} />
-            <StatCard label="Unacknowledged" value={summary?.unacknowledged ?? 0} />
-            <StatCard label="Incidents in range" value={summary?.inRange ?? 0} />
+            <StatCard label="Open critical" value={<span className={summary?.openCritical ? styles.textCritical : ''}>{summary?.openCritical ?? '—'}</span>} />
+            <StatCard label="Open warnings" value={<span className={summary?.openWarning ? styles.textWarning : ''}>{summary?.openWarning ?? '—'}</span>} />
+            <StatCard label="Open info" value={summary?.openInfo ?? '—'} />
+            <StatCard label="Unacknowledged" value={summary?.unacknowledged ?? '—'} />
+            <StatCard label="Incidents in range" value={summary?.inRange ?? '—'} />
           </>
         )}
       </div>
@@ -239,7 +240,9 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
 
       <div className={`${styles.split} ${selectedId !== null ? (expanded ? styles.splitExpanded : styles.splitOpen) : ''}`}>
         <Card>
-          {isLoading ? <SkeletonTable cols={7} rows={8} /> : (incidents?.items.length ?? 0) === 0 ? (
+          {isLoading ? <SkeletonTable cols={7} rows={8} /> : error && !incidents ? (
+            <LoadError what="incidents" error={error} onRetry={() => void refetch()} />
+          ) : (incidents?.items.length ?? 0) === 0 ? (
             <EmptyState
               icon={<MdiIcon path={mdiShieldCheckOutline} size={32} />}
               title={hasFilters ? 'No incidents match these filters' : 'No incidents in this time range'}

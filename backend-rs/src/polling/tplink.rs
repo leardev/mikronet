@@ -1,8 +1,9 @@
 //! TP-Link Easy Smart switches via their HTTP web UI (raw TCP, single-write requests).
 
 use std::sync::LazyLock;
+use std::time::Duration;
 
-use anyhow::bail;
+use anyhow::{anyhow, bail};
 use dashmap::DashMap;
 use regex::Regex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -16,12 +17,22 @@ static COOKIE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Set-Cookie
 static LOGON_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"logonInfo\s*=\s*new\s+Array\s*\(\s*(\d+)").unwrap());
 static MAX_PORT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"var\s+max_port_num\s*=\s*(\d+)").unwrap());
 
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// The web UI's pages are a few KB
+const MAX_RESPONSE: u64 = 1024 * 1024;
+
 #[derive(Default)]
 pub struct TpLinkPoller {
     sessions: DashMap<Uuid, String>,
 }
 
 async fn raw_http(host: &str, port: u16, method: &str, path: &str, body: Option<&str>, cookie: Option<&str>) -> anyhow::Result<(u16, String, Option<String>)> {
+    tokio::time::timeout(REQUEST_TIMEOUT, raw_http_inner(host, port, method, path, body, cookie))
+        .await
+        .map_err(|_| anyhow!("Connection to {host}:{port} timed out"))?
+}
+
+async fn raw_http_inner(host: &str, port: u16, method: &str, path: &str, body: Option<&str>, cookie: Option<&str>) -> anyhow::Result<(u16, String, Option<String>)> {
     let mut s = TcpStream::connect((host, port)).await?;
     let mut req = format!("{method} {path} HTTP/1.0\r\nHost: {host}:{port}\r\n");
     if let Some(c) = cookie {
@@ -37,7 +48,7 @@ async fn raw_http(host: &str, port: u16, method: &str, path: &str, body: Option<
     }
     s.write_all(req.as_bytes()).await?;
     let mut buf = vec![];
-    s.read_to_end(&mut buf).await?;
+    s.take(MAX_RESPONSE).read_to_end(&mut buf).await?;
     let raw = String::from_utf8_lossy(&buf).into_owned();
     let status = STATUS_RE.captures(&raw).and_then(|c| c[1].parse().ok()).unwrap_or(200);
     let cookie = COOKIE_RE.captures(&raw).map(|c| c[1].to_string());
@@ -104,7 +115,7 @@ impl TpLinkPoller {
             sys = Self::get_page(&d.host, port, "/SystemInfoRpm.htm", &cookie).await?;
         }
         let ports_html = Self::get_page(&d.host, port, "/PortSettingRpm.htm", &cookie).await?;
-        let count: i32 = MAX_PORT_RE.captures(&ports_html).and_then(|c| c[1].parse().ok()).unwrap_or(5);
+        let count = MAX_PORT_RE.captures(&ports_html).and_then(|c| c[1].parse().ok()).unwrap_or(5).min(super::swos::MAX_PORTS);
         let _states = js_int_array(&ports_html, "state");
         let mut lan = CiSet::new();
         for i in 0..count {

@@ -111,7 +111,12 @@ export function RouterOsDeviceModal({ open, device, preferTls, onClose, onSaved,
       tlsCaCertificate: form.tlsVerifyMode === 'Ca' ? form.tlsCaCertificate : null, username: form.username, password: form.password || undefined,
     }),
     onSuccess: setTest,
-    onError: (e) => setTest({ ok: false, error: { code: 'other', message: errorMessage(e), detail: null }, certificate: null }),
+    onError: (e) => {
+      if (e instanceof ApiError && e.field === 'password') {
+        setErrors({ password: e.message });
+        focusField('password');
+      } else setTest({ ok: false, error: { code: 'other', message: errorMessage(e), detail: null }, certificate: null });
+    },
   });
 
   const pinFromTest = form.useTls && form.tlsVerifyMode === 'Pinned' && test?.ok && test.certificate ? test.certificate.fingerprintSha256 : null;
@@ -172,6 +177,15 @@ export function RouterOsDeviceModal({ open, device, preferTls, onClose, onSaved,
   }, [helper]);
 
   const wasTls = device?.useTls ?? false;
+  // As the server: the saved password stays with the saved address and encryption
+  const trustChanged = device !== null && (form.tlsVerifyMode === 'Ca'
+    ? (device.tlsVerifyMode === 'Ca' ? form.tlsCaCertificate.trim() !== (device.tlsCaCertificate ?? '').trim() : !!device.tlsFingerprint)
+    : !pinFromTest && (device.tlsVerifyMode === 'Ca' || form.forgetPin));
+  const passwordAgain = device !== null && (
+    form.host.trim().toLowerCase() !== device.host.toLowerCase()
+    || (form.port !== device.port && !(!wasTls && form.useTls && form.port === TLS_PORT))
+    || (wasTls && (!form.useTls || trustChanged))
+  );
   const primaryText = saveMut.isPending ? 'Saving…'
     : pinFromTest ? (editing ? 'Trust certificate & save' : 'Trust certificate & add')
     : editing && wasTls && !form.useTls ? 'Save without encryption'
@@ -292,7 +306,7 @@ export function RouterOsDeviceModal({ open, device, preferTls, onClose, onSaved,
           <h3 className={styles.section}>Credentials</h3>
           <div className={styles.row2}>
             <Input id="ros-username" label="Username" value={form.username} onChange={e => set({ username: e.target.value })} autoComplete="off" />
-            <Input id="ros-password" label="Password" type="password" placeholder={editing ? 'Leave blank to keep current' : undefined} value={form.password} onChange={e => set({ password: e.target.value })} autoComplete="new-password" />
+            <Input id="ros-password" label="Password" type="password" placeholder={passwordAgain ? 'Enter it again for this change' : editing ? 'Leave blank to keep current' : undefined} value={form.password} error={errors.password} onChange={e => set({ password: e.target.value })} autoComplete="new-password" />
           </div>
           <p className={styles.help}>Router not prepared yet? <button type="button" className={styles.linkButton} onClick={() => { setPrepare(p => ({ ...p, user: true, cert: true })); setHelper('all'); }}>Prepare router for MikroNet…</button></p>
 

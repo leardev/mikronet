@@ -409,7 +409,8 @@ async fn device_uptime(ctx: &AppCtx, device: Uuid, start: Ts, end: Ts, interval:
 }
 
 async fn maybe_email(ctx: &AppCtx, net: &ReportData, per: &[(Device, ReportData)], start: Ts, end: Ts) -> anyhow::Result<()> {
-    let all = crate::services::settings::all(&ctx.db).await?;
+    let mut all = crate::services::settings::all(&ctx.db).await?;
+    all.extend(crate::services::alerts::alert_settings(&ctx.db, &ctx.creds).await?);
     if all.get("reports.enabled").map(String::as_str) != Some("true") {
         return Ok(());
     }

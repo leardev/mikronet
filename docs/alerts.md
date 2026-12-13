@@ -32,6 +32,10 @@ Fill in the channels you want under **Channel Settings** and send yourself a mes
 | From Address | The sender |
 | Recipient (To) | Several addresses separated by commas or semicolons |
 
+When you change the SMTP host, turn encryption off, or change the port of an unencrypted connection,
+enter the password again: the saved one is only
+sent to the server it was saved for.
+
 **Telegram**
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token into **Bot Token**.
@@ -58,7 +62,7 @@ Any 2xx response counts as delivered. The `text` field means services that read 
 (Slack and Mattermost incoming webhooks, for example) work without adaptation. Put a secret into the
 URL if the receiver needs one: MikroNet keeps the URL out of error messages and logs.
 
-Channel passwords, the bot token and the webhook URL are part of the
+Channel passwords, the bot token and the webhook URL are stored encrypted and shown as `***`. They are part of the
 [settings backup](backup-and-export.md) when sign-in is on.
 
 ### 2. Rules

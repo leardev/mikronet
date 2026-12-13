@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Card, SearchInput, FilterChip, Button } from '../components/ui';
+import { Card, SearchInput, FilterChip, Button, LoadError } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { LivePauseButton } from '../components/LivePauseButton';
@@ -75,7 +75,7 @@ export function LogsPage() {
     el?.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, []);
 
-  const { data } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['router-logs'],
     queryFn: fetchLogs,
     refetchInterval: paused ? false : LIVE_FALLBACK_MS, // Live events add entries as they arrive
@@ -159,7 +159,7 @@ export function LogsPage() {
           <div className={styles.statusRow}>
             <MdiIcon path={connected ? mdiConnection : mdiLanDisconnect} size={14}
               className={connected ? styles.statusConnected : styles.statusDisconnected} />
-            <span className={styles.statusText}>{connected ? `Connected · ${entries.length} entries` : 'Disconnected — waiting for router'}</span>
+            <span className={styles.statusText}>{connected ? `Connected · ${entries.length} entries` : data ? 'Disconnected — waiting for router' : isLoading ? 'Loading…' : 'No connection to the server'}</span>
             {!autoScroll && (
               <Button variant="secondary" size="small" className={styles.scrollBtn} onClick={() => { setAutoScroll(true); scrollLogToEnd(); }}>
                 <MdiIcon path={mdiArrowDown} size={14} /> Scroll to bottom
@@ -169,7 +169,11 @@ export function LogsPage() {
         </div>
 
         <div className={styles.logContainer} ref={containerRef} onScroll={handleScroll}>
-          {filtered.length === 0 ? (
+          {error && !data ? (
+            <LoadError what="the log" error={error} onRetry={() => void refetch()} />
+          ) : isLoading ? (
+            <div className={styles.empty}>Loading log entries…</div>
+          ) : filtered.length === 0 ? (
             <div className={styles.empty}>No log entries{filter || topicFilter ? ' match the filter' : ' yet'}</div>
           ) : (
             filtered.map((entry, i) => (

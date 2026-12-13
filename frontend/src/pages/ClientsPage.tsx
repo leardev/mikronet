@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ClientDto } from '../api';
-import { Card, StatCard, EmptyState, SkeletonTable, SearchInput, Select, LiveNumber } from '../components/ui';
+import { Card, StatCard, EmptyState, SkeletonTable, SearchInput, Select, LiveNumber, LoadError } from '../components/ui';
 import { formatBitsPerSec, compareSortValues } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiAccountMultiple } from '@mdi/js';
@@ -65,7 +65,7 @@ export function ClientsPage() {
   const [externalOnly, setExternalOnly] = useExternalOnly();
   const paused = useLivePaused();
 
-  const { data: clients, isLoading } = useQuery({
+  const { data: clients, isLoading, error, refetch } = useQuery({
     queryKey: ['clients', search, sourceFilter],
     queryFn: () => api.getClients(search || undefined, sourceFilter || undefined),
     refetchInterval: paused ? false : 5_000,
@@ -140,6 +140,8 @@ export function ClientsPage() {
           <Card>
             {isLoading ? (
               <SkeletonTable cols={8} rows={10} />
+            ) : error && !clients ? (
+              <LoadError what="clients" error={error} onRetry={() => void refetch()} />
             ) : sorted.length === 0 ? (
               <EmptyState icon={<MdiIcon path={mdiAccountMultiple} size={24} />} title="No clients" description="Clients will appear once devices are connected and polled." />
             ) : isMobile ? (

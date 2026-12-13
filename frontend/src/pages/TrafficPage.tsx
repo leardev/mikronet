@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type TrafficByClientDto, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
-import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable, SearchInput, Tabs, SegmentedControl } from '../components/ui';
+import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable, SearchInput, Tabs, SegmentedControl, LoadError } from '../components/ui';
 import { PortProtocolBadge } from '../components/PortProtocolBadge';
 import { formatBytes, formatShare, compareSortValues } from '../utils';
 import { getDomainCategory } from '../domainCategories';
@@ -163,7 +163,7 @@ export function TrafficPage() {
 
   const isSearchMode = debouncedSearch.length >= 2;
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['traffic', hours, externalOnly],
     queryFn: () => api.getTrafficApplications(hours, undefined, externalOnly),
     refetchInterval: pollIntervalFor(hours),
@@ -315,6 +315,8 @@ export function TrafficPage() {
           <Card title="Top Applications"><SkeletonChart height={300} /></Card>
           <SkeletonTable cols={5} rows={8} />
         </>
+      ) : error && !data ? (
+        <Card><LoadError what="traffic" error={error} onRetry={() => void refetch()} /></Card>
       ) : !data || data.applications.length === 0 ? (
         <Card>
           <EmptyState icon={<MdiIcon path={mdiPulse} size={24} />} title="No traffic data" description="Traffic analysis will appear once devices are reporting." />

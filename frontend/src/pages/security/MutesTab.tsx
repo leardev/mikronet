@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { mdiBellOffOutline, mdiDelete, mdiPlus, mdiPencil } from '@mdi/js';
 import { api, errorMessage, type ClientDto, type IdsMuteDirection, type IdsRuleDto, type IdsSeverity, type IdsSuppressionDto, type IdsSuppressionSaveDto } from '../../api';
-import { Card, Button, Modal, EmptyState, SkeletonTable, SegmentedControl, IconButton, Input, Toggle, Select } from '../../components/ui';
+import { Card, Button, Modal, EmptyState, SkeletonTable, SegmentedControl, IconButton, Input, Toggle, Select, LoadError } from '../../components/ui';
 import { FilterCombobox, type FilterComboboxOption } from '../../components/FilterCombobox';
 import { ClientIcon, useClientDirectory, clientDisplayName } from '../../components/ClientIcon';
 import { MdiIcon } from '../../components/MdiIcon';
@@ -56,7 +56,7 @@ export function MutesTab({ isAdmin }: { isAdmin: boolean }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const undo = useUndo();
-  const { data, isLoading, dataUpdatedAt } = useQuery({ queryKey: ['ids', 'suppressions'], queryFn: () => api.getIdsSuppressions() });
+  const { data, isLoading, dataUpdatedAt, error, refetch } = useQuery({ queryKey: ['ids', 'suppressions'], queryFn: () => api.getIdsSuppressions() });
   const { data: rules } = useQuery({ queryKey: ['ids', 'rules'], queryFn: () => api.getIdsRules(), staleTime: 60_000 });
   const clients = useMuteClients();
   const [editing, setEditing] = useState<IdsSuppressionDto | 'new' | null>(null);
@@ -96,7 +96,9 @@ export function MutesTab({ isAdmin }: { isAdmin: boolean }) {
         </Button>
       )}
     >
-      {isLoading ? <SkeletonTable cols={7} rows={4} /> : (data?.length ?? 0) === 0 ? (
+      {isLoading ? <SkeletonTable cols={7} rows={4} /> : error && !data ? (
+        <LoadError what="mutes" error={error} onRetry={() => void refetch()} />
+      ) : (data?.length ?? 0) === 0 ? (
         <EmptyState
           icon={<MdiIcon path={mdiBellOffOutline} size={32} />}
           title="Nothing is muted"

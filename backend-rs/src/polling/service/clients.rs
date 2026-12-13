@@ -33,6 +33,8 @@ impl PollingService {
         ros: Option<&crate::polling::routeros::SharedClient>,
         clients_module: bool,
     ) -> Vec<(Change, String, Option<String>, Option<String>)> {
+        // Devices are polled side by side, and each sync loads all clients and writes whole rows back
+        let _one_at_a_time = self.client_sync.lock().await;
         match self.sync_clients_inner(ctx, device, arps, result, per_client, subnets, router_own, secondary, elapsed, ros, clients_module).await {
             Ok(t) => t,
             Err(e) => {
@@ -398,11 +400,13 @@ impl PollingService {
         }
 
         // ARP-ping idle clients from the router to verify they are really still there
-        if let (Some(ros), true, true) = (ros, device.device_type == DeviceType::RouterOsRouter, clients_module) {
+        let deadline = tokio::time::Instant::now() + PING_BUDGET;
+        if let (Some(ros), true, true) = (ros, device.device_type == DeviceType::RouterOsRouter, clients_module)
+            && let Ok(mut rc) = tokio::time::timeout_at(deadline, ros.lock()).await
+        {
             let active_ips: HashSet<&String> = per_client.keys().collect();
             let mut port_to_bridge: CiMap<String> = CiMap::new();
-            let mut rc = ros.lock().await;
-            if let Ok(bp) = rc.execute_cached("/interface/bridge/port/print", read_age::CONFIG, &[]).await {
+            if let Ok(Ok(bp)) = tokio::time::timeout_at(deadline, rc.execute_cached("/interface/bridge/port/print", read_age::CONFIG, &[])).await {
                 for b in bp.iter() {
                     if let (Some(p), Some(br)) = (b.get("interface"), b.get("bridge")) {
                         port_to_bridge.insert(p, br.clone());
@@ -437,15 +441,20 @@ impl PollingService {
                 candidates.push((mac.clone(), ip.clone(), mac_iface.get(mac).cloned()));
             }
             for (mac, ip, iface) in candidates {
+                // The rest is verified on the next polls. A ping cut short would cost the connection, so none
+                // is started that might not finish in time
+                if tokio::time::Instant::now() + PING_TIMEOUT > deadline || rc.ensure_usable().is_err() {
+                    break;
+                }
                 let key = ip.to_lowercase();
                 self.last_ping_time.insert(key.clone(), Utc::now());
                 let bridge = iface.as_ref().map(|i| port_to_bridge.get(i).cloned().unwrap_or_else(|| i.clone()));
-                let res = match &bridge {
-                    Some(b) => {
-                        rc.execute("/ping", &[("address", &ip), ("arp-ping", "yes"), ("interface", b), ("count", "1"), ("interval", "1")]).await
-                    }
-                    None => rc.execute("/ping", &[("address", &ip), ("count", "1"), ("interval", "1")]).await,
-                };
+                let mut args = vec![("address", ip.as_str())];
+                if let Some(b) = &bridge {
+                    args.extend([("arp-ping", "yes"), ("interface", b.as_str())]);
+                }
+                args.extend([("count", "1"), ("interval", "1")]);
+                let res = tokio::time::timeout(PING_TIMEOUT, rc.execute("/ping", &args)).await.unwrap_or_else(|_| Err(anyhow::anyhow!("timed out")));
                 match res {
                     Ok(rows) => {
                         let reachable = rows.iter().any(|r| r.contains_key("time") || r.get("received").is_some_and(|v| v != "0"));

@@ -143,6 +143,28 @@
   color: var(--text-primary);
 }
 
+/* The keyboard way to open a client; the whole row is the mouse's */
+.nameButton {
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: inherit;
+  text-align: left;
+  /* The cell's ellipsis doesn't reach into a button; the icons and the MAC suffix keep their room */
+  max-width: calc(100% - 80px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.nameButton:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .macSuffix {
   color: var(--text-tertiary);
   font-size: 11px;

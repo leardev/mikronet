@@ -138,6 +138,26 @@ test('edit: deep link preselects encryption and the save sends the whole form', 
   expect(body).toMatchObject({ lanInterfaceList: 'LAN', wanInterfaceList: 'WAN', useTls: true, tlsVerifyMode: 'Pinned' });
 });
 
+test('edit: another address asks for the password again', async ({ page }) => {
+  // A refused save and a refused test change nothing and contact nothing
+  const id = await deviceId(page, 'Main Router');
+  await navigateTo(page, `/settings?edit=${id}`);
+  const d = dialog(page, 'Edit RouterOS Device — Main Router');
+  const password = d.getByLabel('Password', { exact: true });
+  await expect(password).toHaveAttribute('placeholder', 'Leave blank to keep current');
+  await d.getByLabel('Host / IP').fill('127.0.0.1');
+  await expect(password).toHaveAttribute('placeholder', 'Enter it again for this change');
+  for (const action of ['Test connection', 'Save changes']) {
+    await d.getByRole('button', { name: action }).click();
+    await expect(password).toBeFocused();
+    await expect(password).toHaveAccessibleDescription(/Enter the password again/);
+    await password.fill('x');
+    await expect(password).toHaveAccessibleDescription('');
+    await password.fill('');
+  }
+  await d.getByRole('button', { name: 'Cancel', exact: true }).click();
+});
+
 test('monitoring thresholds validate before saving', async ({ page }) => {
   await openSettingsTab(page, 'Alerts');
   const warn = page.getByRole('spinbutton', { name: 'CPU temperature warning threshold, °C' });

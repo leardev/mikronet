@@ -46,6 +46,17 @@ impl TlsSettings {
         }
     }
 
+    /// Whether a password saved for a connection with these settings may also be sent with `new` ones: not
+    /// when that gives up encryption or the certificate check. A new pin was confirmed by an administrator.
+    pub fn password_may_move_to(&self, new: &TlsSettings) -> bool {
+        match (self, new) {
+            (TlsSettings::Off, _) | (_, TlsSettings::Pinned(Some(_))) => true,
+            (_, TlsSettings::Off) => false,
+            (TlsSettings::Pinned(None), _) => true,
+            (old, new) => old == new,
+        }
+    }
+
     pub fn new(use_tls: bool, verify_mode: &str, fingerprint: Option<&str>, ca_pem: Option<&str>) -> TlsSettings {
         if !use_tls {
             return TlsSettings::Off;

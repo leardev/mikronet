@@ -31,10 +31,13 @@ pub struct Retention {
     /// Continuous aggregate of `target` kept for the same time: it shares the retention policy, and
     /// purges refresh it so purged rows leave it too.
     pub rollup: Option<&'static str>,
+    /// Continuous aggregate of `target` that outlives it under a retention policy of its own: only
+    /// deleting everything empties it.
+    pub long_term_rollup: Option<&'static str>,
 }
 
 const fn retention(key: &'static str, default_days: i32, table: &'static str, column: &'static str) -> Retention {
-    Retention { key, default_days, target: Some(PurgeTarget { table, column, condition: "" }), rollup: None }
+    Retention { key, default_days, target: Some(PurgeTarget { table, column, condition: "" }), rollup: None, long_term_rollup: None }
 }
 
 // Defaults match the rows the migrations seed (20260425000000_AddRetentionSettings and later).
@@ -44,7 +47,8 @@ pub const PORT_STATS: Retention = retention("retention.portStats.days", 14, "Dev
 pub const COUNTERS: Retention = retention("retention.counters.days", 14, "DeviceCounterSamples", "Timestamp");
 pub const DEVICE_EVENTS: Retention = retention("retention.deviceEvents.days", 90, "DeviceEvents", "At");
 pub const LATENCY: Retention = retention("retention.latency.days", 30, "LatencyMeasurements", "Timestamp");
-pub const TRAFFIC: Retention = retention("retention.traffic.days", 14, "TrafficEntries", "Timestamp");
+pub const TRAFFIC: Retention =
+    Retention { long_term_rollup: Some("TrafficEntries1Min"), ..retention("retention.traffic.days", 14, "TrafficEntries", "Timestamp") };
 pub const GEO_TRAFFIC: Retention = retention("retention.geoTraffic.days", 30, "GeoTrafficSummaries", "BucketTime");
 pub const ARP_ENTRIES: Retention = retention("retention.arpEntries.days", 7, "ArpEntries", "LastSeenAt");
 pub const CLIENT_SESSIONS: Retention = retention("retention.clientSessions.days", 30, "ClientSessions", "ConnectedAt");
@@ -56,6 +60,7 @@ pub const IDS: Retention = Retention {
     default_days: 90,
     target: Some(PurgeTarget { table: "IdsIncidents", column: "LastSeenAt", condition: r#""ResolvedAt" IS NOT NULL"# }),
     rollup: None,
+    long_term_rollup: None,
 };
 /// Follows the device events setting: problems are the same history, seen as whole problems.
 pub const PROBLEMS: Retention = Retention {
@@ -63,12 +68,13 @@ pub const PROBLEMS: Retention = Retention {
     default_days: 90,
     target: Some(PurgeTarget { table: "Incidents", column: "ResolvedAt", condition: "" }),
     rollup: None,
+    long_term_rollup: None,
 };
 pub const CONFIG_CHANGES: Retention = retention("retention.deviceEvents.days", 90, "DeviceConfigChanges", "DetectedAt");
 /// Router log ring buffer (in memory).
-pub const LOGS: Retention = Retention { key: "retention.logs.days", default_days: 30, target: None, rollup: None };
+pub const LOGS: Retention = Retention { key: "retention.logs.days", default_days: 30, target: None, rollup: None, long_term_rollup: None };
 /// Lifetime given to a fetched icon (rows expire by their own `ExpiresAt`).
-pub const ICON_CACHE: Retention = Retention { key: "retention.iconCache.days", default_days: 30, target: None, rollup: None };
+pub const ICON_CACHE: Retention = Retention { key: "retention.iconCache.days", default_days: 30, target: None, rollup: None, long_term_rollup: None };
 
 /// TimescaleDB drops old chunks of these itself; the hourly job only keeps the policy in sync.
 const HYPERTABLES: [&Retention; 7] = [&TRAFFIC, &DEVICE_METRICS, &DEVICE_HEALTH, &PORT_STATS, &COUNTERS, &LATENCY, &DNS_QUERIES];
@@ -109,14 +115,29 @@ impl Retention {
             }
         }
         let filter = if conds.is_empty() { String::new() } else { format!(" WHERE {}", conds.join(" AND ")) };
-        let sql = format!(r#"DELETE FROM "{}"{filter}"#, t.table);
-        let q = sqlx::query(sqlx::AssertSqlSafe(sql));
-        let q = match cutoff {
-            Some(c) => q.bind(c),
-            None => q,
-        };
-        let n = q.execute(db).await?.rows_affected();
-        if let Some(rollup) = self.rollup {
+        let hypertable = HYPERTABLES.iter().any(|r| r.key == self.key);
+        let mut n = 0;
+        if hypertable {
+            // Outside the transaction: the read locks would be in the way of dropping the chunks
+            let count = format!(r#"SELECT count(*) FROM "{}"{filter}"#, t.table);
+            let count = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count));
+            n = if let Some(c) = cutoff { count.bind(c) } else { count }.fetch_one(db).await? as u64;
+        }
+        let mut tx = db.begin().await?;
+        if hypertable {
+            // Whole chunks are dropped, which is quick at any size. Rows left in a compressed chunk that also
+            // holds kept ones are deleted below, where TimescaleDB stops at 100,000 decompressed rows by default.
+            sqlx::query(sqlx::AssertSqlSafe(format!(r#"SELECT drop_chunks('"{}"', older_than => $1::timestamptz)"#, t.table)))
+                .bind(cutoff.unwrap_or_else(|| Utc::now() + Duration::days(3650)))
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0").execute(&mut *tx).await?;
+        }
+        let q = sqlx::query(sqlx::AssertSqlSafe(format!(r#"DELETE FROM "{}"{filter}"#, t.table)));
+        let deleted = if let Some(c) = cutoff { q.bind(c) } else { q }.execute(&mut *tx).await?.rows_affected();
+        tx.commit().await?;
+        n = n.max(deleted);
+        for rollup in self.rollup.into_iter().chain(self.long_term_rollup.filter(|_| cutoff.is_none())) {
             // The policy only refreshes recent buckets, so deleted history would stay in the rollup.
             // A refresh rebuilds only whole buckets in its window: the end goes past the cutoff so the
             // bucket containing it is rebuilt too (rows after the cutoff were kept, so it stays exact).
@@ -186,7 +207,11 @@ async fn purge(ctx: &AppCtx) -> anyhow::Result<()> {
     let now = Utc::now();
     let mut deleted = vec![];
     for r in HOURLY {
-        let n = r.purge_expired(&ctx.db, &s, now).await?;
+        // One table that fails must not keep the others from being purged
+        let n = r.purge_expired(&ctx.db, &s, now).await.unwrap_or_else(|e| {
+            tracing::error!("Data retention purge of {} failed: {e:#}", r.target.as_ref().map_or(r.key, |t| t.table));
+            0
+        });
         if let (Some(t), true) = (&r.target, n > 0) {
             deleted.push(format!("{n} {}", t.table));
         }

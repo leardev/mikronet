@@ -55,6 +55,8 @@ impl PollingService {
                 }
             }
             let subnets = fetch_local_subnets(c, lan).await;
+            // A lost reply left a read empty or partial: flows would count as closed and clients as idle
+            c.ensure_usable()?;
             let now = Utc::now();
             let bucket = now.with_minute(0).and_then(|t| t.with_second(0)).and_then(|t| t.with_nanosecond(0)).unwrap_or(now);
 

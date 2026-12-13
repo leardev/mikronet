@@ -50,7 +50,7 @@ export function ClientRow({ client: c, active, onClick, hiddenCols }: { client: 
       <td className={styles.nameCell}>
         <span className={`${styles.statusDot} ${styles.nameDot} ${c.isConnected ? styles.online : styles.offline}`} />
         <ClientIcon client={c} size={16} className={styles.nameIcon} />
-        <span className={styles.clientName} title={name}>{name}</span>
+        <button type="button" className={`${styles.clientName} ${styles.nameButton}`} title={name} aria-expanded={active} onClick={e => { e.stopPropagation(); onClick(); }}>{name}</button>
         {' '}
         <span className={styles.macSuffix}>{suffix}</span>
       </td>

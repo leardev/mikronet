@@ -1,9 +1,9 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, useRef, useEffect, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, errorMessage, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type UnifiSiteDto, type UnifiSitesRequestDto, type DeviceCreateDto, type DeviceDto } from '../../api';
+import { api, ApiError, errorMessage, type UnifiConfigCreateDto, type UnifiConfigUpdateDto, type UnifiSiteDto, type UnifiSitesRequestDto, type DeviceCreateDto, type DeviceDto } from '../../api';
 
-import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, Modal, Tabs, IconButton } from '../ui';
+import { Card, Button, Input, Select, StatusBadge, EmptyState, SkeletonTable, Modal, ConfirmModal, Tabs, IconButton } from '../ui';
 import { MdiIcon } from '../MdiIcon';
 import { mdiRefresh, mdiDelete, mdiWifi, mdiPlus, mdiPencil, mdiRouterWireless, mdiLan, mdiServerNetwork, mdiLanConnect, mdiChevronUp, mdiChevronDown } from '@mdi/js';
 import { DeviceTypes, type DeviceType, defaultPortForType } from '../../deviceTypes';
@@ -198,6 +198,12 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
     },
   });
 
+  function closeEdit() {
+    updateMut.reset();
+    setEditDevice(null);
+  }
+  const passwordError = updateMut.error instanceof ApiError && updateMut.error.field === 'password' ? updateMut.error.message : undefined;
+
   const resetClientsMut = useMutation({
     mutationFn: (id: string) => api.resetDeviceClients(id),
     onSuccess: () => {
@@ -216,9 +222,11 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
     },
   });
 
+  const [deletingUnifi, setDeletingUnifi] = useState(false);
   const deleteUnifiMut = useMutation({
     mutationFn: () => api.deleteUnifiConfig(),
     onSuccess: () => {
+      setDeletingUnifi(false);
       queryClient.invalidateQueries({ queryKey: ['unifi-config'] });
       queryClient.invalidateQueries({ queryKey: ['devices'] });
       queryClient.invalidateQueries({ queryKey: ['unifi-clients'] });
@@ -291,7 +299,7 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
               <UnifiStatusBadge status={unifiConfig.connectionStatus} />
               <span className={styles.unifiCardActions}>
                 <IconButton icon={mdiPencil} label="Edit UniFi Controller" onClick={() => setEditUnifi(true)} />
-                <IconButton icon={mdiDelete} label="Delete UniFi Controller" danger onClick={() => deleteUnifiMut.mutate()} />
+                <IconButton icon={mdiDelete} label="Delete UniFi Controller" danger onClick={() => { deleteUnifiMut.reset(); setDeletingUnifi(true); }} />
               </span>
             </div>
             <div className={styles.unifiSiteHeader}>
@@ -347,6 +355,19 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
         </p>
         {deleteMut.isError && <p className={styles.error}>Couldn't delete the device: {String(deleteMut.error)}</p>}
       </Modal>
+
+      <ConfirmModal
+        open={deletingUnifi}
+        title="Delete UniFi controller?"
+        confirmLabel="Delete controller"
+        pending={deleteUnifiMut.isPending}
+        error={deleteUnifiMut.isError ? `Couldn't delete the controller: ${errorMessage(deleteUnifiMut.error)}` : undefined}
+        onConfirm={() => deleteUnifiMut.mutate()}
+        onClose={() => setDeletingUnifi(false)}
+      >
+        MikroNet forgets {unifiConfig?.apiHost} with its API key, and the UniFi devices and networks it read from it.
+        To connect again you need the API key. Nothing is changed on the controller itself.
+      </ConfirmModal>
 
       {/* RouterOS Add / Edit Modal */}
       <RouterOsDeviceModal
@@ -454,11 +475,11 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
       {/* TP-Link Edit Modal */}
       <Modal
         open={editDevice !== null && editForm.deviceType === DeviceTypes.TpLinkSwitch}
-        onClose={() => setEditDevice(null)}
+        onClose={closeEdit}
         title={`Edit TP-Link Switch — ${editDevice?.name ?? ''}`}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setEditDevice(null)}>Cancel</Button>
+            <Button variant="secondary" onClick={closeEdit}>Cancel</Button>
             <Button onClick={() => editDevice && updateMut.mutate({ id: editDevice.id, dto: editForm })} disabled={updateMut.isPending}>
               {updateMut.isPending ? 'Saving…' : 'Save Changes'}
             </Button>
@@ -466,11 +487,12 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
         }
       >
         <div className={styles.form}>
+          {updateMut.isError && !passwordError && <Notice tone="error" title="Couldn't save the device">{errorMessage(updateMut.error)}</Notice>}
           <Input label="Name" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
           <Input label="Host / IP" value={editForm.host} onChange={(e) => setEditForm({ ...editForm, host: e.target.value })} />
           <Input label="Web Port" type="number" value={editForm.port} onChange={(e) => setEditForm({ ...editForm, port: Number(e.target.value) })} />
           <Input label="Username" value={editForm.username} onChange={(e) => setEditForm({ ...editForm, username: e.target.value })} />
-          <Input label="Password" type="password" placeholder="Leave blank to keep current" value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} />
+          <Input label="Password" type="password" placeholder="Leave blank to keep current" error={passwordError} value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} />
           <Input label="Polling Interval (seconds)" type="number" min={1} value={editForm.pollingIntervalSeconds} onChange={(e) => setEditForm({ ...editForm, pollingIntervalSeconds: Math.max(1, Number(e.target.value)) })} />
         </div>
       </Modal>
@@ -478,11 +500,11 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
       {/* SwitchOS Edit Modal */}
       <Modal
         open={editDevice !== null && editForm.deviceType === DeviceTypes.SwitchOsSwitch}
-        onClose={() => setEditDevice(null)}
+        onClose={closeEdit}
         title={`Edit SwitchOS Device — ${editDevice?.name ?? ''}`}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setEditDevice(null)}>Cancel</Button>
+            <Button variant="secondary" onClick={closeEdit}>Cancel</Button>
             <Button onClick={() => editDevice && updateMut.mutate({ id: editDevice.id, dto: editForm })} disabled={updateMut.isPending}>
               {updateMut.isPending ? 'Saving…' : 'Save Changes'}
             </Button>
@@ -490,11 +512,12 @@ export function DeviceManagementProvider({ children }: { children: ReactNode }) 
         }
       >
         <div className={styles.form}>
+          {updateMut.isError && !passwordError && <Notice tone="error" title="Couldn't save the device">{errorMessage(updateMut.error)}</Notice>}
           <Input label="Name" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
           <Input label="Host / IP" value={editForm.host} onChange={(e) => setEditForm({ ...editForm, host: e.target.value })} />
           <Input label="Web Port" type="number" value={editForm.port} onChange={(e) => setEditForm({ ...editForm, port: Number(e.target.value) })} />
           <Input label="Username" value={editForm.username} onChange={(e) => setEditForm({ ...editForm, username: e.target.value })} />
-          <Input label="Password" type="password" placeholder="Leave blank to keep current" value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} />
+          <Input label="Password" type="password" placeholder="Leave blank to keep current" error={passwordError} value={editForm.password} onChange={(e) => setEditForm({ ...editForm, password: e.target.value })} />
           <Input label="Polling Interval (seconds)" type="number" min={1} value={editForm.pollingIntervalSeconds} onChange={(e) => setEditForm({ ...editForm, pollingIntervalSeconds: Math.max(1, Number(e.target.value)) })} />
         </div>
       </Modal>
@@ -775,7 +798,9 @@ function ConfigEditor({ config, onClose }: { config: NonNullable<Awaited<ReturnT
   const newPin = form.trustSelfSignedCert && !keptPin ? f.seen : null;
   // As the server: the saved key is only sent under trust on first use where it already was
   const mustFetch = !!form.trustSelfSignedCert && !keptPin && !newPin
-    && (forgetPin || !form.apiKey && (!sameConsole || !config.trustSelfSignedCert || !!config.tlsFingerprint));
+    && (forgetPin || !form.apiKey && (!config.trustSelfSignedCert || !!config.tlsFingerprint));
+  // The saved key only goes to the console it was saved for
+  const keyNeeded = !!host.trim() && !sameConsole && !form.apiKey;
 
   // Fetching again after the certificate was shown trusts it, and only then sends the saved key
   function handleFetchSites() {
@@ -793,7 +818,7 @@ function ConfigEditor({ config, onClose }: { config: NonNullable<Awaited<ReturnT
       </div>
       {config.connectionStatus === 'CertificateChanged' && <UnifiCertificateChangedNotice />}
       <Input label="API Host" value={host} onChange={e => change({ apiHost: e.target.value })} />
-      <Input label="API Key" type="password" placeholder="(unchanged)" onChange={e => change({ apiKey: e.target.value || undefined })} />
+      <Input label="API Key" type="password" placeholder={keyNeeded ? undefined : '(unchanged)'} error={keyNeeded ? 'Enter the API key for the new address. The saved one is only sent to the current console.' : undefined} onChange={e => change({ apiKey: e.target.value || undefined })} />
       <UnifiCertificateField
         pinned={!!form.trustSelfSignedCert}
         onPinnedChange={v => change({ trustSelfSignedCert: v })}
@@ -813,7 +838,7 @@ function ConfigEditor({ config, onClose }: { config: NonNullable<Awaited<ReturnT
             {f.sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
           </Select>
         </div>
-        <Button variant="secondary" onClick={handleFetchSites} disabled={!host || f.fetching}>
+        <Button variant="secondary" onClick={handleFetchSites} disabled={!host || keyNeeded || f.fetching}>
           {f.fetching ? 'Fetching…' : 'Fetch'}
         </Button>
       </div>
@@ -823,7 +848,7 @@ function ConfigEditor({ config, onClose }: { config: NonNullable<Awaited<ReturnT
         <Button
           onClick={() => updateMut.mutate({ ...form, forgetPin: forgetPin || undefined, tlsFingerprint: newPin ?? undefined })}
           // A certificate must be checked before it is pinned
-          disabled={updateMut.isPending || f.unconfirmed || mustFetch}
+          disabled={updateMut.isPending || f.unconfirmed || mustFetch || keyNeeded}
         >
           {updateMut.isPending ? 'Saving…' : 'Save Changes'}
         </Button>

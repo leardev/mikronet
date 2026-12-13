@@ -79,6 +79,9 @@ itself; the rest is purged every hour. **Settings → Data Retention → Purge D
 | Watchdog checks / events | 30 / 365 days |
 | Icon cache | 30 days |
 
+The Traffic timeline is drawn from per-minute totals, which are kept for 90 days. **Reset All Stats**
+deletes those too.
+
 ## Authentication and alerts
 
 See [Authentication](authentication.md) and [Alerts](alerts.md). **Audit Log** shows who changed

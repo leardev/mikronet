@@ -12,10 +12,11 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::api::{Body, Q, audit};
-use crate::services::settings;
 use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, created, no_content, ok};
 use crate::models::{ALERT_CHANNELS, ALERT_EVENT_TYPES, AlertRule, Ts, parse_enum};
+use crate::services::alerts::{alert_settings, is_secret_key, moves_smtp_password, seal_setting};
+use crate::services::settings;
 use crate::state::AppCtx;
 
 pub fn routes() -> Router<AppCtx> {
@@ -195,17 +196,16 @@ async fn delete_rule(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Pa
     no_content()
 }
 
-/// Alert settings that hold a password or token: masked here, left out of exports without sign-in.
-pub(crate) fn is_secret_key(k: &str) -> bool {
-    k.contains("password") || k.contains("token") || k.contains("Token")
-}
+/// Shown instead of a stored secret; a form that sends it back keeps the secret.
+const MASK: &str = "***";
+const SMTP_PASSWORD: &str = "alert.smtp.password";
 
 async fn get_settings(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
-    let s = settings::with_prefix(&ctx.db, "alert.").await?;
+    let s = alert_settings(&ctx.db, &ctx.creds).await?;
     let masked: serde_json::Map<String, serde_json::Value> = s
         .into_iter()
         .map(|(k, v)| {
-            let val = if is_secret_key(&k) { "***".to_string() } else { v };
+            let val = if is_secret_key(&k) && !v.is_empty() { MASK.to_string() } else { v };
             (k, json!(val))
         })
         .collect();
@@ -213,13 +213,20 @@ async fn get_settings(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Respons
 }
 
 async fn update_settings(State(ctx): State<AppCtx>, Admin(user): Admin, Body(s): Body<HashMap<String, String>>) -> ApiResult<Response> {
+    let changes: HashMap<String, String> = s.into_iter().filter(|(k, v)| k.starts_with("alert.") && v != MASK).collect();
+    if !changes.contains_key(SMTP_PASSWORD) {
+        let old = alert_settings(&ctx.db, &ctx.creds).await?;
+        let mut new = old.clone();
+        new.extend(changes.clone());
+        if moves_smtp_password(&old, &new) {
+            let message = "Enter the SMTP password again. The saved one is only sent to the server and with the encryption it was saved for.";
+            return Err(ApiError::bad_request_json(json!({ "field": SMTP_PASSWORD, "message": message, "error": message })));
+        }
+    }
     let mut tx = ctx.db.begin().await?;
     let mut keys = vec![];
-    for (k, v) in s {
-        if !k.starts_with("alert.") || v == "***" {
-            continue;
-        }
-        settings::upsert(&mut *tx, &k, &v).await?;
+    for (k, v) in changes {
+        settings::upsert(&mut *tx, &k, &seal_setting(&ctx.creds, &k, &v)?).await?;
         keys.push(k);
     }
     tx.commit().await?;
