@@ -81,7 +81,8 @@ struct ScopeQ {
 const LOCAL_NAME_RE: &str = r"^[^.]+$|\.(local|lan|loc|home|internal|intranet|corp|localdomain|arpa)$";
 
 /// SQL condition on "Domain" for a scope; `$param` binds the local-name pattern from `local_pattern`.
-/// Callers apply it after grouping, so the regex runs once per name (or name and client), not once per lookup.
+/// Callers apply it to a grouped CTE marked MATERIALIZED, so the regex runs once per name (or name and
+/// client). Without that keyword Postgres moves the condition below the GROUP BY and runs it per lookup.
 fn scope_sql(scope: Scope, param: usize) -> String {
     match scope {
         // Still names the parameter, or Postgres can't infer its type
@@ -120,6 +121,14 @@ const LOOKUPS: &str = r#"lookups AS (
                 WHERE "Timestamp" >= GREATEST($1, time_bucket(INTERVAL '5 minutes', now() - INTERVAL '1 hour'))
             )"#;
 
+/// A transaction for one query over `LOOKUPS`, with JIT off: the planner overestimates the raw rows of
+/// the newest hour by orders of magnitude, and compiling the query then takes longer than running it.
+async fn lookups_tx(ctx: &AppCtx) -> sqlx::Result<sqlx::Transaction<'static, sqlx::Postgres>> {
+    let mut tx = ctx.db.begin().await?;
+    sqlx::query("SET LOCAL jit = off").execute(&mut *tx).await?;
+    Ok(tx)
+}
+
 async fn local_name_pattern(ctx: &AppCtx) -> anyhow::Result<String> {
     let list = crate::services::settings::get_list(&ctx.db, crate::api::settings::DNS_LOCAL_DOMAINS_KEY).await?.unwrap_or_default();
     Ok(local_pattern(&list))
@@ -149,13 +158,13 @@ async fn stats(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(sq): Q<ScopeQ
     let f = scope_sql(scope, 2);
     let (total, clients, domains): (i64, i32, i32) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"WITH {LOOKUPS},
-            pairs AS (SELECT "Domain", "ClientIp", SUM(cnt) AS cnt FROM lookups GROUP BY "Domain", "ClientIp"),
+            pairs AS MATERIALIZED (SELECT "Domain", "ClientIp", SUM(cnt) AS cnt FROM lookups GROUP BY "Domain", "ClientIp"),
             q AS (SELECT * FROM pairs WHERE {f})
            SELECT COALESCE(SUM(cnt), 0)::bigint, COUNT(DISTINCT "ClientIp")::int, COUNT(DISTINCT "Domain")::int FROM q"#
     )))
     .bind(w.since)
     .bind(&local)
-    .fetch_one(&ctx.db)
+    .fetch_one(&mut *lookups_tx(&ctx).await?)
     .await?;
     let minutes = (w.hours * 60.0).max(1.0);
     let r = DnsStatsDto { total_queries: total, unique_clients: clients, unique_domains: domains, queries_per_minute: total as f64 / minutes };
@@ -181,7 +190,7 @@ async fn top_domains(
     let f = scope_sql(sq.scope.unwrap_or_default(), 5);
     let rows: Vec<(String, i64, i32, Ts, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"WITH {LOOKUPS},
-            pairs AS (
+            pairs AS MATERIALIZED (
                 SELECT "Domain", "ClientIp", SUM(cnt) AS cnt, MAX(last_seen) AS last_seen
                 FROM lookups WHERE ($4::text IS NULL OR strpos(lower("Domain"), $4) > 0)
                 GROUP BY "Domain", "ClientIp"
@@ -198,7 +207,7 @@ async fn top_domains(
     .bind(p.offset())
     .bind(search)
     .bind(local_name_pattern(&ctx).await?)
-    .fetch_all(&ctx.db)
+    .fetch_all(&mut *lookups_tx(&ctx).await?)
     .await?;
     let total = rows.first().map(|r| r.4).unwrap_or(0);
     let items: Vec<_> = rows
@@ -244,7 +253,7 @@ async fn top_clients(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging
     let local = local_name_pattern(&ctx).await?;
     let per_ip: Vec<(String, i64, i32, Ts)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"WITH {LOOKUPS},
-            pairs AS (
+            pairs AS MATERIALIZED (
                 SELECT "ClientIp", "Domain", SUM(cnt) AS cnt, MAX(last_seen) AS last_seen
                 FROM lookups GROUP BY "ClientIp", "Domain"
             )
@@ -254,7 +263,7 @@ async fn top_clients(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging
     )))
     .bind(s)
     .bind(&local)
-    .fetch_all(&ctx.db)
+    .fetch_all(&mut *lookups_tx(&ctx).await?)
     .await?;
     let device_of = ip_to_device(&ctx).await?;
     let mut groups: Vec<(String, Vec<&(String, i64, i32, Ts)>)> = vec![];
@@ -270,13 +279,15 @@ async fn top_clients(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging
     if !merged_ips.is_empty() {
         let rows: Vec<(String, String)> =
             sqlx::query_as(sqlx::AssertSqlSafe(format!(
-                r#"WITH {LOOKUPS} SELECT * FROM (SELECT DISTINCT "ClientIp", "Domain" FROM lookups WHERE "ClientIp" = ANY($2)) p WHERE {}"#,
+                r#"WITH {LOOKUPS},
+                    pairs AS MATERIALIZED (SELECT DISTINCT "ClientIp", "Domain" FROM lookups WHERE "ClientIp" = ANY($2))
+                   SELECT * FROM pairs WHERE {}"#,
                 scope_sql(scope, 3)
             )))
                 .bind(s)
                 .bind(&merged_ips)
                 .bind(&local)
-                .fetch_all(&ctx.db)
+                .fetch_all(&mut *lookups_tx(&ctx).await?)
                 .await?;
         for (ip, d) in rows {
             domains_by_ip.entry(ip).or_default().push(d);
@@ -361,9 +372,9 @@ async fn queries(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>
         Some(t) => t,
         None => {
             let t: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                r#"WITH {LOOKUPS}
-                   SELECT COALESCE(SUM(n), 0)::bigint FROM (SELECT "Domain", SUM(cnt) AS n FROM lookups WHERE {columns} GROUP BY "Domain") d
-                   WHERE {}"#,
+                r#"WITH {LOOKUPS},
+                    names AS MATERIALIZED (SELECT "Domain", SUM(cnt) AS n FROM lookups WHERE {columns} GROUP BY "Domain")
+                   SELECT COALESCE(SUM(n), 0)::bigint FROM names WHERE {}"#,
                 scope_sql(scope, 5)
             )))
                 .bind(w.since)
@@ -371,7 +382,7 @@ async fn queries(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>
                 .bind(&domain)
                 .bind(&qtype)
                 .bind(&local)
-                .fetch_one(&ctx.db)
+                .fetch_one(&mut *lookups_tx(&ctx).await?)
                 .await?;
             ctx.ext.cache.set(key, t, StdDuration::from_secs(30));
             t
@@ -411,7 +422,7 @@ async fn domain_clients(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): 
     )))
     .bind(w.since)
     .bind(q.domain.unwrap_or_default())
-    .fetch_all(&ctx.db)
+    .fetch_all(&mut *lookups_tx(&ctx).await?)
     .await?;
     ok(rows.into_iter().map(|(ip, c, l)| json!({ "clientIp": ip, "queryCount": c, "lastSeen": l })).collect::<Vec<_>>())
 }
@@ -430,7 +441,7 @@ async fn client_domains(
     }
     let rows: Vec<(String, i64, String, Ts)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"WITH {LOOKUPS},
-            grouped AS (
+            grouped AS MATERIALIZED (
                 SELECT "Domain", "QueryType", SUM(cnt) AS cnt, MAX(last_seen) AS last_seen
                 FROM lookups WHERE "ClientIp" = ANY($3)
                 GROUP BY "Domain", "QueryType"
@@ -447,7 +458,7 @@ async fn client_domains(
     .bind(p.size)
     .bind(&ips)
     .bind(local_name_pattern(&ctx).await?)
-    .fetch_all(&ctx.db)
+    .fetch_all(&mut *lookups_tx(&ctx).await?)
     .await?;
     ok(rows
         .into_iter()
@@ -460,7 +471,7 @@ async fn query_types(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiRes
         r#"WITH {LOOKUPS} SELECT "QueryType", SUM(cnt)::bigint FROM lookups GROUP BY "QueryType" ORDER BY SUM(cnt) DESC"#
     )))
     .bind(w.since)
-    .fetch_all(&ctx.db)
+    .fetch_all(&mut *lookups_tx(&ctx).await?)
     .await?;
     ok(rows.into_iter().map(|(t, c)| json!({ "type": t, "count": c })).collect::<Vec<_>>())
 }
