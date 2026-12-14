@@ -11,11 +11,15 @@ that this is a demo.
 ## Run it with Docker
 
 ```bash
-docker build -t mikronet-demo --build-arg DEMO=1 frontend
-docker run -d --name mikronet-demo -p 8080:80 mikronet-demo
+docker run -d --name mikronet-demo -p 8080:80 ghcr.io/leardev/mikronet/frontend:demo
 ```
 
-Then open http://localhost:8080.
+Then open http://localhost:8080. The image is published with every release, from 1.0.7 on; a
+tag such as `1.0.7-demo` pins a version. To build it yourself:
+
+```bash
+docker build -t mikronet-demo --build-arg DEMO=1 frontend
+```
 
 ## Host it as static files
 
