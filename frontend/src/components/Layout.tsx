@@ -3,7 +3,7 @@ import { Outlet, Link, useLocation } from 'react-router';
 import { mdiServerNetwork,
   mdiViewDashboard, mdiAccountMultiple, mdiSwapVertical, mdiEarth,
   mdiCog, mdiBackburger, mdiDotsHorizontal,
-  mdiRefresh, mdiMagnify, mdiLogin, mdiLogout,
+  mdiRefresh, mdiMagnify, mdiLogin, mdiLogout, mdiAccountCircleOutline,
   mdiWeatherNight, mdiWeatherSunny,
   mdiLan, mdiDns, mdiTextBoxMultiple,
   mdiSwapHorizontal, mdiChartBoxOutline, mdiRadar, mdiShieldAlertOutline, mdiBellAlertOutline,
@@ -13,7 +13,7 @@ import { BottomSheet } from './Sheet';
 import { CommandPalette, PALETTE_SHORTCUT, usePaletteShortcut } from './CommandPalette';
 import { useNavBadges } from '../hooks/useNavBadges';
 import { OverflowMenuHost } from './HeaderOverflow';
-import { SkeletonChart } from './ui';
+import { Notice, SkeletonChart } from './ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useAuth } from '../hooks/useAuth';
@@ -23,6 +23,7 @@ import { useModules } from '../hooks/useModules';
 import { useNewVersionAvailable } from '../hooks/useNewVersionAvailable';
 import { useInstanceName } from '../hooks/useBranding';
 import { AppLogo } from './AppLogo';
+import { LoginScreen } from './LoginScreen';
 import { TRAFFIC_VIEWS } from './TrafficArea';
 import type { ModuleId } from '../api';
 import styles from './Layout.module.css';
@@ -97,7 +98,8 @@ export function Layout() {
   const location = useLocation();
   const isMobile = useIsMobile();
   const queryClient = useQueryClient();
-  const { role, authEnabled, authenticated, loading: authLoading, username, fullName, email, signIn, signOut } = useAuth();
+  const { role, authEnabled, authenticated, loading: authLoading, serverUnreachable, username, fullName, email, signIn, signOut, oidcEnabled, account } = useAuth();
+  const hasAccount = account === 'local' || account === 'oidc';
   const { theme, toggle: toggleTheme, setTheme } = useTheme();
   const newVersionAvailable = useNewVersionAvailable();
 
@@ -295,7 +297,7 @@ export function Layout() {
             {authenticated ? (
               <>
                 {!collapsed && (
-                  <div className={styles.userInfo}>
+                  <Link to="/account" className={`${styles.userInfo} ${styles.userLink}`} title="Your account" aria-label={`Your account${username ? `: ${username}` : ''}`}>
                     {gravatarUrl && (
                       <img src={gravatarUrl} alt="" className={styles.avatar} />
                     )}
@@ -305,7 +307,7 @@ export function Layout() {
                         <span className={styles.username}>{username}</span>
                       )}
                     </div>
-                  </div>
+                  </Link>
                 )}
                 {collapsed && gravatarUrl && (
                   <img src={gravatarUrl} alt="" className={styles.avatarCollapsed} title={fullName ?? username ?? ''} />
@@ -315,7 +317,7 @@ export function Layout() {
                   {!collapsed && <span>Sign Out</span>}
                 </button>
               </>
-            ) : (
+            ) : oidcEnabled && (
               <button className={styles.authBtn} onClick={signIn} title="Sign in">
                 <MdiIcon path={mdiLogin} size={16} />
                 {!collapsed && <span>Sign In</span>}
@@ -373,16 +375,13 @@ export function Layout() {
               <MdiIcon path={mdiRefresh} size={20} className={refreshing ? styles.pullSpin : ''} />
             </div>
           )}
-          {authLoading ? <SkeletonChart height={320} /> : authEnabled && !authenticated ? (
-            <div className={styles.loginPrompt}>
-              <AppLogo size={56} />
-              <h2>{instanceName}</h2>
-              <p>Sign in to access the network dashboard.</p>
-              <button className={styles.loginBtn} onClick={signIn}>
-                <MdiIcon path={mdiLogin} size={18} />
-                <span>Sign In</span>
-              </button>
-            </div>
+          {authLoading ? (
+            <>
+              {serverUnreachable && <Notice tone="warning" title="Can't reach the server">MikroNet keeps trying. Check that the backend is running.</Notice>}
+              <SkeletonChart height={320} />
+            </>
+          ) : authEnabled && !authenticated ? (
+            <LoginScreen instanceName={instanceName} />
           ) : !canBrowse ? (
             <div className={styles.loginPrompt}>
               <AppLogo size={56} />
@@ -457,6 +456,12 @@ export function Layout() {
               <span className={styles.moreRowText}>Theme</span>
               <ThemeSwitch theme={theme} setTheme={setTheme} />
             </div>
+            {authEnabled && authenticated && hasAccount && (
+              <Link to="/account" className={styles.moreRow} onClick={() => setMobileOpen(false)}>
+                <MdiIcon path={mdiAccountCircleOutline} size={18} />
+                <span className={styles.moreRowText}>Your account</span>
+              </Link>
+            )}
             {authEnabled && authenticated && (
               <button className={styles.moreRow} onClick={signOut}>
                 {gravatarUrl
@@ -468,7 +473,7 @@ export function Layout() {
                 </span>
               </button>
             )}
-            {authEnabled && !authenticated && (
+            {authEnabled && !authenticated && oidcEnabled && (
               <button className={styles.moreRow} onClick={signIn}>
                 <MdiIcon path={mdiLogin} size={18} />
                 <span>Sign in</span>

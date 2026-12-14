@@ -59,6 +59,9 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring
 x509-parser = { version = "0.18.1", features = ["verify"] }
 libc = "0.2.191"
 socket2 = { version = "0.6.5", features = ["all"] }
+# Passkey signatures (ring is already used by rustls) and password hashing
+ring = "0.17.14"
+argon2 = "0.6.0"
 
 # Only for `cargo bench --features bench` (build.sh bench): keeps criterion out of test builds
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"], optional = true }

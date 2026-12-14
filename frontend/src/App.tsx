@@ -39,6 +39,7 @@ const pageLoaders = definePages({
   logs: () => import('./pages/LogsPage').then(m => ({ default: m.LogsPage })),
   reports: () => import('./pages/ReportsPage').then(m => ({ default: m.ReportsPage })),
   settings: () => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })),
+  account: () => import('./pages/AccountPage').then(m => ({ default: m.AccountPage })),
 });
 
 const DashboardPage = lazy(pageLoaders.dashboard);
@@ -56,6 +57,7 @@ const WatchdogPage = lazy(pageLoaders.watchdog);
 const LogsPage = lazy(pageLoaders.logs);
 const ReportsPage = lazy(pageLoaders.reports);
 const SettingsPage = lazy(pageLoaders.settings);
+const AccountPage = lazy(pageLoaders.account);
 
 /** Suspense per route, inside the layout, so the sidebar never blanks while a page chunk loads. */
 function Page({ children }: { children: ReactNode }) {
@@ -143,6 +145,7 @@ export default function App() {
                   <Route path="logs" element={<ModulePage module="logs"><LogsPage /></ModulePage>} />
                   <Route path="reports" element={<ModulePage module="reports"><ReportsPage /></ModulePage>} />
                   <Route path="settings" element={<Page><SettingsPage /></Page>} />
+                  <Route path="account" element={<Page><AccountPage /></Page>} />
                 </Route>
               </Routes>
             </BrowserRouter>

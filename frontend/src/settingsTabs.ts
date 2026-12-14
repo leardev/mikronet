@@ -6,7 +6,7 @@ export const SETTINGS_TABS: { id: SettingsTab; label: string; keywords: string }
   { id: 'modules', label: 'Modules', keywords: 'enable disable sections features' },
   { id: 'traffic', label: 'Traffic', keywords: 'classification dns enrichment local domains' },
   { id: 'retention', label: 'Data Retention', keywords: 'storage history database purge delete' },
-  { id: 'auth', label: 'Authentication', keywords: 'oidc login sso users' },
+  { id: 'auth', label: 'Authentication', keywords: 'oidc login sso users passwords passkeys api keys tokens' },
   { id: 'alerts', label: 'Alerts', keywords: 'notifications rules email smtp telegram webhook maintenance thresholds latency ping targets' },
   { id: 'audit', label: 'Audit Log', keywords: 'who changed history' },
 ];

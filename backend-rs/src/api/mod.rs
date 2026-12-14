@@ -9,6 +9,7 @@ use crate::auth::Principal;
 use crate::error::ApiError;
 use crate::state::AppCtx;
 
+pub mod accounts;
 pub mod alerts;
 pub mod audit;
 pub mod auth;
@@ -117,6 +118,7 @@ pub fn router(ctx: AppCtx) -> axum::Router<AppCtx> {
     let _ = ctx;
     axum::Router::new()
         .merge(auth::routes())
+        .merge(accounts::routes())
         .merge(alerts::routes())
         .merge(audit::routes())
         .merge(settings::routes())

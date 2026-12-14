@@ -3,7 +3,8 @@
 //! A plain HTTP response, so it is authenticated like every other request, with the Authorization
 //! header; nothing puts a token in a URL. Access is checked when the stream opens, so the stream ends
 //! when the token expires, and after [`MAX_LIFETIME`] at the latest (bootstrap mode has no token, and
-//! roles can change in the identity provider); the client then reconnects with fresh credentials.
+//! roles can change in the identity provider); the client then reconnects with fresh credentials. A stream
+//! opened with a local session or API key also ends within [`TOKEN_CHECK`] of signing out or revocation.
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -27,6 +28,9 @@ const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
 /// Longest a stream stays open before the client has to authenticate again.
 pub const MAX_LIFETIME: Duration = Duration::from_secs(3600);
+
+/// How often a stream opened with a local session or API key checks that it still works.
+const TOKEN_CHECK: Duration = Duration::from_secs(60);
 
 /// Sent when this stream fell so far behind that events were dropped: the client reloads everything.
 const RESYNC: &str = "event: Resync\ndata: {}\n\n";
@@ -58,8 +62,22 @@ async fn events(State(ctx): State<AppCtx>, Viewer(user): Viewer) -> Response {
     let ping = tokio::time::interval_at(Instant::now() + KEEP_ALIVE, KEEP_ALIVE);
     let end = Box::pin(tokio::time::sleep_until(deadline(user.expires_at)));
     let closed = Box::pin(ctx.hub.closed());
+    // Ends once the session or key is gone (signed out, revoked, user disabled); JWTs only expire
+    let token = user.token_id;
+    let db = ctx.db.clone();
+    let revoked = Box::pin(async move {
+        let Some(id) = token else { return std::future::pending().await };
+        let mut check = tokio::time::interval_at(Instant::now() + TOKEN_CHECK, TOKEN_CHECK);
+        loop {
+            check.tick().await;
+            if !crate::services::local_auth::token_valid(&db, id).await.unwrap_or(true) {
+                return;
+            }
+        }
+    });
     // `slot` lives in the state, so the user's place is held until the stream is dropped
-    let live = futures::stream::unfold((rx, ping, end, closed, slot), |(mut rx, mut ping, mut end, mut closed, slot)| async move {
+    let state = (rx, ping, end, closed, revoked, slot);
+    let live = futures::stream::unfold(state, |(mut rx, mut ping, mut end, mut closed, mut revoked, slot)| async move {
         let frame = tokio::select! {
             msg = rx.recv() => match msg {
                 Ok(frame) => frame,
@@ -69,8 +87,9 @@ async fn events(State(ctx): State<AppCtx>, Viewer(user): Viewer) -> Response {
             _ = ping.tick() => ": keep-alive\n\n".to_string(),
             _ = &mut end => return None,
             _ = &mut closed => return None,
+            _ = &mut revoked => return None,
         };
-        Some((Ok::<_, Infallible>(frame), (rx, ping, end, closed, slot)))
+        Some((Ok::<_, Infallible>(frame), (rx, ping, end, closed, revoked, slot)))
     });
     // A comment first, so the browser sees the stream open before the first event
     let stream = futures::stream::once(async { Ok(": connected\n\n".to_string()) }).chain(live);
@@ -112,8 +131,7 @@ mod tests {
             subject: subject.map(str::to_string),
             roles: Default::default(),
             remote_ip: Some(ip.into()),
-            expires_at: None,
-            bootstrap: false,
+            ..Default::default()
         };
         // Same display name, different people
         assert_ne!(stream_owner(&user(Some("iss a"), "10.0.0.1")), stream_owner(&user(Some("iss b"), "10.0.0.1")));

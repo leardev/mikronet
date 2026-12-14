@@ -14,6 +14,7 @@ import { useToast } from '../hooks/useToast';
 import { AlertsTab } from '../components/AlertsTab';
 import { AuditLogTab } from '../components/AuditLogTab';
 import { SettingsBackup } from '../components/SettingsBackup';
+import { ApiKeysCard, UsersCard } from '../components/AccessSettings';
 import { Navigate, useSearchParams } from 'react-router';
 import { SETTINGS_TABS, type SettingsTab } from '../settingsTabs';
 import styles from './SettingsPage.module.css';
@@ -43,7 +44,7 @@ export function SettingsPage() {
       {tab === 'modules' && <ModulesTab />}
       {tab === 'traffic' && <TrafficSettingsTab />}
       {tab === 'retention' && <DataRetentionTab />}
-      {tab === 'auth' && <AuthenticationTab />}
+      {tab === 'auth' && <><UsersCard /><ApiKeysCard /><AuthenticationTab /></>}
       {tab === 'alerts' && <AlertsTab />}
       {tab === 'audit' && <AuditLogTab />}
     </div>
@@ -530,15 +531,15 @@ function AuthenticationTab() {
 
   if (isLoading) return <SkeletonChart height={200} />;
   // Saving a blank form would replace the stored settings
-  if (error && !oidcConfig) return <Card title="OIDC Authentication"><LoadError what="the sign-in settings" error={error} onRetry={() => void refetch()} /></Card>;
+  if (error && !oidcConfig) return <Card title="Single sign-on (OIDC)"><LoadError what="the sign-in settings" error={error} onRetry={() => void refetch()} /></Card>;
 
   const setupCodeError = updateMut.error instanceof ApiError && updateMut.error.field === 'setupCode' ? updateMut.error.message : undefined;
 
   return (
-    <Card title="OIDC Authentication" actions={<DocsLink page="authentication.md" topic="setting up sign-in" />}>
+    <Card title="Single sign-on (OIDC)" actions={<DocsLink page="authentication.md" topic="setting up sign-in" />}>
       <p className={styles.description}>
         Configure an OpenID Connect identity provider to secure the application.
-        When enabled, all users must authenticate via the OIDC provider.
+        When enabled, users can sign in through the identity provider, next to the users above.
         Groups from the identity provider are mapped to application roles.
       </p>
 
@@ -551,7 +552,7 @@ function AuthenticationTab() {
               checked={form.enabled ?? false}
               onChange={e => updateField('enabled', e.target.checked)}
             />
-            <span className={styles.hint}>{form.enabled ? 'Authentication required' : 'Bootstrap mode (no auth)'}</span>
+            <span className={styles.hint}>{form.enabled ? 'Sign-in with the identity provider is on' : 'Off'}</span>
           </div>
         </label>
 
