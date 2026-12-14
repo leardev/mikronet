@@ -3752,6 +3752,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "The Auth-Key is set in the server environment"
           }
         }
       }
@@ -7345,6 +7348,90 @@
           }
         }
       }
+    },
+    "/api/v1/settings/geoip": {
+      "get": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Where the IPinfo token comes from and the state of the GeoIP database (admin)",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeoIpStatusDto"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeoIpStatusDto"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeoIpStatusDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Save or (empty) remove the IPinfo token; starts a download (admin)",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GeoIpTokenDto"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GeoIpTokenDto"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/GeoIpTokenDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeoIpStatusDto"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeoIpStatusDto"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeoIpStatusDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The token isn't letters and digits"
+          },
+          "409": {
+            "description": "The token is set in the server environment"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -10182,7 +10269,8 @@
           "updatedAt",
           "error",
           "requiresAuthKey",
-          "hasAuthKey"
+          "hasAuthKey",
+          "authKeySource"
         ],
         "type": "object",
         "properties": {
@@ -10233,6 +10321,15 @@
           },
           "hasAuthKey": {
             "type": "boolean"
+          },
+          "authKeySource": {
+            "enum": [
+              "env",
+              "settings",
+              "none"
+            ],
+            "type": "string",
+            "description": "env: set in the server environment (wins); settings: saved in the web UI; none: not set"
           }
         }
       },
@@ -14026,6 +14123,55 @@
         "properties": {
           "currentPassword": {
             "type": "string"
+          }
+        }
+      },
+      "GeoIpStatusDto": {
+        "required": [
+          "tokenSource",
+          "databaseLoaded",
+          "databaseUpdatedAt",
+          "downloadError"
+        ],
+        "type": "object",
+        "properties": {
+          "tokenSource": {
+            "enum": [
+              "env",
+              "settings",
+              "none"
+            ],
+            "type": "string",
+            "description": "env: set in the server environment (wins); settings: saved in the web UI; none: not set"
+          },
+          "databaseLoaded": {
+            "type": "boolean"
+          },
+          "databaseUpdatedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "downloadError": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Why the last download failed"
+          }
+        }
+      },
+      "GeoIpTokenDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Letters and digits; empty removes the saved token"
           }
         }
       }

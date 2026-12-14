@@ -1,3 +1,15 @@
+/** Where a token of an outside service comes from; one set in the server environment wins. */
+export type TokenSource = 'env' | 'settings' | 'none';
+
+/** The IPinfo token itself is never returned. */
+export interface GeoIpStatusDto {
+  tokenSource: TokenSource;
+  databaseLoaded: boolean;
+  databaseUpdatedAt: string | null;
+  /** Why the last download failed */
+  downloadError: string | null;
+}
+
 export interface AppSettingsDto {
   dnsEnrichment: boolean;
   dnsLocalDomains: string[];

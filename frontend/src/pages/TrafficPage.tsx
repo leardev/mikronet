@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect, useRef, useCallback, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useAuth } from '../hooks/useAuth';
 import { api, type TrafficByClientDto, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
 import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable, SearchInput, Tabs, SegmentedControl, LoadError, RowButton } from '../components/ui';
 import { PortProtocolBadge } from '../components/PortProtocolBadge';
@@ -582,6 +583,8 @@ interface AppDetailPanelProps {
 }
 
 function AppDetailPanel({ appName, summary, destinations, clients, ports, destinationsLoading, clientsLoading, destinationsError, clientsError, hours, expanded, onToggleExpand, onClose }: AppDetailPanelProps) {
+  // Only admins can add the token
+  const geoIpHint = useAuth().role === 'admin' ? 'Add an IPinfo token in Settings → Traffic.' : 'An admin can add an IPinfo token in Settings.';
   const [tab, setTab] = useUrlState<AppDetailTab>('tab', 'overview');
 
   const total = summary?.totalBytes ?? 0;
@@ -701,7 +704,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
             <div className={styles.sideSection}>
               <div className={styles.sideSectionTitle}><MdiIcon path={mdiServerNetwork} size={13} /> Networks (ASN)</div>
               {destinationsLoading ? <ChipSkeletons count={4} /> : asnRollup.length === 0 ? (
-                <div className={styles.emptyHint}>No ASN data — the GeoIP database is not loaded (set <code>IPINFO_TOKEN</code>).</div>
+                <div className={styles.emptyHint}>No ASN data — the GeoIP database isn't loaded. {geoIpHint}</div>
               ) : (
                 <div className={styles.portGrid}>
                   {asnRollup.map(([asn, bytes]) => (
@@ -719,7 +722,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
             <div className={styles.sideSection}>
               <div className={styles.sideSectionTitle}><MdiIcon path={mdiMapMarker} size={13} /> Countries</div>
               {destinationsLoading ? <ChipSkeletons count={4} /> : countryRollup.length === 0 ? (
-                <div className={styles.emptyHint}>No geo data — the GeoIP database is not loaded (set <code>IPINFO_TOKEN</code>).</div>
+                <div className={styles.emptyHint}>No geo data — the GeoIP database isn't loaded. {geoIpHint}</div>
               ) : (
                 <div className={styles.portGrid}>
                   {countryRollup.map(([code, bytes]) => (

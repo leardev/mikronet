@@ -21,8 +21,26 @@ async fn auth_key_is_reflected_in_the_response() {
     let app = TestApp::new().await;
     let set = app.put("/api/v1/ids/feeds/abusech-key", json!({ "authKey": "abc123" })).await.ok();
     assert_eq!(feed(&set, "urlhaus")["hasAuthKey"], true);
+    assert_eq!(feed(&set, "urlhaus")["authKeySource"], "settings");
     let removed = app.put("/api/v1/ids/feeds/abusech-key", json!({ "authKey": "" })).await.ok();
     assert_eq!(feed(&removed, "urlhaus")["hasAuthKey"], false);
+    assert_eq!(feed(&removed, "urlhaus")["authKeySource"], "none");
+}
+
+#[tokio::test]
+async fn auth_key_from_the_environment_cannot_be_changed_in_the_ui() {
+    let app = TestApp::with_config_and_tokens(|c| c.abusech_auth_key = Some("envkey".into())).await;
+    // The feeds use the key: a reload with every feed off loads it without downloading anything
+    for f in mikrotik_network::ids::threat_intel::FEEDS {
+        app.sql(&format!(r#"INSERT INTO "AppSettings" ("Key","Value") VALUES ('ids.feed.{}','false') ON CONFLICT ("Key") DO UPDATE SET "Value" = 'false'"#, f.id)).await;
+    }
+    app.ctx.ext.ids.intel.refresh(&app.ctx, false).await.unwrap();
+    let feeds = app.get("/api/v1/ids/feeds").await.ok();
+    assert_eq!(feed(&feeds, "urlhaus")["authKeySource"], "env");
+    assert_eq!(feed(&feeds, "urlhaus")["hasAuthKey"], true);
+    let r = app.put("/api/v1/ids/feeds/abusech-key", json!({ "authKey": "abc123" })).await;
+    assert_eq!(r.status, axum::http::StatusCode::CONFLICT);
+    assert!(r.json()["error"].as_str().unwrap().contains("ABUSECH_AUTH_KEY"));
 }
 
 async fn incident(app: &TestApp, key: &str) {

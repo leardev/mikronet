@@ -399,7 +399,9 @@ impl ThreatIntel {
         let enabled: HashSet<String> =
             FEEDS.iter().filter(|f| s.get(&setting_key(f.id)).map(String::as_str).unwrap_or("true") == "true").map(|f| f.id.to_string()).collect();
         self.enabled.store(Arc::new(enabled.clone()));
-        let key = s.get(ABUSECH_AUTH_KEY_SETTING).filter(|k| !k.trim().is_empty()).map(|k| ctx.creds.unprotect(k)).filter(|k| !k.is_empty());
+        let key = ctx.config.abusech_auth_key.clone().or_else(|| {
+            s.get(ABUSECH_AUTH_KEY_SETTING).filter(|k| !k.trim().is_empty()).map(|k| ctx.creds.unprotect(k)).filter(|k| !k.is_empty())
+        });
         self.auth_key.store(Arc::new(key));
         for f in FEEDS {
             if !enabled.contains(f.id) {

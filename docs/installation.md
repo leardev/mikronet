@@ -36,6 +36,7 @@ services:
     environment:
       ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=mikrotik_network;Username=postgres;Password=${POSTGRES_PASSWORD}"
       GeoIp__Token: ${IPINFO_TOKEN:-}
+      Ids__AbuseChAuthKey: ${ABUSECH_AUTH_KEY:-}
       DPAPI_KEYS_PATH: /data/dpkeys
       Ids__RulesFile: /data/ids/rules.json
       TRUSTED_PROXIES: 172.16.0.0/12
@@ -103,8 +104,8 @@ docker run -d --name mikronet-frontend --network mikronet --restart unless-stopp
   ghcr.io/leardev/mikronet/frontend:latest
 ```
 
-The backend restarts by itself until the database accepts connections. Add
-`-e GeoIp__Token=<your token>` to the backend for the world map.
+The backend restarts by itself until the database accepts connections. For the world map, add
+an IPinfo token in **Settings → Traffic**, or pass `-e GeoIp__Token=<your token>` to the backend.
 
 ### Then
 
@@ -141,7 +142,8 @@ Set at least `POSTGRES_PASSWORD` in `.env`. Everything else has a default.
 | `POSTGRES_BIND` | `127.0.0.1` | Address the database port is published on. Leave it on localhost unless another host needs the database |
 | `BACKEND_BIND` | `127.0.0.1` | Address the backend's port 5130 is published on. The UI reaches the backend inside Docker, so you only need this for direct API access. Publish it only on a trusted network |
 | `TRUSTED_PROXIES` | `172.16.0.0/12` (empty without Compose) | Networks whose `X-Real-IP` header the backend believes. The default covers the UI container on Docker's bridge network. If your LAN also uses 172.16.0.0/12 and the backend port is published, narrow it to the Docker network |
-| `IPINFO_TOKEN` | empty | Free IPinfo token for the world map and ASN-based classification. See [GeoIP](geoip.md) |
+| `IPINFO_TOKEN` | empty | Free IPinfo token for the world map and ASN-based classification. You can also save it in **Settings → Traffic**; set here, it wins and the web UI can't change it. See [GeoIP](geoip.md) |
+| `ABUSECH_AUTH_KEY` | empty | Free abuse.ch Auth-Key for the URLhaus and ThreatFox threat feeds. You can also save it on **Security → Feeds**; set here, it wins and the web UI can't change it |
 | `EXPORT_SECRETS_WITHOUT_SIGN_IN` | `false` | Lets settings backups include passwords while sign-in is off. See [Backup](backup-and-export.md#passwords-while-sign-in-is-off) |
 
 ### 2. Start it
@@ -243,7 +245,8 @@ differs (when you run it without this compose file, e.g. on Kubernetes), it is n
 | Variable | Compose value | What it does |
 |---|---|---|
 | `ConnectionStrings__DefaultConnection` | set by Compose | Database connection (`Host=…;Port=…;Database=…;Username=…;Password=…`). `DATABASE_URL` works too |
-| `GeoIp__Token` | from `IPINFO_TOKEN` | IPinfo token |
+| `GeoIp__Token` | from `IPINFO_TOKEN` | IPinfo token. `IPINFO_TOKEN` itself works too |
+| `Ids__AbuseChAuthKey` | from `ABUSECH_AUTH_KEY` | abuse.ch Auth-Key. `ABUSECH_AUTH_KEY` itself works too |
 | `GeoIp__MmdbPath` | not set (`/data/geoip/ipinfo_lite.mmdb`) | Where the GeoIP database is stored |
 | `DPAPI_KEYS_PATH` | `/data/dpkeys` | Where the encryption key ring is stored. Without Compose the default is `keys` (relative to the working directory): always point it at persistent storage |
 | `Ids__RulesFile` | `/data/ids/rules.json` | IDS override file, see [Intrusion detection](intrusion-detection.md). Unset means no override file |

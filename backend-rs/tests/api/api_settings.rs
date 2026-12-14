@@ -1,4 +1,4 @@
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::common::{As, TestApp, device};
@@ -161,4 +161,45 @@ async fn local_domains_are_normalised_and_validated() {
     // A rejected update leaves the list as it was; an empty list clears it
     assert_eq!(app.get("/api/v1/settings").await.ok()["dnsLocalDomains"], json!(["example.org", "home.example.net"]));
     assert_eq!(update(&app, json!({ "dnsLocalDomains": [] })).await["dnsLocalDomains"], json!([]));
+}
+
+async fn saved_geoip_token(app: &TestApp) -> Option<String> {
+    sqlx::query_scalar(r#"SELECT "Value" FROM "AppSettings" WHERE "Key" = 'geoip.token'"#).fetch_optional(&app.db).await.unwrap()
+}
+
+#[tokio::test]
+async fn geoip_token_is_saved_encrypted_and_never_returned() {
+    let app = TestApp::new().await;
+    let s = app.get("/api/v1/settings/geoip").await.ok();
+    assert_eq!(s["tokenSource"], "none");
+    assert_eq!(s["databaseLoaded"], false);
+    assert_eq!(app.get_as("/api/v1/settings/geoip", As::Viewer).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.request(Method::PUT, "/api/v1/settings/geoip", Some(json!({ "token": "abc123" })), As::Viewer).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.get_as("/api/v1/settings/geoip", As::Anonymous).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(app.request(Method::PUT, "/api/v1/settings/geoip", Some(json!({ "token": "abc123" })), As::Anonymous).await.status, StatusCode::UNAUTHORIZED);
+
+    let saved = app.put("/api/v1/settings/geoip", json!({ "token": " 0123abcdef4567 " })).await; // gitleaks:allow (test value)
+    assert_eq!(saved.ok()["tokenSource"], "settings");
+    assert!(!saved.text().contains("0123abcdef4567"));
+    let stored = saved_geoip_token(&app).await.expect("token saved");
+    assert!(!stored.contains("0123abcdef4567"), "stored in plain text");
+    assert_eq!(app.ctx.creds.unprotect(&stored), "0123abcdef4567");
+
+    for bad in ["abc&x=1", "has space", "tok/../en"] {
+        assert_eq!(app.put("/api/v1/settings/geoip", json!({ "token": bad })).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(app.get("/api/v1/settings/geoip").await.ok()["tokenSource"], "settings");
+
+    assert_eq!(app.put("/api/v1/settings/geoip", json!({ "token": "" })).await.ok()["tokenSource"], "none");
+    assert_eq!(saved_geoip_token(&app).await, None);
+}
+
+#[tokio::test]
+async fn geoip_token_from_the_environment_cannot_be_changed_in_the_ui() {
+    let app = TestApp::with_config_and_tokens(|c| c.geoip_token = Some("envtoken".into())).await;
+    assert_eq!(app.get("/api/v1/settings/geoip").await.ok()["tokenSource"], "env");
+    let r = app.put("/api/v1/settings/geoip", json!({ "token": "other1" })).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert!(r.json()["error"].as_str().unwrap().contains("IPINFO_TOKEN"));
+    assert_eq!(saved_geoip_token(&app).await, None);
 }

@@ -7,7 +7,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -16,13 +16,15 @@ use crate::auth::{Admin, Principal, Viewer};
 use crate::error::{ApiError, ApiResult, ok};
 use crate::services::modules::{self, ModuleState};
 use crate::services::retention::{self as ret, Retention};
-use crate::services::settings;
+use crate::services::geoip::TOKEN_SETTING as GEOIP_TOKEN_SETTING;
+use crate::services::settings::{self, TokenSource};
 use crate::state::AppCtx;
 
 pub fn routes() -> Router<AppCtx> {
     Router::new()
         .route("/api/v1/settings", get(get_settings).put(update_settings))
         .route("/api/v1/settings/branding", get(get_branding).put(update_branding))
+        .route("/api/v1/settings/geoip", get(get_geoip).put(update_geoip_token))
         .route("/api/v1/settings/purge", post(purge_now))
         .route("/api/v1/settings/purge/all", post(purge_all))
         .route("/api/v1/modules", get(get_modules).put(update_modules))
@@ -190,6 +192,55 @@ async fn update_branding(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d):
     let shown = if name.is_empty() { DEFAULT_INSTANCE_NAME.to_string() } else { name };
     audit(&ctx, &user, "Update", "Settings", None, Some(format!("Renamed instance to '{shown}'"))).await?;
     ok(json!({ "instanceName": shown }))
+}
+
+/// The IPinfo token is never returned, only where it comes from.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GeoIpStatusDto {
+    token_source: TokenSource,
+    database_loaded: bool,
+    database_updated_at: Option<DateTime<Utc>>,
+    download_error: Option<String>,
+}
+
+async fn geoip_status(ctx: &AppCtx) -> ApiResult<Response> {
+    let saved = settings::get(&ctx.db, GEOIP_TOKEN_SETTING).await?.is_some();
+    let updated = match ctx.geo.path() {
+        Some(p) => tokio::fs::metadata(p).await.ok().and_then(|m| m.modified().ok()).map(DateTime::<Utc>::from),
+        None => None,
+    };
+    ok(GeoIpStatusDto {
+        token_source: TokenSource::of(ctx.config.geoip_token.as_deref(), saved),
+        database_loaded: ctx.geo.is_available(),
+        database_updated_at: updated,
+        download_error: ctx.geo.download_error(),
+    })
+}
+
+async fn get_geoip(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
+    geoip_status(&ctx).await
+}
+
+#[derive(Deserialize)]
+struct GeoIpTokenDto {
+    token: Option<String>,
+}
+
+/// Saves (or, when empty, removes) the IPinfo token and starts a download with it.
+async fn update_geoip_token(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<GeoIpTokenDto>) -> ApiResult<Response> {
+    if ctx.config.geoip_token.is_some() {
+        let message = "The IPinfo token is set in the server environment (IPINFO_TOKEN). Change or remove it there.";
+        return Err(ApiError::Conflict(json!({ "error": message })));
+    }
+    let token = d.token.map(|t| t.trim().to_string()).unwrap_or_default();
+    if !token.is_empty() && !settings::is_valid_token(&token) {
+        return Err(ApiError::bad_request_json(json!({ "error": "An IPinfo token has only letters and digits. Copy it again from your IPinfo dashboard." })));
+    }
+    settings::save_token(&ctx.db, &ctx.creds, GEOIP_TOKEN_SETTING, &token).await?;
+    audit(&ctx, &user, "Update", "Settings", Some("geoip".into()), Some(if token.is_empty() { "IPinfo token removed" } else { "IPinfo token set" }.into())).await?;
+    ctx.geo.request_download();
+    geoip_status(&ctx).await
 }
 
 #[derive(Serialize, Default)]

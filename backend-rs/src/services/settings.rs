@@ -2,7 +2,10 @@
 
 use std::collections::HashMap;
 
+use serde::Serialize;
 use sqlx::{PgExecutor, PgPool};
+
+use crate::services::dataprotection::CredentialProtection;
 
 /// One setting's value, if the row exists.
 pub async fn get(db: &PgPool, key: &str) -> anyhow::Result<Option<String>> {
@@ -57,9 +60,62 @@ pub async fn delete(db: &PgPool, key: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Where the token of an outside service comes from. One set in the server environment wins, so the
+/// web UI can't change it; otherwise an admin saves it in Settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TokenSource {
+    Env,
+    Settings,
+    None,
+}
+
+impl TokenSource {
+    pub fn of(env: Option<&str>, saved: bool) -> Self {
+        match (env, saved) {
+            (Some(_), _) => TokenSource::Env,
+            (None, true) => TokenSource::Settings,
+            (None, false) => TokenSource::None,
+        }
+    }
+}
+
+/// The token from the environment, else the one saved encrypted under `key`.
+pub async fn token(db: &PgPool, creds: &CredentialProtection, env: Option<&str>, key: &str) -> anyhow::Result<Option<String>> {
+    if let Some(t) = env {
+        return Ok(Some(t.to_string()));
+    }
+    Ok(get(db, key).await?.map(|v| creds.unprotect(&v)).filter(|t| !t.is_empty()))
+}
+
+/// Saves a token encrypted, or removes it when empty.
+pub async fn save_token(db: &PgPool, creds: &CredentialProtection, key: &str, token: &str) -> anyhow::Result<()> {
+    if token.is_empty() { delete(db, key).await } else { upsert(db, key, &creds.protect(token)).await }
+}
+
+/// Tokens go into download URLs, so only letters and digits are accepted.
+pub fn is_valid_token(t: &str) -> bool {
+    !t.is_empty() && t.len() <= 200 && t.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse_list;
+    use super::{TokenSource, is_valid_token, parse_list};
+
+    #[test]
+    fn the_environment_wins_over_a_saved_token() {
+        assert_eq!(TokenSource::of(Some("x"), true), TokenSource::Env);
+        assert_eq!(TokenSource::of(None, true), TokenSource::Settings);
+        assert_eq!(TokenSource::of(None, false), TokenSource::None);
+    }
+
+    #[test]
+    fn tokens_are_letters_and_digits() {
+        assert!(is_valid_token("a1B2c3"));
+        for bad in ["", "a b", "a&b=c", "tok/../x", "ä", &"a".repeat(201)] {
+            assert!(!is_valid_token(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn parse_list_trims_and_drops_empty_items() {

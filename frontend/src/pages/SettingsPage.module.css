@@ -749,6 +749,18 @@
   min-width: 0;
 }
 
+.tokenField {
+  max-width: 480px;
+}
+
+/* Under the field, so a field error can't push them out of line */
+.tokenActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
 .unifiCardActions {
   display: inline-flex;
   gap: 2px;

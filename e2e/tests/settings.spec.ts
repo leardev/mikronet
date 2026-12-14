@@ -340,6 +340,40 @@ test('traffic: local domains validate, save and clear', async ({ page }) => {
   await expect(field).toHaveValue('');
 });
 
+test('traffic: the IPinfo token is checked, saved without being shown and removed', async ({ page }) => {
+  await openSettingsTab(page, 'Traffic');
+  // The card: the innermost element whose text starts with its title and that holds the field
+  const card = page.locator('div').filter({ hasText: /^GeoIP/ }).filter({ has: page.getByLabel('IPinfo token') }).last();
+  await expect(card.getByRole('link', { name: 'ipinfo.io/signup' })).toBeVisible();
+  const field = card.getByLabel('IPinfo token');
+  const save = card.getByRole('button', { name: 'Save token' });
+  await expect(save).toBeDisabled();
+  await expect(card.getByRole('button', { name: 'Remove token' })).toHaveCount(0);
+
+  await field.fill('not a token!');
+  await save.click();
+  await expect(card).toContainText('only letters and digits');
+
+  await field.fill('0123abcdef4567');
+  await save.click();
+  await expect(page.getByText('IPinfo token saved')).toBeVisible();
+  await expect(card).toContainText('A token is saved.');
+  await expect(field).toHaveValue('');
+  await expect(card).not.toContainText('0123abcdef4567');
+
+  // Removed again, so the backend (without internet here) stops trying to download
+  await card.getByRole('button', { name: 'Remove token' }).click();
+  await expect(page.getByText('IPinfo token removed')).toBeVisible();
+  await expect(card.getByRole('link', { name: 'ipinfo.io/signup' })).toBeVisible();
+});
+
+test('traffic: viewers get no GeoIP token card', async ({ page, loginAsViewer }) => {
+  await loginAsViewer();
+  await openSettingsTab(page, 'Traffic');
+  await expect(page.locator('main')).toContainText('Local domains');
+  await expect(page.getByLabel('IPinfo token')).toHaveCount(0);
+});
+
 test('retention: steppers save, confirmations cancel', async ({ page }) => {
   await openSettingsTab(page, 'Data Retention');
   const input = page.getByRole('spinbutton', { name: 'Router Logs' });
