@@ -108,7 +108,7 @@ pub fn spawn_background(ctx: &AppCtx) {
         return;
     }
     tokio::spawn(ctx.alerts.clone().run());
-    tokio::spawn(crate::services::geoip::run_mmdb_update(ctx.geo.clone(), ctx.config.geoip_token.clone()));
+    tokio::spawn(crate::services::geoip::run_mmdb_update(ctx.clone()));
     tokio::spawn(PollingService::run(ctx.clone()));
     tokio::spawn(crate::services::retention::run(ctx.clone()));
     tokio::spawn(crate::services::firmware::run(ctx.clone()));

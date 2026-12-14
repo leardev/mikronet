@@ -28,6 +28,7 @@ export function FeedsTab({ isAdmin }: { isAdmin: boolean }) {
   });
   const needsAuthKey = feeds?.some(f => f.requiresAuthKey) ?? false;
   const hasAuthKey = feeds?.some(f => f.hasAuthKey) ?? false;
+  const authKeyFromEnv = feeds?.some(f => f.authKeySource === 'env') ?? false;
 
   const toggle = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api.setIdsFeedEnabled(id, enabled),
@@ -114,10 +115,14 @@ export function FeedsTab({ isAdmin }: { isAdmin: boolean }) {
             <p className={styles.muted}>
               <strong>abuse.ch Auth-Key</strong> — URLhaus and ThreatFox only download with a free key from{' '}
               <a href="https://auth.abuse.ch/" target="_blank" rel="noopener noreferrer">auth.abuse.ch</a>.
-              It is stored encrypted and never shown again.{' '}
-              {hasAuthKey ? <span className={styles.authKeySet}>A key is set.</span> : 'No key set.'}
+              {authKeyFromEnv
+                ? <>{' '}<span className={styles.authKeySet}>The key is set in the server environment</span> (<code>ABUSECH_AUTH_KEY</code>). Change or remove it there.</>
+                : <>
+                    {' '}It is stored encrypted and never shown again. You can also set it as <code>ABUSECH_AUTH_KEY</code> in the server environment.{' '}
+                    {hasAuthKey ? <span className={styles.authKeySet}>A key is set.</span> : 'No key set.'}
+                  </>}
             </p>
-            {isAdmin && (
+            {isAdmin && !authKeyFromEnv && (
               <div className={styles.patternRow}>
                 <input
                   className={styles.textInput}

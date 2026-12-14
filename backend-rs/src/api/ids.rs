@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::api::query::{Paging, Window};
 use crate::api::{Body, Q, audit};
 use crate::ids::ADDRESS_LISTS_SETTING;
-use crate::services::settings;
+use crate::services::settings::{self, TokenSource};
 use crate::auth::{Admin, Principal, Viewer};
 use crate::error::{ApiError, ApiResult, created, no_content, ok};
 use crate::ids::models::*;
@@ -615,6 +615,7 @@ async fn delete_suppression(State(ctx): State<AppCtx>, Admin(user): Admin, Path(
 
 fn feed_dtos(ctx: &AppCtx) -> Vec<Value> {
     let has = ctx.ext.ids.intel.has_auth_key();
+    let source = TokenSource::of(ctx.config.abusech_auth_key.as_deref(), has);
     ctx.ext
         .ids
         .intel
@@ -625,7 +626,7 @@ fn feed_dtos(ctx: &AppCtx) -> Vec<Value> {
                 "id": s.feed.id, "name": s.feed.name, "description": s.feed.description,
                 "kind": match s.feed.kind { crate::ids::threat_intel::Kind::Ip => "Ip", crate::ids::threat_intel::Kind::Domain => "Domain" },
                 "severity": severity_name(s.feed.severity), "infoUrl": s.feed.info_url, "enabled": s.enabled, "entries": s.entries,
-                "updatedAt": s.updated_at, "error": s.error, "requiresAuthKey": s.feed.requires_auth_key(), "hasAuthKey": has,
+                "updatedAt": s.updated_at, "error": s.error, "requiresAuthKey": s.feed.requires_auth_key(), "hasAuthKey": has, "authKeySource": source,
             })
         })
         .collect()
@@ -659,15 +660,15 @@ struct AuthKeyDto {
 }
 
 async fn set_auth_key(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<AuthKeyDto>) -> ApiResult<Response> {
+    if ctx.config.abusech_auth_key.is_some() {
+        let message = "The abuse.ch Auth-Key is set in the server environment (ABUSECH_AUTH_KEY). Change or remove it there.";
+        return Err(ApiError::Conflict(json!({ "error": message })));
+    }
     let v = d.auth_key.map(|k| k.trim().to_string()).unwrap_or_default();
-    if !v.is_empty() && (v.chars().count() > 200 || v.chars().any(|c| !c.is_ascii_alphanumeric())) {
+    if !v.is_empty() && !settings::is_valid_token(&v) {
         return Err(ApiError::bad_request_json(json!({ "error": "An abuse.ch Auth-Key consists of letters and digits only" })));
     }
-    if v.is_empty() {
-        settings::delete(&ctx.db, ABUSECH_AUTH_KEY_SETTING).await?;
-    } else {
-        settings::upsert(&ctx.db, ABUSECH_AUTH_KEY_SETTING, &ctx.creds.protect(&v)).await?;
-    }
+    settings::save_token(&ctx.db, &ctx.creds, ABUSECH_AUTH_KEY_SETTING, &v).await?;
     audit(&ctx, &user, "Update", "ThreatIntelFeed", Some("abuse.ch".into()), Some(if v.is_empty() { "Auth-Key removed" } else { "Auth-Key set" }.into())).await?;
     ctx.ext.ids.intel.set_auth_key(&v);
     ctx.ext.ids.intel.request_refresh(true);

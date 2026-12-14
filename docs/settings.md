@@ -33,6 +33,12 @@ Map or Reports is on.
 
 ## Traffic
 
+### GeoIP
+
+The IPinfo token for the GeoIP database (map, countries, network operators). It's stored encrypted
+and never shown again. If `IPINFO_TOKEN` is set in the server environment, that token is used and
+this card only says so. See [GeoIP](geoip.md).
+
 ### DNS enrichment
 
 On by default. MikroNet reads the router's DNS cache to find the domain name behind each

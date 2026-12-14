@@ -1,3 +1,5 @@
+import type { TokenSource } from './settings';
+
 export type IdsSeverity = 'info' | 'warning' | 'critical';
 
 export interface IdsEvidenceDto {
@@ -178,6 +180,7 @@ export interface IdsFeedDto {
   /** abuse.ch lists only download with a (free) Auth-Key */
   requiresAuthKey: boolean;
   hasAuthKey: boolean;
+  authKeySource: TokenSource;
 }
 
 export interface IdsSettingsDto {

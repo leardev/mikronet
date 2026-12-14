@@ -5,7 +5,9 @@ pub struct Config {
     pub connection_string: String,
     pub listen: String,
     pub geoip_mmdb_path: Option<String>,
+    /// Set in the environment, it wins over a token saved in Settings (see `settings::TokenSource`).
     pub geoip_token: Option<String>,
+    pub abusech_auth_key: Option<String>,
     pub dpapi_keys_path: String,
     pub ids_rules_file: Option<String>,
     pub test_jwt_key: Option<String>,
@@ -39,6 +41,17 @@ fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
+/// The first of `keys` that is set. A token goes into a download URL, so one that isn't letters and
+/// digits is reported (without its value) and ignored, as the web UI would refuse it.
+fn env_token(keys: &[&str]) -> Option<String> {
+    let (key, value) = keys.iter().find_map(|k| env(k).map(|v| (*k, v.trim().to_string())).filter(|(_, v)| !v.is_empty()))?;
+    if crate::services::settings::is_valid_token(&value) {
+        return Some(value);
+    }
+    tracing::warn!("{key} is ignored: a token has only letters and digits");
+    None
+}
+
 impl Config {
     pub fn from_env() -> Self {
         let listen = env("LISTEN_ADDR")
@@ -60,7 +73,8 @@ impl Config {
             }),
             listen,
             geoip_mmdb_path: env("GeoIp__MmdbPath").or_else(|| Some("/data/geoip/ipinfo_lite.mmdb".into())),
-            geoip_token: env("GeoIp__Token"),
+            geoip_token: env_token(&["GeoIp__Token", "IPINFO_TOKEN"]),
+            abusech_auth_key: env_token(&["Ids__AbuseChAuthKey", "ABUSECH_AUTH_KEY"]),
             dpapi_keys_path: env("DPAPI_KEYS_PATH").unwrap_or_else(|| "keys".into()),
             ids_rules_file: env("Ids__RulesFile"),
             test_jwt_key: env("TestJwtKey").or_else(|| env("TEST_JWT_KEY")),

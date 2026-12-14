@@ -279,6 +279,7 @@ pub fn test_config(db_name: &str) -> Config {
         listen: "127.0.0.1:0".into(),
         geoip_mmdb_path: Some("/nonexistent/ipinfo_lite.mmdb".into()),
         geoip_token: None,
+        abusech_auth_key: None,
         dpapi_keys_path: std::env::temp_dir().join(format!("mn-test-keys-{db_name}")).to_string_lossy().into_owned(),
         ids_rules_file: None,
         test_jwt_key: Some(TEST_JWT_KEY.into()),

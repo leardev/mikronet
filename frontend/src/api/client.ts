@@ -43,6 +43,7 @@ import type {
   FirmwareStatusDto,
   FleetIssues,
   GeoCountryDetailDto,
+  GeoIpStatusDto,
   GeoTrafficCountryDto,
   HealthHistory,
   IdsFeedDto,
@@ -262,6 +263,9 @@ export const api = {
   /** Empty name restores the default */
   updateBranding: (instanceName: string) => putJson<BrandingDto>('/settings/branding', { instanceName }),
   getAppSettings: () => fetchJson<AppSettingsDto>('/settings'),
+  getGeoIpStatus: () => fetchJson<GeoIpStatusDto>('/settings/geoip'),
+  /** Empty token removes the saved one */
+  setGeoIpToken: (token: string) => putJson<GeoIpStatusDto>('/settings/geoip', { token }),
   updateAppSettings: (dto: AppSettingsUpdateDto) => putJson<AppSettingsDto>('/settings', dto),
   purgeExpiredData: () => postJson<DataPurgeResultDto>('/settings/purge', {}),
   purgeAllData: () => postJson<DataPurgeResultDto>('/settings/purge/all', {}),
