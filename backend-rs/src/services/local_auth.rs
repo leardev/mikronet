@@ -191,8 +191,9 @@ pub async fn create_session(db: &sqlx::PgPool, user_id: Uuid) -> anyhow::Result<
 }
 
 /// The caller behind a session or API key; `None` when the token is unknown, expired, or its user is disabled.
+/// API keys without an expiry work until they are revoked.
 pub async fn principal_for_token(db: &sqlx::PgPool, token: &str) -> anyhow::Result<Option<Principal>> {
-    let row: Option<(Uuid, String, Option<String>, Option<String>, DateTime<Utc>, Option<DateTime<Utc>>, Option<Uuid>, Option<String>, Option<String>)> =
+    let row: Option<(Uuid, String, Option<String>, Option<String>, Option<DateTime<Utc>>, Option<DateTime<Utc>>, Option<Uuid>, Option<String>, Option<String>)> =
         sqlx::query_as(
             // An API key made by a local admin is worth no more than that account is now: a viewer's at most,
             // nothing once it's disabled (deleting it deletes the key)
@@ -200,7 +201,7 @@ pub async fn principal_for_token(db: &sqlx::PgPool, token: &str) -> anyhow::Resu
                       CASE WHEN c."Role" = 'viewer' THEN 'viewer' ELSE t."Role" END,
                       t."ExpiresAt", t."LastUsedAt", u."Id", u."Username", u."Role"
                FROM "AuthTokens" t LEFT JOIN "Users" u ON u."Id" = t."UserId" LEFT JOIN "Users" c ON c."Id" = t."CreatedByUserId"
-               WHERE t."TokenHash" = $1 AND t."ExpiresAt" > now() AND (t."UserId" IS NULL OR u."Enabled")
+               WHERE t."TokenHash" = $1 AND (t."ExpiresAt" IS NULL OR t."ExpiresAt" > now()) AND (t."UserId" IS NULL OR u."Enabled")
                  AND (t."CreatedByUserId" IS NULL OR c."Enabled")"#,
         )
         .bind(hash_token(token))
@@ -222,7 +223,7 @@ pub async fn principal_for_token(db: &sqlx::PgPool, token: &str) -> anyhow::Resu
         name,
         subject: Some(subject),
         roles: role_set(role.as_deref().unwrap_or_default()),
-        expires_at: Some(expires_at),
+        expires_at,
         api_key,
         user_id: if api_key { None } else { user_id },
         token_id: Some(id),
@@ -234,7 +235,7 @@ pub async fn principal_for_token(db: &sqlx::PgPool, token: &str) -> anyhow::Resu
 pub async fn token_valid(db: &sqlx::PgPool, id: Uuid) -> anyhow::Result<bool> {
     Ok(sqlx::query_scalar(
         r#"SELECT EXISTS (SELECT 1 FROM "AuthTokens" t LEFT JOIN "Users" u ON u."Id" = t."UserId" LEFT JOIN "Users" c ON c."Id" = t."CreatedByUserId"
-           WHERE t."Id" = $1 AND t."ExpiresAt" > now() AND (t."UserId" IS NULL OR u."Enabled") AND (t."CreatedByUserId" IS NULL OR c."Enabled"))"#,
+           WHERE t."Id" = $1 AND (t."ExpiresAt" IS NULL OR t."ExpiresAt" > now()) AND (t."UserId" IS NULL OR u."Enabled") AND (t."CreatedByUserId" IS NULL OR c."Enabled"))"#,
     )
     .bind(id)
     .fetch_one(db)

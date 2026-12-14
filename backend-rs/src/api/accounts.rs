@@ -592,14 +592,15 @@ struct ApiKeyDto {
     created_by: Option<String>,
     #[sqlx(rename = "CreatedAt")]
     created_at: DateTime<Utc>,
+    /// `None`: works until revoked
     #[sqlx(rename = "ExpiresAt")]
-    expires_at: DateTime<Utc>,
+    expires_at: Option<DateTime<Utc>>,
     #[sqlx(rename = "LastUsedAt")]
     last_used_at: Option<DateTime<Utc>>,
 }
 
 const API_KEY_SELECT: &str = r#"SELECT "Id","Name","Role","CreatedBy","CreatedAt","ExpiresAt","LastUsedAt" FROM "AuthTokens" WHERE "Kind" = 'apikey'"#;
-/// API keys are meant to be short-lived: 90 days at most
+/// The longest lifetime a key with an expiry can have; a key may also have none and work until revoked
 pub const MAX_API_KEY_HOURS: i64 = 90 * 24;
 const MAX_API_KEYS: i64 = 100;
 
@@ -616,7 +617,7 @@ fn may_manage_api_keys(user: &Principal) -> ApiResult<()> {
 async fn list_api_keys(State(ctx): State<AppCtx>, Admin(user): Admin) -> ApiResult<Response> {
     may_manage_api_keys(&user)?;
     let rows: Vec<ApiKeyDto> =
-        sqlx::query_as(sqlx::AssertSqlSafe(format!(r#"{API_KEY_SELECT} ORDER BY "ExpiresAt" < now(), "CreatedAt" DESC LIMIT {MAX_API_KEYS}"#))).fetch_all(&ctx.db).await?;
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(r#"{API_KEY_SELECT} ORDER BY COALESCE("ExpiresAt" < now(), false), "CreatedAt" DESC LIMIT {MAX_API_KEYS}"#))).fetch_all(&ctx.db).await?;
     ok(rows)
 }
 
@@ -625,7 +626,14 @@ async fn list_api_keys(State(ctx): State<AppCtx>, Admin(user): Admin) -> ApiResu
 struct CreateApiKeyDto {
     name: String,
     role: String,
-    expires_in_hours: i64,
+    /// Required: an explicit `null` asks for a key without expiry, so a client that leaves the field out
+    /// doesn't get one by accident. Outer `None`: the field is missing.
+    #[serde(default, deserialize_with = "present")]
+    expires_in_hours: Option<Option<i64>>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<i64>>, D::Error> {
+    Option::<i64>::deserialize(d).map(Some)
 }
 
 async fn create_api_key(State(ctx): State<AppCtx>, Admin(user): Admin, Body(dto): Body<CreateApiKeyDto>) -> ApiResult<Response> {
@@ -635,8 +643,16 @@ async fn create_api_key(State(ctx): State<AppCtx>, Admin(user): Admin, Body(dto)
         return Err(field_error("name", "Enter a name of up to 64 characters, so you know later what the key is for."));
     }
     check_role(&dto.role)?;
-    if !(1..=MAX_API_KEY_HOURS).contains(&dto.expires_in_hours) {
-        return Err(field_error("expiresInHours", "Choose a lifetime between 1 hour and 90 days."));
+    let Some(expires_in_hours) = dto.expires_in_hours else {
+        return Err(field_error("expiresInHours", "Choose a lifetime between 1 hour and 90 days, or no expiry."));
+    };
+    if expires_in_hours.is_some_and(|h| !(1..=MAX_API_KEY_HOURS).contains(&h)) {
+        return Err(field_error("expiresInHours", "Choose a lifetime between 1 hour and 90 days, or no expiry."));
+    }
+    // A key without expiry ends with the local account that made it. MikroNet can't see when someone
+    // leaves the identity provider, so keys made through single sign-on always expire.
+    if expires_in_hours.is_none() && user.user_id.is_none() {
+        return Err(field_error("expiresInHours", "Keys made through single sign-on need a lifetime: MikroNet can't tell when your account there is removed."));
     }
     let mut tx = ctx.db.begin().await?;
     // One key created at a time, so the limit holds
@@ -660,11 +676,14 @@ async fn create_api_key(State(ctx): State<AppCtx>, Admin(user): Admin, Body(dto)
     .bind(user.name.as_deref().map(|n| n.chars().take(100).collect::<String>()))
     .bind(user.user_id)
     .bind(now)
-    .bind(now + chrono::Duration::hours(dto.expires_in_hours))
+    .bind(expires_in_hours.map(|h| now + chrono::Duration::hours(h)))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    audit(&ctx, &user, "Create", "ApiKey", Some(id.to_string()), Some(format!("Created {} API key \"{name}\" for {} h", dto.role, dto.expires_in_hours))).await?;
+    audit(&ctx, &user, "Create", "ApiKey", Some(id.to_string()), Some(match expires_in_hours {
+        Some(h) => format!("Created {} API key \"{name}\" for {h} h", dto.role),
+        None => format!("Created {} API key \"{name}\" without expiry", dto.role),
+    })).await?;
     let key: ApiKeyDto = sqlx::query_as(sqlx::AssertSqlSafe(format!(r#"{API_KEY_SELECT} AND "Id" = $1"#))).bind(id).fetch_one(&ctx.db).await?;
     created(json!({ "apiKey": key, "token": token }))
 }

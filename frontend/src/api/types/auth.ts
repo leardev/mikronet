@@ -84,14 +84,16 @@ export interface ApiKeyDto {
   role: AccountRole;
   createdBy: string | null;
   createdAt: string;
-  expiresAt: string;
+  /** null: works until revoked */
+  expiresAt: string | null;
   lastUsedAt: string | null;
 }
 
 export interface CreateApiKeyDto {
   name: string;
   role: AccountRole;
-  expiresInHours: number;
+  /** null: no expiry (only for keys made by a local account) */
+  expiresInHours: number | null;
 }
 
 export interface CreatedApiKeyDto {

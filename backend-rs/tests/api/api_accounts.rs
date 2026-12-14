@@ -203,6 +203,37 @@ async fn api_keys_carry_their_role_expire_and_cannot_manage_access() {
     let r = app.request(Method::POST, "/api/v1/api-keys", Some(json!({ "name": "x", "role": "viewer", "expiresInHours": 1 })), As::Viewer).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 
+    // A key may have no expiry, but only from a local account: it ends with that account
+    let r = app.post("/api/v1/api-keys", json!({ "name": "via sso", "role": "viewer", "expiresInHours": null })).await;
+    assert_eq!(r.json()["field"], "expiresInHours", "{}", r.text());
+    let local_admin = add_user(&app, "key-owner", "admin").await;
+    let owner = session(&app, "key-owner").await;
+    let create = |body: Value| app.request_with(Method::POST, "/api/v1/api-keys", Some(body), Some(&owner));
+    // Leaving the lifetime out is a mistake, not a request for a key that never expires
+    let r = create(json!({ "name": "no lifetime given", "role": "viewer" })).await;
+    assert_eq!(r.json()["field"], "expiresInHours", "{}", r.text());
+    for hours in [0, 24 * 90 + 1] {
+        assert_eq!(create(json!({ "name": "x", "role": "viewer", "expiresInHours": hours })).await.json()["field"], "expiresInHours");
+    }
+    let r = create(json!({ "name": "home assistant", "role": "viewer", "expiresInHours": null })).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.text());
+    let forever = r.json();
+    assert!(forever["apiKey"]["expiresAt"].is_null());
+    let forever_token = forever["token"].as_str().unwrap().to_string();
+    assert_eq!(get_with(&app, "/api/v1/dashboard", &forever_token).await, StatusCode::OK);
+    app.sql(r#"DELETE FROM "AuthTokens" WHERE "ExpiresAt" < now() - interval '30 days'"#).await;
+    let keys = app.get("/api/v1/api-keys").await.ok();
+    assert!(keys.as_array().unwrap().iter().any(|k| k["name"] == "home assistant" && k["expiresAt"].is_null()));
+    assert_eq!(app.delete(&format!("/api/v1/api-keys/{}", forever["apiKey"]["id"].as_str().unwrap())).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(get_with(&app, "/api/v1/dashboard", &forever_token).await, StatusCode::UNAUTHORIZED);
+    // Sessions always expire
+    let r = sqlx::query(r#"INSERT INTO "AuthTokens" ("Id","TokenHash","Kind","UserId","CreatedAt") VALUES (gen_random_uuid(), '\x00', 'session', $1, now())"#)
+        .bind(local_admin.parse::<uuid::Uuid>().unwrap())
+        .execute(&app.db)
+        .await
+        .unwrap_err();
+    assert_eq!(r.as_database_error().and_then(|e| e.constraint()), Some("CK_AuthTokens_SessionExpires"));
+
     // Expired and revoked keys stop working
     app.sql(r#"UPDATE "AuthTokens" SET "ExpiresAt" = now() - interval '1 second' WHERE "Name" = 'sync'"#).await;
     assert_eq!(get_with(&app, "/api/v1/dashboard", &admin_key).await, StatusCode::UNAUTHORIZED);

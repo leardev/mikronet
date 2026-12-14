@@ -8,4 +8,5 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("20261212090000_UnifiCertificatePin", include_str!("../migrations/20261212090000_UnifiCertificatePin.sql")),
     ("20261213220000_RemoveCloudflare", include_str!("../migrations/20261213220000_RemoveCloudflare.sql")),
     ("20261214120000_LocalAccounts", include_str!("../migrations/20261214120000_LocalAccounts.sql")),
+    ("20261215090000_ApiKeysWithoutExpiry", include_str!("../migrations/20261215090000_ApiKeysWithoutExpiry.sql")),
 ];

@@ -13957,8 +13957,12 @@
             "format": "date-time"
           },
           "expiresAt": {
-            "type": "string",
-            "format": "date-time"
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time",
+            "description": "null: works until revoked"
           },
           "lastUsedAt": {
             "type": [
@@ -13988,9 +13992,13 @@
             ]
           },
           "expiresInHours": {
-            "type": "integer",
+            "type": [
+              "null",
+              "integer"
+            ],
             "minimum": 1,
-            "maximum": 2160
+            "maximum": 2160,
+            "description": "Lifetime in hours, or null for a key that works until revoked (only for keys made by a local account, not through single sign-on)"
           }
         }
       },

@@ -7,7 +7,7 @@ People sign in to MikroNet in one of two ways, and you can use both at once:
 - **[Single sign-on](#single-sign-on-oidc)** through an OpenID Connect provider you already run, such as
   Authentik or Keycloak, whose groups decide who is an admin or a viewer.
 
-Scripts, AI assistants and other systems use short-lived [API keys](#api-keys) instead.
+Scripts, AI assistants and other systems use [API keys](#api-keys) instead.
 
 ## While sign-in is off
 
@@ -83,7 +83,10 @@ assistant or another system:
 
 - **Role**: **Viewer** keys can read everything; **Admin** keys can also change settings and devices. No
   key can manage users, API keys or sign-in, so a leaked key can't create more access.
-- **Expires after**: 1 hour to 90 days. Expired keys stop working and can be deleted.
+- **Expires after**: 1 hour to 90 days, or **No expiry**. Expired keys stop working and can be deleted. A
+  key without expiry works until you revoke it or its user is disabled or deleted; give keys for AI
+  assistants a lifetime. Only users signed in with a local account can make one: MikroNet can't tell when
+  someone leaves the identity provider, so keys made through single sign-on always expire.
 - A key made by a user is never worth more than that user's account now: when the user is made a viewer,
   their keys can only read; when the user is disabled or deleted, their keys stop working.
 

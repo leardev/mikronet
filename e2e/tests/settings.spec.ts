@@ -373,6 +373,17 @@ test('authentication: API keys wait until sign-in is on', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Create API key', exact: true })).toHaveCount(0);
 });
 
+test('authentication: keys made through single sign-on always expire', async ({ page }) => {
+  // The test issuer stands in for an identity provider
+  await openSettingsTab(page, 'Authentication');
+  await page.getByRole('button', { name: 'Create API key', exact: true }).click();
+  const create = dialog(page, 'Create API key');
+  await expect(create.getByLabel('Expires after').getByRole('option', { name: '90 days' })).toHaveCount(1);
+  await expect(create.getByLabel('Expires after').getByRole('option', { name: 'No expiry' })).toHaveCount(0);
+  await create.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(create).toBeHidden();
+});
+
 test('authentication: a saved session waits for the server instead of signing in anyone', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('mikronet_session', 'mns_e2e-not-a-real-session'));
   await page.route('**/api/v1/auth/**', route => route.abort());

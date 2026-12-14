@@ -185,6 +185,22 @@ test('accounts: a local user signs in with a password and changes it', async ({ 
 
     const signedIn = await request.post('/api/v1/auth/login', { data: { username: name, password: 'e2e password 2' } });
     expect(signedIn.status()).toBe(200);
+
+    // A local account can make a key without expiry; it goes with the account
+    const keyName = unique('e2e-forever');
+    await openSettingsTab(page, 'Authentication');
+    await page.getByRole('button', { name: 'Create API key', exact: true }).click();
+    const create = dialog(page, 'Create API key');
+    await create.getByLabel('Name').fill(keyName);
+    await create.getByLabel('Expires after').selectOption({ label: 'No expiry' });
+    await expect(create).toContainText("This key doesn't expire");
+    await create.getByRole('button', { name: 'Create API key' }).click();
+    const shown = dialog(page, `API key "${keyName}"`);
+    await expect(shown).toContainText('It works until you revoke it.');
+    const token = await shown.getByLabel('API key').inputValue();
+    await shown.getByRole('button', { name: 'Done' }).click();
+    await expect(tableRows(page).filter({ hasText: keyName })).toContainText('No expiry');
+    expect((await request.get('/api/v1/dashboard', { headers: { Authorization: `Bearer ${token}` } })).status()).toBe(200);
   } finally {
     const headers = await authHeaders('admin');
     const users: { id: string; username: string }[] = await (await request.get('/api/v1/users', { headers })).json();

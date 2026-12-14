@@ -192,12 +192,13 @@ function UserModal({ user, firstUser, setupCodeRequired, onClose }: {
 
 /* ────────────── API keys ────────────── */
 
-const LIFETIMES = [
+const LIFETIMES: { hours: number | null; label: string }[] = [
   { hours: 1, label: '1 hour' },
   { hours: 24, label: '1 day' },
   { hours: 24 * 7, label: '7 days' },
   { hours: 24 * 30, label: '30 days' },
   { hours: 24 * 90, label: '90 days' },
+  { hours: null, label: 'No expiry' },
 ];
 
 export function ApiKeysCard() {
@@ -222,7 +223,7 @@ export function ApiKeysCard() {
   return (
     <Card title="API keys" actions={authEnabled && <Button size="small" onClick={() => setCreating(true)}><MdiIcon path={mdiPlus} size={14} /> Create API key</Button>}>
       <p className={styles.description}>
-        Short-lived keys for scripts, AI assistants and other systems that read or change data through the API.
+        Keys for scripts, AI assistants and other systems that read or change data through the API.
         A key can&apos;t manage users, keys or sign-in.
       </p>
       {!authEnabled ? (
@@ -241,12 +242,12 @@ export function ApiKeysCard() {
             </thead>
             <tbody>
               {keys.map(k => {
-                const expired = Date.parse(k.expiresAt) <= now;
+                const expired = k.expiresAt !== null && Date.parse(k.expiresAt) <= now;
                 return (
                   <tr key={k.id}>
                     <td><span className={styles.name} title={k.name}>{k.name}</span></td>
                     <td>{ROLE_LABEL[k.role]}</td>
-                    <td>{expired ? <StatusBadge status="Expired" variant="muted" /> : formatDateTime(k.expiresAt)}</td>
+                    <td>{expired ? <StatusBadge status="Expired" variant="muted" /> : k.expiresAt ? formatDateTime(k.expiresAt) : 'No expiry'}</td>
                     <td className={styles.optional}>{k.lastUsedAt ? formatDateTime(k.lastUsedAt) : 'Never'}</td>
                     <td className={styles.optional}><span className={styles.name} title={k.createdBy ?? undefined}>{k.createdBy ?? '—'}</span></td>
                     <td className={styles.actions}>
@@ -282,7 +283,10 @@ function CreateApiKeyModal({ onClose }: { onClose: () => void }) {
   const toast = useToast();
   const [name, setName] = useState('');
   const [role, setRole] = useState<AccountRole>('viewer');
-  const [hours, setHours] = useState(24);
+  const [hours, setHours] = useState<number | null>(24);
+  // Only a local account can make a key without expiry: it ends when that account is disabled or deleted
+  const { account } = useAuth();
+  const lifetimes = LIFETIMES.filter(l => l.hours !== null || account === 'local');
   const [created, setCreated] = useState<CreatedApiKeyDto | null>(null);
 
   const mut = useMutation({
@@ -313,7 +317,7 @@ function CreateApiKeyModal({ onClose }: { onClose: () => void }) {
             <Button variant="secondary" onClick={() => void copy()}><MdiIcon path={mdiContentCopy} size={14} /> Copy</Button>
           </div>
           <span className={styles.hint}>
-            Send it in the <code>Authorization: Bearer &lt;key&gt;</code> header. It works until {formatDateTime(created.apiKey.expiresAt)}.
+            Send it in the <code>Authorization: Bearer &lt;key&gt;</code> header. {created.apiKey.expiresAt ? `It works until ${formatDateTime(created.apiKey.expiresAt)}.` : 'It works until you revoke it.'}
             The API is described at <a href="/openapi/v1.json" target="_blank" rel="noreferrer">/openapi/v1.json</a>.
           </span>
         </div>
@@ -338,9 +342,14 @@ function CreateApiKeyModal({ onClose }: { onClose: () => void }) {
           <option value="viewer">Viewer: can read data, but not change anything</option>
           <option value="admin">Admin: can also change settings and devices</option>
         </Select>
-        <Select label="Expires after" value={hours} onChange={e => setHours(Number(e.target.value))}>
-          {LIFETIMES.map(l => <option key={l.hours} value={l.hours}>{l.label}</option>)}
+        <Select label="Expires after" value={hours ?? 'none'} onChange={e => setHours(e.target.value === 'none' ? null : Number(e.target.value))}>
+          {lifetimes.map(l => <option key={l.label} value={l.hours ?? 'none'}>{l.label}</option>)}
         </Select>
+        {hours === null && (
+          <Notice tone="warning" title="This key doesn't expire">
+            It works until you revoke it, or until your account is disabled or deleted. Prefer a lifetime for keys you hand to an AI assistant.
+          </Notice>
+        )}
         {mut.isError && !fieldError(mut.error, 'name') && <Notice tone="error">{errorMessage(mut.error)}</Notice>}
       </form>
     </Modal>
