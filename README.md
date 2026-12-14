@@ -6,6 +6,8 @@
 
 **A self-hosted, UniFi-style network dashboard for MikroTik equipment.**
 
+**[Try the live demo](https://demo.mikronet.leardev.de)** — sample data, no sign-in
+
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/backend-Rust%20·%20axum-orange?logo=rust&logoColor=white)](backend-rs)
 [![React](https://img.shields.io/badge/frontend-React%2019%20·%20TypeScript-61DAFB?logo=react&logoColor=white)](frontend)
