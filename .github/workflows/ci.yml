@@ -35,6 +35,9 @@ jobs:
             context: backend-rs
           - component: frontend
             context: frontend
+          - component: demo
+            context: frontend
+            demo: "1"
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -46,10 +49,12 @@ jobs:
         with:
           context: ${{ matrix.context }}
           tags: mikrotik-network-${{ matrix.component }}:ci
-          # Ignored by the backend Dockerfile, which declares no build arguments
+          # Ignored by the backend Dockerfile, which declares no build arguments. The demo image is only
+          # tested, not published
           build-args: |
             GIT_HASH=${{ steps.sha.outputs.short }}
             APP_VERSION=${{ github.ref_type == 'tag' && github.ref_name || '' }}
+            DEMO=${{ matrix.demo }}
           outputs: type=docker,dest=${{ runner.temp }}/${{ matrix.component }}.tar
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -132,6 +137,7 @@ jobs:
       E2E_PREBUILT: "1"
       E2E_BACKEND_IMAGE: mikrotik-network-backend:ci
       E2E_FRONTEND_IMAGE: mikrotik-network-frontend:ci
+      E2E_DEMO_IMAGE: mikrotik-network-demo:ci
     steps:
       - uses: actions/checkout@v7.0.1
         with:

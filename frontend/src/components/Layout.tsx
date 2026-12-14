@@ -340,6 +340,11 @@ export function Layout() {
               <kbd className={styles.searchKbd}>{PALETTE_SHORTCUT}</kbd>
             </button>
           )}
+          {__DEMO__ && (
+            <span className={styles.demoBadge} title="Sample data, changes aren't saved">
+              Demo<span className={isMobile ? 'sr-only' : undefined}> · sample data, changes aren't saved</span>
+            </span>
+          )}
           {newVersionAvailable && (
             <button
               className={styles.updateBtn}

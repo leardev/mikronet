@@ -253,7 +253,7 @@ differs (when you run it without this compose file, e.g. on Kubernetes), it is n
 | `DNS_SYSLOG_PORT` | not set (`5353`) | UDP port the DNS syslog listener uses inside the container (Compose publishes it as 5354) |
 | `LISTEN_ADDR` | not set (`0.0.0.0:8080`) | Address the API listens on inside the container |
 | `CORS_ORIGIN` | not set (default `http://localhost:5173`) | Origin allowed to call the API from a browser. Only needed when the UI is served from a different origin than the API |
-| `SEED_DEMO_DATA` | not set (`false`) | Fills an empty database with demo devices and data |
+| `SEED_DEMO_DATA` | not set (`false`) | Fills an empty database with demo devices and data. To host a demo without a database, see [Demo](demo.md) |
 | `DISABLE_BACKGROUND_SERVICES` | not set (`false`) | Turns off all polling and background jobs (for tests) |
 
 Never set `TEST_JWT_KEY` in production. It turns on a test sign-in that issues tokens to anyone.
