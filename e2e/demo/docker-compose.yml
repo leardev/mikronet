@@ -1,0 +1,27 @@
+# Added to ../docker-compose.yml by record.sh. Paths are relative to that file.
+#
+# Two backends on one database, both on the internal network (no device or internet access):
+# `backend` without background jobs keeps the seeded latency and feeds free of failed requests, and
+# `backend-jobs` (started later by record.sh) turns the seeded device issues into problems and incidents.
+services:
+  backend:
+    environment:
+      DISABLE_BACKGROUND_SERVICES: "true"
+
+  backend-jobs:
+    extends:
+      file: docker-compose.yml
+      service: backend
+
+  recorder:
+    image: ${NODE_IMAGE}
+    user: ${RECORDER_USER}
+    working_dir: /out
+    command: ["node", "/record.mjs", "/out/recording.json"]
+    volumes:
+      - ./demo/record.mjs:/record.mjs:ro,z
+      - ../frontend/src/demo:/out:z
+    networks:
+      internal:
+        # Watchdog targets that answer
+        aliases: [nas.home.arpa, printer.home.arpa]

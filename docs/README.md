@@ -10,6 +10,7 @@ turn on what you need.
 | [Installation](installation.md) | Docker Compose, environment variables, ports, volumes, HTTPS, upgrades |
 | [Devices](devices.md) | RouterOS routers and switches, SwitchOS, TP-Link; the read-only user, API-SSL and certificate pinning |
 | [Authentication](authentication.md) | Users with passwords and passkeys, OIDC single sign-on, API keys, roles, what happens while sign-in is off |
+| [Demo](demo.md) | Hosting a public demo with sample data, without a backend or database |
 
 ## Features that need extra setup
 

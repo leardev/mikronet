@@ -21,6 +21,7 @@ Builds and tests never use a local Rust or Node toolchain. Never run `cargo`, `n
 | Backend tests (unit + API, own DB)     | `backend-rs/build.sh test [filter]`        |
 | Frontend lint + type-check             | `frontend/check.sh` (`lint`, `types`, `build`, `audit`) |
 | End-to-end tests                       | `e2e/run.sh [playwright args]` — one run at a time |
+| Demo recording (after API response changes) | `e2e/demo/record.sh` (see `docs/demo.md`)  |
 | Dependency + secret scans              | `scripts/security-scan.sh` (`deps`, `secrets`, `history`) |
 
 ## Hard rules
