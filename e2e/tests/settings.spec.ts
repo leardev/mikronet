@@ -12,7 +12,7 @@ test('every tab opens and is kept in the URL', async ({ page }) => {
     ['Modules', 'modules', 'Modules'],
     ['Traffic', 'traffic', 'Traffic Classification'],
     ['Data Retention', 'retention', 'Retention Periods'],
-    ['Authentication', 'auth', 'OIDC Authentication'],
+    ['Authentication', 'auth', 'Single sign-on (OIDC)'],
     ['Alerts', 'alerts', 'Alert Rules'],
     ['Audit Log', 'audit', 'Audit Log'],
   ]) {
@@ -362,16 +362,41 @@ test('retention: steppers save, confirmations cancel', async ({ page }) => {
   }
 });
 
+test('authentication: API keys wait until sign-in is on', async ({ page }) => {
+  // The status a fresh installation reports: nobody signs in, everyone is admin
+  await page.route('**/api/v1/auth/status', route => route.fulfill({
+    json: { authEnabled: false, authenticated: true, username: null, role: 'admin', authority: null, clientId: null, oidcEnabled: false, localSignIn: false, account: null },
+  }));
+  await page.goto('/');
+  await openSettingsTab(page, 'Authentication');
+  await expect(page.locator('main')).toContainText('Sign-in is off');
+  await expect(page.getByRole('button', { name: 'Create API key', exact: true })).toHaveCount(0);
+});
+
+test('authentication: a saved session waits for the server instead of signing in anyone', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('mikronet_session', 'mns_e2e-not-a-real-session'));
+  await page.route('**/api/v1/auth/**', route => route.abort());
+  await page.goto('/');
+  const notice = page.getByRole('main').getByText("Can't reach the server");
+  await expect(notice).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('navigation').getByRole('link', { name: 'Settings' })).toHaveCount(0);
+  // Once the server answers, the stale session is dropped and the app loads as usual
+  await page.unroute('**/api/v1/auth/**');
+  await expect(notice).toBeHidden({ timeout: 10_000 });
+  await expect(page.getByRole('navigation').getByRole('link', { name: 'Settings' }).first()).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('mikronet_session'))).toBeNull();
+});
+
 test('authentication: editing enables saving', async ({ page }) => {
   await openSettingsTab(page, 'Authentication');
   const save = page.getByRole('button', { name: 'Save Configuration' });
   await expect(save).toBeDisabled();
   const enabled = page.getByRole('checkbox', { name: /^Enabled/ });
   await enabled.click();
-  await expect(page.locator('main')).toContainText('Authentication required');
+  await expect(page.locator('main')).toContainText('Sign-in with the identity provider is on');
   await expect(save).toBeEnabled();
   await enabled.click();
-  await expect(page.locator('main')).toContainText('Bootstrap mode (no auth)');
+  await expect(page.locator('main')).not.toContainText('Sign-in with the identity provider is on');
   for (const placeholder of ['https://auth.example.com/application/o/myapp', 'my-app-client-id', 'groups', 'network-admins, infra-team', 'network-viewers, all-staff']) {
     await page.getByPlaceholder(placeholder).fill('e2e');
   }

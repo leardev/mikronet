@@ -144,6 +144,79 @@ test('authentication: the OIDC configuration saves while disabled', async ({ pag
   await expect(page.locator('main')).toContainText('Configuration saved');
 });
 
+test('accounts: a local user signs in with a password and changes it', async ({ page, request, authHeaders }) => {
+  const name = unique('e2e-user').replace(' ', '-');
+  await openSettingsTab(page, 'Authentication');
+  await page.getByRole('button', { name: 'Add user', exact: true }).click();
+  const add = dialog(page, 'Add user');
+  await add.getByLabel('User name').fill(name);
+  await add.getByLabel('Password', { exact: true }).fill('e2e password 1');
+  await add.getByLabel('Role').selectOption('admin');
+  await add.getByRole('button', { name: 'Add user' }).click();
+  await expect(tableRows(page).filter({ hasText: name })).toHaveCount(1);
+
+  try {
+    // A rejected token keeps the test issuer from signing in again: the sign-in screen shows
+    await page.evaluate(() => localStorage.setItem('test_jwt_token', 'signed-out'));
+    await page.reload();
+    const form = page.getByRole('form', { name: 'Sign in with a password' });
+    await form.getByLabel('User name').fill(name);
+    await form.getByLabel('Password').fill('wrong password');
+    await form.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('alert')).toContainText('The user name or password is wrong.');
+    // What was typed stays
+    await expect(form.getByLabel('User name')).toHaveValue(name);
+    await form.getByLabel('Password').fill('e2e password 1');
+    await form.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('complementary')).toContainText(name);
+
+    await page.getByRole('link', { name: /^Your account/ }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Your account' })).toBeVisible();
+    const change = page.getByRole('form', { name: 'Change password' });
+    await change.getByLabel('Current password').fill('e2e password 1');
+    await change.getByLabel('New password', { exact: true }).fill('e2e password 2');
+    await change.getByLabel('Repeat new password').fill('e2e password 3');
+    await expect(change.getByText("The passwords don't match.")).toBeVisible();
+    await change.getByLabel('Repeat new password').fill('e2e password 2');
+    await change.getByRole('button', { name: 'Change password' }).click();
+    await expect(page.getByText('Password changed. Your other sessions were signed out.')).toBeVisible();
+    // Passkeys need https, which the test stack doesn't have
+    await expect(page.locator('main')).toContainText('Passkeys need a secure connection.');
+
+    const signedIn = await request.post('/api/v1/auth/login', { data: { username: name, password: 'e2e password 2' } });
+    expect(signedIn.status()).toBe(200);
+  } finally {
+    const headers = await authHeaders('admin');
+    const users: { id: string; username: string }[] = await (await request.get('/api/v1/users', { headers })).json();
+    for (const u of users.filter(u => u.username === name)) await request.delete(`/api/v1/users/${u.id}`, { headers });
+  }
+});
+
+test('accounts: an API key is shown once, works, and stops working when revoked', async ({ page, request }) => {
+  const name = unique('e2e-key');
+  await openSettingsTab(page, 'Authentication');
+  await page.getByRole('button', { name: 'Create API key', exact: true }).click();
+  const create = dialog(page, 'Create API key');
+  await create.getByLabel('Name').fill(name);
+  await create.getByLabel('Expires after').selectOption({ label: '1 hour' });
+  await create.getByRole('button', { name: 'Create API key' }).click();
+  const shown = dialog(page, `API key "${name}"`);
+  const token = await shown.getByLabel('API key').inputValue();
+  expect(token).toMatch(/^mnk_/);
+  await shown.getByRole('button', { name: 'Done' }).click();
+
+  const bearer = { Authorization: `Bearer ${token}` };
+  expect((await request.get('/api/v1/dashboard', { headers: bearer })).status()).toBe(200);
+  // A viewer key reads, but doesn't change settings
+  expect((await request.get('/api/v1/settings', { headers: bearer })).status()).toBe(403);
+
+  const row = tableRows(page).filter({ hasText: name });
+  await row.getByRole('button', { name: `Revoke API key ${name}` }).click();
+  await dialog(page, 'Revoke API key?').getByRole('button', { name: 'Revoke API key' }).click();
+  await expect(row).toHaveCount(0);
+  expect((await request.get('/api/v1/dashboard', { headers: bearer })).status()).toBe(401);
+});
+
 test('security: a bulk acknowledgement can be undone', async ({ page, request, authHeaders }) => {
   // Earlier tests acknowledge everything: reopen one, so there is something to acknowledge
   const headers = await authHeaders('admin');

@@ -137,3 +137,19 @@ test.describe('navigation by role', () => {
     await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0);
   });
 });
+
+test.describe('local accounts by role', () => {
+  test('a viewer manages no users or API keys', async ({ request, authHeaders }) => {
+    const headers = await authHeaders('viewer');
+    for (const path of ['/api/v1/users', '/api/v1/api-keys']) {
+      expect((await request.get(path, { headers })).status(), path).toBe(403);
+    }
+  });
+
+  test('a viewer from the identity provider has no local account to manage', async ({ page, loginAsViewer }) => {
+    await loginAsViewer();
+    await navigateTo(page, '/account');
+    await expect(page.locator('main')).toContainText('Managed by your identity provider');
+    await expect(page.getByRole('button', { name: 'Change password' })).toHaveCount(0);
+  });
+});

@@ -2,6 +2,7 @@
 
 mod common;
 
+mod api_accounts;
 mod api_alerts;
 mod api_auth;
 mod api_backup;

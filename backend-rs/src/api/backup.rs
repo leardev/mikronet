@@ -120,6 +120,8 @@ struct ExportDto {
 }
 
 async fn export(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<ExportDto>) -> ApiResult<Response> {
+    // A backup holds every secret and can rewrite the sign-in settings: for people only
+    user.deny_api_key()?;
     if d.password.chars().count() < MIN_PASSWORD {
         return Err(password_error(&format!("Use a password of at least {MIN_PASSWORD} characters.")));
     }
@@ -298,6 +300,7 @@ fn device_row(d: BackupDevice, ctx: &AppCtx) -> Result<DeviceRow, ApiError> {
 }
 
 async fn import(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<ImportDto>) -> ApiResult<Response> {
+    user.deny_api_key()?;
     if d.password.is_empty() || d.password.chars().count() > MAX_PASSWORD {
         return Err(password_error("Enter the password the backup was exported with."));
     }
@@ -335,9 +338,11 @@ async fn import(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Imp
         .map(|(k, v)| (k.clone(), open_setting(&ctx.creds, &k, v)))
         .collect();
     let after: BTreeMap<&str, &str> = values.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    // Turning sign-in off opens every page and this export to anyone on the network: only on purpose
+    // Turning sign-in off (no identity provider and no local account) opens every page and this export to
+    // anyone on the network: only on purpose
     let enabled = |m: Option<&str>| m == Some("true");
-    if enabled(before.get("oidc.enabled").map(String::as_str)) && !enabled(after.get("oidc.enabled").copied()) && !d.allow_sign_in_off {
+    let local_accounts: bool = sqlx::query_scalar(r#"SELECT EXISTS (SELECT 1 FROM "Users")"#).fetch_one(&mut *tx).await?;
+    if enabled(before.get("oidc.enabled").map(String::as_str)) && !enabled(after.get("oidc.enabled").copied()) && !local_accounts && !d.allow_sign_in_off {
         let message = "This backup turns sign-in off. Import it only if you mean to let anyone on your network open MikroNet without signing in.";
         return Err(ApiError::bad_request_json(json!({ "code": "sign_in_off", "message": message, "error": message })));
     }

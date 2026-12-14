@@ -15,6 +15,8 @@ use crate::state::AppCtx;
 pub struct Ext {
     pub rate_limiter: RateLimiter,
     pub setup_code: crate::auth::SetupCode,
+    pub sign_in_throttle: crate::services::local_auth::SignInThrottle,
+    pub passkey_challenges: crate::services::passkeys::Challenges,
     pub polling: PollingService,
     pub ids: IdsService,
     pub unifi: UnifiApi,
@@ -34,6 +36,8 @@ impl Ext {
         Ext {
             rate_limiter: RateLimiter::default(),
             setup_code: Default::default(),
+            sign_in_throttle: Default::default(),
+            passkey_challenges: Default::default(),
             polling: PollingService::default(),
             ids: IdsService::new(config.ids_rules_file.clone(), config.geoip_mmdb_path.as_deref()),
             unifi: UnifiApi::new(),
@@ -91,7 +95,7 @@ pub async fn startup(ctx: &AppCtx) -> anyhow::Result<()> {
             configs.len()
         );
     }
-    if !ctx.config.is_test_mode() && !crate::services::settings::get_bool(&ctx.db, "oidc.enabled", false).await? {
+    if !ctx.config.is_test_mode() && !crate::services::local_auth::sign_in_required(&ctx.db).await? {
         ctx.ext.setup_code.log();
     }
     // Alerts still read the plain values, so a failure here must not stop the server
