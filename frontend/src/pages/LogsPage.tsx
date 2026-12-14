@@ -162,7 +162,7 @@ export function LogsPage() {
         <RefreshButton queryKeys={['router-logs']} />
       </PageHeader>
 
-      <Card title="Log Stream">
+      <Card title="Log Stream" fill>
         <div className={styles.toolbar}>
           <SearchInput
             placeholder="Filter messages…"

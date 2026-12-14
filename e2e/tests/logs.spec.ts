@@ -72,3 +72,35 @@ test('scrolling up offers a jump back to the newest lines', async ({ page }) => 
   await page.getByRole('button', { name: 'Refresh data' }).click();
   await request;
 });
+
+for (const [width, height] of [[1920, 1080], [1366, 700], [412, 915]]) {
+  for (const count of [0, 300]) {
+    test(`the log fills a ${width}x${height} window without scrolling the page, with ${count} entries`, async ({ page }) => {
+      const entries = Array.from({ length: count }, (_, i) => ({ timestamp: new Date(1_790_000_000_000 + i * 1000).toISOString(), time: '', topics: 'system', message: `line no ${i};` }));
+      await page.setViewportSize({ width, height });
+      await page.route('**/api/v1/events', r => r.abort());
+      await page.route('**/api/v1/logs*', r => r.fulfill({ json: { connected: true, entries } }));
+      await page.reload();
+      await expect(stream(page)).toContainText(count ? `line no ${count - 1};` : 'No log entries yet');
+      const main = await stream(page).evaluate(el => ({
+        pageOverflow: el.scrollHeight - el.clientHeight,
+        bottom: el.getBoundingClientRect().bottom - parseFloat(getComputedStyle(el).paddingBottom),
+      }));
+      expect(main.pageOverflow).toBe(0);
+      // The card ends where the page's padding starts
+      const card = await page.locator('[class*="_cardFill_"]').evaluate(el => el.getBoundingClientRect().bottom);
+      expect(Math.abs(card - main.bottom)).toBeLessThanOrEqual(1);
+    });
+  }
+}
+
+test('a very short window scrolls the page and keeps the space below the log', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 320 });
+  const gap = await stream(page).evaluate(el => {
+    el.scrollTo(0, el.scrollHeight);
+    const card = el.querySelector('[class*="_cardFill_"]')!.getBoundingClientRect();
+    return { scrolled: el.scrollTop, below: el.getBoundingClientRect().bottom - card.bottom, padding: parseFloat(getComputedStyle(el).paddingBottom) };
+  });
+  expect(gap.scrolled).toBeGreaterThan(0);
+  expect(Math.abs(gap.below - gap.padding)).toBeLessThanOrEqual(1);
+});

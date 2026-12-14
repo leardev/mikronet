@@ -12,6 +12,8 @@ pub mod geoip;
 pub mod health;
 pub mod problems;
 pub mod insights;
+pub mod local_auth;
+pub mod passkeys;
 pub mod mac_vendor;
 pub mod maintenance;
 pub mod modules;

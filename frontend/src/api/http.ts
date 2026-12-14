@@ -1,7 +1,11 @@
 export const BASE = '/api/v1';
+/** localStorage key of the session from a password or passkey sign-in */
+export const SESSION_KEY = 'mikronet_session';
 
 /** Returns auth headers if a token is available */
 export function authHeaders(): Record<string, string> {
+  const session = localStorage.getItem(SESSION_KEY);
+  if (session) return { Authorization: `Bearer ${session}` };
   // Check for OIDC token in localStorage (oidc-client-ts stores it)
   // Or check test token
   const testToken = localStorage.getItem('test_jwt_token');

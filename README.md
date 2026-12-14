@@ -143,7 +143,7 @@ The [documentation](docs/README.md) explains setup and every feature that needs 
 
 - [Installation](docs/installation.md): environment variables, ports, volumes, HTTPS, upgrades
 - [Devices](docs/devices.md): the read-only RouterOS user, API-SSL and certificate pinning, SwitchOS, TP-Link
-- [Authentication](docs/authentication.md): OIDC sign-in with admin and viewer roles
+- [Authentication](docs/authentication.md): users with passwords and passkeys, OIDC sign-in, API keys, admin and viewer roles
 - [DNS insights](docs/dns-syslog.md): sending the router's DNS queries over syslog
 - [GeoIP](docs/geoip.md): the free IPinfo token for the map and classification
 - [UniFi](docs/unifi.md), [Alerts and maintenance](docs/alerts.md), [Backup and restore](docs/backup-and-export.md), [Settings](docs/settings.md)

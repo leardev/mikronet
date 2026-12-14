@@ -21,3 +21,16 @@ test('a client opens as a full-screen sheet on every tab', async ({ page }) => {
     await expectNoHorizontalOverflow(page);
   }
 });
+
+test('the log is tall enough to read, and the page scrolls to its end', async ({ page }) => {
+  await navigateTo(page, '/logs');
+  const log = page.locator('[class*="_logContainer_"]');
+  await expect(log).toBeVisible();
+  expect((await log.boundingBox())!.height).toBeGreaterThanOrEqual(393 - 120 - 1);
+  const gap = await page.locator('main').evaluate(el => {
+    el.scrollTo(0, el.scrollHeight);
+    const card = el.querySelector('[class*="_cardFill_"]')!.getBoundingClientRect();
+    return { below: el.getBoundingClientRect().bottom - card.bottom, padding: parseFloat(getComputedStyle(el).paddingBottom) };
+  });
+  expect(Math.abs(gap.below - gap.padding)).toBeLessThanOrEqual(1);
+});

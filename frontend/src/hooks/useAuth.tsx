@@ -1,6 +1,8 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { UserManager, WebStorageStateStore, User } from 'oidc-client-ts';
-import { onUnauthorized } from '../api';
+import { useQueryClient } from '@tanstack/react-query';
+import { api, onUnauthorized, SESSION_KEY } from '../api';
+import { signInWithPasskey as passkeyAssertion } from '../passkeys';
 
 export interface AuthState {
   /** Whether the app requires authentication */
@@ -15,10 +17,22 @@ export interface AuthState {
   email: string | null;
   /** User role: 'admin' | 'viewer' | 'none' */
   role: string;
+  /** An identity provider is configured (the sign-in screen offers it) */
+  oidcEnabled: boolean;
+  /** Local accounts exist (the sign-in screen offers a password and passkeys) */
+  localSignIn: boolean;
+  /** How the user signed in */
+  account: 'local' | 'oidc' | 'apiKey' | null;
   /** Whether auth status is still loading */
   loading: boolean;
+  /** Still loading because the server didn't answer several times in a row */
+  serverUnreachable: boolean;
   /** Sign in via OIDC redirect */
   signIn: () => void;
+  /** Sign in with a local account; throws ApiError with the server's reason */
+  signInWithPassword: (username: string, password: string) => Promise<void>;
+  /** Sign in with a passkey of this site; throws with the reason */
+  signInWithPasskey: () => Promise<void>;
   /** Sign out and clear tokens */
   signOut: () => void;
   /** Raw access token for API calls */
@@ -40,8 +54,14 @@ export function useAuth(): AuthState {
       fullName: null,
       email: null,
       role: 'admin',
+      oidcEnabled: false,
+      localSignIn: false,
+      account: null,
       loading: false,
+      serverUnreachable: false,
       signIn: () => {},
+      signInWithPassword: async () => {},
+      signInWithPasskey: async () => {},
       signOut: () => {},
       getAccessToken: () => null,
       reinitialize: () => {},
@@ -56,14 +76,9 @@ interface OidcFrontendConfig {
   clientId: string | null;
 }
 
-interface AuthStatus {
-  authEnabled: boolean;
-  authenticated: boolean;
-  username: string | null;
-  role: string;
-  authority: string | null;
-  clientId: string | null;
-}
+type AuthStatus = import('../api').AuthStatusDto;
+// Computed or functions: not part of the stored state
+type NotStored = 'serverUnreachable' | 'signIn' | 'signInWithPassword' | 'signInWithPasskey' | 'signOut' | 'getAccessToken' | 'reinitialize';
 
 /** Drops the service worker's offline copies of API data, so the next person on this browser can't read them. */
 function clearOfflineData() {
@@ -74,28 +89,59 @@ function clearOfflineData() {
 let pendingCallback: Promise<User> | null = null;
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<Omit<AuthState, 'signIn' | 'signOut' | 'getAccessToken' | 'reinitialize'>>({
+  const [state, setState] = useState<Omit<AuthState, NotStored>>({
     authEnabled: false,
     authenticated: true,
     username: null,
     fullName: null,
     email: null,
     role: 'admin',
+    oidcEnabled: false,
+    localSignIn: false,
+    account: null,
     loading: true,
   });
   const [userManager, setUserManager] = useState<UserManager | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [initVersion, setInitVersion] = useState(0);
+  const [retries, setRetries] = useState(0);
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     let cancelled = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
 
     async function init() {
       try {
-        const configRes = await fetch('/api/v1/auth/oidc-config');
-        const oidcConfig: OidcFrontendConfig = await configRes.json();
+        const [oidcConfig, anonymous] = await Promise.all([
+          fetch('/api/v1/auth/oidc-config').then(r => r.json() as Promise<OidcFrontendConfig>),
+          fetch('/api/v1/auth/status').then(r => r.json() as Promise<AuthStatus>),
+        ]);
+        const oidcEnabled = !!(oidcConfig.enabled && oidcConfig.authority && oidcConfig.clientId);
+        const modes = { oidcEnabled, localSignIn: anonymous.localSignIn };
+        const returningFromIdp = new URLSearchParams(window.location.search).has('code');
 
-        if (oidcConfig.enabled && oidcConfig.authority && oidcConfig.clientId) {
+        // A session from a password or passkey sign-in comes first
+        const session = localStorage.getItem(SESSION_KEY);
+        if (session && !returningFromIdp) {
+          const res = await fetch('/api/v1/auth/status', { headers: { Authorization: `Bearer ${session}` } }).catch(() => null);
+          // A server that is restarting doesn't end the session: stay loading and ask again
+          if (!res?.ok) {
+            if (!cancelled) retry = setTimeout(() => { setRetries(r => r + 1); setInitVersion(v => v + 1); }, 3000);
+            return;
+          }
+          const status: AuthStatus = await res.json();
+          if (status.authenticated && status.account === 'local') {
+            if (!cancelled) {
+              setUserManager(null);
+              setState({ ...modes, authEnabled: true, authenticated: true, username: status.username, fullName: status.username, email: null, role: status.role, account: 'local', loading: false });
+            }
+            return;
+          }
+          localStorage.removeItem(SESSION_KEY);
+        }
+
+        if (oidcEnabled && oidcConfig.authority && oidcConfig.clientId) {
           const mgr = new UserManager({
             authority: oidcConfig.authority,
             client_id: oidcConfig.clientId,
@@ -166,12 +212,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               if (!cancelled) {
                 const profile = currentUser.profile;
                 setState({
+                  ...modes,
                   authEnabled: true,
                   authenticated: true,
                   username: status.username,
                   fullName: (profile.name as string) ?? status.username,
                   email: (profile.email as string) ?? null,
                   role: status.role,
+                  account: 'oidc',
                   loading: false,
                 });
               }
@@ -182,6 +230,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // OIDC enabled but not authenticated — show login screen (don't auto-redirect)
           if (!cancelled) {
             setState({
+              ...modes,
+              account: null,
               authEnabled: true,
               authenticated: false,
               username: null,
@@ -217,6 +267,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 const newStatus: AuthStatus = await recheck.json();
                 if (!cancelled) {
                   setState({
+                    ...modes,
+                    account: newStatus.account,
                     authEnabled: true,
                     authenticated: newStatus.authenticated,
                     username: newStatus.username,
@@ -232,7 +284,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
 
           if (!cancelled) {
+            setUserManager(null);
             setState({
+              ...modes,
+              account: status.account,
               authEnabled: status.authEnabled,
               authenticated: status.authenticated,
               username: status.username,
@@ -244,6 +299,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         }
       } catch {
+        // With a stored session, a server that can't be reached doesn't mean sign-in is off: ask again
+        if (localStorage.getItem(SESSION_KEY)) {
+          if (!cancelled) retry = setTimeout(() => { setRetries(r => r + 1); setInitVersion(v => v + 1); }, 3000);
+          return;
+        }
         if (!cancelled) {
           setState({
             authEnabled: false,
@@ -252,6 +312,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             fullName: null,
             email: null,
             role: 'admin',
+            oidcEnabled: false,
+            localSignIn: false,
+            account: null,
             loading: false,
           });
         }
@@ -259,14 +322,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     init();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; clearTimeout(retry); };
   }, [initVersion]);
 
   const signIn = useCallback(() => {
     userManager?.signinRedirect();
   }, [userManager]);
 
+  const reinitialize = useCallback(() => {
+    pendingCallback = null;
+    setRetries(0);
+    setState(s => ({ ...s, loading: true }));
+    setInitVersion(v => v + 1);
+  }, []);
+
+  const startSession = useCallback((token: string) => {
+    localStorage.setItem(SESSION_KEY, token);
+    // A test token left from before would otherwise win once the session ends
+    localStorage.removeItem('test_jwt_token');
+    reinitialize();
+  }, [reinitialize]);
+
+  const signInWithPassword = useCallback(async (username: string, password: string) => {
+    startSession((await api.signIn(username, password)).token);
+  }, [startSession]);
+
+  const signInWithPasskey = useCallback(async () => {
+    startSession(await passkeyAssertion());
+  }, [startSession]);
+
   const signOut = useCallback(async () => {
+    if (localStorage.getItem(SESSION_KEY)) {
+      try { await api.signOut(); } catch { /* the session ends here either way */ }
+      localStorage.removeItem(SESSION_KEY);
+      clearOfflineData();
+      // Without a page load, what this account loaded would still be in memory for the next one
+      queryClient.clear();
+      reinitialize();
+      return;
+    }
     if (userManager) {
       // Remove user from store first to prevent redirect loops
       await userManager.removeUser();
@@ -279,17 +373,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // If IdP signout fails, local signout is still done
       }
     }
-  }, [userManager]);
+  }, [userManager, reinitialize, queryClient]);
 
   const getAccessToken = useCallback(() => {
-    return user?.access_token ?? localStorage.getItem('test_jwt_token') ?? null;
+    return localStorage.getItem(SESSION_KEY) ?? user?.access_token ?? localStorage.getItem('test_jwt_token') ?? null;
   }, [user]);
-
-  const reinitialize = useCallback(() => {
-    pendingCallback = null;
-    setState(s => ({ ...s, loading: true }));
-    setInitVersion(v => v + 1);
-  }, []);
 
   // A 401 from any API call means the session is gone: show the login screen right away
   // instead of letting every query fail on its own.
@@ -299,7 +387,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { state: s, userManager: mgr, reinitialize: reinit } = latest.current;
     if (s.loading || !s.authenticated) return;
     clearOfflineData();
-    if (mgr) {
+    if (localStorage.getItem(SESSION_KEY)) {
+      // The session ended (expired, signed out elsewhere, account disabled)
+      localStorage.removeItem(SESSION_KEY);
+      queryClient.clear();
+      latest.current.state = { ...s, loading: true };
+      reinit();
+    } else if (mgr) {
       setState(prev => ({ ...prev, authEnabled: true, authenticated: false, role: 'none' }));
     } else {
       // Bootstrap/test-token mode: drop the rejected token and ask the server again
@@ -307,10 +401,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       latest.current.state = { ...s, loading: true };
       reinit();
     }
-  }), []);
+  }), [queryClient]);
 
   return (
-    <AuthContext.Provider value={{ ...state, signIn, signOut, getAccessToken, reinitialize }}>
+    <AuthContext.Provider value={{ ...state, serverUnreachable: state.loading && retries >= 2, signIn, signInWithPassword, signInWithPasskey, signOut, getAccessToken, reinitialize }}>
       {children}
     </AuthContext.Provider>
   );

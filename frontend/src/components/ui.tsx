@@ -99,9 +99,10 @@ export function SourceBadge({ source }: { source: string }) {
   );
 }
 
-export function Card({ title, actions, children }: { title?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+/** `fill` takes the free height of a flex column page; the body is then a flex column too. */
+export function Card({ title, actions, fill, children }: { title?: ReactNode; actions?: ReactNode; fill?: boolean; children: ReactNode }) {
   return (
-    <div className={styles.card}>
+    <div className={`${styles.card} ${fill ? styles.cardFill : ''}`}>
       {(title || actions) && (
         <div className={styles.cardHeader}>
           <span>{title}</span>

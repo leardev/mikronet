@@ -13,6 +13,7 @@ use crate::api::{Body, audit};
 use crate::services::settings;
 use crate::auth::{ADMIN_ROLE, Admin, AnyUser, VIEWER_ROLE, oidc_settings, padded_test_key};
 use crate::error::{ApiError, ApiResult, ok};
+use crate::services::local_auth;
 use crate::state::AppCtx;
 
 pub fn routes() -> Router<AppCtx> {
@@ -32,12 +33,25 @@ struct AuthStatusDto {
     role: String,
     authority: Option<String>,
     client_id: Option<String>,
+    oidc_enabled: bool,
+    /// Local accounts exist: the sign-in screen offers a password and passkeys
+    local_sign_in: bool,
+    /// How the caller signed in: "local", "oidc", "apiKey", or none
+    account: Option<&'static str>,
 }
 
 async fn status(State(ctx): State<AppCtx>, AnyUser(user): AnyUser) -> ApiResult<Response> {
     let s = oidc_settings(&ctx.db).await?;
     let oidc_enabled = s.get("oidc.enabled").map(String::as_str) == Some("true");
-    let auth_required = oidc_enabled || ctx.config.test_jwt_key.is_some();
+    let local_sign_in = local_auth::local_users_exist(&ctx.db).await?;
+    let auth_required = oidc_enabled || local_sign_in || ctx.config.test_jwt_key.is_some();
+    let account = match (&user, user.bootstrap) {
+        (_, true) => None,
+        (u, _) if u.api_key => Some("apiKey"),
+        (u, _) if u.user_id.is_some() => Some("local"),
+        (u, _) if u.authenticated => Some("oidc"),
+        _ => None,
+    };
     let role = if user.is_admin() {
         ADMIN_ROLE
     } else if user.is_viewer() {
@@ -54,6 +68,9 @@ async fn status(State(ctx): State<AppCtx>, AnyUser(user): AnyUser) -> ApiResult<
         role: role.into(),
         authority: s.get("oidc.authority").cloned(),
         client_id: s.get("oidc.clientId").cloned(),
+        oidc_enabled,
+        local_sign_in,
+        account,
     })
 }
 
@@ -96,6 +113,7 @@ struct OidcConfigUpdateDto {
 }
 
 async fn update_oidc_config(State(ctx): State<AppCtx>, Admin(user): Admin, Body(dto): Body<OidcConfigUpdateDto>) -> ApiResult<Response> {
+    user.deny_api_key()?;
     ctx.ext.setup_code.check(&user, dto.setup_code.as_deref())?;
     let mut tx = ctx.db.begin().await?;
     if let Some(e) = dto.enabled {
@@ -115,21 +133,24 @@ async fn update_oidc_config(State(ctx): State<AppCtx>, Admin(user): Admin, Body(
     let enabled = check_oidc_complete(&mut tx).await?;
     tx.commit().await?;
     audit(&ctx, &user, "Update", "OidcConfig", None, Some(format!("Updated the authentication settings ({})", if enabled { "enabled" } else { "disabled" }))).await?;
-    ok(admin_dto(&oidc_settings(&ctx.db).await?, !enabled && !ctx.config.is_test_mode()))
+    let sign_in_off = !local_auth::sign_in_required(&ctx.db).await?;
+    ok(admin_dto(&oidc_settings(&ctx.db).await?, sign_in_off && !ctx.config.is_test_mode()))
 }
 
-/// Whether sign-in is on after the pending changes; turning it on without an authority and a client ID
-/// would lock everyone out (no token can be validated), so that is refused.
+/// Whether the identity provider is on after the pending changes; turning it on without an authority and a
+/// client ID would lock everyone out (no token can be validated), and so would turning it off while the local
+/// accounts have no administrator: both are refused.
 pub(crate) async fn check_oidc_complete(tx: &mut sqlx::PgConnection) -> ApiResult<bool> {
     let (enabled, complete): (bool, bool) = sqlx::query_as(
         r#"SELECT COUNT(*) FILTER (WHERE "Key" = 'oidc.enabled' AND "Value" = 'true') = 1,
                   COUNT(*) FILTER (WHERE "Key" IN ('oidc.authority','oidc.clientId') AND btrim("Value") <> '') = 2 FROM "AppSettings""#,
     )
-    .fetch_one(tx)
+    .fetch_one(&mut *tx)
     .await?;
     if enabled && !complete {
         return Err(ApiError::bad_request_json(json!({ "error": "Enter the authority and the client ID before enabling authentication." })));
     }
+    local_auth::check_admin_remains(tx).await?;
     Ok(enabled)
 }
 

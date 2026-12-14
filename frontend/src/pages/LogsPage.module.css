@@ -2,6 +2,7 @@
   display: flex;
   flex-direction: column;
   gap: 24px;
+  min-height: 100%;
 }
 
 .toolbar {
@@ -43,9 +44,9 @@
 }
 
 .logContainer {
-  /* Fills the window below the toolbar instead of leaving empty space under a fixed-height box */
-  height: calc(100dvh - 330px);
-  min-height: 400px;
+  /* Takes the height left in the window, so only the log scrolls; very short windows scroll the page */
+  flex: 1 0 0px;
+  min-height: 200px;
   overflow-y: auto;
   font-family: var(--font-mono);
   font-size: 12px;
@@ -130,12 +131,6 @@
     width: auto;
   }
 
-  /* Phones: the page scrolls; the log box keeps a sensible height */
-  .logContainer {
-    height: auto;
-    max-height: calc(100dvh - 260px);
-  }
-
   .topicFilters {
     overflow-x: auto;
     overflow-y: hidden;
@@ -152,7 +147,6 @@
 /* Phones held sideways: wide, but only about 400px tall */
 @media (max-height: 500px) and (pointer: coarse) {
   .logContainer {
-    min-height: 0;
-    max-height: calc(100dvh - 120px);
+    min-height: calc(100dvh - 120px);
   }
 }

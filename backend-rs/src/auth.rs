@@ -1,5 +1,6 @@
-//! Authentication: JWT bearer (OIDC via JWKS, or the TEST_JWT_KEY HS256 test issuer), bootstrap
-//! mode when no OIDC provider is configured, and Admin/Viewer policy extractors.
+//! Authentication: JWT bearer (OIDC via JWKS, or the TEST_JWT_KEY HS256 test issuer), local sessions and
+//! API keys, bootstrap mode when neither an OIDC provider nor a local account exists, and Admin/Viewer
+//! policy extractors.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use parking_lot::RwLock;
 use serde_json::Value;
 
 use crate::error::ApiError;
+use crate::services::local_auth;
 use crate::state::AppCtx;
 
 pub const ADMIN_ROLE: &str = "admin";
@@ -32,6 +34,12 @@ pub struct Principal {
     pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
     /// An admin only because sign-in is off, so anyone on the network.
     pub bootstrap: bool,
+    /// Signed in with an API key: may use the API, but not manage accounts, keys or sign-in.
+    pub api_key: bool,
+    /// The local account, when signed in with a password or passkey
+    pub user_id: Option<uuid::Uuid>,
+    /// The local session or API key the token belongs to
+    pub token_id: Option<uuid::Uuid>,
 }
 
 impl Principal {
@@ -40,6 +48,11 @@ impl Principal {
     }
     pub fn is_viewer(&self) -> bool {
         self.roles.contains(VIEWER_ROLE)
+    }
+    /// Accounts, API keys and the sign-in settings are managed by people, never with an API key: a leaked
+    /// key must not be able to create more keys or accounts.
+    pub fn deny_api_key(&self) -> Result<(), ApiError> {
+        if self.api_key { Err(ApiError::Forbidden) } else { Ok(()) }
     }
 }
 
@@ -247,13 +260,13 @@ fn principal_from_claims(claims: &Value, settings: &HashMap<String, String>) -> 
         .next();
     let expires_at = claims.get("exp").and_then(Value::as_i64).and_then(|s| chrono::DateTime::from_timestamp(s, 0));
     let subject = claims.get("sub").and_then(Value::as_str).map(|sub| format!("{} {sub}", claims.get("iss").and_then(Value::as_str).unwrap_or_default()));
-    Principal { authenticated: true, name, subject, roles, remote_ip: None, expires_at, bootstrap: false }
+    Principal { authenticated: true, name, subject, roles, expires_at, ..Default::default() }
 }
 
 /// Whether a browser sent this request on behalf of another website. Only matters in bootstrap mode, where
 /// requests carry no token a foreign site would have to know: without this check any page an administrator
 /// visits could change the configuration (form posts and WebSockets are not stopped by CORS).
-fn is_cross_site(headers: &HeaderMap, allowed_origins: &[String]) -> bool {
+pub(crate) fn is_cross_site(headers: &HeaderMap, allowed_origins: &[String]) -> bool {
     let text = |n: &str| headers.get(n).and_then(|v| v.to_str().ok());
     let origin = text("origin");
     if origin.is_some_and(|o| allowed_origins.iter().any(|a| a.trim_end_matches('/').eq_ignore_ascii_case(o))) {
@@ -289,34 +302,34 @@ pub async fn authenticate(State(ctx): State<AppCtx>, mut req: Request, next: Nex
     let token = bearer_token(&req);
 
     let mut principal = Principal::default();
-    let mut settings: Option<HashMap<String, String>> = None;
     if let Some(t) = token {
-        let s = match oidc_settings(&ctx.db).await {
-            Ok(s) => s,
-            Err(e) => return ApiError::Internal(e.context("reading the authentication settings")).into_response(),
-        };
-        if let Some(claims) = validate_token(&ctx, &t, &s).await {
-            principal = principal_from_claims(&claims, &s);
+        if local_auth::is_local_token(&t) {
+            match local_auth::principal_for_token(&ctx.db, &t).await {
+                Ok(p) => principal = p.unwrap_or_default(),
+                Err(e) => return ApiError::Internal(e.context("checking a session")).into_response(),
+            }
+        } else {
+            let s = match oidc_settings(&ctx.db).await {
+                Ok(s) => s,
+                Err(e) => return ApiError::Internal(e.context("reading the authentication settings")).into_response(),
+            };
+            if let Some(claims) = validate_token(&ctx, &t, &s).await {
+                principal = principal_from_claims(&claims, &s);
+            }
         }
-        settings = Some(s);
     }
     if !principal.authenticated && ctx.config.test_jwt_key.as_deref().unwrap_or("").is_empty() {
-        let enabled = match &settings {
-            Some(s) => s.get("oidc.enabled").cloned(),
-            None => match crate::services::settings::get(&ctx.db, "oidc.enabled").await {
-                Ok(v) => v,
-                Err(e) => return ApiError::Internal(e.context("reading the authentication settings")).into_response(),
-            },
+        let required = match local_auth::sign_in_required(&ctx.db).await {
+            Ok(v) => v,
+            Err(e) => return ApiError::Internal(e.context("reading the authentication settings")).into_response(),
         };
-        if enabled.as_deref() != Some("true") && !is_cross_site(req.headers(), &ctx.config.cors_origins) {
+        if !required && !is_cross_site(req.headers(), &ctx.config.cors_origins) {
             principal = Principal {
                 authenticated: true,
                 name: Some("bootstrap-user".into()),
-                subject: None,
                 roles: [ADMIN_ROLE.to_string(), VIEWER_ROLE.to_string()].into_iter().collect(),
-                remote_ip: None,
-                expires_at: None,
                 bootstrap: true,
+                ..Default::default()
             };
         }
     }
