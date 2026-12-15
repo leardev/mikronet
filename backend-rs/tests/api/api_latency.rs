@@ -54,7 +54,7 @@ async fn host_detail_returns_measurements() {
 }
 
 #[tokio::test]
-async fn host_detail_downsamples_to_200_points() {
+async fn host_detail_averages_time_slots() {
     let app = TestApp::new().await;
     let id = host(&app).await;
     app.sql(&format!(
@@ -62,8 +62,66 @@ async fn host_detail_downsamples_to_200_points() {
            SELECT '{id}', now() - make_interval(secs => i * 10), i % 50, false FROM generate_series(0, 499) i"#
     ))
     .await;
+    // 2 h in 200 slots of 36 s: the 500 pings, 10 s apart, fill 139 slots of 3 or 4 pings each
     let detail = app.get(&format!("/api/v1/latency/hosts/{id}?hours=2")).await.ok();
-    assert_eq!(detail["measurements"].as_array().unwrap().len(), 200);
+    let points = detail["measurements"].as_array().unwrap();
+    assert!((130..=200).contains(&points.len()), "{}", points.len());
+    for p in points {
+        let (avg, max) = (p["latencyMs"].as_f64().unwrap(), p["maxLatencyMs"].as_f64().unwrap());
+        assert!(avg <= max, "{p}");
+    }
+    assert!(points.iter().any(|p| p["latencyMs"].as_f64() < p["maxLatencyMs"].as_f64()));
+    // Median and p95 come from all 500 pings (values 0..49, ten of each)
+    assert_eq!(detail["medianMs"], 24.0);
+    assert_eq!(detail["p95Ms"], 47.0);
+}
+
+#[tokio::test]
+async fn host_detail_spread_needs_three_answers() {
+    let app = TestApp::new().await;
+    let id = host(&app).await;
+    measurement(&app, &id.to_string(), 0, 10.0).await;
+    let detail = app.get(&format!("/api/v1/latency/hosts/{id}?hours=1")).await.ok();
+    assert!(detail["medianMs"].is_null());
+    assert!(detail["p95Ms"].is_null());
+}
+
+#[tokio::test]
+async fn host_detail_timeout_slots_have_no_latency() {
+    let app = TestApp::new().await;
+    let id = host(&app).await;
+    app.sql(&format!(
+        r#"INSERT INTO "LatencyMeasurements" ("MonitoredHostId","Timestamp","LatencyMs","IsTimeout")
+           VALUES ('{id}', now() - interval '30 minutes', NULL, true)"#
+    ))
+    .await;
+    let detail = app.get(&format!("/api/v1/latency/hosts/{id}?hours=1")).await.ok();
+    let p = &detail["measurements"][0];
+    assert!(p["latencyMs"].is_null() && p["maxLatencyMs"].is_null(), "{p}");
+    assert_eq!(p["isTimeout"], true);
+    assert!(detail["host"]["latestLatencyMs"].is_null());
+}
+
+#[tokio::test]
+async fn host_detail_slots_span_from_and_to() {
+    let app = TestApp::new().await;
+    let id = host(&app).await;
+    // One ping a minute for 10 days; a short `hours` with an early `from` still gives about 200 slots
+    app.sql(&format!(
+        r#"INSERT INTO "LatencyMeasurements" ("MonitoredHostId","Timestamp","LatencyMs","IsTimeout")
+           SELECT '{id}', now() - make_interval(mins => i), 10, false FROM generate_series(0, 14399) i"#
+    ))
+    .await;
+    let from = (chrono::Utc::now() - chrono::Duration::days(10)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let to = (chrono::Utc::now() - chrono::Duration::days(5)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let detail = app.get(&format!("/api/v1/latency/hosts/{id}?hours=0.02&from={from}")).await.ok();
+    let n = detail["measurements"].as_array().unwrap().len();
+    assert!((190..=202).contains(&n), "{n}");
+    // `to` ends the range
+    let detail = app.get(&format!("/api/v1/latency/hosts/{id}?from={from}&to={to}")).await.ok();
+    let last = detail["measurements"].as_array().unwrap().last().unwrap()["timestamp"].as_str().unwrap();
+    let last = chrono::DateTime::parse_from_rfc3339(last).unwrap();
+    assert!(last <= chrono::DateTime::parse_from_rfc3339(&to).unwrap(), "{last} > {to}");
 }
 
 #[tokio::test]

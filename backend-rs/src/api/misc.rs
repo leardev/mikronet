@@ -67,35 +67,48 @@ async fn host_detail(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<Uuid>
     else {
         return Err(ApiError::NotFound);
     };
-    let since = w.since;
-    let mut m: Vec<(Ts, Option<f64>, bool)> = sqlx::query_as(
-        r#"SELECT "Timestamp","LatencyMs","IsTimeout" FROM "LatencyMeasurements" WHERE "MonitoredHostId" = $1 AND "Timestamp" >= $2 ORDER BY "Timestamp""#,
+    // About 200 time slots per range: each point is a slot's average with its highest ping beside it,
+    // so a long range shows the typical latency instead of a wall of spikes
+    const POINTS: f64 = 200.0;
+    let until = w.until.unwrap_or_else(chrono::Utc::now);
+    let slot_secs = ((until - w.since).num_seconds() as f64 / POINTS).max(1.0);
+    let m: Vec<(Ts, Option<f64>, Option<f64>, bool)> = sqlx::query_as(
+        r#"SELECT max("Timestamp"),
+                  avg("LatencyMs") FILTER (WHERE NOT "IsTimeout"),
+                  max("LatencyMs") FILTER (WHERE NOT "IsTimeout"),
+                  bool_or("IsTimeout")
+           FROM "LatencyMeasurements" WHERE "MonitoredHostId" = $1 AND "Timestamp" >= $2 AND "Timestamp" <= $4
+           GROUP BY time_bucket(make_interval(secs => $3), "Timestamp") ORDER BY 1"#,
     )
     .bind(id)
-    .bind(since)
+    .bind(w.since)
+    .bind(slot_secs)
+    .bind(until)
     .fetch_all(&ctx.db)
     .await?;
-    const MAX: usize = 200;
-    if m.len() > MAX {
-        let step = m.len() as f64 / MAX as f64;
-        let mut ds = Vec::with_capacity(MAX);
-        for i in 0..MAX {
-            let start = (i as f64 * step) as usize;
-            let end = (((i + 1) as f64 * step) as usize).min(m.len());
-            let mut best = m[start];
-            for x in &m[start + 1..end] {
-                if x.1.unwrap_or(0.0) > best.1.unwrap_or(0.0) {
-                    best = *x;
-                }
-            }
-            ds.push(best);
-        }
-        m = ds;
-    }
-    let latest = m.last().and_then(|x| x.1);
+    // Median and p95 from every answered ping in the range, not from the slots
+    let (median, p95, answered, latest): (Option<f64>, Option<f64>, i64, Option<f64>) = sqlx::query_as(
+        r#"SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY "LatencyMs"),
+                  percentile_disc(0.95) WITHIN GROUP (ORDER BY "LatencyMs"),
+                  count(*),
+                  (SELECT "LatencyMs" FROM "LatencyMeasurements"
+                   WHERE "MonitoredHostId" = $1 AND "Timestamp" >= $2 AND "Timestamp" <= $3
+                   ORDER BY "Timestamp" DESC LIMIT 1)
+           FROM "LatencyMeasurements"
+           WHERE "MonitoredHostId" = $1 AND "Timestamp" >= $2 AND "Timestamp" <= $3
+             AND NOT "IsTimeout" AND "LatencyMs" IS NOT NULL"#,
+    )
+    .bind(id)
+    .bind(w.since)
+    .bind(until)
+    .fetch_one(&ctx.db)
+    .await?;
+    let spread = answered >= 3;
     ok(json!({
         "host": MonitoredHostDto::new(&ctx, h, latest),
-        "measurements": m.iter().map(|(t, l, to)| json!({ "timestamp": t, "latencyMs": l, "isTimeout": to })).collect::<Vec<_>>(),
+        "medianMs": median.filter(|_| spread),
+        "p95Ms": p95.filter(|_| spread),
+        "measurements": m.iter().map(|(t, avg, max, to)| json!({ "timestamp": t, "latencyMs": avg, "maxLatencyMs": max, "isTimeout": to })).collect::<Vec<_>>(),
     }))
 }
 
