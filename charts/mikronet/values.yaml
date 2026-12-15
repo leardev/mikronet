@@ -1,0 +1,336 @@
+# Default values for the MikroNet chart. Every value is described in README.md next to this file.
+
+# -- Overrides the chart name in resource names
+nameOverride: ""
+# -- Overrides the full resource name prefix (default: <release>-mikronet)
+fullnameOverride: ""
+
+# -- Secrets for pulling the images from a private registry
+imagePullSecrets: []
+
+# -- Labels added to every resource
+commonLabels: {}
+
+serviceAccount:
+  # -- Create a service account for the pods. MikroNet doesn't call the Kubernetes API.
+  create: true
+  # -- Name of the service account (default: the full name; "default" when create is false)
+  name: ""
+  annotations: {}
+
+# ─── Backend: REST API, device polling, DNS syslog listener ─────────────────────────────────────
+backend:
+  image:
+    repository: ghcr.io/leardev/mikronet/backend
+    # -- Image tag (default: the chart's appVersion)
+    tag: ""
+    # -- Pin an image digest (sha256:…); wins over the tag
+    digest: ""
+    # -- Pull policy (default: Always for "latest", otherwise IfNotPresent)
+    pullPolicy: ""
+
+  # One replica only, replaced with Recreate: the pollers and background jobs must run once, and
+  # the key ring volume is ReadWriteOnce. There is no replicaCount on purpose.
+
+  # -- Networks (comma separated CIDRs) whose X-Real-IP header the backend believes: your cluster's
+  # pod network, so it sees the address the web UI received. Empty: every request counts as the
+  # web UI pod's, in the audit log and the rate limit. See README.md.
+  trustedProxies: ""
+
+  # -- Lets settings backups include passwords while sign-in is off
+  exportSecretsWithoutSignIn: false
+
+  # Tokens that win over the ones saved in the web UI. Leave empty to manage them in the UI.
+  # Prefer existingSecret over plain values in production.
+  secrets:
+    # -- IPinfo Lite token for the world map and ASN-based classification
+    ipinfoToken: ""
+    # -- abuse.ch Auth-Key for the URLhaus and ThreatFox feeds
+    abusechAuthKey: ""
+    # -- Existing secret holding the tokens; replaces the two values above
+    existingSecret: ""
+    # -- Key of the IPinfo token in existingSecret (a missing key leaves the token unset)
+    ipinfoTokenKey: ipinfo-token
+    # -- Key of the abuse.ch Auth-Key in existingSecret (a missing key leaves the key unset)
+    abusechAuthKeyKey: abusech-auth-key
+
+  # -- IDS rule overrides (the contents of rules.json, see docs/intrusion-detection.md). Mounted
+  # from a ConfigMap; the backend reloads them when the ConfigMap changes.
+  idsRules: {}
+
+  persistence:
+    # -- Keep /data (encryption key ring, GeoIP database, threat feed cache) on a volume.
+    # Without it, every restart loses the key ring and with it all stored device passwords.
+    enabled: true
+    # -- Use an existing PersistentVolumeClaim (only while enabled)
+    existingClaim: ""
+    # -- Storage class (empty: the cluster default)
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 1Gi
+    annotations: {}
+
+  service:
+    type: ClusterIP
+    port: 8080
+    annotations: {}
+
+  # The UDP listener for the router's DNS queries (docs/dns-syslog.md). The router sends to an
+  # address outside the cluster, so it needs a LoadBalancer or NodePort service of its own.
+  dnsSyslog:
+    enabled: false
+    service:
+      type: LoadBalancer
+      port: 5354
+      # -- Fixed node port when type is NodePort
+      nodePort: null
+      # -- Fixed address (deprecated in Kubernetes; prefer your load balancer's annotation, e.g.
+      # metallb.io/loadBalancerIPs or lbipam.cilium.io/ips)
+      loadBalancerIP: ""
+      # -- Who may send DNS logs; required for a LoadBalancer. Set it to your router's address.
+      loadBalancerSourceRanges: []
+      # -- Local keeps the sender's address, so the source ranges above apply to it
+      externalTrafficPolicy: Local
+      annotations: {}
+
+  # -- Bring the TimescaleDB extension to the database image's version before each start.
+  # A newer image doesn't update the extension inside an existing database by itself.
+  updateTimescaleExtension: true
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+
+  # TCP only: the HTTP check queries the database, and a database outage must not restart the backend
+  livenessProbe:
+    tcpSocket:
+      port: http
+    periodSeconds: 20
+    timeoutSeconds: 5
+    failureThreshold: 6
+  readinessProbe:
+    httpGet:
+      path: /api/v1/auth/status
+      port: http
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  # Migrations run before the API listens; a large database can take minutes after an upgrade
+  startupProbe:
+    httpGet:
+      path: /api/v1/auth/status
+      port: http
+    periodSeconds: 5
+    timeoutSeconds: 5
+    failureThreshold: 120
+
+  # -- Extra environment variables (docs/installation.md, "Advanced backend settings")
+  extraEnv: []
+  extraEnvFrom: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+# ─── Frontend: web UI (nginx), forwards /api/ to the backend ───────────────────────────────────
+frontend:
+  image:
+    repository: ghcr.io/leardev/mikronet/frontend
+    tag: ""
+    digest: ""
+    pullPolicy: ""
+
+  # The UI is static and stateless
+  replicaCount: 1
+
+  # -- Addresses (CIDRs) of your ingress controller or gateway. nginx then takes the user's address
+  # from their X-Forwarded-For header and passes it on to the backend (with backend.trustedProxies).
+  realIpFrom: []
+
+  service:
+    type: ClusterIP
+    port: 80
+    annotations: {}
+
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+  # nginx runs as its own unprivileged user; the sysctl lets it bind port 80 without root
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 101
+    runAsGroup: 101
+    seccompProfile:
+      type: RuntimeDefault
+    sysctls:
+      - name: net.ipv4.ip_unprivileged_port_start
+        value: "0"
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+
+  livenessProbe:
+    httpGet:
+      path: /version.json
+      port: http
+    periodSeconds: 20
+  readinessProbe:
+    httpGet:
+      path: /version.json
+      port: http
+    periodSeconds: 10
+
+  podDisruptionBudget:
+    # -- Create a PodDisruptionBudget (useful with more than one replica)
+    enabled: false
+    minAvailable: 1
+
+  extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  priorityClassName: ""
+
+# ─── Database ────────────────────────────────────────────────────────────────────────────────────
+# The bundled single-instance TimescaleDB. Turn it off and fill externalDatabase to use your own
+# PostgreSQL with the timescaledb extension.
+timescaledb:
+  enabled: true
+  image:
+    repository: docker.io/timescale/timescaledb
+    # PostgreSQL major in the tag must stay the same across upgrades (pg18)
+    tag: 2.32.3-pg18
+    digest: ""
+    pullPolicy: IfNotPresent
+
+  auth:
+    database: mikronet
+    username: mikronet
+    # -- Password; generated (and kept across upgrades) when empty and no existingSecret is set
+    password: ""
+    # -- Existing secret with the password. Required for GitOps tools that render without cluster
+    # access (Argo CD, Flux with helm template): they can't keep a generated password.
+    existingSecret: ""
+    existingSecretPasswordKey: password
+
+  persistence:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 10Gi
+    annotations: {}
+
+  # -- Extra server settings, passed as -c name=value (e.g. shared_buffers: 512MB)
+  config: {}
+
+  # -- Size of /dev/shm (shared memory for parallel queries)
+  shmSize: 256Mi
+
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
+
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 70
+    runAsGroup: 70
+    fsGroup: 70
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+
+  extraEnv: []
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+externalDatabase:
+  host: ""
+  port: 5432
+  database: mikronet
+  username: mikronet
+  # -- Password (must not contain ";"); prefer existingSecret
+  password: ""
+  existingSecret: ""
+  existingSecretPasswordKey: password
+
+# ─── Exposure ────────────────────────────────────────────────────────────────────────────────────
+# Until sign-in is turned on, everyone who reaches the UI is an administrator: set up
+# authentication (docs/authentication.md) before exposing it, and serve it over HTTPS.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: mikronet.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  #  - secretName: mikronet-tls
+  #    hosts:
+  #      - mikronet.example.com
+
+# Gateway API route, the successor of Ingress
+httpRoute:
+  enabled: false
+  annotations: {}
+  # -- Gateways to attach to
+  parentRefs: []
+  #  - name: gateway
+  #    namespace: gateway-system
+  #    sectionName: https
+  hostnames: []
+
+networkPolicy:
+  # -- Restrict incoming traffic: the database accepts only the backend, the backend's API only
+  # the web UI. Outgoing traffic is not restricted (the backend polls your devices and the feeds).
+  enabled: true
+  # -- Who may reach the web UI (NetworkPolicy peers); empty allows everyone
+  frontendFrom: []

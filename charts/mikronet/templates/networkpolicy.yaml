@@ -1,0 +1,78 @@
+{{- if .Values.networkPolicy.enabled }}
+# Incoming traffic only: the backend reaches your devices, the feeds and IPinfo on the internet
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "mikronet.componentName" (dict "root" . "component" "frontend") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mikronet.labels" (dict "root" . "component" "frontend") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "mikronet.selectorLabels" (dict "root" . "component" "frontend") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: http
+          protocol: TCP
+      {{- with .Values.networkPolicy.frontendFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+        # The `helm test` pod
+        - podSelector:
+            matchLabels:
+              {{- include "mikronet.selectorLabels" (dict "root" $ "component" "test") | nindent 14 }}
+      {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "mikronet.componentName" (dict "root" . "component" "backend") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mikronet.labels" (dict "root" . "component" "backend") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "mikronet.selectorLabels" (dict "root" . "component" "backend") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    # The API from the web UI only
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "mikronet.selectorLabels" (dict "root" . "component" "frontend") | nindent 14 }}
+      ports:
+        - port: http
+          protocol: TCP
+    {{- if .Values.backend.dnsSyslog.enabled }}
+    # DNS logs from the router: who may send is limited by the service (loadBalancerSourceRanges)
+    - ports:
+        - port: dns-syslog
+          protocol: UDP
+    {{- end }}
+{{- if .Values.timescaledb.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "mikronet.componentName" (dict "root" . "component" "timescaledb") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mikronet.labels" (dict "root" . "component" "timescaledb") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "mikronet.selectorLabels" (dict "root" . "component" "timescaledb") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "mikronet.selectorLabels" (dict "root" . "component" "backend") | nindent 14 }}
+      ports:
+        - port: postgres
+          protocol: TCP
+{{- end }}
+{{- end }}

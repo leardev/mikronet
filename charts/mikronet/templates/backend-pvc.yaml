@@ -1,0 +1,25 @@
+{{- $p := .Values.backend.persistence }}
+{{- if and $p.enabled (not $p.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "mikronet.componentName" (dict "root" . "component" "data") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mikronet.labels" (dict "root" . "component" "backend") | nindent 4 }}
+  annotations:
+    # Holds the key ring that decrypts every stored password: uninstalling must not delete it
+    helm.sh/resource-policy: keep
+    {{- with $p.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  accessModes:
+    {{- toYaml $p.accessModes | nindent 4 }}
+  {{- with $p.storageClass }}
+  storageClassName: {{ if eq . "-" }}""{{ else }}{{ . | quote }}{{ end }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $p.size }}
+{{- end }}

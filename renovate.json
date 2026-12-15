@@ -32,10 +32,11 @@
     },
     "customManagers": [
         {
-            "description": "Scanner images pinned in scripts/security-scan.sh",
+            "description": "Tool images pinned in scripts/security-scan.sh and charts/helm.sh",
             "customType": "regex",
             "managerFilePatterns": [
-                "/^scripts/security-scan\\.sh$/"
+                "/^scripts/security-scan\\.sh$/",
+                "/^charts/helm\\.sh$/"
             ],
             "matchStrings": [
                 "_IMAGE=(?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)"
@@ -166,6 +167,7 @@
                 "dockerfile",
                 "docker-compose",
                 "gitlabci",
+                "helm-values",
                 "custom.regex"
             ],
             "matchUpdateTypes": [

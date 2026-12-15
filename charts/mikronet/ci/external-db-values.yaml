@@ -1,0 +1,13 @@
+# Your own PostgreSQL with TimescaleDB instead of the bundled one, no volumes
+timescaledb:
+  enabled: false
+externalDatabase:
+  host: postgres.database.svc
+  existingSecret: mikronet-db
+  existingSecretPasswordKey: postgres-password
+backend:
+  updateTimescaleExtension: false
+  persistence:
+    existingClaim: mikronet-data
+  secrets:
+    existingSecret: mikronet-tokens

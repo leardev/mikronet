@@ -1,0 +1,12 @@
+{{- with .Values.backend.idsRules }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "mikronet.componentName" (dict "root" $ "component" "ids-rules") }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "mikronet.labels" (dict "root" $ "component" "backend") | nindent 4 }}
+data:
+  rules.json: |
+    {{- toPrettyJson . | nindent 4 }}
+{{- end }}

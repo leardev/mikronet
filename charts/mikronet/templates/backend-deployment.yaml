@@ -1,0 +1,194 @@
+{{- $b := .Values.backend }}
+{{- $tokenSecret := include "mikronet.backend.tokenSecret" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "mikronet.componentName" (dict "root" . "component" "backend") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mikronet.labels" (dict "root" . "component" "backend") | nindent 4 }}
+spec:
+  # Exactly one: the pollers and background jobs must not run twice
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "mikronet.selectorLabels" (dict "root" . "component" "backend") | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/backend-secret.yaml") . | sha256sum }}
+        {{- with $b.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "mikronet.labels" (dict "root" . "component" "backend") | nindent 8 }}
+        {{- with $b.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "mikronet.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $b.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $b.podSecurityContext | nindent 8 }}
+      {{- if $b.updateTimescaleExtension }}
+      initContainers:
+        # A newer TimescaleDB image doesn't update the extension in an existing database: Postgres
+        # keeps loading the installed version's library. This brings it to the image's version
+        # before each start (a no-op when current). ALTER EXTENSION … UPDATE must be the first
+        # statement of its session, so the check runs in a session of its own. A fresh database
+        # gets the extension from the backend's first migration. With the bundled database, it
+        # first waits (up to 10 minutes) until the server offers this image's version: when one
+        # upgrade changes the database image, the old database pod may still be running.
+        - name: timescaledb-extension-update
+          image: {{ include "mikronet.image" (dict "root" . "image" .Values.timescaledb.image) }}
+          {{- include "mikronet.pullPolicy" .Values.timescaledb.image | nindent 10 }}
+          command:
+            - sh
+            - -ec
+            - |
+              until pg_isready -q; do echo "waiting for $PGHOST:$PGPORT"; sleep 2; done
+              {{- if .Values.timescaledb.enabled }}
+              control="$(pg_config --sharedir 2>/dev/null)/extension/timescaledb.control"
+              want=$(sed -n "s/^default_version = '\(.*\)'/\1/p" "$control" 2>/dev/null || true)
+              i=0
+              until [ -z "$want" ] || [ "$(psql -XAtc "SELECT default_version FROM pg_available_extensions WHERE name = 'timescaledb'" 2>/dev/null)" = "$want" ]; do
+                if [ $i -ge 300 ]; then
+                  echo "WARNING: the database still doesn't offer timescaledb $want; updating to what it has"
+                  break
+                fi
+                echo "waiting for the database to offer timescaledb $want"; i=$((i + 1)); sleep 2
+              done
+              {{- end }}
+              if [ "$(psql -XAtc "SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'")" = 1 ]; then
+                psql -X -v ON_ERROR_STOP=1 -c "ALTER EXTENSION timescaledb UPDATE;"
+                psql -XAtc "SELECT 'timescaledb extension ' || extversion FROM pg_extension WHERE extname = 'timescaledb'"
+              fi
+          env:
+            {{- include "mikronet.db.pgEnv" . | nindent 12 }}
+          securityContext:
+            {{- toYaml $b.securityContext | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+      {{- end }}
+      containers:
+        - name: backend
+          image: {{ include "mikronet.image" (dict "root" . "image" $b.image) }}
+          {{- include "mikronet.pullPolicy" $b.image | nindent 10 }}
+          env:
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "mikronet.db.secretName" . }}
+                  key: {{ include "mikronet.db.secretKey" . }}
+            - name: ConnectionStrings__DefaultConnection
+              value: {{ printf "Host=%s;Port=%s;Database=%s;Username=%s;Password=$(DB_PASSWORD)" (include "mikronet.db.host" .) (include "mikronet.db.port" .) (include "mikronet.db.database" .) (include "mikronet.db.username" .) | quote }}
+            - name: DPAPI_KEYS_PATH
+              value: /data/dpkeys
+            - name: TRUSTED_PROXIES
+              value: {{ $b.trustedProxies | quote }}
+            - name: EXPORT_SECRETS_WITHOUT_SIGN_IN
+              value: {{ $b.exportSecretsWithoutSignIn | quote }}
+            {{- if $b.idsRules }}
+            - name: Ids__RulesFile
+              value: /etc/mikronet/ids/rules.json
+            {{- end }}
+            {{- if $tokenSecret }}
+            - name: GeoIp__Token
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokenSecret }}
+                  key: {{ $b.secrets.ipinfoTokenKey }}
+                  optional: true
+            - name: Ids__AbuseChAuthKey
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokenSecret }}
+                  key: {{ $b.secrets.abusechAuthKeyKey }}
+                  optional: true
+            {{- end }}
+            {{- with $b.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with $b.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: dns-syslog
+              containerPort: 5353
+              protocol: UDP
+          {{- with $b.startupProbe }}
+          startupProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $b.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $b.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- toYaml $b.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml $b.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            {{- if $b.idsRules }}
+            - name: ids-rules
+              mountPath: /etc/mikronet/ids
+              readOnly: true
+            {{- end }}
+            {{- with $b.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: data
+          {{- if $b.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ $b.persistence.existingClaim | default (include "mikronet.componentName" (dict "root" . "component" "data")) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          emptyDir: {}
+        {{- if $b.idsRules }}
+        - name: ids-rules
+          configMap:
+            name: {{ include "mikronet.componentName" (dict "root" . "component" "ids-rules") }}
+        {{- end }}
+        {{- with $b.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $b.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $b.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $b.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

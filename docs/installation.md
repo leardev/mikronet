@@ -1,10 +1,10 @@
 # Installation
 
 MikroNet runs as three containers: the web UI (nginx), the backend (Rust) and TimescaleDB. All you
-need is Docker. Released images are on GitHub's registry:
+need is Docker, or a Kubernetes cluster. Released images are on GitHub's registry:
 `ghcr.io/leardev/mikronet/backend` and `ghcr.io/leardev/mikronet/frontend` (`latest`, or a version
 such as `1.0.0`). The examples below use `latest`; replace it with a version to upgrade only when you
-choose to.
+choose to. For Kubernetes there is a Helm chart, published with the same versions.
 
 ## Quick start
 
@@ -107,11 +107,26 @@ docker run -d --name mikronet-frontend --network mikronet --restart unless-stopp
 The backend restarts by itself until the database accepts connections. For the world map, add
 an IPinfo token in **Settings → Traffic**, or pass `-e GeoIp__Token=<your token>` to the backend.
 
+### On Kubernetes, with Helm
+
+```bash
+helm install mikronet oci://ghcr.io/leardev/mikronet/charts/mikronet \
+  --version <version> --namespace mikronet --create-namespace
+kubectl port-forward --namespace mikronet service/mikronet-frontend 8080:80
+```
+
+Replace `<version>` with a [release](https://github.com/leardev/mikronet/releases), such as `1.0.8`.
+The chart runs the web UI, the backend and a TimescaleDB with volumes for the database and the key
+ring. Ingress, your own PostgreSQL, the DNS syslog listener, upgrades and moving over from Docker
+Compose are described in the [chart's README](../charts/mikronet/README.md). The rest of this page
+is about Docker; the backend settings at the end apply to both.
+
 ### Then
 
-Open `http://<server>:8080`. The backend creates the database schema on its first start.
+Open `http://<server>:8080`. With the Helm chart and the port forward above, open
+`http://localhost:8080`. The backend creates the database schema on its first start.
 
-> **Until you turn on sign-in, everyone who can reach port 8080 is an administrator.** Set up
+> **Until you turn on sign-in, everyone who can reach the web UI (port 8080) is an administrator.** Set up
 > [authentication](authentication.md) before you expose MikroNet beyond a trusted network, and put
 > it behind [HTTPS](#https-and-reverse-proxies).
 
@@ -239,8 +254,10 @@ are encrypted at rest (AES-256-CBC with an HMAC) with the key ring in `dpkeys`.
 ## Advanced backend settings
 
 These are set in the `backend` service's `environment` in `docker-compose.yml` (or in an override
-file), not in `.env`. The middle column shows what Compose sets; where the backend's own default
-differs (when you run it without this compose file, e.g. on Kubernetes), it is noted.
+file), not in `.env`; with the Helm chart, in `backend.extraEnv`. The middle column shows what
+Compose sets; where the backend's own default differs (when you run it without this compose file),
+it is noted. The Helm chart sets the same values as Compose, except `TRUSTED_PROXIES` (empty by
+default) and `Ids__RulesFile` (only with `backend.idsRules`).
 
 | Variable | Compose value | What it does |
 |---|---|---|

@@ -1,0 +1,56 @@
+# Every optional resource turned on
+commonLabels:
+  team: network
+backend:
+  image:
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  trustedProxies: 10.42.0.0/16,fd00:42::/56
+  secrets:
+    ipinfoToken: abc123
+    abusechAuthKey: def456
+  idsRules:
+    rules:
+      - id: example
+        enabled: false
+  dnsSyslog:
+    enabled: true
+    service:
+      loadBalancerIP: 192.0.2.10
+      loadBalancerSourceRanges: [192.0.2.1/32]
+      externalTrafficPolicy: Local
+  extraEnv:
+    - name: TZ
+      value: Europe/Berlin
+frontend:
+  replicaCount: 2
+  realIpFrom: [10.42.0.0/16, fd00:42::/56]
+  podDisruptionBudget:
+    enabled: true
+timescaledb:
+  auth:
+    existingSecret: mikronet-db
+  config:
+    shared_buffers: 512MB
+    max_connections: 200
+ingress:
+  enabled: true
+  className: nginx
+  hosts:
+    - host: mikronet.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: mikronet-tls
+      hosts: [mikronet.example.com]
+httpRoute:
+  enabled: true
+  parentRefs:
+    - name: gateway
+      namespace: gateway-system
+  hostnames: [mikronet.example.com]
+networkPolicy:
+  frontendFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress

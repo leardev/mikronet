@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "mikronet.componentName" (dict "root" . "component" "frontend") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mikronet.labels" (dict "root" . "component" "frontend") | nindent 4 }}
+data:
+  # Replaces the image's /etc/nginx/api-proxy.conf (frontend/api-proxy.conf), which expects the
+  # backend under the name "backend". Keep the two in step.
+  api-proxy.conf: |
+    {{- with .Values.frontend.realIpFrom }}
+    {{- if ne $.Values.frontend.service.type "ClusterIP" }}
+    {{- fail "frontend.realIpFrom needs frontend.service.type ClusterIP: through a NodePort or LoadBalancer, anyone could send a forged X-Forwarded-For" }}
+    {{- end }}
+    {{- if and $.Values.networkPolicy.enabled (not $.Values.networkPolicy.frontendFrom) }}
+    {{- fail "frontend.realIpFrom needs networkPolicy.frontendFrom limited to your ingress controller: otherwise every pod could send a forged X-Forwarded-For" }}
+    {{- end }}
+    # The user's address from the ingress controller's X-Forwarded-For
+    {{- range . }}
+    set_real_ip_from {{ . }};
+    {{- end }}
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive on;
+    {{- end }}
+    location /api/ {
+        proxy_pass http://{{ include "mikronet.componentName" (dict "root" . "component" "backend") }}.{{ .Release.Namespace }}.svc:{{ .Values.backend.service.port }};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }

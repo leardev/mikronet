@@ -1,0 +1,22 @@
+apiVersion: v2
+name: mikronet
+description: A UniFi-style network dashboard for MikroTik routers and switches, with TimescaleDB
+type: application
+# The release workflow stamps version and appVersion from the git tag (v1.2.3 → 1.2.3), so a
+# published chart always deploys the images of the same release. Leave both as they are here.
+version: 0.0.0-dev
+appVersion: latest
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/leardev/mikronet
+sources:
+  - https://github.com/leardev/mikronet
+icon: https://raw.githubusercontent.com/leardev/mikronet/main/frontend/public/favicon.svg
+keywords:
+  - mikrotik
+  - routeros
+  - swos
+  - network
+  - monitoring
+  - timescaledb
+annotations:
+  artifacthub.io/license: MIT
