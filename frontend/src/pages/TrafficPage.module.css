@@ -223,10 +223,8 @@
   /* Grows with the viewport so wide screens get a readable panel */
   width: clamp(440px, 30vw, 600px);
   flex-shrink: 0;
-  position: sticky;
-  top: 16px;
-  max-height: calc(100vh - 32px);
-  overflow-y: auto;
+  /* As tall as the list, so the detail panel inside can stay in view while the list scrolls */
+  align-self: stretch;
   transition: width 200ms ease;
 }
 
@@ -903,7 +901,6 @@
 
   .splitSide {
     width: 100%;
-    position: static;
   }
 
   .table {

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { test, expect, deviceId, navigateTo, openDevice, tableRows, expectSortableColumns, exerciseTimeRange } from './fixtures';
+import { test, expect, deviceId, navigateTo, openDevice, tableRows, expectSortableColumns, expectStickyDetailPanel, exerciseTimeRange } from './fixtures';
 
 // Device list and device pages, against the seeded demo devices (see backend demo_insights.rs):
 // Main Router (7 issues, TLS pinned), Core Switch (2 issues, unencrypted), Office Switch (certificate
@@ -149,6 +149,17 @@ test.describe('health', () => {
 });
 
 test.describe('ports', () => {
+  test('the port panel stays beside the table on wide windows and shows in full above it on narrow ones', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 560 });
+    await openDevice(page, 'Main Router', 'tab=ports');
+    await tableRows(page).filter({ hasText: 'ether7' }).first().click();
+    await expectStickyDetailPanel(page);
+    await page.setViewportSize({ width: 900, height: 560 });
+    const panel = page.getByTestId('detail-panel');
+    await expect(panel).toHaveCSS('position', 'static');
+    await expect(panel).toHaveCSS('max-height', 'none');
+  });
+
   test('stats, filters and columns', async ({ page }) => {
     await openDevice(page, 'Main Router', 'tab=ports');
     await expect(page.locator('main')).toContainText('12.3 W drawn');

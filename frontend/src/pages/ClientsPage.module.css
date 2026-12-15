@@ -311,11 +311,8 @@
   /* Grows with the viewport so wide screens get a readable panel */
   width: clamp(400px, 30vw, 560px);
   flex-shrink: 0;
-  position: sticky;
-  top: 16px;
-  max-height: calc(100vh - 80px);
-  overflow-y: auto;
-  overflow-x: hidden;
+  /* As tall as the list, so the detail panel inside can stay in view while the list scrolls */
+  align-self: stretch;
 }
 
 /* Expanded: swap sizes */

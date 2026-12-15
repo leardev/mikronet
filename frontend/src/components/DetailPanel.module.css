@@ -1,3 +1,11 @@
+/* Stays in view while the page scrolls, and fits in the window below the top bar. A page that wraps
+   the panel in its own column stretches that column to the row's height, so the panel can stick. */
+.stickyPanel {
+  position: sticky;
+  top: var(--sticky-top);
+  max-height: var(--sticky-max-height);
+}
+
 .panelActions {
   display: flex;
   gap: 2px;

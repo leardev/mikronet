@@ -71,7 +71,9 @@
 /* Desktop: the table scrolls inside a viewport-high box, so its header row stays in view */
 @media not ((max-width: 767px) or ((max-height: 500px) and (pointer: coarse))) {
   .tableWrap {
-    max-height: max(360px, calc(100dvh - 330px));
+    /* As high as a side panel minus the card's padding and borders (2 × 18px + 2px), so the whole box
+       fits in the window and only the table scrolls once it is in view */
+    max-height: max(360px, calc(var(--sticky-max-height) - 38px));
     overflow-y: auto;
   }
 

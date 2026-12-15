@@ -189,6 +189,13 @@
   .splitExpanded {
     grid-template-columns: 1fr;
   }
+
+  /* Below the list, the detail panel shows in full instead of scrolling on its own */
+  .split.splitOpen > * + *,
+  .split.splitExpanded > * + * {
+    position: static;
+    max-height: none;
+  }
 }
 
 .tableWrap {
