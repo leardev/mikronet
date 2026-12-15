@@ -15,7 +15,7 @@ description: "How to build, test and change the Rust backend (backend-rs/, axum 
 | `backend-rs/build.sh build`               | release build                                                                 |
 | `backend-rs/build.sh bench`               | classifier benchmarks (`--features bench`)                                    |
 
-Never run `cargo` on the host. CI (`.gitlab-ci.yml`, job `backend-tests`) runs `cargo test --locked`
+Never run `cargo` on the host. CI (`.github/workflows/ci.yml`, job `backend-tests`) runs `cargo test --locked`
 against a TimescaleDB service, so a changed dependency needs an updated `Cargo.lock`.
 
 ## Never touch real devices

@@ -1,4 +1,4 @@
-# Build → test → push, as in .gitlab-ci.yml. The images move between jobs as artifacts instead of
+# Build → test → push. The images move between jobs as artifacts instead of
 # through the registry, so pull requests from forks (whose token cannot push packages) run the same
 # pipeline. Only v* tags publish images to GHCR and create a GitHub release; main and pull requests
 # are built and tested only.
@@ -61,7 +61,7 @@ jobs:
             org.opencontainers.image.licenses=MIT
           # Caches the image layers only: the Dockerfiles' RUN --mount=type=cache contents (crate
           # registry, cargo target) are not exported, so a source change still compiles every
-          # dependency, as on GitLab
+          # dependency
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,scope=${{ matrix.component }},mode=max
       - uses: actions/upload-artifact@v7.0.2
