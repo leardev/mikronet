@@ -403,13 +403,11 @@ impl ThreatIntel {
             s.get(ABUSECH_AUTH_KEY_SETTING).filter(|k| !k.trim().is_empty()).map(|k| ctx.creds.unprotect(k)).filter(|k| !k.is_empty())
         });
         self.auth_key.store(Arc::new(key));
-        for f in FEEDS {
-            if !enabled.contains(f.id) {
-                self.states.remove(f.id);
-                continue;
-            }
-            self.refresh_feed(f, force).await;
+        for f in FEEDS.iter().filter(|f| !enabled.contains(f.id)) {
+            self.states.remove(f.id);
         }
+        // At the same time, so one slow feed doesn't hold back the others
+        futures::future::join_all(FEEDS.iter().filter(|f| enabled.contains(f.id)).map(|f| self.refresh_feed(f, force))).await;
         Ok(())
     }
 
@@ -436,16 +434,16 @@ impl ThreatIntel {
             if feed.requires_auth_key() && key.is_none() {
                 anyhow::bail!("Needs a free abuse.ch Auth-Key (auth.abuse.ch) — abuse.ch no longer serves this list anonymously");
             }
-            let http = reqwest::Client::builder().timeout(Duration::from_secs(120)).user_agent("MikroNet-IDS/1.0").build()?;
+            let http = feed_client(READ_TIMEOUT)?;
             let mut body = String::new();
             for u in feed.urls {
                 let url = u.replace(AUTH_KEY_PLACEHOLDER, &urlencoding::encode(key.as_deref().unwrap_or("")));
                 // The URL can contain the Auth-Key, and the error is shown to viewers
-                let resp = http.get(&url).send().await.map_err(reqwest::Error::without_url)?;
+                let resp = http.get(&url).send().await.map_err(download_error)?;
                 if !resp.status().is_success() {
                     anyhow::bail!("Response status code does not indicate success: {} ({}).", resp.status().as_u16(), resp.status().canonical_reason().unwrap_or(""));
                 }
-                body.push_str(&resp.text().await.map_err(reqwest::Error::without_url)?);
+                body.push_str(&read_capped(resp, MAX_FEED_BYTES).await?);
                 body.push('\n');
             }
             let fresh = parse(feed, &body, Utc::now());
@@ -480,9 +478,107 @@ impl ThreatIntel {
     }
 }
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longest silence between two chunks of a feed: abuse.ch sends its exports slowly, so the whole download isn't limited by this
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+/// Per download (a feed can have several URLs). The largest feed is a few MiB; this only stops a broken or hostile server
+const MAX_FEED_BYTES: usize = 64 << 20;
+
+fn feed_client(read_timeout: Duration) -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(read_timeout)
+        .timeout(DOWNLOAD_TIMEOUT)
+        .user_agent("MikroNet-IDS/1.0")
+        .build()
+}
+
+/// The body as text, refused once it passes `max` bytes.
+async fn read_capped(mut resp: reqwest::Response, max: usize) -> anyhow::Result<String> {
+    let too_big = || anyhow::anyhow!("The feed is larger than {} MiB, so it was not loaded.", max >> 20);
+    if resp.content_length().is_some_and(|n| n > max as u64) {
+        return Err(too_big());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(download_error)? {
+        if body.len() + chunk.len() > max {
+            return Err(too_big());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8(body).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
+}
+
+/// A download error for the feed list, without the URL (it can contain the Auth-Key). reqwest reports a
+/// time-out while reading the body as "error decoding response body", so time-outs are named as such.
+fn download_error(e: reqwest::Error) -> anyhow::Error {
+    if e.is_connect() && e.is_timeout() {
+        anyhow::anyhow!("Could not connect to the server within {} s. It is retried on the next refresh.", CONNECT_TIMEOUT.as_secs())
+    } else if e.is_timeout() {
+        anyhow::anyhow!(
+            "The download timed out: the server sent nothing for {} s or took longer than {} minutes. It is retried on the next refresh.",
+            READ_TIMEOUT.as_secs(),
+            DOWNLOAD_TIMEOUT.as_secs() / 60
+        )
+    } else {
+        e.without_url().into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A local server that answers one request with `head` (status line, headers and the start of the body),
+    /// sends `rest` in chunks, then stays silent.
+    async fn feed_server(head: &'static [u8], rest: Vec<u8>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf).await;
+            let _ = sock.write_all(head).await;
+            for c in rest.chunks(64 << 10) {
+                if sock.write_all(c).await.is_err() {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        format!("http://{addr}/recent.csv")
+    }
+
+    async fn get(url: &str) -> reqwest::Response {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        feed_client(Duration::from_millis(200)).unwrap().get(url).send().await.unwrap()
+    }
+
+    /// The server sends the headers and then goes quiet: the body read times out, which reqwest
+    /// reports as "error decoding response body". The feed error must say it timed out.
+    #[tokio::test]
+    async fn a_stalled_body_is_reported_as_a_time_out() {
+        let url = feed_server(b"HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\n# partial", vec![]).await;
+        let e = read_capped(get(&url).await, MAX_FEED_BYTES).await.unwrap_err();
+        assert!(e.to_string().starts_with("The download timed out: the server sent nothing for 60 s or took longer than 10 minutes"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_feed_over_the_size_limit_is_refused() {
+        // Announced too large
+        let url = feed_server(b"HTTP/1.1 200 OK\r\ncontent-length: 3145728\r\n\r\n", vec![]).await;
+        let e = read_capped(get(&url).await, 2 << 20).await.unwrap_err();
+        assert_eq!(e.to_string(), "The feed is larger than 2 MiB, so it was not loaded.");
+        // Not announced, and passes the limit while it is read
+        let url = feed_server(b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n", vec![b'x'; 3 << 20]).await;
+        let e = read_capped(get(&url).await, 2 << 20).await.unwrap_err();
+        assert_eq!(e.to_string(), "The feed is larger than 2 MiB, so it was not loaded.");
+        // Within the limit
+        let url = feed_server(b"HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\n1.2.3.4\r\n", vec![]).await;
+        assert_eq!(read_capped(get(&url).await, 2 << 20).await.unwrap(), "1.2.3.4\r\n");
+    }
     #[test]
     fn feeds() {
         let e = parse_onionoo(r#"{"relays":[{"or_addresses":["1.2.3.4:9001","[2001:db8::1]:443"]}]}"#);

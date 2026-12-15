@@ -1,0 +1,102 @@
+{{- $f := .Values.frontend }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "mikronet.componentName" (dict "root" . "component" "frontend") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mikronet.labels" (dict "root" . "component" "frontend") | nindent 4 }}
+spec:
+  replicas: {{ $f.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "mikronet.selectorLabels" (dict "root" . "component" "frontend") | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        # The config is mounted with subPath, which doesn't follow ConfigMap changes: restart instead
+        checksum/config: {{ include (print $.Template.BasePath "/frontend-configmap.yaml") . | sha256sum }}
+        {{- with $f.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "mikronet.labels" (dict "root" . "component" "frontend") | nindent 8 }}
+        {{- with $f.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "mikronet.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $f.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $f.podSecurityContext | nindent 8 }}
+      containers:
+        - name: frontend
+          image: {{ include "mikronet.image" (dict "root" . "image" $f.image) }}
+          {{- include "mikronet.pullPolicy" $f.image | nindent 10 }}
+          {{- with $f.extraEnv }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 80
+              protocol: TCP
+          {{- with $f.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $f.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- toYaml $f.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml $f.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nginx/api-proxy.conf
+              subPath: api-proxy.conf
+              readOnly: true
+            # nginx writes its pid file and temporary request bodies here
+            - name: run
+              mountPath: /run
+            - name: cache
+              mountPath: /var/cache/nginx
+            {{- with $f.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "mikronet.componentName" (dict "root" . "component" "frontend") }}
+        - name: run
+          emptyDir: {}
+        - name: cache
+          emptyDir: {}
+        {{- with $f.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $f.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $f.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $f.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $f.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

@@ -1,0 +1,155 @@
+{{- if .Values.timescaledb.enabled }}
+{{- $t := .Values.timescaledb }}
+{{- $name := include "mikronet.componentName" (dict "root" . "component" "timescaledb") }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mikronet.labels" (dict "root" . "component" "timescaledb") | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}-headless
+  # The volume outlives the release: deleting a database must be a decision of its own
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      {{- include "mikronet.selectorLabels" (dict "root" . "component" "timescaledb") | nindent 6 }}
+  template:
+    metadata:
+      {{- with $t.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "mikronet.labels" (dict "root" . "component" "timescaledb") | nindent 8 }}
+        {{- with $t.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "mikronet.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $t.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        {{- toYaml $t.podSecurityContext | nindent 8 }}
+      # Time for a clean shutdown (checkpoint) instead of crash recovery on the next start
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: timescaledb
+          image: {{ include "mikronet.image" (dict "root" . "image" $t.image) }}
+          {{- include "mikronet.pullPolicy" $t.image | nindent 10 }}
+          {{- with $t.config }}
+          args:
+            {{- range $k, $v := . }}
+            - -c
+            - {{ printf "%s=%v" $k $v | quote }}
+            {{- end }}
+          {{- end }}
+          env:
+            - name: POSTGRES_DB
+              value: {{ $t.auth.database | quote }}
+            - name: POSTGRES_USER
+              value: {{ $t.auth.username | quote }}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "mikronet.db.secretName" . }}
+                  key: {{ include "mikronet.db.secretKey" . }}
+            {{- with $t.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: postgres
+              containerPort: 5432
+              protocol: TCP
+          # Over TCP: during first-time initialisation the server listens on its Unix socket only
+          startupProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -q -h 127.0.0.1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 120
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -q -h 127.0.0.1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -q -h 127.0.0.1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          securityContext:
+            {{- toYaml $t.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml $t.resources | nindent 12 }}
+          volumeMounts:
+            # PGDATA is /var/lib/postgresql/18/docker in the pg18 images
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ $t.shmSize }}
+        {{- if not $t.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+        {{- else if $t.persistence.existingClaim }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $t.persistence.existingClaim }}
+        {{- end }}
+      {{- with $t.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $t.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $t.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if and $t.persistence.enabled (not $t.persistence.existingClaim) }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "mikronet.selectorLabels" (dict "root" . "component" "timescaledb") | nindent 10 }}
+        {{- with $t.persistence.annotations }}
+        annotations:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+      spec:
+        accessModes:
+          {{- toYaml $t.persistence.accessModes | nindent 10 }}
+        {{- with $t.persistence.storageClass }}
+        storageClassName: {{ if eq . "-" }}""{{ else }}{{ . | quote }}{{ end }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $t.persistence.size }}
+  {{- end }}
+{{- end }}

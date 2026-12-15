@@ -8,7 +8,8 @@ Product scope, architecture and domain rules are in
 
 A UniFi-Network-style dashboard for MikroTik equipment: Rust backend (`backend-rs/`, axum + sqlx),
 TimescaleDB, React 19 + TypeScript frontend (`frontend/`, Vite), Playwright e2e suite (`e2e/`),
-GitLab CI (`.gitlab-ci.yml`). The work happens on `main`.
+Helm chart (`charts/mikronet/`), GitHub Actions CI (`.github/workflows/`). `main` is the default
+branch; changes reach it through pull requests (see [Branches and pull requests](#branches-and-pull-requests)).
 
 ## Commands — everything runs in Docker
 
@@ -22,6 +23,7 @@ Builds and tests never use a local Rust or Node toolchain. Never run `cargo`, `n
 | Frontend lint + type-check             | `frontend/check.sh` (`lint`, `types`, `build`, `audit`) |
 | End-to-end tests                       | `e2e/run.sh [playwright args]` — one run at a time |
 | Demo recording (after API response changes) | `e2e/demo/record.sh` (see `docs/demo.md`)  |
+| Helm chart lint / install test (k3s)   | `charts/helm.sh lint` / `charts/helm.sh install` |
 | Dependency + secret scans              | `scripts/security-scan.sh` (`deps`, `secrets`, `history`) |
 
 ## Hard rules
@@ -61,10 +63,33 @@ own checks (developer: clippy + frontend lint/tsc; security: `scripts/security-s
   extractors · `data/` embedded JSON (signatures, IDS rules, OpenAPI) · `tests/api/` API tests.
 - `frontend/src/pages/` routes · `components/` · `hooks/` · `api/` client (`client.ts`, `http.ts`, DTO types per area in `types/`) · `utils.ts` formatters ·
   `index.css` design tokens.
+- `charts/mikronet/` Helm chart; its README documents every value. A new backend setting or volume
+  belongs in the chart too.
 - `e2e/tests/` specs (`mobile-*.spec.ts` for the mobile project, `destructive.spec.ts` last) ·
   `fixtures.ts` roles and auth.
+
+## Branches and pull requests
+
+Every feature or fix is made on its own branch, never committed directly on `main`:
+
+- Branch from an up-to-date `main` before the first edit: `git switch main && git pull && git switch -c <prefix>/<short-kebab-name>`.
+- Prefix: `feature/` for new functionality, `bugfix/` for fixes (e.g. `feature/latency-p95`,
+  `bugfix/threat-intel-timeout`). Other work (docs, CI, dependencies) uses `chore/`.
+- One topic per branch. If the working tree already has unrelated changes, ask before moving them.
+- When the user asks to commit/push, push the branch and open a pull request against `main` with the
+  GitHub CLI:
+
+  ```sh
+  git push -u origin feature/latency-p95
+  gh pr create --base main --title "feat: latency p95 and median" --body "<what changed, why, how it was tested>"
+  ```
+
+  The PR title uses the same conventional prefix as the commits. The body says what changed and
+  why, how it was tested, and that the four reviewers approved it.
+- Later fixes for the same PR are new commits on the same branch (no force-push).
+- Never merge the PR yourself; the user merges it.
 
 ## Commits
 
 Small, focused commits with conventional prefixes (`feat:`, `fix:`, `chore:` …), as in `git log`.
-Commit and push only when asked.
+Commit and push only when asked, and only on the feature/bugfix branch.

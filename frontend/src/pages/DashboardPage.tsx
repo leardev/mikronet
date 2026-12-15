@@ -10,7 +10,7 @@ import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { TargetIcon, targetColor } from '../components/TargetIcons';
 import { FirmwareCard } from '../components/FirmwareCard';
-import { LineChart, Line, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
+import { LineChart, ComposedChart, Area, Line, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { useLiveWindow } from '../hooks/useLive';
 import { TimeRangeSelector, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
 import { Link, useNavigate } from 'react-router';
@@ -175,20 +175,18 @@ function LatencyCard({ target, hours, compact, markers }: { target: DashboardLat
   // One poll plus one ~5.5 s measurement interval behind now
   const [windowStart, windowEnd] = useLiveWindow(hours * 3_600_000, pollIntervalFor(hours) + 6_000);
 
+  // Each point is a time slot: the line is its average, the faint band reaches up to its highest ping
   const chartData = useMemo(() =>
     data?.measurements.map((m) => ({
       t: Date.parse(m.timestamp),
-      ms: m.latencyMs ?? 0,
+      // A slot where every ping timed out has no latency: the line breaks there instead of dropping to 0
+      ms: m.latencyMs,
+      peak: m.latencyMs === null ? null : [m.latencyMs, m.maxLatencyMs ?? m.latencyMs],
     })) ?? []
     , [data]);
 
-  // Typical and worst-case latency over the range, from answered pings only
-  const spread = useMemo(() => {
-    const values = (data?.measurements ?? []).map(m => m.latencyMs).filter((v): v is number => v !== null).sort((a, b) => a - b);
-    if (values.length < 3) return null;
-    const at = (q: number) => values[Math.min(values.length - 1, Math.floor(q * values.length))];
-    return { median: at(0.5), p95: at(0.95) };
-  }, [data]);
+  // Typical and worst-case latency over the range, from every answered ping
+  const spread = data && data.medianMs !== null && data.p95Ms !== null ? { median: data.medianMs, p95: data.p95Ms } : null;
 
   if (compact) {
     return (
@@ -239,9 +237,9 @@ function LatencyCard({ target, hours, compact, markers }: { target: DashboardLat
         </div>
       )}
       {chartData.length > 2 && (
-        <div className={styles.latencyChart}>
+        <div className={styles.latencyChart} title="Line: average latency. Shaded: highest ping in each time slot.">
           <ResponsiveContainer width="100%" height={80}>
-            <LineChart data={chartData} margin={{ left: 4, right: 4, top: 4, bottom: 4 }}>
+            <ComposedChart data={chartData} margin={{ left: 4, right: 4, top: 4, bottom: 4 }}>
               <CartesianGrid horizontal={true} vertical={false} stroke="var(--chart-grid)" strokeDasharray="3 3" />
               <XAxis dataKey="t" type="number" scale="time" domain={[windowStart, windowEnd]} allowDataOverflow hide />
               <YAxis
@@ -260,12 +258,16 @@ function LatencyCard({ target, hours, compact, markers }: { target: DashboardLat
                 contentStyle={{ background: 'var(--chart-tooltip-bg)', border: '1px solid var(--chart-tooltip-border)', borderRadius: 6, fontSize: 12, color: 'var(--chart-tooltip-text)', padding: '4px 8px' }}
                 labelFormatter={(t) => formatClock(Number(t))}
                 labelStyle={{ color: 'var(--chart-axis-tick)', fontSize: 10 }}
-                formatter={(value) => [`${Number(value).toFixed(1)} ms`, 'Latency']}
+                formatter={(value, name) => name === 'peak'
+                  ? [`${Number((value as number[])[1]).toFixed(1)} ms`, 'Highest']
+                  : [`${Number(value).toFixed(1)} ms`, 'Average']}
+                itemSorter={(item) => (item.dataKey === 'ms' ? 0 : 1)}
                 isAnimationActive={false}
               />
               {markers}
+              <Area type="monotone" dataKey="peak" stroke="none" fill={color} fillOpacity={0.18} activeDot={false} isAnimationActive={false} />
               <Line type="monotone" dataKey="ms" stroke={color} strokeWidth={1.5} dot={false} activeDot={{ r: 3, fill: color }} isAnimationActive={false} />
-            </LineChart>
+            </ComposedChart>
           </ResponsiveContainer>
         </div>
       )}

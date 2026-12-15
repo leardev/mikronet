@@ -11098,8 +11098,17 @@
             ],
             "format": "double"
           },
+          "maxLatencyMs": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double",
+            "description": "Highest answered ping in the time slot; latencyMs is the slot's average."
+          },
           "isTimeout": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether any ping in the time slot timed out."
           }
         }
       },
@@ -11113,8 +11122,25 @@
           "host": {
             "$ref": "#/components/schemas/MonitoredHostDto"
           },
+          "medianMs": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double",
+            "description": "Median of the answered pings in the range; null with fewer than 3."
+          },
+          "p95Ms": {
+            "type": [
+              "null",
+              "number"
+            ],
+            "format": "double",
+            "description": "95th percentile of the answered pings in the range; null with fewer than 3."
+          },
           "measurements": {
             "type": "array",
+            "description": "About 200 time slots over the range, oldest first.",
             "items": {
               "$ref": "#/components/schemas/LatencyDataPointDto"
             }

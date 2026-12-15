@@ -1,0 +1,39 @@
+{{- if .Values.timescaledb.enabled }}
+{{- $name := include "mikronet.componentName" (dict "root" . "component" "timescaledb") }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mikronet.labels" (dict "root" . "component" "timescaledb") | nindent 4 }}
+spec:
+  type: ClusterIP
+  ipFamilyPolicy: PreferDualStack
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+      protocol: TCP
+  selector:
+    {{- include "mikronet.selectorLabels" (dict "root" . "component" "timescaledb") | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-headless
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mikronet.labels" (dict "root" . "component" "timescaledb") | nindent 4 }}
+spec:
+  clusterIP: None
+  ipFamilyPolicy: PreferDualStack
+  publishNotReadyAddresses: true
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+      protocol: TCP
+  selector:
+    {{- include "mikronet.selectorLabels" (dict "root" . "component" "timescaledb") | nindent 4 }}
+{{- end }}

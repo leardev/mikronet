@@ -13,6 +13,7 @@
 [![React](https://img.shields.io/badge/frontend-React%2019%20·%20TypeScript-61DAFB?logo=react&logoColor=white)](frontend)
 [![TimescaleDB](https://img.shields.io/badge/database-TimescaleDB%20·%20PG%2018-FDB515?logo=postgresql&logoColor=white)](https://www.timescale.com/)
 [![Docker](https://img.shields.io/badge/deploy-Docker%20Compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
+[![Helm](https://img.shields.io/badge/deploy-Helm%20chart-0F1689?logo=helm&logoColor=white)](charts/mikronet)
 [![RouterOS](https://img.shields.io/badge/RouterOS%20·%20SwOS-supported-293239?logo=mikrotik&logoColor=white)](#supported-devices)
 [![IPv4 + IPv6](https://img.shields.io/badge/IPv4%20%2B%20IPv6-dual%20stack-success)](#features)
 
@@ -85,10 +86,20 @@ your devices is enough for monitoring.
 
 ## Quick start
 
-Requirements: Docker with Docker Compose.
+Requirements: Docker with Docker Compose, or a Kubernetes cluster with Helm.
 
 The fastest way runs the prebuilt images: copy the compose file or the `docker run` commands from
-[docs/installation.md](docs/installation.md#quick-start). To build from source instead:
+[docs/installation.md](docs/installation.md#quick-start).
+
+On Kubernetes, install the [Helm chart](charts/mikronet/README.md) (`<version>` is a release
+without the `v`, such as `1.0.8`):
+
+```bash
+helm install mikronet oci://ghcr.io/leardev/mikronet/charts/mikronet --version <version> \
+  --namespace mikronet --create-namespace
+```
+
+Or build from source with Docker Compose:
 
 ### 1. Clone and configure
 
@@ -144,6 +155,7 @@ writes the RouterOS commands that create one. Metrics start arriving within seco
 The [documentation](docs/README.md) explains setup and every feature that needs configuring:
 
 - [Installation](docs/installation.md): environment variables, ports, volumes, HTTPS, upgrades
+- [Helm chart](charts/mikronet/README.md): Kubernetes install, ingress, your own PostgreSQL, moving over from Docker Compose
 - [Devices](docs/devices.md): the read-only RouterOS user, API-SSL and certificate pinning, SwitchOS, TP-Link
 - [Authentication](docs/authentication.md): users with passwords and passkeys, OIDC sign-in, API keys, admin and viewer roles
 - [DNS insights](docs/dns-syslog.md): sending the router's DNS queries over syslog
@@ -199,10 +211,12 @@ e2e/run.sh
 e2e/run.sh tests/mobile-responsive.spec.ts --project=mobile
 ```
 
-Frontend checks and security scans:
+Frontend checks, the Helm chart and security scans:
 
 ```bash
 frontend/check.sh              # ESLint + TypeScript (also: lint, types, build, audit)
+charts/helm.sh lint            # helm lint + schema validation of the rendered chart
+charts/helm.sh install         # install, upgrade and `helm test` in a throwaway k3s cluster
 scripts/security-scan.sh       # OSV scan of all lockfiles + gitleaks on pending changes
 ```
 

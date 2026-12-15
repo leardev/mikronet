@@ -1,0 +1,44 @@
+# `helm test <release>`: the web UI answers, and its /api/ proxy reaches the backend
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "mikronet.componentName" (dict "root" . "component" "test") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mikronet.labels" (dict "root" . "component" "test") | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: test
+      # The backend image brings curl, so the test needs no image of its own
+      image: {{ include "mikronet.image" (dict "root" . "image" .Values.backend.image) }}
+      {{- include "mikronet.pullPolicy" .Values.backend.image | nindent 6 }}
+      command:
+        - sh
+        - -ec
+        - |
+          url=http://{{ include "mikronet.componentName" (dict "root" . "component" "frontend") }}:{{ .Values.frontend.service.port }}
+          # Retries: a network policy controller may let a new pod through only after a moment
+          curl -fsS --connect-timeout 5 --retry 15 --retry-connrefused --retry-delay 2 -o /dev/null "$url/"
+          curl -fsS --connect-timeout 5 --retry 5 --retry-connrefused --retry-delay 2 "$url/api/v1/auth/status"
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      resources:
+        limits:
+          memory: 32Mi

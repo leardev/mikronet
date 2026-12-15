@@ -77,7 +77,7 @@ critical.
 - New dependencies: maintained, widely used, no install scripts doing network calls; lockfiles updated.
 - Docker images pinned to a version tag (Renovate updates them); containers don't gain privileges,
   host networking or the Docker socket; the e2e backend stays on the `internal` network.
-- CI changes don't print or widen access to `CI_JOB_TOKEN`, `RENOVATE_TOKEN` (GitLab), the Renovate GitHub App private key or its token, or registry credentials.
+- CI changes don't print or widen access to `GITHUB_TOKEN` (keep workflow `permissions:` minimal), the Renovate GitHub App private key or its token, or registry credentials.
 
 ## Scans
 
