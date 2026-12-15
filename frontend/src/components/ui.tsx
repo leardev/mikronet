@@ -100,17 +100,18 @@ export function SourceBadge({ source }: { source: string }) {
 }
 
 /** `fill` takes the free height of a flex column page; the body is then a flex column too. */
-export function Card({ title, actions, fill, scroll, className, children }: {
+export function Card({ title, actions, fill, scroll, className, testId, children }: {
   title?: ReactNode;
   actions?: ReactNode;
   fill?: boolean;
   /** In a height-bounded card, keep the header in place and scroll only the body */
   scroll?: boolean;
   className?: string;
+  testId?: string;
   children: ReactNode;
 }) {
   return (
-    <div className={[styles.card, fill && styles.cardFill, scroll && styles.cardScroll, className].filter(Boolean).join(' ')}>
+    <div className={[styles.card, fill && styles.cardFill, scroll && styles.cardScroll, className].filter(Boolean).join(' ')} data-testid={testId}>
       {(title || actions) && (
         <div className={styles.cardHeader}>
           <span>{title}</span>

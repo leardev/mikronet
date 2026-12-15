@@ -259,6 +259,10 @@ body.col-resizing * {
 
 /* ── Mobile global helpers ─────────────────────────────────────────────── */
 @media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  :root {
+    --page-padding: 16px;
+  }
+
   /* Prevent horizontal overflow on mobile */
   html, body {
     overflow-x: hidden;

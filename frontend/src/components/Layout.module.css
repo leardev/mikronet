@@ -475,9 +475,9 @@ button.navItem {
   }
 
   .content {
-    padding: 16px;
-    padding-left: max(16px, env(safe-area-inset-left, 0px));
-    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding: var(--page-padding);
+    padding-left: max(var(--page-padding), env(safe-area-inset-left, 0px));
+    padding-right: max(var(--page-padding), env(safe-area-inset-right, 0px));
     /* The bottom bar takes the safe area */
     padding-bottom: 24px;
   }

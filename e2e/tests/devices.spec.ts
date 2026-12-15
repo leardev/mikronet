@@ -155,7 +155,7 @@ test.describe('ports', () => {
     await tableRows(page).filter({ hasText: 'ether7' }).first().click();
     await expectStickyDetailPanel(page);
     await page.setViewportSize({ width: 900, height: 560 });
-    const panel = page.locator('main [class*="_stickyPanel_"]');
+    const panel = page.getByTestId('detail-panel');
     await expect(panel).toHaveCSS('position', 'static');
     await expect(panel).toHaveCSS('max-height', 'none');
   });

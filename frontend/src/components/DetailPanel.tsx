@@ -33,7 +33,7 @@ export function DetailPanel({ title, sheetTitle, expanded, onToggleExpand, onClo
     return <FullScreenSheet title={sheetTitle ?? title} onClose={onClose}>{children}</FullScreenSheet>;
   }
   return (
-    <Card className={styles.stickyPanel} scroll title={title} actions={
+    <Card className={styles.stickyPanel} testId="detail-panel" scroll title={title} actions={
       <div className={styles.panelActions}>
         <button
           className={styles.expandBtn}

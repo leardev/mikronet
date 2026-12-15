@@ -226,15 +226,15 @@ export async function expectFitsViewport(page: Page, locator: Locator, label: st
 
 /**
  * Asserts the open desktop detail panel (DetailPanel) after scrolling the page to the end of the
- * list beside it and the panel's body to its end: the panel is stuck `--sticky-top` below the top bar, ends inside the window, and only
- * its body scrolled, so the header with Close stays in view. Call with a window short enough for the
- * panel's content to overflow.
+ * list beside it and the panel's body to its end: the panel is stuck `--sticky-top` below the top
+ * bar, ends inside the window, and only its body scrolled, so the header with Close stays in view.
+ * Call with a window short enough for the panel's content to overflow.
  */
 export async function expectStickyDetailPanel(page: Page): Promise<void> {
   const close = page.getByRole('button', { name: 'Close', exact: true });
   await expect(close).toBeVisible();
   const box = await page.locator('main').evaluate(main => {
-    const panel = main.querySelector('[class*="_stickyPanel_"]')!;
+    const panel = main.querySelector('[data-testid="detail-panel"]')!;
     // Scroll until the end of the list row is in view: the panel sticks only inside its row
     const row = panel.parentElement!.getBoundingClientRect();
     const pad = parseFloat(getComputedStyle(main).paddingBottom);

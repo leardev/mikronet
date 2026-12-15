@@ -23,7 +23,7 @@ test('the detail panel sticks beside the list, and shows in full below it on nar
   await navigateTo(page, '/problems');
   const unreadable = page.getByRole('list', { name: 'Problems' }).getByRole('button', { name: /Office Switch cannot be read/ });
   await unreadable.click({ timeout: 30_000 });
-  const panel = page.locator('main [class*="_stickyPanel_"]');
+  const panel = page.getByTestId('detail-panel');
   await expect(panel).toHaveCSS('position', 'sticky');
   await page.setViewportSize({ width: 900, height: 560 });
   await expect(panel).toHaveCSS('position', 'static');
