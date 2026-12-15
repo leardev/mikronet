@@ -1,9 +1,13 @@
 // Records the demo build's API responses; started by record.sh. The format is described in
 // frontend/src/demo/index.ts, which plays them back.
 import { writeFile } from 'node:fs/promises';
+// The frontend's own rules for which site an icon is looked up for
+import { asnToFaviconDomain, extractRootDomain } from '/utils.ts';
 
 const MAIN = 'http://backend:8080';
 const JOBS = 'http://backend-jobs:8080';
+/** Can reach the icon services, and has a database of its own without the demo devices */
+const ICONS = 'http://backend-icons:8080';
 // /config-changes, /incidents and /ids/summary only take whole hours
 const HOURS = [10 / 60, 1, 3, 6, 24, 168];
 /** The seeded live connections change every 5 s */
@@ -122,7 +126,8 @@ responses['/auth/status'] = { at: 0, body: bodies.push({ authEnabled: false, aut
 responses['/settings/geoip'] = { at: Date.now(), body: bodies.push({ tokenSource: 'settings', databaseLoaded: true, databaseUpdatedAt: inHours(-48), downloadError: null }) - 1 };
 
 // ── Devices ──
-await each(await record('/devices'), async d => {
+// UniFi devices have no page of their own
+await each((await record('/devices')).filter(d => d.source !== 'UniFi'), async d => {
   const base = `/devices/${d.id}`;
   await each(['', '/issues', '/health', '/ports', '/vpn', '/routing', '/queues', '/config', '/tls', '/events?area=hardware'], p => record(base + p));
   // Asks the device itself, which the demo data doesn't have
@@ -218,6 +223,46 @@ await each(bodies[frames['/connections/active'][0]], c => record(`/traffic/class
 const { entries } = await (await call('GET', '/logs')).json();
 const logs = entries.map(({ topics, message }) => ({ topics, message }));
 
+// ── Icons of the apps, sites, networks and vendors in all of the above ──
+const RESOLVED = new Set(['application', 'applications', 'topApplications', 'app', 'seriesNames', 'macVendor', 'vendor']);
+const SITES = new Set(['domain', 'peerDomain', 'cnameTarget', 'asDomain', 'host', 'hostname']);
+const NETWORKS = new Set(['asn', 'asName']);
+// Not an address, and not a single-label local name
+const SITE = /^(?=.*[a-z])[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+const iconPaths = new Set();
+const site = name => {
+  if (!SITE.test(name)) return;
+  for (const d of [name, extractRootDomain(name)]) iconPaths.add(`/icons/${encodeURIComponent(d)}`);
+};
+const findIcons = (value, key) => {
+  if (Array.isArray(value)) value.forEach(v => findIcons(v, key));
+  else if (value && typeof value === 'object') Object.entries(value).forEach(([k, v]) => findIcons(v, k));
+  else if (typeof value !== 'string' || !value) return;
+  // "@vpnApplications" and the like are groups in the IDS rules
+  else if (RESOLVED.has(key) && !value.startsWith('@')) iconPaths.add(`/icons/resolve/${encodeURIComponent(value).replace(/%2F/gi, '/')}`);
+  else if (SITES.has(key)) site(value);
+  else if (NETWORKS.has(key)) site(asnToFaviconDomain(value) ?? '');
+};
+bodies.forEach(b => findIcons(b));
+let icons = 0;
+const queue = [...iconPaths];
+// The backend fetches a few icons at a time anyway
+await Promise.all(Array.from({ length: 4 }, async () => {
+  for (let path; (path = queue.shift());) {
+    const res = await fetch(`${ICONS}/api/v1${path}`);
+    // No icon: the demo answers 404 as well
+    if (res.status === 404) continue;
+    if (!res.ok) throw new Error(`GET ${path}: HTTP ${res.status}`);
+    // The demo serves it from its own origin: only ever an image
+    const type = res.headers.get('Content-Type') ?? '';
+    if (!type.startsWith('image/')) throw new Error(`GET ${path}: ${type || 'no type'}, not an image`);
+    const data = Buffer.from(await res.arrayBuffer()).toString('base64');
+    responses[path] = { at: 0, body: store(data, data), type, base64: true };
+    icons++;
+  }
+}));
+if (icons === 0) throw new Error('No icons found: backend-icons needs access to the internet');
+
 // One body and one response per line keeps a new recording's diff readable
 const lines = (open, items, close) => `${open}\n${items.join(',\n')}\n${close}`;
 const out = `{
@@ -228,4 +273,4 @@ const out = `{
 }
 `;
 await writeFile(process.argv[2], out);
-console.log(`${Object.keys(responses).length} responses, ${bodies.length} bodies, ${(out.length / 1e6).toFixed(1)} MB`);
+console.log(`${Object.keys(responses).length} responses (${icons} of ${iconPaths.size} icons), ${bodies.length} bodies, ${(out.length / 1e6).toFixed(1)} MB`);

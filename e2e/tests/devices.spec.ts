@@ -1,8 +1,13 @@
+import type { Page } from '@playwright/test';
 import { test, expect, deviceId, navigateTo, openDevice, tableRows, expectSortableColumns, exerciseTimeRange } from './fixtures';
 
 // Device list and device pages, against the seeded demo devices (see backend demo_insights.rs):
 // Main Router (7 issues, TLS pinned), Core Switch (2 issues, unencrypted), Office Switch (certificate
-// changed, last data 2 h old), Lab CHR (CA mode, no sensors) and Desk SwOS (SwitchOS).
+// changed, last data 2 h old), Lab CHR (CA mode, no sensors) and Desk SwOS (SwitchOS), and the
+// access points and switch of the seeded UniFi console.
+
+/** The device list, not the tables of the UniFi console below it */
+const deviceRows = (page: Page) => page.getByRole('table', { name: 'Devices', exact: true }).locator('tbody tr');
 
 test.describe('devices list', () => {
   test('nav and page title', async ({ page }) => {
@@ -14,7 +19,7 @@ test.describe('devices list', () => {
 
   test('issues and connection per device', async ({ page }) => {
     await navigateTo(page, '/devices');
-    const row = (name: string) => tableRows(page).filter({ hasText: name });
+    const row = (name: string) => deviceRows(page).filter({ hasText: name });
     await expect(row('Core Switch')).toContainText('Critical');
     await expect(row('Core Switch')).toContainText('Unencrypted');
     await expect(row('Main Router')).toContainText('Critical');
@@ -26,32 +31,33 @@ test.describe('devices list', () => {
     await expect(row('Desk SwOS')).toContainText('N/A');
     await expect(row('Desk SwOS')).toContainText('HTTP only');
     // Default sort: critical first
-    await expect(tableRows(page).first()).toContainText('Critical');
-    await expectSortableColumns(page.locator('main table'), ['Status', 'Name', 'Issues', 'Connection', 'IP', 'Model', 'Firmware', 'CPU', 'Uptime']);
+    await expect(deviceRows(page).first()).toContainText('Critical');
+    await expectSortableColumns(page.getByRole('table', { name: 'Devices', exact: true }), ['Status', 'Name', 'Issues', 'Connection', 'IP', 'Model', 'Firmware', 'CPU', 'Uptime']);
   });
 
   test('chips and search filter, the filter is kept in the URL', async ({ page }) => {
     await navigateTo(page, '/devices');
     await page.getByRole('button', { name: /^Has issues/ }).click();
     await expect(page).toHaveURL(/filter=issues/);
-    await expect(tableRows(page)).toHaveCount(2);
+    await expect(deviceRows(page)).toHaveCount(2);
     await page.reload();
-    await expect(tableRows(page)).toHaveCount(2);
+    await expect(deviceRows(page)).toHaveCount(2);
     await page.getByRole('button', { name: /^Unencrypted/ }).click();
-    await expect(tableRows(page)).toHaveCount(2);
-    await expect(tableRows(page).filter({ hasText: 'Office Switch' })).toHaveCount(1);
+    await expect(deviceRows(page)).toHaveCount(2);
+    await expect(deviceRows(page).filter({ hasText: 'Office Switch' })).toHaveCount(1);
     await page.getByRole('button', { name: /^All/ }).click();
     await page.getByRole('searchbox', { name: 'Search devices' }).fill('CHR');
-    await expect(tableRows(page)).toHaveCount(1);
+    await expect(deviceRows(page)).toHaveCount(1);
     await page.getByRole('searchbox', { name: 'Search devices' }).fill('nothing-like-this');
     await expect(page.locator('main')).toContainText('No devices match');
     await page.getByRole('button', { name: 'Show all' }).click();
-    await expect(tableRows(page)).toHaveCount(5);
+    // With the four of the UniFi console
+    await expect(deviceRows(page)).toHaveCount(9);
   });
 
   test('the name opens the device page', async ({ page }) => {
     await navigateTo(page, '/devices');
-    await tableRows(page).filter({ hasText: 'Lab CHR' }).getByRole('link', { name: 'Lab CHR' }).click();
+    await deviceRows(page).filter({ hasText: 'Lab CHR' }).getByRole('link', { name: 'Lab CHR' }).click();
     await expect(page.locator('main h1')).toHaveText('Lab CHR');
     // Top bar keeps the section; the browser tab starts with the device
     await expect(page.locator('header')).toContainText('Devices');

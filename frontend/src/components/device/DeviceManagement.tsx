@@ -880,7 +880,7 @@ function UnifiClientsSubTable() {
 
   return (
     <div className={styles.tableWrap}>
-      <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
+      <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }} aria-label="UniFi clients">
         <colgroup>
           {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
         </colgroup>
@@ -921,7 +921,7 @@ function UnifiNetworksSubTable() {
 
   return (
     <div className={styles.tableWrap}>
-      <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
+      <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }} aria-label="UniFi networks">
         <colgroup>
           {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
         </colgroup>
@@ -979,7 +979,7 @@ function UnifiWifiSubTable() {
 
   return (
     <div className={styles.tableWrap}>
-      <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }}>
+      <table className={styles.table} style={{ width: colWidths.reduce((a, b) => a + b, 0), minWidth: '100%' }} aria-label="UniFi WiFi">
         <colgroup>
           {colWidths.map((w, i) => <col key={i} style={{ width: w }} />)}
         </colgroup>
