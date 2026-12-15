@@ -74,3 +74,21 @@ test('application detail: tabs, more links, expand and close', async ({ page }) 
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.getByRole('tab', { name: /^Destinations/ })).toHaveCount(0);
 });
+
+test('application detail: local destinations get no GeoIP hint', async ({ page }) => {
+  const destination = { domain: null, asn: null, countryCode: null, port: 554, protocol: 'tcp', txBytes: 10, rxBytes: 90, totalBytes: 100 };
+  let ips = ['192.168.188.52', 'fd00::5'];
+  await page.route('**/api/v1/traffic/applications/destinations/**', (route) => route.fulfill({ json: ips.map(ip => ({ ...destination, ip })) }));
+  const panel = page.locator('main');
+  await tableRows(page).first().click();
+  await expect(panel.getByText('All destinations are local addresses, which have no network or location data.')).toHaveCount(2);
+  await expect(panel).not.toContainText("GeoIP database isn't loaded");
+
+  // One public address without data means the GeoIP database is missing
+  ips = ['192.168.188.52', '2001:db8::1'];
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await tableRows(page).nth(1).click();
+  await expect(panel).toContainText("No ASN data — the GeoIP database isn't loaded.");
+  await expect(panel).toContainText("No geo data — the GeoIP database isn't loaded.");
+  await expect(panel).not.toContainText('All destinations are local addresses');
+});

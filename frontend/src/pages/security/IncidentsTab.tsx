@@ -35,6 +35,8 @@ function connectionsLink(i: IdsIncidentDto): string {
   if (i.clientKey) params.set('client', i.clientKey);
   if (i.port !== null) params.set('dstPort', String(i.port));
   if (i.peerIp) params.set('destination', i.peerIp);
+  // The flows behind an incident are usually idle or closed by now
+  params.set('hideIdle', '0');
   return `/connections?${params.toString()}`;
 }
 

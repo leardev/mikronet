@@ -181,7 +181,7 @@ export function CommandPalette({ pages, isAdmin, onSignOut, onClose }: {
       const add = (to: string, label: string, path: string, params: Record<string, string>) => {
         if (can(to)) investigate.push({ key: `investigate:${to}`, group: 'Investigate', label, detail: q, icon: icon(path), go: `${to}?${new URLSearchParams(params)}` });
       };
-      add('/connections', 'Live connections', mdiSwapHorizontal, client ? { client: client.macAddress.toUpperCase() } : { destination: q });
+      add('/connections', 'Live connections', mdiSwapHorizontal, { ...(client ? { client: client.macAddress.toUpperCase() } : { destination: q }), hideIdle: '0' });
       add('/traffic', 'Traffic history', mdiSwapVertical, { q });
       add('/security', 'Security findings', mdiShieldAlertOutline, { q });
       if (client) add('/dns', 'DNS queries', mdiDns, { client: addressesOf(client).join(',') });

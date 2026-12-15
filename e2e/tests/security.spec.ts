@@ -76,6 +76,7 @@ test('incident detail: evidence, expand, acknowledge and close', async ({ page }
   await expect(page.locator('main')).toContainText('Evidence');
   await page.getByRole('button', { name: 'Expand panel' }).click();
   await page.getByRole('button', { name: 'Collapse panel' }).click();
+  // The flows behind an incident are usually idle or closed, so the link shows those too
   const ack = page.getByRole('button', { name: 'Acknowledge', exact: true });
   // The cards and the sidebar badge are refetched right away
   const summary = page.waitForResponse((r) => r.url().includes('/api/v1/ids/summary') && r.request().method() === 'GET');
@@ -85,6 +86,13 @@ test('incident detail: evidence, expand, acknowledge and close', async ({ page }
   await expect(page.locator('main')).toContainText(/Acknowledged.*by/);
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.getByText('Evidence', { exact: true })).toHaveCount(0);
+});
+
+test('the flows link of an incident shows idle and closed flows too', async ({ page }) => {
+  // The live demo feed keeps DNS-over-HTTPS incidents open; the link is shown on open connection incidents
+  await navigateTo(page, '/security?status=open&q=DNS%20over%20HTTPS');
+  await tableRows(page).first().click();
+  await expect(page.getByRole('link', { name: 'Show live flows' })).toHaveAttribute('href', /hideIdle=0/);
 });
 
 test('mute from an incident: cancel, then mute and remove it again', async ({ page }) => {

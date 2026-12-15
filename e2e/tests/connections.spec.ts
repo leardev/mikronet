@@ -78,7 +78,11 @@ test('destination and port filters, then Clear filters', async ({ page }) => {
   await expect(page).toHaveURL(/srcPort=40000/);
   await page.getByRole('button', { name: 'Clear filters' }).click();
   await expect(page).not.toHaveURL(/destination=|dstPort=|srcPort=/);
-  await expect.poll(() => rowCount(page)).toBe(total);
+  // Clearing also turns off the default Only transferring, so idle and closed flows show too
+  await expect(page).toHaveURL(/hideIdle=0/);
+  await expect.poll(() => rowCount(page)).toBeGreaterThanOrEqual(total);
+  await moreFilters(page);
+  await expect(page.getByRole('checkbox', { name: 'Only transferring' })).not.toBeChecked();
 });
 
 test('port steppers change the port filter', async ({ page }) => {
@@ -98,8 +102,21 @@ test('keep-closed limit and the only-transferring / only-new / only-flagged swit
     await keepClosed.selectOption({ label: option });
     await expect(keepClosed).toHaveValue(/\d+/);
   }
+  // Only transferring is on by default; turning it off shows idle and closed flows too
+  const transferring = page.getByRole('checkbox', { name: 'Only transferring' });
+  await expect(transferring).toBeChecked();
+  const transferringRows = await rowCount(page);
+  await transferring.click();
+  await expect(transferring).not.toBeChecked();
+  await expect(page).toHaveURL(/hideIdle=0/);
+  await expect.poll(() => rowCount(page)).toBeGreaterThanOrEqual(transferringRows);
+  await transferring.click();
+  await expect(transferring).toBeChecked();
+  await expect(page).not.toHaveURL(/hideIdle=/);
+  await transferring.click();
+  await expect(transferring).not.toBeChecked();
   const total = await rowCount(page);
-  const params: Record<string, RegExp> = { 'Only transferring': /hideIdle=1/, 'Only flagged': /flagged=1/, 'Only new': /new=1/ };
+  const params: Record<string, RegExp> = { 'Only flagged': /flagged=1/, 'Only new': /new=1/ };
   for (const [name, param] of Object.entries(params)) {
     const box = page.getByRole('checkbox', { name });
     await box.click();
