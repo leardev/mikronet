@@ -29,8 +29,12 @@ test('source filter narrows the list', async ({ page }) => {
   const source = page.locator('main select').first();
   await source.selectOption('UniFi');
   await expect(tableRows(page)).toHaveCount(0);
+  // The wireless clients are reported by the router and by UniFi as well
   await source.selectOption('Mikrotik');
-  await expect(tableRows(page)).toHaveCount(12);
+  await expect(tableRows(page)).toHaveCount(6);
+  await source.selectOption('Multiple');
+  await expect(tableRows(page)).toHaveCount(6);
+  await expect(tableRows(page).filter({ hasText: 'iPhone 15 Pro' })).toHaveCount(1);
   await source.selectOption('');
 });
 

@@ -6,6 +6,8 @@
  *   Timestamps are moved by the time passed since then, so the data always looks current.
  * - `frames`: bodies of the live endpoints, one per tick, played in a loop.
  * - `logs`: router log lines, one per tick, also in a loop.
+ *
+ * Icons are images: their bodies are base64, marked with `base64`.
  */
 import { BASE } from '../api/http';
 import type {
@@ -14,7 +16,7 @@ import type {
 } from '../api/types';
 import recordingUrl from './recording.json?url';
 
-interface RecordedResponse { at: number; body: number | null; type?: string; file?: string }
+interface RecordedResponse { at: number; body: number | null; type?: string; file?: string; base64?: boolean }
 interface Recording {
   responses: Record<string, RecordedResponse>;
   frames: Record<string, number[]>;
@@ -213,7 +215,11 @@ function respond(demo: Demo, method: string, url: URL, init?: RequestInit): Resp
   const frames = recording.frames[path];
   const candidates = byPath.get(path);
   if (!frames && !candidates) return refuse(404, "The demo doesn't include this.");
-  const response = frames ? { at: Date.now(), body: frames[currentTick() % frames.length] } : closest(candidates!, params);
+  const response: RecordedResponse = frames ? { at: Date.now(), body: frames[currentTick() % frames.length] } : closest(candidates!, params);
+  if (response.base64) {
+    const bytes = Uint8Array.from(atob(recording.bodies[response.body!] as string), c => c.charCodeAt(0));
+    return new Response(bytes, { headers: { 'Content-Type': response.type! } });
+  }
   const text = bodyText(recording, response);
   if (!text) return new Response(null, { status: 204 });
   if (response.file) return new Response(text, { headers: { 'Content-Type': response.type!, 'Content-Disposition': response.file } });

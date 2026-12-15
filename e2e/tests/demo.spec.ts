@@ -140,3 +140,21 @@ test('exports download', async ({ page }) => {
   await page.getByRole('button', { name: /export/i }).first().click();
   await expectDownload(page, page.getByText(/csv/i).first(), /\.csv$/);
 });
+
+test('apps and sites have their icons', async ({ page }) => {
+  await open(page, '/traffic');
+  // Icons are loaded as blobs, here from the recording
+  const icons = page.locator('main img[src^="blob:"]');
+  await expect(icons.first()).toBeVisible();
+  await expect.poll(() => icons.evaluateAll(imgs => imgs.filter(i => (i as HTMLImageElement).naturalWidth > 0).length)).toBeGreaterThan(3);
+});
+
+test('the UniFi console lists its devices, clients, networks and Wi-Fi', async ({ page }) => {
+  await open(page, '/devices');
+  await expect(page.getByText('https://unifi.home.arpa')).toBeVisible();
+  await expect(tableRows(page).filter({ hasText: 'Hallway AP' })).toHaveCount(1);
+  for (const [tab, row] of [['Clients', 'iphone-15-pro'], ['Networks', 'IoT'], ['WiFi', 'Home-IoT']]) {
+    await page.getByRole('tab', { name: new RegExp(`^${tab}`) }).click();
+    await expect(page.getByRole('cell', { name: row, exact: true })).toBeVisible();
+  }
+});

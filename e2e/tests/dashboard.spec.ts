@@ -44,7 +44,8 @@ test('refresh reloads the dashboard', async ({ page }) => {
 
 test('device tiles show every device, problems first', async ({ page }) => {
   const tiles = page.locator('main [class*="_deviceTile_"]');
-  await expect(tiles).toHaveCount(5);
+  // Five MikroTik devices and the four of the UniFi console
+  await expect(tiles).toHaveCount(9);
   // Office Switch is in error, so it leads
   await expect(tiles.first()).toContainText('Office Switch');
 });

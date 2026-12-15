@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { test, expect, apiRequest, dialog, navigateTo, unique, openSettingsTab, tableRows, selectTab } from './fixtures';
+import { test, expect, apiRequest, dialog, navigateTo, unique, openSettingsTab, tableRows, selectTab, withoutUnifiConsole } from './fixtures';
 
 // Settings that change what other pages show (modules, device list, instance name, purges) are covered
 // by destructive.spec.ts, which runs after everything else.
@@ -100,6 +100,7 @@ test('devices are managed on the Devices page; old Settings links go there', asy
 });
 
 test('devices: every add dialog opens and cancels', async ({ page }) => {
+  await withoutUnifiConsole(page);
   await navigateTo(page, '/devices');
   for (const [item, title, placeholder] of [
     ['RouterOS', 'Add RouterOS Device', 'Core Router'],
@@ -133,6 +134,7 @@ test('devices: every add dialog opens and cancels', async ({ page }) => {
 
 test('devices: a self-signed UniFi console is pinned to the certificate seen when fetching sites', async ({ page }) => {
   const fp = 'ab'.repeat(32);
+  await withoutUnifiConsole(page);
   // No console is reachable from the e2e stack: answer the site lookup and the save here
   await page.route('**/api/v1/unifi/sites', route => route.fulfill({ json: { sites: [{ id: 's1', name: 'Default' }], certificateFingerprint: fp, certificateUnconfirmed: false } }));
   let saved: Record<string, unknown> | null = null;
@@ -207,6 +209,7 @@ test('devices: a renewed UniFi certificate is checked before the saved key is se
 });
 
 test('devices: a failed UniFi site lookup says why', async ({ page }) => {
+  await withoutUnifiConsole(page);
   await navigateTo(page, '/devices');
   await page.getByRole('button', { name: 'Add Device' }).click();
   await page.getByRole('button', { name: 'UniFi Controller' }).click();

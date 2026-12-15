@@ -5,6 +5,10 @@ use super::clients::{client_eq, idle_after, insert_client, update_client};
 
 impl PollingService {
     pub(super) async fn poll_unifi(ctx: &AppCtx) {
+        // Demo mode (E2E): the seeded console keeps its state, there is none behind it
+        if ctx.config.seed_demo_data {
+            return;
+        }
         let cfg = match sqlx::query_as::<_, crate::models::UnifiConfig>(r#"SELECT * FROM "UnifiConfigs" LIMIT 1"#).fetch_optional(&ctx.db).await {
             Ok(c) => c.filter(|c| c.enabled && c.site_name.is_some()),
             Err(_) => return,

@@ -11,6 +11,7 @@ import {
   navigateTo,
   rowButton,
   sheet,
+  withoutUnifiConsole,
 } from './fixtures';
 
 async function openFirstClient(page: Page) {
@@ -162,6 +163,7 @@ test.describe('settings detail', () => {
   });
 
   test('UniFi controller inputs use the available width', async ({ page }) => {
+    await withoutUnifiConsole(page);
     await navigateTo(page, '/devices');
     await page.getByRole('button', { name: 'Add Device' }).click();
     await page.getByRole('button', { name: 'UniFi Controller' }).click();

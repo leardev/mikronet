@@ -4,7 +4,7 @@ test('devices list fits the phone', async ({ page }) => {
   await navigateMobile(page, 'Devices');
   await expect(page.locator('main h1')).toHaveText('Devices');
   await expectNoHorizontalOverflow(page);
-  await expect(page.locator('main table')).toHaveCount(0);
+  await expect(page.getByRole('table', { name: 'Devices', exact: true })).toHaveCount(0);
   // Each device shows its address, issue state and connection security in one row
   const coreSwitch = listRows(page, 'Devices').filter({ hasText: 'Core Switch' });
   await expect(coreSwitch).toContainText('192.168.1.2');
