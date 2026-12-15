@@ -178,7 +178,9 @@ export function ConnectionsPage() {
   const [dstPortFilter, setDstPortFilter] = useUrlState('dstPort');
   const [asnFilter, setAsnFilter] = useUrlArrayState('asn');
   const [closedLimit, setClosedLimit] = useUrlState<string>('closed', DEFAULT_CLOSED_LIMIT);
-  const [hideIdle, setHideIdle] = useUrlState<string>('hideIdle');
+  // On by default: idle and closed flows only show once this is turned off (hideIdle=0)
+  const [hideIdleParam, setHideIdle] = useUrlState<'0' | '1'>('hideIdle', '1');
+  const hideIdle = hideIdleParam === '1';
   const [countryFilter, setCountryFilter] = useUrlArrayState('country');
   const [onlyNew, setOnlyNew] = useUrlState<string>('new');
   const [onlyFlagged, setOnlyFlagged] = useUrlState<string>('flagged');
@@ -375,14 +377,19 @@ export function ConnectionsPage() {
     txRate: filtered.reduce((sum, c) => sum + c.txRate, 0),
   }), [filtered]);
 
-  const hasFilters = clientFilter.size > 0 || !!destinationFilter || protocolFilter.size > 0 || applicationFilter.size > 0 || !!srcPortFilter || !!dstPortFilter || asnFilter.size > 0 || countryFilter.size > 0 || !!hideIdle || !!onlyNew || !!onlyFlagged;
+  // Only transferring is on by default, so the empty state looks at the other filters on their own
+  const hasOtherFilters = clientFilter.size > 0 || !!destinationFilter || protocolFilter.size > 0 || applicationFilter.size > 0 || !!srcPortFilter || !!dstPortFilter || asnFilter.size > 0 || countryFilter.size > 0 || !!onlyNew || !!onlyFlagged;
+  const hasFilters = hasOtherFilters || hideIdle;
+  const onlyIdleHidden = !hasOtherFilters && hideIdle && connections.length > 0;
 
   // Several filters change at once here, so they go through one URL update — separate setters
   // each start from the same stale query string and only the last one would stick.
   const setUrlState = useSetUrlState();
   const CLEARED_FILTERS = {
     client: null, destination: null, protocol: null, application: null, srcPort: null,
-    dstPort: null, asn: null, country: null, hideIdle: null, new: null, flagged: null,
+    dstPort: null, asn: null, country: null, new: null, flagged: null,
+    // Clearing shows everything, idle and closed flows included (the default only shows transferring ones)
+    hideIdle: '0',
   };
 
   function clearFilters() {
@@ -398,7 +405,7 @@ export function ConnectionsPage() {
     !!dstPortFilter && { label: `Dst port ${dstPortFilter}`, clear: () => setDstPortFilter(null) },
     asnFilter.size > 0 && { label: chipLabel('ASN', asnFilter, 'ASNs'), clear: () => setAsnFilter(new Set()) },
     countryFilter.size > 0 && { label: chipLabel('Country', countryFilter, 'countries', v => countries.find(o => o.value === v)?.label ?? v), clear: () => setCountryFilter(new Set()) },
-    !!hideIdle && { label: 'Only transferring', clear: () => setHideIdle(null) },
+    hideIdle && { label: 'Only transferring', clear: () => setHideIdle('0') },
     !!onlyNew && { label: 'Only new', clear: () => setOnlyNew(null) },
     !!onlyFlagged && { label: 'Only flagged', clear: () => setOnlyFlagged(null) },
   ].filter((x): x is { label: string; clear: () => void } => !!x);
@@ -494,7 +501,7 @@ export function ConnectionsPage() {
       </Select>
     </label>
     <label className={styles.idleLabel}>
-      <input type="checkbox" checked={!!hideIdle} onChange={e => setHideIdle(e.target.checked ? '1' : null)} />
+      <input type="checkbox" checked={hideIdle} onChange={e => setHideIdle(e.target.checked ? '1' : '0')} />
       Only transferring
     </label>
     <label className={styles.idleLabel} title="Client → destination pairs that appeared in the last minute">
@@ -507,7 +514,7 @@ export function ConnectionsPage() {
     </label>
   </>;
 
-  const secondaryFilterCount = [protocolFilter.size > 0, !!srcPortFilter, !!dstPortFilter, asnFilter.size > 0, countryFilter.size > 0, !!hideIdle, !!onlyNew, !!onlyFlagged].filter(Boolean).length;
+  const secondaryFilterCount = [protocolFilter.size > 0, !!srcPortFilter, !!dstPortFilter, asnFilter.size > 0, countryFilter.size > 0, hideIdle, !!onlyNew, !!onlyFlagged].filter(Boolean).length;
 
   const destinationSearch = (
     <SearchInput
@@ -620,9 +627,11 @@ export function ConnectionsPage() {
         ) : sorted.length === 0 ? (
           <EmptyState
             icon={<MdiIcon path={mdiSwapHorizontal} size={24} />}
-            title={hasFilters ? 'No matching connections' : externalOnly && (data?.length ?? 0) > 0 ? 'No internet connections' : isFetching ? 'Collecting connections…' : 'No active connections'}
-            description={hasFilters
+            title={hasOtherFilters ? 'No matching connections' : onlyIdleHidden ? 'Nothing transferring' : externalOnly && (data?.length ?? 0) > 0 ? 'No internet connections' : isFetching ? 'Collecting connections…' : 'No active connections'}
+            description={hasOtherFilters
               ? 'No connections match the current filters.'
+              : onlyIdleHidden
+                ? 'No connection is transferring right now. Turn off Only transferring to see idle and closed connections.'
               : externalOnly && (data?.length ?? 0) > 0
                 ? 'All current connections are local. Turn off External Only to see them.'
                 : isFetching

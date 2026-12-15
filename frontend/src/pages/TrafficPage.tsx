@@ -5,6 +5,7 @@ import { api, type TrafficByClientDto, type TrafficDestinationDto, type TrafficP
 import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable, SearchInput, Tabs, SegmentedControl, LoadError, RowButton } from '../components/ui';
 import { PortProtocolBadge } from '../components/PortProtocolBadge';
 import { formatBytes, formatShare, compareSortValues } from '../utils';
+import { isPublicIp } from '../components/connections/connectionAnalysis';
 import { getDomainCategory } from '../domainCategories';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiPulse, mdiArrowDown, mdiArrowUp, mdiChevronRight, mdiEarth, mdiAccountMultiple, mdiLan, mdiServerNetwork, mdiMapMarker, mdiSwapVertical } from '@mdi/js';
@@ -613,6 +614,11 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
     return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
   }, [destinations]);
 
+  // Private and link-local addresses have no network or location, whether or not GeoIP is loaded;
+  // a destination without an address is unknown, so it keeps the GeoIP hint
+  const onlyLocal = useMemo(() => destinations.every(d => !!d.ip && !isPublicIp(d.ip)), [destinations]);
+  const localHint = 'All destinations are local addresses, which have no network or location data.';
+
   const maxDestBytes = destinations.length > 0 ? Math.max(...destinations.map(d => d.totalBytes)) : 0;
   const clientsSorted = useMemo(
     () => [...clients].sort((a, b) => (b.rxBytes + b.txBytes) - (a.rxBytes + a.txBytes)),
@@ -704,7 +710,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
             <div className={styles.sideSection}>
               <div className={styles.sideSectionTitle}><MdiIcon path={mdiServerNetwork} size={13} /> Networks (ASN)</div>
               {destinationsLoading ? <ChipSkeletons count={4} /> : asnRollup.length === 0 ? (
-                <div className={styles.emptyHint}>No ASN data — the GeoIP database isn't loaded. {geoIpHint}</div>
+                <div className={styles.emptyHint}>{onlyLocal ? localHint : <>No ASN data — the GeoIP database isn't loaded. {geoIpHint}</>}</div>
               ) : (
                 <div className={styles.portGrid}>
                   {asnRollup.map(([asn, bytes]) => (
@@ -722,7 +728,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
             <div className={styles.sideSection}>
               <div className={styles.sideSectionTitle}><MdiIcon path={mdiMapMarker} size={13} /> Countries</div>
               {destinationsLoading ? <ChipSkeletons count={4} /> : countryRollup.length === 0 ? (
-                <div className={styles.emptyHint}>No geo data — the GeoIP database isn't loaded. {geoIpHint}</div>
+                <div className={styles.emptyHint}>{onlyLocal ? localHint : <>No geo data — the GeoIP database isn't loaded. {geoIpHint}</>}</div>
               ) : (
                 <div className={styles.portGrid}>
                   {countryRollup.map(([code, bytes]) => (
