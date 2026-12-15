@@ -134,6 +134,11 @@ export async function openSettingsTab(page: Page, name: string): Promise<void> {
   await selectTab(page, name);
 }
 
+/** The demo data has a UniFi console. For tests that add one: the page sees none. */
+export async function withoutUnifiConsole(page: Page) {
+  await page.route('**/api/v1/unifi/config', route => (route.request().method() === 'GET' ? route.fulfill({ status: 204 }) : route.fallback()));
+}
+
 /** Body rows of the tables in the page content. */
 export function tableRows(page: Page): Locator {
   return page.locator('main table tbody tr');

@@ -121,3 +121,15 @@ async fn the_saved_key_is_only_sent_to_the_saved_console() {
     assert_eq!(same.status, StatusCode::BAD_REQUEST);
     assert!(same.json()["error"].as_str().unwrap().starts_with("Failed to fetch sites"), "{}", same.text());
 }
+
+#[tokio::test]
+async fn the_demo_console_is_never_contacted() {
+    let app = TestApp::with_config_and_tokens(|c| c.seed_demo_data = true).await;
+    mikrotik_network::services::demo_seed::seed(&app.db).await.unwrap();
+    // Its name could belong to a real console on the network the demo runs in
+    assert_eq!(app.post("/api/v1/unifi/sync", json!({})).await.status, StatusCode::CONFLICT);
+    assert_eq!(app.get("/api/v1/unifi/sites").await.status, StatusCode::CONFLICT);
+    let saved_key = json!({ "apiHost": "https://unifi.home.arpa", "apiKey": "", "trustSelfSignedCert": false });
+    assert_eq!(app.post("/api/v1/unifi/sites", saved_key).await.status, StatusCode::CONFLICT);
+    assert_eq!(app.get("/api/v1/unifi/config").await.ok()["connectionStatus"], "Connected");
+}

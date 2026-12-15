@@ -92,7 +92,10 @@ export function extractRootDomain(domain: string): string {
 /** Best-effort: extract a plausible .com domain from an ASN org name */
 export function asnToFaviconDomain(asn: string): string | null {
   const cleaned = asn
-    .replace(/,?\s*(Inc\.?|Incorporated|LLC|Ltd\.?|Limited|GmbH|B\.V\.?|Corp\.?|Corporation|Company|Co\.?|S\.A\.?|AG|plc)\s*/gi, '')
+    // "AS15169 Google LLC": the number isn't part of the name
+    .replace(/^AS\d+\s+/i, '')
+    // Whole words only: "Corporation" keeps no "oration", "Amazon.com" keeps its "com"
+    .replace(/,?\s*\b(Incorporated|Inc|LLC|Ltd|Limited|GmbH|B\.?V|Corporation|Corp|Company|Co|S\.?A|AG|plc)\b\.?/gi, '')
     .replace(/[^a-zA-Z0-9. ]/g, '')
     .trim();
   if (!cleaned) return null;

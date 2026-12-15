@@ -7,6 +7,7 @@ import {
   expectPageRendered,
   navigateTo,
   getTab,
+  withoutUnifiConsole,
 } from './fixtures';
 
 test.beforeEach(async ({ page }) => {
@@ -100,6 +101,7 @@ test('latency targets are added and deleted on a phone', async ({ page }) => {
 });
 
 test('UniFi controller dialog fits the screen', async ({ page }) => {
+  await withoutUnifiConsole(page);
   await navigateTo(page, '/devices');
   await page.getByRole('button', { name: 'Add Device' }).click();
   await page.getByRole('button', { name: 'UniFi Controller' }).click();

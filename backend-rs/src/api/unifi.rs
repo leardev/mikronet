@@ -51,13 +51,22 @@ async fn get_config(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response>
     }
 }
 
+/// A connection to a console, except the demo data's: there is none behind it, and the name could belong to
+/// a real one.
+fn connect(ctx: &AppCtx, host: &str, key: &str, tls: &UnifiTls) -> ApiResult<UnifiConn> {
+    if ctx.config.seed_demo_data && host.eq_ignore_ascii_case(crate::services::demo_seed::DEMO_UNIFI_HOST) {
+        return Err(ApiError::Conflict(json!({ "error": "This UniFi console is demo data, so MikroNet doesn't contact it." })));
+    }
+    Ok(ctx.ext.unifi.connect(host, key, tls)?)
+}
+
 fn spawn_test(ctx: &AppCtx, c: &UnifiConfig, key: String) {
     let (ctx, id, host, tls) = (ctx.clone(), c.id, c.api_host.clone(), UnifiTls::for_config(c));
     tokio::spawn(async move {
-        let status = match ctx.ext.unifi.connect(&host, &key, &tls) {
+        let status = match connect(&ctx, &host, &key, &tls) {
             Ok(conn) => test_connection(&ctx.db, id, &conn).await,
             Err(e) => {
-                tracing::warn!("UniFi connection test failed for {host}: {e:#}");
+                tracing::warn!("UniFi connection test failed for {host}: {e:?}");
                 "Error"
             }
         };
@@ -260,7 +269,7 @@ struct SitesDto {
 /// The sites of the saved controller.
 async fn sites(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
     let Some(c) = load(&ctx).await? else { return Err(err("No UniFi config. POST apiHost and apiKey instead.".into())) };
-    list_sites(ctx.ext.unifi.connect(&c.api_host, &ctx.creds.unprotect(&c.encrypted_api_key), &UnifiTls::for_config(&c))?).await
+    list_sites(connect(&ctx, &c.api_host, &ctx.creds.unprotect(&c.encrypted_api_key), &UnifiTls::for_config(&c))?).await
 }
 
 /// The sites of a controller with settings that are not saved yet. A POST, so that the key stays out of
@@ -281,7 +290,7 @@ async fn sites_with(State(ctx): State<AppCtx>, _a: Admin, Body(d): Body<SitesDto
         Some(fp) => parse_fingerprint(fp)?,
         None => None,
     };
-    let conn = ctx.ext.unifi.connect(host, &key, &UnifiTls::new(d.trust_self_signed_cert, fp.as_deref()))?;
+    let conn = connect(&ctx, host, &key, &UnifiTls::new(d.trust_self_signed_cert, fp.as_deref()))?;
     // The saved key is only sent under a pin: without one, report the certificate for the admin to check
     if saved_key && conn.pins_on_first_use() {
         return match conn.probe_certificate().await {
@@ -317,7 +326,7 @@ async fn sync(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
     let Some(c) = load(&ctx).await? else { return Err(ApiError::NotFoundWith(json!({ "error": "No UniFi config." }))) };
     let Some(site) = c.site_name.clone() else { return Err(err("Site not configured.".into())) };
     let key = ctx.creds.unprotect(&c.encrypted_api_key);
-    let api = ctx.ext.unifi.connect(&c.api_host, &key, &UnifiTls::for_config(&c))?;
+    let api = connect(&ctx, &c.api_host, &key, &UnifiTls::for_config(&c))?;
     let r = tokio::try_join!(api.devices(&site), api.clients(&site), api.networks(&site), api.wifi_broadcasts(&site));
     let (devs, cls, nets, bcs) = match r {
         Ok(v) => {

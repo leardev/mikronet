@@ -5,7 +5,7 @@
 # pollers can never reach a real device behind the seeded demo addresses (192.168.1.x). The frontend
 # bridges that network and the runner's, whose browser still loads the map data and flags from CDNs.
 #
-# E2E_BACKEND_IMAGE / E2E_FRONTEND_IMAGE select prebuilt images (CI); without them both are built here.
+# E2E_BACKEND_IMAGE / E2E_FRONTEND_IMAGE / E2E_DEMO_IMAGE select prebuilt images (CI); without them all are built here.
 name: mikrotik-network-e2e
 
 services:
@@ -56,17 +56,34 @@ services:
       backend:
         condition: service_healthy
 
+  # The demo build: static files only, so it gets no backend to talk to
+  demo:
+    image: ${E2E_DEMO_IMAGE:-mikrotik-network-demo:e2e}
+    build:
+      context: ../frontend
+      args:
+        DEMO: "1"
+    networks: [web]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   tests:
     image: mikrotik-network-e2e-runner
     build:
       context: .
     environment:
       BASE_URL: http://frontend
+      DEMO_URL: http://demo
       CI: ${CI:-}
       E2E_WORKERS: ${E2E_WORKERS:-}
     networks: [web]
     depends_on:
       frontend:
+        condition: service_healthy
+      demo:
         condition: service_healthy
 
 networks:

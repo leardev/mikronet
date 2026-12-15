@@ -30,6 +30,7 @@ export default defineConfig({
     __GIT_HASH__: JSON.stringify(gitHash),
     __BUILD_ID__: JSON.stringify(buildId),
     __APP_VERSION__: JSON.stringify(appVersion),
+    __DEMO__: JSON.stringify(process.env.DEMO === '1'),
   },
   build: {
     chunkSizeWarningLimit: 3000,

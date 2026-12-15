@@ -6,6 +6,10 @@ use rand::{RngExt, SeedableRng};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+/// The seeded UniFi console. Nothing is behind it, and in demo mode it is never contacted: on a real network
+/// the name could belong to an actual console.
+pub const DEMO_UNIFI_HOST: &str = "https://unifi.home.arpa";
+
 /// Stored as the password of seeded devices (re-encrypted at startup like any legacy value).
 pub const DEMO_PASSWORD: &str = "demo";
 
@@ -78,6 +82,109 @@ async fn monitored_host(tx: &mut sqlx::PgConnection, label: &str, host: &str, or
         .execute(&mut *tx)
         .await?;
     Ok((id, label.to_string()))
+}
+
+/// A UniFi console with its access points and switch, as a poll of it would leave them: the wireless clients
+/// are reported by both the router and UniFi, which knows their access point. Demo mode never polls it.
+async fn seed_unifi(tx: &mut sqlx::PgConnection, core: Uuid, wireless: &[(&str, &str, &str)], now: DateTime<Utc>) -> anyhow::Result<()> {
+    let console = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO "UnifiConfigs" ("Id","ApiHost","EncryptedApiKey","SiteName","Enabled","PollingIntervalSeconds","ConnectionStatus","CreatedAt","LastPolledAt")
+           VALUES ($1,$2,'','default',true,60,'Connected',$3,$4)"#,
+    )
+    .bind(console)
+    .bind(DEMO_UNIFI_HOST)
+    .bind(now - Duration::days(30))
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+
+    #[rustfmt::skip]
+    let devices = [
+        ("Hallway AP", "F4:E2:C6:10:00:01", "192.168.1.20", "U6-Pro", "6.6.77", "AP", "ether14", 12),
+        ("Upstairs AP", "F4:E2:C6:10:00:02", "192.168.1.21", "U7-Pro", "7.0.66", "AP", "ether15", 12),
+        ("Garden AP", "F4:E2:C6:10:00:03", "192.168.1.22", "U6-Mesh", "6.6.77", "AP", "ether16", 3),
+        ("PoE Switch", "F4:E2:C6:10:00:04", "192.168.1.23", "USW-Lite-8-PoE", "7.1.26", "Switch", "ether17", 30),
+    ];
+    for (i, (name, mac, ip, model, firmware, kind, port, days)) in devices.into_iter().enumerate() {
+        sqlx::query(
+            r#"INSERT INTO "UnifiDevices" ("UnifiConfigId","UnifiDeviceId","Name","Mac","Model","FirmwareVersion","Status","Ip","UptimeSeconds","DeviceType","LastSeenAt")
+               VALUES ($1,$2,$3,$4,$5,$6,'ONLINE',$7,$8,$9,$10)"#,
+        )
+        .bind(console)
+        .bind(format!("demo-device-{i}"))
+        .bind(name)
+        .bind(mac)
+        .bind(model)
+        .bind(firmware)
+        .bind(ip)
+        .bind(days * 86_400 + 4_321)
+        .bind(kind)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        // Where the topology finds them: on a port of the core switch
+        sqlx::query(r#"INSERT INTO "ArpEntries" ("DeviceId","IpAddress","MacAddress","Interface","IsComplete","LastSeenAt") VALUES ($1,$2,$3,$4,true,$5)"#)
+            .bind(core)
+            .bind(ip)
+            .bind(mac)
+            .bind(port)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    for (i, (mac, ip, hostname)) in wireless.iter().enumerate() {
+        let ap = devices[i % 3].1;
+        sqlx::query(r#"UPDATE "Clients" SET "Source" = 'Multiple', "UplinkDeviceMac" = $2 WHERE "MacAddress" = $1"#)
+            .bind(mac)
+            .bind(ap)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(r#"INSERT INTO "UnifiClients" ("UnifiConfigId","Hostname","Ip","Mac","IsWired","LastSeenAt") VALUES ($1,$2,$3,$4,false,$5)"#)
+            .bind(console)
+            .bind(hostname)
+            .bind(ip)
+            .bind(mac)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    for (name, vlan, dhcp) in [("Default", None, true), ("IoT", Some(20), true), ("Guest", Some(30), true), ("Management", Some(99), false)] {
+        sqlx::query(r#"INSERT INTO "UnifiNetworks" ("UnifiConfigId","Name","VlanId","Purpose","DhcpEnabled","LastUpdatedAt") VALUES ($1,$2,$3,'UNMANAGED',$4,$5)"#)
+            .bind(console)
+            .bind(name)
+            .bind(vlan)
+            .bind(dhcp)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    #[rustfmt::skip]
+    let broadcasts = [
+        ("Home", "WPA2_WPA3", "2.4,5,6", false, false),
+        ("Home-IoT", "WPA2", "2.4", true, false),
+        ("Guest", "WPA2", "2.4,5", false, true),
+    ];
+    for (i, (name, security, bands, hidden, isolated)) in broadcasts.into_iter().enumerate() {
+        sqlx::query(
+            r#"INSERT INTO "UnifiWifiBroadcasts" ("UnifiConfigId","BroadcastId","Name","Enabled","HideName","SecurityType","WifiType","BroadcastingFrequencies",
+                 "ClientIsolationEnabled","BroadcastingDeviceFilterType","LastUpdatedAt") VALUES ($1,$2,$3,true,$4,$5,'STANDARD',$6,$7,'ALL',$8)"#,
+        )
+        .bind(console)
+        .bind(format!("demo-wifi-{i}"))
+        .bind(name)
+        .bind(hidden)
+        .bind(security)
+        .bind(bands)
+        .bind(isolated)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
 }
 
 pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
@@ -261,6 +368,9 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
         .execute(&mut *tx)
         .await?;
     }
+
+    let wireless: Vec<(&str, &str, &str)> = clients.iter().filter(|c| !c.wired).map(|c| (c.mac, c.ip, c.hostname.as_str())).collect();
+    seed_unifi(&mut tx, core.id, &wireless, now).await?;
 
     // ── Client sessions (2-4 per client) ──
     for c in &clients {

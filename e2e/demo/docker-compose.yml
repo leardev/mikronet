@@ -1,0 +1,66 @@
+# Added to ../docker-compose.yml by record.sh. Paths are relative to that file.
+#
+# Two backends on one database, both on the internal network (no device or internet access):
+# `backend` without background jobs keeps the seeded latency and feeds free of failed requests, and
+# `backend-jobs` (started later by record.sh) turns the seeded device issues into problems and incidents.
+#
+# The icons come from a third backend that can reach the internet. It has a database of its own, without
+# the demo devices, and no background jobs: it only fetches the icons the recorder asks it for.
+services:
+  backend:
+    environment:
+      DISABLE_BACKGROUND_SERVICES: "true"
+
+  backend-jobs:
+    extends:
+      file: docker-compose.yml
+      service: backend
+
+  icons-db:
+    image: timescale/timescaledb:latest-pg18
+    environment:
+      POSTGRES_DB: mikrotik_network
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: e2e_test_password
+    networks: [icons]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  backend-icons:
+    image: ${E2E_BACKEND_IMAGE:-mikrotik-network-backend:e2e}
+    environment:
+      ConnectionStrings__DefaultConnection: "Host=icons-db;Port=5432;Database=mikrotik_network;Username=postgres;Password=e2e_test_password"
+      DISABLE_BACKGROUND_SERVICES: "true"
+      DPAPI_KEYS_PATH: /tmp/dpkeys
+    networks: [icons, egress]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/api/v1/auth/status"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    depends_on:
+      icons-db:
+        condition: service_healthy
+
+  recorder:
+    image: ${NODE_IMAGE}
+    user: ${RECORDER_USER}
+    working_dir: /out
+    command: ["node", "/record.mjs", "/out/recording.json"]
+    volumes:
+      - ./demo/record.mjs:/record.mjs:ro,z
+      - ../frontend/src/utils.ts:/utils.ts:ro,z
+      - ../frontend/src/demo:/out:z
+    networks:
+      internal:
+        # Watchdog targets that answer
+        aliases: [nas.home.arpa, printer.home.arpa]
+      icons: {}
+
+networks:
+  icons:
+    internal: true
+  egress: {}
