@@ -179,6 +179,20 @@
   padding: 18px;
 }
 
+/* Bounded height (e.g. a side panel): the header stays put and only the body scrolls */
+.cardScroll {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.cardScroll > .cardBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
 .cardFill,
 .cardFill > .cardBody {
   flex: 1 0 auto;

@@ -5,6 +5,7 @@ import {
   exerciseTimeRange,
   expectDownload,
   expectSortableColumns,
+  expectStickyDetailPanel,
   navigateTo,
   tableRows,
 } from './fixtures';
@@ -78,6 +79,12 @@ test('row opens the detail panel with all tabs; expand, collapse and close', asy
   await expect(page.getByRole('button', { name: 'Expand panel' })).toBeVisible();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.getByRole('tab', { name: 'Sessions' })).toHaveCount(0);
+});
+
+test('the detail panel fits in the window and scrolls under its header', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 560 });
+  await tableRows(page).filter({ hasText: 'Gaming PC' }).click();
+  await expectStickyDetailPanel(page);
 });
 
 test('a client opens and closes with the keyboard', async ({ page }) => {

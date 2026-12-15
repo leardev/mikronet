@@ -23,8 +23,9 @@ interface DetailPanelProps {
 
 /**
  * Shared detail side-panel wrapper used by split-layout pages.
- * Provides consistent expand (desktop only) and close buttons. On mobile it opens as a full-screen
- * sheet instead, so the detail is in view wherever the list was scrolled to.
+ * Provides consistent expand (desktop only) and close buttons. It stays in view while the list
+ * scrolls, is never taller than the window, and scrolls its body under a fixed header. On mobile it
+ * opens as a full-screen sheet instead, so the detail is in view wherever the list was scrolled to.
  */
 export function DetailPanel({ title, sheetTitle, expanded, onToggleExpand, onClose, children }: DetailPanelProps) {
   const isMobile = useIsMobile();
@@ -32,7 +33,7 @@ export function DetailPanel({ title, sheetTitle, expanded, onToggleExpand, onClo
     return <FullScreenSheet title={sheetTitle ?? title} onClose={onClose}>{children}</FullScreenSheet>;
   }
   return (
-    <Card title={title} actions={
+    <Card className={styles.stickyPanel} scroll title={title} actions={
       <div className={styles.panelActions}>
         <button
           className={styles.expandBtn}

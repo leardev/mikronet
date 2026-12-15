@@ -18,6 +18,18 @@ test('lists open problems and opens their details', async ({ page }) => {
   await expectNoHorizontalOverflow(page);
 });
 
+test('the detail panel sticks beside the list, and shows in full below it on narrow windows', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 560 });
+  await navigateTo(page, '/problems');
+  const unreadable = page.getByRole('list', { name: 'Problems' }).getByRole('button', { name: /Office Switch cannot be read/ });
+  await unreadable.click({ timeout: 30_000 });
+  const panel = page.locator('main [class*="_stickyPanel_"]');
+  await expect(panel).toHaveCSS('position', 'sticky');
+  await page.setViewportSize({ width: 900, height: 560 });
+  await expect(panel).toHaveCSS('position', 'static');
+  await expect(panel).toHaveCSS('max-height', 'none');
+});
+
 test('points to Security when findings are waiting there', async ({ page }) => {
   // The Security tests acknowledge incidents in parallel, so the count is fixed here
   await page.route('**/api/v1/ids/summary*', async (route) => {

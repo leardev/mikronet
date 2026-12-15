@@ -509,11 +509,8 @@
 .splitSide {
   width: clamp(400px, 30vw, 560px);
   flex-shrink: 0;
-  position: sticky;
-  top: 16px;
-  max-height: calc(100vh - 80px);
-  overflow-y: auto;
-  overflow-x: hidden;
+  /* As tall as the list, so the detail panel inside can stay in view while the list scrolls */
+  align-self: stretch;
 }
 
 .splitExpanded .splitMain {
@@ -767,9 +764,13 @@ a.listRow:hover {
 
   .splitSide {
     width: 100%;
+    order: -1;
+  }
+
+  /* Above the table, the port panel shows in full instead of scrolling on its own */
+  .splitLayout .splitSide > * {
     position: static;
     max-height: none;
-    order: -1;
   }
 }
 

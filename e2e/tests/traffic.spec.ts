@@ -1,4 +1,4 @@
-import { test, expect, apiRequest, exerciseTimeRange, expectDownload, expectSortableColumns, navigateTo, tableRows } from './fixtures';
+import { test, expect, apiRequest, exerciseTimeRange, expectDownload, expectSortableColumns, expectStickyDetailPanel, navigateTo, tableRows } from './fixtures';
 
 test.beforeEach(async ({ page }) => {
   await navigateTo(page, '/traffic');
@@ -55,6 +55,12 @@ test('search filters the application table', async ({ page }) => {
 
 test('table sorts by every column', async ({ page }) => {
   await expectSortableColumns(page.locator('main table'), ['Application', 'Download', 'Upload', 'Total', '%']);
+});
+
+test('the application panel fits in the window and scrolls under its header', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 560 });
+  await tableRows(page).filter({ hasText: 'HTTPS' }).first().click();
+  await expectStickyDetailPanel(page);
 });
 
 test('application detail: tabs, more links, expand and close', async ({ page }) => {

@@ -81,6 +81,13 @@
   --sidebar-width: 232px;
   --topbar-height: 52px;
   --bottom-nav-height: 58px; /* mobile only, without the system's inset */
+  /* Visible height of the page area under the top bar. Side panels and boxes that scroll on their
+     own (detail panels, live tables) are sized from it, so they never reach past the window. */
+  --page-viewport-height: calc(100dvh - var(--topbar-height) - env(safe-area-inset-top, 0px));
+  --page-padding: 28px; /* around the page content on desktop */
+  --sticky-top: 16px;
+  /* Stuck under the top bar, and still whole when the page is scrolled to its end */
+  --sticky-max-height: calc(var(--page-viewport-height) - var(--sticky-top) - var(--page-padding));
 }
 
 /* ===== Light Theme ===== */
