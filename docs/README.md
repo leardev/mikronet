@@ -8,6 +8,7 @@ turn on what you need.
 | Guide | What it covers |
 |---|---|
 | [Installation](installation.md) | Docker Compose, environment variables, ports, volumes, HTTPS, upgrades |
+| [Helm chart](../charts/mikronet/README.md) | Kubernetes: install, ingress, your own PostgreSQL, DNS syslog, upgrades, moving over from Docker Compose |
 | [Devices](devices.md) | RouterOS routers and switches, SwitchOS, TP-Link; the read-only user, API-SSL and certificate pinning |
 | [Authentication](authentication.md) | Users with passwords and passkeys, OIDC single sign-on, API keys, roles, what happens while sign-in is off |
 | [Demo](demo.md) | Hosting a public demo with sample data, without a backend or database |

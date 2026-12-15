@@ -1,0 +1,39 @@
+MikroNet {{ .Chart.AppVersion }} is installed as "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+{{- $svc := include "mikronet.componentName" (dict "root" . "component" "frontend") }}
+
+Open the web UI:
+{{- if .Values.ingress.enabled }}
+{{- range .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ .host }}/
+{{- end }}
+{{- else if .Values.httpRoute.enabled }}
+{{- range .Values.httpRoute.hostnames }}
+  https://{{ . }}/
+{{- end }}
+{{- else }}
+  http://localhost:8080/ while this runs:
+  kubectl port-forward --namespace {{ .Release.Namespace }} service/{{ $svc }} 8080:{{ .Values.frontend.service.port }}
+{{- end }}
+
+Until you turn on sign-in, everyone who reaches the web UI is an administrator. Set up
+authentication before you expose it: https://github.com/leardev/mikronet/blob/main/docs/authentication.md
+{{- if .Values.backend.persistence.enabled }}
+
+Back up the volume claim {{ .Values.backend.persistence.existingClaim | default (include "mikronet.componentName" (dict "root" . "component" "data")) }} (path dpkeys/): it holds the key ring that
+decrypts every stored device password and API key.
+{{- else }}
+
+WARNING: backend.persistence.enabled is false. The key ring that encrypts device passwords is
+lost on every restart, and with it all stored credentials.
+{{- end }}
+{{- if and .Values.timescaledb.enabled (not .Values.timescaledb.persistence.enabled) }}
+
+WARNING: timescaledb.persistence.enabled is false. The database is lost on every restart.
+{{- end }}
+{{- if .Values.backend.dnsSyslog.enabled }}
+
+DNS logs: point the router's logging action at the external address of
+  kubectl get service --namespace {{ .Release.Namespace }} {{ include "mikronet.componentName" (dict "root" . "component" "dns-syslog") }}
+on UDP port {{ .Values.backend.dnsSyslog.service.port }}.
+{{- end }}

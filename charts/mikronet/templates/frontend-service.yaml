@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "mikronet.componentName" (dict "root" . "component" "frontend") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mikronet.labels" (dict "root" . "component" "frontend") | nindent 4 }}
+  {{- with .Values.frontend.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.frontend.service.type }}
+  # No dual-stack: nginx in the image listens on IPv4 only (frontend/nginx.conf)
+  ports:
+    - name: http
+      port: {{ .Values.frontend.service.port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "mikronet.selectorLabels" (dict "root" . "component" "frontend") | nindent 4 }}

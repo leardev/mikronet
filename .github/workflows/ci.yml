@@ -160,24 +160,65 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # The Helm chart (charts/mikronet): lint and schema validation, then an install, upgrade and
+  # `helm test` in a throwaway k3s cluster with the images built above
+  chart-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: charts/helm.sh lint
+
+  chart-install:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: image-*
+          path: ${{ runner.temp }}/images
+          merge-multiple: true
+      - name: Load images
+        run: for f in "$RUNNER_TEMP"/images/{backend,frontend}.tar; do docker load -i "$f"; done
+      - name: Install the chart in k3s
+        env:
+          BACKEND_IMAGE: mikrotik-network-backend:ci
+          FRONTEND_IMAGE: mikrotik-network-frontend:ci
+        run: charts/helm.sh install
+
   # ─── Push ───────────────────────────────────────────────────────────────────
   # ghcr.io/<owner>/<repo>/{backend,frontend}: the version (without the "v") from v* tags, and
   # "latest" unless it is a pre-release (a tag with a suffix, such as v1.2.0-rc.1). The demo build is
-  # published as frontend:<version>-demo and frontend:demo
+  # published as frontend:<version>-demo and frontend:demo. The Helm chart goes to
+  # oci://ghcr.io/<owner>/<repo>/charts/mikronet with the same version as the images.
   push:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [backend-tests, e2e]
+    needs: [backend-tests, e2e, chart-lint, chart-install]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       packages: write
     steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8.0.2
         with:
           pattern: image-*
           path: ${{ runner.temp }}/images
           merge-multiple: true
+      # Before any image is pushed: a tag that isn't a semantic version fails here, not half-released
+      - name: Package the Helm chart
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: charts/helm.sh package "${REF_NAME#v}"
       - uses: docker/login-action@v4.8.0
         with:
           registry: ghcr.io
@@ -204,6 +245,19 @@ jobs:
             publish frontend frontend:latest
             publish demo frontend:demo
           fi
+      - name: Push the Helm chart
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          charts/helm.sh push "dist/mikronet-${REF_NAME#v}.tgz" "oci://ghcr.io/${GITHUB_REPOSITORY,,}/charts"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: helm-chart
+          path: charts/dist/*.tgz
+          # Long enough to re-run the release job by hand
+          retention-days: 7
 
   # A GitHub release for the tag, once the images are on GHCR: generated notes (grouped by
   # .github/release.yml) after the image names. Re-running the job leaves an existing release alone.
@@ -214,6 +268,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: helm-chart
+          path: ${{ runner.temp }}/chart
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -234,6 +292,12 @@ jobs:
           docker pull $registry/frontend:$version
           docker pull $registry/frontend:$version-demo
           \`\`\`
+
+          ## Helm chart
+
+          \`\`\`bash
+          helm install mikronet oci://$registry/charts/mikronet --version $version
+          \`\`\`
           "
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
-            --notes "$notes" --generate-notes "${prerelease[@]}"
+          gh release create "$TAG" "$RUNNER_TEMP"/chart/*.tgz --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$TAG" --notes "$notes" --generate-notes "${prerelease[@]}"

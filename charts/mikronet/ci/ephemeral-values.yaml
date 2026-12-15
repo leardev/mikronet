@@ -1,0 +1,19 @@
+# No volumes, images by digest only, DNS syslog on a node port
+backend:
+  image:
+    digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  persistence:
+    enabled: false
+  dnsSyslog:
+    enabled: true
+    service:
+      type: NodePort
+      nodePort: 30354
+frontend:
+  image:
+    digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+timescaledb:
+  auth:
+    password: example
+  persistence:
+    enabled: false

@@ -8,8 +8,8 @@ Product scope, architecture and domain rules are in
 
 A UniFi-Network-style dashboard for MikroTik equipment: Rust backend (`backend-rs/`, axum + sqlx),
 TimescaleDB, React 19 + TypeScript frontend (`frontend/`, Vite), Playwright e2e suite (`e2e/`),
-GitHub Actions CI (`.github/workflows/`). `main` is the default branch; changes reach it through pull requests
-(see [Branches and pull requests](#branches-and-pull-requests)).
+Helm chart (`charts/mikronet/`), GitHub Actions CI (`.github/workflows/`). `main` is the default
+branch; changes reach it through pull requests (see [Branches and pull requests](#branches-and-pull-requests)).
 
 ## Commands — everything runs in Docker
 
@@ -23,6 +23,7 @@ Builds and tests never use a local Rust or Node toolchain. Never run `cargo`, `n
 | Frontend lint + type-check             | `frontend/check.sh` (`lint`, `types`, `build`, `audit`) |
 | End-to-end tests                       | `e2e/run.sh [playwright args]` — one run at a time |
 | Demo recording (after API response changes) | `e2e/demo/record.sh` (see `docs/demo.md`)  |
+| Helm chart lint / install test (k3s)   | `charts/helm.sh lint` / `charts/helm.sh install` |
 | Dependency + secret scans              | `scripts/security-scan.sh` (`deps`, `secrets`, `history`) |
 
 ## Hard rules
@@ -62,6 +63,8 @@ own checks (developer: clippy + frontend lint/tsc; security: `scripts/security-s
   extractors · `data/` embedded JSON (signatures, IDS rules, OpenAPI) · `tests/api/` API tests.
 - `frontend/src/pages/` routes · `components/` · `hooks/` · `api/` client (`client.ts`, `http.ts`, DTO types per area in `types/`) · `utils.ts` formatters ·
   `index.css` design tokens.
+- `charts/mikronet/` Helm chart; its README documents every value. A new backend setting or volume
+  belongs in the chart too.
 - `e2e/tests/` specs (`mobile-*.spec.ts` for the mobile project, `destructive.spec.ts` last) ·
   `fixtures.ts` roles and auth.
 
