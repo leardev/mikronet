@@ -232,8 +232,13 @@ Use your cluster's pod network (the example shows the k3s default; `kubectl get 
 jsonpath='{.items[*].spec.podCIDRs}'` lists it), and add its IPv6 range on a dual-stack cluster.
 Whoever sends from these networks can claim any address, which is why the chart refuses
 `realIpFrom` while the web UI service is a NodePort or LoadBalancer, or while the network policy
-lets every pod reach it. With `networkPolicy.enabled` (the default), only the web UI pods reach the
-backend's API.
+lets every pod reach it. With `networkPolicy.enabled: false` the chart can't check this: limiting
+who reaches the web UI is then up to you. With `networkPolicy.enabled` (the default), only the web
+UI pods reach the backend's API.
+
+The ingress controller itself must not pass on an `X-Forwarded-For` header that a client sent
+(ingress-nginx: `use-forwarded-headers` off, its default), or a client, or a pod calling MikroNet
+through the ingress, can still choose its address.
 
 ## Upgrading
 

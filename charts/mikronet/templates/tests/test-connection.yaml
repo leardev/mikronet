@@ -32,8 +32,8 @@ spec:
         - |
           url=http://{{ include "mikronet.componentName" (dict "root" . "component" "frontend") }}:{{ .Values.frontend.service.port }}
           # Retries: a network policy controller may let a new pod through only after a moment
-          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 -o /dev/null "$url/"
-          curl -fsS --retry 5 --retry-connrefused --retry-delay 2 "$url/api/v1/auth/status"
+          curl -fsS --connect-timeout 5 --retry 15 --retry-connrefused --retry-delay 2 -o /dev/null "$url/"
+          curl -fsS --connect-timeout 5 --retry 5 --retry-connrefused --retry-delay 2 "$url/api/v1/auth/status"
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true

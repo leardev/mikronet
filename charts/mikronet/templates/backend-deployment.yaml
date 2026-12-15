@@ -57,7 +57,7 @@ spec:
             - |
               until pg_isready -q; do echo "waiting for $PGHOST:$PGPORT"; sleep 2; done
               {{- if .Values.timescaledb.enabled }}
-              control="$(pg_config --sharedir 2>/dev/null)/extension/timescaledb.control"
+              control="$(pg_config --sharedir 2>/dev/null || true)/extension/timescaledb.control"
               want=$(sed -n "s/^default_version = '\(.*\)'/\1/p" "$control" 2>/dev/null || true)
               i=0
               until [ -z "$want" ] || [ "$(psql -XAtc "SELECT default_version FROM pg_available_extensions WHERE name = 'timescaledb'" 2>/dev/null)" = "$want" ]; do
