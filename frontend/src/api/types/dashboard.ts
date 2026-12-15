@@ -49,14 +49,19 @@ export interface MonitoredHostDto {
   asDomain: string | null;
 }
 
+/** One time slot: the average answered ping, the highest, and whether any timed out. */
 export interface LatencyDataPointDto {
   timestamp: string;
   latencyMs: number | null;
+  maxLatencyMs: number | null;
   isTimeout: boolean;
 }
 
 export interface LatencyHostDetailDto {
   host: MonitoredHostDto;
+  /** Over every answered ping in the range; null with fewer than 3. */
+  medianMs: number | null;
+  p95Ms: number | null;
   measurements: LatencyDataPointDto[];
 }
 

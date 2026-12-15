@@ -5,6 +5,8 @@
 
 ## Claude Code workflow
 
+0. **Branch** — before the first edit of a feature or fix, create `feature/<name>` or `bugfix/<name>`
+   from an up-to-date `main` (see "Branches and pull requests" in `AGENTS.md`). Never commit on `main`.
 1. **Understand** — read the relevant code and the matching skill before changing anything:
    `backend-rust`, `frontend-react`, `e2e-playwright`, `unifi-design-system`, `ux-review`,
    `security-checklist`, `traffic-classification` (all in `.claude/skills/`). Always apply
@@ -21,7 +23,8 @@
    Fix every BLOCKER/MAJOR finding, then run all four again until they all approve the same tree,
    and record the approval (`.claude/hooks/review-gate.sh approve <report>`). The reviewers are
    read-only; they never edit, and only QA starts the e2e stack.
-4. **Commit** — only when the user asks ("commit push" means commit and push directly on `main`).
+4. **Commit** — only when the user asks. "commit push" means: commit on the branch, push it, and open
+   a pull request against `main` with `gh pr create` (or update the existing PR). Don't merge it.
 
 ## Enforcement (`.claude/settings.json`, `.claude/hooks/review-gate.sh`)
 
