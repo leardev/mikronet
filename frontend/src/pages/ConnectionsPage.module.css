@@ -89,6 +89,50 @@
   flex: 1;
 }
 
+/* ── Focus mode (desktop): controls row plus a list that fills the rest of the window ── */
+.focused {
+  --focus-gap: 12px;
+  gap: var(--focus-gap);
+  /* Takes over most of the page padding, so the list gets that space too */
+  margin-block: calc(var(--focus-gap) - var(--page-padding));
+  height: calc(var(--page-viewport-height) - 2 * var(--focus-gap));
+  min-height: 360px;
+}
+
+/* The hidden heading stays in the flow (see .sr-only): take back the gap it would add */
+.focused > h1 {
+  margin-bottom: calc(-1 * var(--focus-gap));
+}
+
+.focused .tableAnchor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.focusedCard {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.focusedCard > div {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-block: 8px;
+  overflow-y: auto;
+}
+
+.focused .tableWrap {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: none;
+}
+
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -104,9 +148,9 @@
   color: var(--text-tertiary);
   text-align: left;
   padding: 0 10px;
-  border-bottom: 1px solid var(--border-default);
+  /* Not a border: collapsed borders don't move with sticky cells */
+  box-shadow: inset 0 -1px 0 var(--border-default);
   white-space: nowrap;
-  position: relative;
 }
 
 .table tbody td {
@@ -130,10 +174,6 @@
 }
 
 /* ── Status dot ── */
-.statusHeader {
-  border-bottom: 1px solid var(--border-default);
-}
-
 .statusCell {
   text-align: center;
 }

@@ -4,7 +4,7 @@ import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { api, type ActiveConnectionDto } from '../api';
 import { Card, EmptyState, SkeletonTable, NumberStepper, SearchInput, Button, Select, Tabs, StatCard, LoadError } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiSwapHorizontal, mdiClose } from '@mdi/js';
+import { mdiArrowCollapse, mdiArrowExpand, mdiClose, mdiSwapHorizontal } from '@mdi/js';
 import { AppIcon, AsnIcon } from '../components/AppIcons';
 import { ClientIcon, useClientDirectory, clientDisplayName, type ClientDirectory } from '../components/ClientIcon';
 import { compareSortValues, formatBitsPerSec } from '../utils';
@@ -169,6 +169,10 @@ export function ConnectionsPage() {
   // Desktop: the flow table and the insights are separate tabs, so the table isn't buried under the charts
   const [viewParam, setView] = useUrlState<'flows' | 'insights'>('view', 'flows');
   const view = isMobile ? 'flows' : viewParam ?? 'flows';
+  // Desktop: the list fills the window under one row of controls. Its height is fixed, so the page
+  // doesn't jump back up when the live list gets shorter.
+  const [focusParam, setFocus] = useUrlState<'1'>('focus');
+  const focused = focusParam === '1' && !isMobile && view === 'flows';
   const { sortKey, sortDir, toggleSort, setSort } = useTableSort<SortKey>('rate', 'desc', key => (TEXT_SORT_KEYS.has(key) ? 'asc' : 'desc'));
   const [clientFilter, setClientFilter] = useUrlArrayState('client');
   const [destinationFilter, setDestinationFilter] = useUrlState('destination');
@@ -525,17 +529,23 @@ export function ConnectionsPage() {
     />
   );
 
+  const liveControls = <>
+    <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
+    <LivePauseButton paused={paused} queryKeys={['connections-active', 'ids-live']} />
+  </>;
+
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} ${focused ? styles.focused : ''}`} data-list-focus={focused || undefined}>
+      {focused ? <h1 className="sr-only">Connections</h1> : (
       <PageHeader
         title="Connections"
         icon={mdiSwapHorizontal}
         subtitle={paused ? 'Live updates paused' : `Live connection tracking · updated every ${REFRESH_SECONDS}s`}
       >
-        <ExternalTrafficToggle value={externalOnly} onChange={setExternalOnly} />
-        <LivePauseButton paused={paused} queryKeys={['connections-active', 'ids-live']} />
+        {liveControls}
         <RefreshButton queryKeys={['connections-active']} />
       </PageHeader>
+      )}
 
       <div className={styles.filters}>
         {isMobile ? <>
@@ -550,7 +560,8 @@ export function ConnectionsPage() {
           <FilterPopover count={secondaryFilterCount}>{secondaryFilters}</FilterPopover>
           {hasFilters && <Button variant="secondary" size="small" onClick={clearFilters}>Clear filters</Button>}
           <span className={styles.filtersSpacer} />
-          {view === 'flows' && (
+          {focused && liveControls}
+          {view === 'flows' && <>
             <ColumnPicker
               columns={COLUMNS}
               visible={visibleColumns}
@@ -560,11 +571,19 @@ export function ConnectionsPage() {
                 setVisibleColumns(next);
               }}
             />
-          )}
+            <Button
+              variant="secondary"
+              size="small"
+              title={focused ? 'Show the page header, totals and tabs again' : 'Fill the window with the list'}
+              onClick={() => setFocus(focused ? null : '1')}
+            >
+              <MdiIcon path={focused ? mdiArrowCollapse : mdiArrowExpand} size={14} /> {focused ? 'Exit focus' : 'Focus list'}
+            </Button>
+          </>}
         </>}
       </div>
 
-      {activeFilterChips.length > 0 && (
+      {isMobile && activeFilterChips.length > 0 && (
         <div className={styles.activeChips}>
           {activeFilterChips.map(chip => (
             <button key={chip.label} type="button" className={styles.activeChip} onClick={chip.clear} aria-label={`Remove filter ${chip.label}`}>
@@ -575,7 +594,7 @@ export function ConnectionsPage() {
         </div>
       )}
 
-      {!(error && !data) && (
+      {!focused && !(error && !data) && (
       <div className={`${styles.stats} stat-strip`}>
         <StatCard label="Connections" value={totals.connections.toLocaleString()} />
         <StatCard label="Flows" value={sorted.length.toLocaleString()} />
@@ -585,7 +604,7 @@ export function ConnectionsPage() {
       </div>
       )}
 
-      {!isMobile && (
+      {!isMobile && !focused && (
         <Tabs
           value={view}
           onChange={setView}
@@ -619,7 +638,7 @@ export function ConnectionsPage() {
 
       {view === 'flows' && (
       <div ref={tableRef} className={styles.tableAnchor}>
-      <Card>
+      <Card className={focused ? styles.focusedCard : undefined}>
         {isLoading ? (
           <SkeletonTable cols={columns.length + 1} rows={12} />
         ) : error && !data ? (
@@ -661,7 +680,7 @@ export function ConnectionsPage() {
               </colgroup>
               <thead>
                 <tr>
-                  <th className={styles.statusHeader} title="Filled green: transferring · Hollow green: open, idle · Grey: closed" />
+                  <th title="Filled green: transferring · Hollow green: open, idle · Grey: closed" />
                   {columns.map(col => (
                     <SortableHeader
                       key={col.id}
