@@ -94,6 +94,12 @@ test.describe('hardening', () => {
     }
   });
 
+  test('the page and service worker are revalidated on every load, so an update is never mixed with old files', async ({ request }) => {
+    for (const path of ['/', '/clients', '/sw.js']) {
+      expect((await request.get(path)).headers()['cache-control'], path).toMatch(/no-cache/);
+    }
+  });
+
   test('live updates connect with the signed-in token, which stays out of the URL', async ({ page }) => {
     const stream = page.waitForResponse((r) => r.url().includes('/api/v1/events'));
     await page.reload();

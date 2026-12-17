@@ -80,7 +80,10 @@ type AuthStatus = import('../api').AuthStatusDto;
 // Computed or functions: not part of the stored state
 type NotStored = 'serverUnreachable' | 'signIn' | 'signInWithPassword' | 'signInWithPasskey' | 'signOut' | 'getAccessToken' | 'reinitialize';
 
-/** Drops the service worker's offline copies of API data, so the next person on this browser can't read them. */
+/**
+ * Drops the API data an older service worker (before mikronet-v3) cached, so the next person on this
+ * browser can't read it. The current worker stores no API data.
+ */
 function clearOfflineData() {
   if ('caches' in window) caches.delete('mikronet-api-v1').catch(() => { /* nothing cached */ });
 }
