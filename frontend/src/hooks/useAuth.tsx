@@ -59,12 +59,12 @@ export function useAuth(): AuthState {
       account: null,
       loading: false,
       serverUnreachable: false,
-      signIn: () => {},
-      signInWithPassword: async () => {},
-      signInWithPasskey: async () => {},
-      signOut: () => {},
+      signIn: () => { },
+      signInWithPassword: async () => { },
+      signInWithPasskey: async () => { },
+      signOut: () => { },
       getAccessToken: () => null,
-      reinitialize: () => {},
+      reinitialize: () => { },
     };
   }
   return ctx;
@@ -194,12 +194,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             currentUser = await mgr.getUser();
           }
 
-          // If user exists but token is expired, attempt a silent renew using the refresh token
-          if (currentUser && currentUser.expired) {
-            try {
-              currentUser = await mgr.signinSilent();
-            } catch (err) {
-              console.warn('[Auth] Silent renew on load failed:', err);
+          // An expired token is renewed with the refresh token. Without one, oidc-client-ts would try a
+          // hidden iframe instead, which identity providers that forbid framing block: the page
+          // would wait for its timeout and then show the sign-in screen anyway, so show it right away.
+          if (currentUser?.expired) {
+            if (currentUser.refresh_token) {
+              try {
+                currentUser = await mgr.signinSilent();
+              } catch (err) {
+                console.warn('[Auth] Silent renew on load failed:', err);
+                currentUser = null;
+              }
+            } else {
+              // Nothing can renew it: forget it, so the next load doesn't take this path again
+              await mgr.removeUser();
               currentUser = null;
             }
           }

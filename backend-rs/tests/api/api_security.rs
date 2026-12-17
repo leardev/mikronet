@@ -62,6 +62,36 @@ async fn live_updates_stream_server_sent_events() {
 }
 
 #[tokio::test]
+async fn a_token_past_its_expiry_but_within_the_leeway_keeps_its_stream_open() {
+    let app = TestApp::new().await;
+    let token_expired = |secs_ago: i64| {
+        let exp = chrono::Utc::now().timestamp() - secs_ago;
+        app.signed_token(json!({
+            "sub": "late-viewer", "role": "viewer", "iss": "test-issuer", "aud": "test-audience",
+            "exp": exp, "iat": exp - 300,
+        }))
+    };
+    // Accepted like any request with it; the stream used to end right after its opening comment, and the
+    // browser reconnected every second
+    let (status, _, body) = app.open_stream_with("/api/v1/events", Some(&token_expired(60))).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut frames = body.into_data_stream();
+    let wait = |ms| std::time::Duration::from_millis(ms);
+    let first = tokio::time::timeout(wait(5000), frames.next()).await.expect("no frame in time");
+    assert!(first.is_some(), "opens with a comment");
+    // Still open a moment later: neither a frame nor the end of the stream
+    let quiet = tokio::time::timeout(wait(300), frames.next()).await;
+    assert!(quiet.is_err(), "the stream ended or sent something: {quiet:?}");
+    app.ctx.hub.send("ProblemsChanged", json!({ "n": 1 }));
+    let frame = tokio::time::timeout(wait(5000), frames.next()).await.expect("no frame in time").expect("the stream is still open").unwrap();
+    assert_eq!(String::from_utf8(frame.to_vec()).unwrap(), "event: ProblemsChanged\ndata: {\"n\":1}\n\n");
+
+    // Past the leeway too: rejected before a stream opens
+    let late = (mikrotik_network::auth::JWT_LEEWAY_SECS + 60) as i64;
+    assert_eq!(app.open_stream_with("/api/v1/events", Some(&token_expired(late))).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn one_user_cannot_hold_unlimited_streams() {
     let app = TestApp::new().await;
     let mut open = Vec::new();

@@ -89,3 +89,20 @@ test('the tabs of a browser share one stream, and another tab takes over when th
   await expect.poll(() => streamOpenedBy.length, { timeout: 5_000 }).toBe(2);
   expect(streamOpenedBy[1]).toBe(second);
 });
+
+test('a stream the server ends at once is retried with a growing delay, not every second', async ({ page }) => {
+  // What an expired-but-still-accepted token used to get: 200, the opening comment, and the end
+  const opened: number[] = [];
+  await page.route('**/api/v1/events', (route: Route) => {
+    opened.push(Date.now());
+    return route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: ': connected\n\n' });
+  });
+  await navigateTo(page, '/');
+  await expect.poll(() => opened.length).toBeGreaterThan(0);
+  await page.waitForTimeout(9_000);
+  // Backoff 1 s, 2 s, 5 s: four connections in these 9 s (a reset backoff would make about ten)
+  expect(opened.length).toBeLessThanOrEqual(5);
+  const gaps = opened.slice(1).map((t, i) => t - opened[i]);
+  expect(gaps.length).toBeGreaterThanOrEqual(2);
+  expect(gaps[gaps.length - 1]).toBeGreaterThan(gaps[0] + 500);
+});

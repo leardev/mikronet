@@ -21,6 +21,8 @@ use crate::state::AppCtx;
 
 pub const ADMIN_ROLE: &str = "admin";
 pub const VIEWER_ROLE: &str = "viewer";
+/// How long after its `exp` a JWT is still accepted (clock skew between the identity provider and us).
+pub const JWT_LEEWAY_SECS: u64 = 300;
 
 #[derive(Debug, Clone, Default)]
 pub struct Principal {
@@ -196,7 +198,7 @@ async fn validate_token(ctx: &AppCtx, token: &str, settings: &HashMap<String, St
             v.set_issuer(&["test-issuer"]);
             v.set_audience(&["test-audience"]);
         }
-        v.leeway = 300;
+        v.leeway = JWT_LEEWAY_SECS;
         let secret = DecodingKey::from_secret(&padded_test_key(k)).ok()?;
         return decode::<Value>(token, &secret, &v).ok().map(|d| d.claims);
     }
@@ -216,7 +218,7 @@ async fn validate_token(ctx: &AppCtx, token: &str, settings: &HashMap<String, St
             let mut v = Validation::new(header.alg);
             v.set_issuer(&[authority.as_str()]);
             v.set_audience(&[client_id.as_str()]);
-            v.leeway = 300;
+            v.leeway = JWT_LEEWAY_SECS;
             if let Ok(d) = decode::<Value>(token, dk, &v) {
                 return Some(d.claims);
             }
