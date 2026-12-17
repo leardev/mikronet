@@ -390,14 +390,26 @@ impl TestApp {
         self.request_with(method, path, body, token).await
     }
 
+    /// A JWT signed with the test key carrying exactly these claims (e.g. an expired one), which the
+    /// test-token endpoint can't issue.
+    pub fn signed_token(&self, claims: Value) -> String {
+        let key = jsonwebtoken::EncodingKey::from_secret(&mikrotik_network::auth::padded_test_key(TEST_JWT_KEY)).unwrap();
+        jsonwebtoken::encode(&jsonwebtoken::Header::default(), &claims, &key).unwrap()
+    }
+
     /// A GET whose response body is left open, for streams that never end on their own.
     pub async fn open_stream(&self, path: &str, who: As) -> (StatusCode, HeaderMap, Body) {
-        let mut b = Request::builder().method(Method::GET).uri(path);
         let token = match who {
             As::Admin => Some(self.admin_token.as_str()),
             As::Viewer => Some(self.viewer_token.as_str()),
             As::Anonymous => None,
         };
+        self.open_stream_with(path, token).await
+    }
+
+    /// [`Self::open_stream`] with an explicit bearer token (or none).
+    pub async fn open_stream_with(&self, path: &str, token: Option<&str>) -> (StatusCode, HeaderMap, Body) {
+        let mut b = Request::builder().method(Method::GET).uri(path);
         if let Some(t) = token {
             b = b.header("authorization", format!("Bearer {t}"));
         }

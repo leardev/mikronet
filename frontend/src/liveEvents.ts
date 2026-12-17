@@ -62,6 +62,9 @@ async function readStream(body: ReadableStream<Uint8Array>, emit: (block: string
 }
 
 const RETRY_MS = [1000, 2000, 5000, 10000, 30000];
+/** A stream open at least this long counts as working and resets the backoff. One that the server ends
+ * at once (e.g. for a token about to expire) keeps backing off instead of reconnecting every second. */
+const HEALTHY_MS = 10_000;
 
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
   const t = setTimeout(resolve, ms);
@@ -86,13 +89,14 @@ function openStream(emit: (block: string) => void, alive: () => void, resyncFirs
       signal.addEventListener('abort', stop, { once: true });
       let stall = setTimeout(stop, STALL_MS);
       const onData = () => { clearTimeout(stall); stall = setTimeout(stop, STALL_MS); alive(); };
+      let opened = 0;
       try {
         // The token is read again on every attempt, so a renewed one is picked up
         const res = await fetch('/api/v1/events', { headers: { ...authHeaders(), Accept: 'text/event-stream' }, cache: 'no-store', signal: attempt.signal });
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-        failures = 0;
         if (connectedBefore) emit('event: Resync\ndata: {}');
         connectedBefore = true;
+        opened = Date.now();
         await readStream(res.body, emit, onData);
       } catch {
         // Unreachable, signed out, stalled or aborted: retry below unless aborted
@@ -101,6 +105,7 @@ function openStream(emit: (block: string) => void, alive: () => void, resyncFirs
         signal.removeEventListener('abort', stop);
       }
       if (signal.aborted) return;
+      if (opened && Date.now() - opened >= HEALTHY_MS) failures = 0;
       await sleep(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)], signal);
     }
   })();

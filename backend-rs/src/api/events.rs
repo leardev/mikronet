@@ -2,9 +2,10 @@
 //!
 //! A plain HTTP response, so it is authenticated like every other request, with the Authorization
 //! header; nothing puts a token in a URL. Access is checked when the stream opens, so the stream ends
-//! when the token expires, and after [`MAX_LIFETIME`] at the latest (bootstrap mode has no token, and
-//! roles can change in the identity provider); the client then reconnects with fresh credentials. A stream
-//! opened with a local session or API key also ends within [`TOKEN_CHECK`] of signing out or revocation.
+//! when the token stops being accepted (its expiry plus the leeway), and after [`MAX_LIFETIME`] at the
+//! latest (bootstrap mode has no token, and roles can change in the identity provider); the client then
+//! reconnects with fresh credentials. A stream opened with a local session or API key also ends within
+//! [`TOKEN_CHECK`] of signing out or revocation.
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -20,7 +21,7 @@ use futures::StreamExt;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
 
-use crate::auth::{Principal, Viewer};
+use crate::auth::{JWT_LEEWAY_SECS, Principal, Viewer};
 use crate::state::AppCtx;
 
 /// Often enough that proxies (nginx: 60 s by default) never close an idle stream.
@@ -39,9 +40,16 @@ pub fn routes() -> Router<AppCtx> {
     Router::new().route("/api/v1/events", get(events))
 }
 
-/// When the stream has to end: the token's expiry, capped at [`MAX_LIFETIME`].
+/// When the stream has to end: when the token stops being accepted (its expiry plus the leeway every
+/// request gets), capped at [`MAX_LIFETIME`]. Without the leeway, a token past its expiry but still
+/// accepted would open streams that end at once, and the client would reconnect in a tight loop.
 fn deadline(expires_at: Option<chrono::DateTime<Utc>>) -> Instant {
-    let left = expires_at.map_or(MAX_LIFETIME, |exp| (exp - Utc::now()).to_std().unwrap_or_default());
+    let leeway = chrono::Duration::seconds(JWT_LEEWAY_SECS as i64);
+    let left = expires_at.map_or(MAX_LIFETIME, |exp| {
+        // `exp` comes from the token: an absurd one must not overflow (`+` would panic)
+        let until = exp.checked_add_signed(leeway).unwrap_or(exp);
+        (until - Utc::now()).to_std().unwrap_or_default()
+    });
     Instant::now() + left.min(MAX_LIFETIME)
 }
 
@@ -108,18 +116,25 @@ async fn events(State(ctx): State<AppCtx>, Viewer(user): Viewer) -> Response {
 #[cfg(test)]
 mod tests {
     use super::{MAX_LIFETIME, deadline, stream_owner};
-    use crate::auth::Principal;
+    use crate::auth::{JWT_LEEWAY_SECS, Principal};
     use chrono::Utc;
     use std::time::Duration;
     use tokio::time::Instant;
 
     #[test]
-    fn streams_end_at_the_token_expiry_or_after_an_hour() {
+    fn streams_end_when_the_token_stops_being_accepted_or_after_an_hour() {
         let now = Instant::now();
+        let leeway = Duration::from_secs(JWT_LEEWAY_SECS);
         let soon = deadline(Some(Utc::now() + chrono::Duration::seconds(60)));
-        assert!(soon <= now + Duration::from_secs(61) && soon >= now + Duration::from_secs(58));
-        assert!(deadline(Some(Utc::now() - chrono::Duration::seconds(5))) <= Instant::now());
+        assert!(soon <= now + leeway + Duration::from_secs(61) && soon >= now + leeway + Duration::from_secs(58));
+        // Expired but still accepted: the stream stays open for the rest of the leeway instead of ending at once
+        let late = deadline(Some(Utc::now() - chrono::Duration::seconds(5)));
+        assert!(late >= now + leeway - Duration::from_secs(7) && late <= now + leeway);
+        // Past the leeway too: no time left (such a token is rejected before the stream opens)
+        assert!(deadline(Some(Utc::now() - chrono::Duration::seconds(JWT_LEEWAY_SECS as i64 + 5))) <= Instant::now());
         assert!(deadline(None) >= now + MAX_LIFETIME);
+        // An `exp` at the end of time must not overflow when the leeway is added
+        assert!(deadline(Some(chrono::DateTime::<Utc>::MAX_UTC)) <= Instant::now() + MAX_LIFETIME);
         assert!(deadline(Some(Utc::now() + chrono::Duration::days(1))) <= Instant::now() + MAX_LIFETIME);
     }
 
