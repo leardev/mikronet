@@ -16,7 +16,8 @@ createRoot(document.getElementById('root')!).render(
 // Register service worker
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {
+    // updateViaCache: never take sw.js from the HTTP cache, even when a proxy gave it a long lifetime
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {
       // SW registration failed — app works fine without it
     });
   });
