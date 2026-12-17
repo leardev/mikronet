@@ -9,6 +9,11 @@
   min-width: 0;
 }
 
+/* A focused list uses the whole window; the tabs come back when focus mode ends */
+.area:has(> [data-list-focus]) > nav {
+  display: none;
+}
+
 @media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .area {
     gap: 12px;

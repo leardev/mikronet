@@ -128,9 +128,10 @@ test('keep-closed limit and the only-transferring / only-new / only-flagged swit
   }
   // The demo feed has flagged flows (DoH, DNS bypass): only-flagged keeps them
   await page.getByRole('checkbox', { name: 'Only flagged' }).click();
-  // The active filter shows as a chip while the panel is closed
+  // The closed panel's button counts the active filter; there are no extra chips for it
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: 'Remove filter Only flagged' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'More filters 1' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Remove filter/ })).toHaveCount(0);
   await expect(tableRows(page).first()).toBeVisible();
   await expect(page.getByRole('button', { name: /^Why was this flagged\?/ }).first()).toBeVisible();
 });
@@ -250,10 +251,49 @@ test('live updates pause and resume', async ({ page }) => {
   await expect(page.locator('main')).not.toContainText('Live updates paused');
 });
 
-test('an excluded value reads as "not" in its chip', async ({ page }) => {
-  await navigateTo(page, '/connections?protocol=!UDP');
-  await expect(page.getByRole('button', { name: 'Remove filter Protocol: not UDP' })).toBeVisible();
-  // Several excluded values must not read like included ones
-  await navigateTo(page, '/connections?application=!DNS,!Steam');
-  await expect(page.getByRole('button', { name: 'Remove filter not 2 apps' })).toBeVisible();
+test('focus mode fills the window with the list and stays put when the list gets shorter', async ({ page }) => {
+  const main = page.locator('main');
+  const table = main.locator('table');
+  const card = main.locator('[class*="_focusedCard_"]');
+  // Short enough that the demo feed's rows overflow the list
+  await page.setViewportSize({ width: 1440, height: 500 });
+  await page.getByRole('button', { name: 'Focus list' }).click();
+  await expect(page).toHaveURL(/[?&]focus=1/);
+  await expect(page.getByRole('navigation', { name: 'Traffic views' })).toBeHidden();
+  await expect(main.getByRole('tab', { name: /^Flows/ })).toHaveCount(0);
+
+  const layout = () => main.evaluate(m => {
+    const c = m.querySelector('[class*="_focusedCard_"]')!.getBoundingClientRect();
+    const wrap = m.querySelector('table')?.parentElement;
+    const controls = m.querySelector('[data-list-focus] > div')!.getBoundingClientRect();
+    return {
+      gapAbove: Math.round(controls.top - m.getBoundingClientRect().top),
+      gapBelow: Math.round(m.getBoundingClientRect().bottom - c.bottom),
+      pageScrolls: m.scrollHeight > m.clientHeight,
+      listScrolls: !!wrap && wrap.scrollHeight > wrap.clientHeight,
+    };
+  });
+  await expect.poll(layout).toEqual({ gapAbove: 12, gapBelow: 12, pageScrolls: false, listScrolls: true });
+
+  // The header row stays in view while the rows scroll
+  const before = (await card.boundingBox())!;
+  await table.locator('..').evaluate(w => w.scrollTo(0, w.scrollHeight));
+  await expect(table.getByRole('columnheader', { name: 'Client', exact: true })).toBeInViewport();
+
+  // Fewer rows, then none: the list keeps its place and size
+  const search = page.getByRole('searchbox', { name: 'Destination IP or host' });
+  await search.fill('1.1.1.1');
+  await expect.poll(async () => (await layout()).listScrolls).toBe(false);
+  expect(await card.boundingBox()).toEqual(before);
+  await search.fill('no-such-host');
+  await expect(main).toContainText('No matching connections');
+  expect(await card.boundingBox()).toEqual(before);
+  await search.fill('');
+
+  // Survives a reload; leaving brings the page back
+  await page.reload();
+  await page.getByRole('button', { name: 'Exit focus' }).click();
+  await expect(page).not.toHaveURL(/focus=/);
+  await expect(page.getByRole('navigation', { name: 'Traffic views' })).toBeVisible();
+  await expect(main.getByRole('tab', { name: /^Flows/ })).toBeVisible();
 });
