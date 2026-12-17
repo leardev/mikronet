@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="frontend/public/pwa-192x192.png" alt="" width="96" height="96">
+<img src="frontend/public/favicon.svg" alt="" width="96" height="96">
 
 # MikroNet
 
