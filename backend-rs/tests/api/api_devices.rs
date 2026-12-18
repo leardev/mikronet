@@ -207,6 +207,7 @@ fn insights(bgp_state: &str, handshake: f64) -> Insights {
         ospf: Some(Area::Ok(vec![])),
         queues: Some(Area::Ok(vec![])),
         firewall: Some(Area::Ok(vec![])),
+        dhcp_alerts: Some(Area::Ok(vec![])),
     }
 }
 

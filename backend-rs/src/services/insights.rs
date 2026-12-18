@@ -153,13 +153,18 @@ pub const AREA_PORT_ERRORS: &str = "port_errors";
 pub const AREA_LINK_FLAP: &str = "link_flap";
 pub const AREA_VPN: &str = "vpn";
 pub const AREA_ROUTING: &str = "routing";
+/// Network alerts on the router that saw them (see [`crate::services::network_alerts`]).
+pub const AREA_IP_CONFLICT: &str = "ip_conflict";
+pub const AREA_DHCP: &str = "dhcp";
+pub const AREA_LINK_SPEED: &str = "link_speed";
 
 /// The device page tab and deep-link parameter of an item.
 pub fn tab_for(area: &str, item: &str) -> (&'static str, Option<String>) {
     match area {
         AREA_HARDWARE => ("health", None),
-        AREA_POE | AREA_OPTICS | AREA_PORT_ERRORS | AREA_LINK_FLAP => ("ports", Some(format!("port={}", urlencoding::encode(item)))),
+        AREA_POE | AREA_OPTICS | AREA_PORT_ERRORS | AREA_LINK_FLAP | AREA_LINK_SPEED => ("ports", Some(format!("port={}", urlencoding::encode(item)))),
         AREA_VPN => ("vpn", Some(format!("peer={}", urlencoding::encode(item)))),
+        AREA_IP_CONFLICT | AREA_DHCP => ("overview", None),
         _ => ("routing", None),
     }
 }
@@ -414,6 +419,11 @@ fn alert_title(event_type: &str) -> &'static str {
         "OpticsOutOfRange" => "Optics out of range",
         "VpnPeerDown" => "VPN peer down",
         "RoutingPeerDown" => "Routing peer down",
+        "InterfaceErrors" => "Interface errors",
+        "LinkFlap" => "Unstable link",
+        "LinkSpeedDrop" => "Slower link",
+        "DuplicateIp" => "Duplicate IP address",
+        "RogueDhcp" => "Unknown DHCP server",
         _ => "Device issue",
     }
 }
@@ -562,8 +572,20 @@ async fn persist_inner(ctx: &AppCtx, device: &Device, health: Option<&Area<Vec<H
                 let (errors, flaps) = port_error_findings(ports, &hour, &t);
                 apply(ctx, device, &[AREA_PORT_ERRORS], errors, now).await?;
                 apply(ctx, device, &[AREA_LINK_FLAP], flaps, now).await?;
+                let usual = ctx.ext.polling.network_alerts.usual_speeds.get(&ctx.db, device.id, now).await;
+                apply_link_speed(ctx, device, ports, usual, now).await?;
             }
             Area::Unavailable(r) => save_area(ctx, device.id, "ports", Err(r), areas.get("ports"), now).await?,
+        }
+    }
+    if let Some(Area::Ok(alerts)) = &ins.dhcp_alerts {
+        let prev = load_states(&ctx.db, device.id, &[AREA_DHCP]).await?;
+        let unknown = alerts.iter().any(|a| !a.unknown_servers.is_empty());
+        // Nearly always nothing to report: no client names needed, nothing to write
+        if unknown || !prev.is_empty() {
+            let clients = if unknown { ctx.clients.get().await } else { Default::default() };
+            let f = crate::services::network_alerts::rogue_dhcp::findings(alerts, &prev, &|m| mac_label(ctx, &clients, m));
+            apply(ctx, device, &[AREA_DHCP], f, now).await?;
         }
     }
     if let Some(f) = &ins.firewall {
@@ -630,6 +652,34 @@ async fn persist_inner(ctx: &AppCtx, device: &Device, health: Option<&Area<Vec<H
     Ok(())
 }
 
+/// Link speed drops for one reading of the ports, given the ports' usual speeds. When reading those
+/// failed, the speed check is skipped for this reading: the open issues and the hold timers stay as they
+/// are (judging against no usual speeds would settle every open issue and restart every hold).
+pub async fn apply_link_speed(ctx: &AppCtx, device: &Device, ports: &[Port], usual: anyhow::Result<HashMap<String, i32>>, now: Ts) -> anyhow::Result<()> {
+    let usual = match usual {
+        Ok(u) => u,
+        Err(e) => {
+            tracing::warn!("Reading the usual port speeds of {} failed, speeds not checked: {e:#}", device.name);
+            return Ok(());
+        }
+    };
+    let prev = load_states(&ctx.db, device.id, &[AREA_LINK_SPEED]).await?;
+    let f = ctx.ext.polling.network_alerts.usual_speeds.findings(device.id, ports, &usual, &prev, now);
+    apply(ctx, device, &[AREA_LINK_SPEED], f, now).await
+}
+
+/// "AA:BB:CC:DD:EE:FF (NAS)" for a known client, "AA:… (TP-Link)" by vendor, else the MAC. The MAC
+/// comes first: a name can come from the device itself (DHCP host name), so it can't pose as another one.
+pub fn mac_label(ctx: &AppCtx, clients: &crate::services::client_directory::ClientDirectorySnapshot, mac: &str) -> String {
+    match clients.find_mac(Some(mac)) {
+        Some(c) => format!("{mac} ({})", c.name),
+        None => match ctx.mac_vendor.lookup(Some(mac)) {
+            Some(v) => format!("{mac} ({v})"),
+            None => mac.to_string(),
+        },
+    }
+}
+
 /// Re-states items of a sub-area that was not read, so [`apply`] keeps them unchanged.
 fn keep(prev: &[ItemState], prefix: &str) -> Vec<Finding> {
     prev.iter()
@@ -675,7 +725,7 @@ async fn save_port_samples(ctx: &AppCtx, device: Uuid, ports: &[Port], now: Ts) 
         return Ok(());
     }
     let mut qb = sqlx::QueryBuilder::<sqlx::Postgres>::new(
-        r#"INSERT INTO "DevicePortSamples" ("DeviceId","Port","Timestamp","RxBytes","TxBytes","RxErrors","TxErrors","FcsErrors","RxDrops","TxDrops","LinkDowns","RxPowerDbm","TxPowerDbm") "#,
+        r#"INSERT INTO "DevicePortSamples" ("DeviceId","Port","Timestamp","RxBytes","TxBytes","RxErrors","TxErrors","FcsErrors","RxDrops","TxDrops","LinkDowns","RxPowerDbm","TxPowerDbm","LinkMbps") "#,
     );
     qb.push_values(ports, |mut b, p| {
         b.push_bind(device)
@@ -690,7 +740,8 @@ async fn save_port_samples(ctx: &AppCtx, device: Uuid, ports: &[Port], now: Ts) 
             .push_bind(p.tx_drops)
             .push_bind(p.link_downs)
             .push_bind(p.sfp.as_ref().and_then(|s| s.rx_power_dbm))
-            .push_bind(p.sfp.as_ref().and_then(|s| s.tx_power_dbm));
+            .push_bind(p.sfp.as_ref().and_then(|s| s.tx_power_dbm))
+            .push_bind(crate::services::network_alerts::link_speed::sample_mbps(p));
     });
     qb.push(" ON CONFLICT DO NOTHING");
     qb.build().execute(&ctx.db).await?;
@@ -947,7 +998,7 @@ pub fn count_level(v: f64, p: Pair) -> Level {
     }
 }
 
-/// Error and flap findings for physical ports (issues only, no alerts in v1).
+/// Error and flap findings for physical ports; they alert as `InterfaceErrors` and `LinkFlap`.
 pub fn port_error_findings(ports: &[Port], hour: &HashMap<String, PortDeltas>, t: &Thresholds) -> (Vec<Finding>, Vec<Finding>) {
     let (mut errors, mut flaps) = (vec![], vec![]);
     for p in ports.iter().filter(|p| is_physical(p) && !p.disabled) {
@@ -956,12 +1007,12 @@ pub fn port_error_findings(ports: &[Port], hour: &HashMap<String, PortDeltas>, t
         let level = count_level(e as f64, t.errors_per_hour);
         let title = format!("{} {e} errors in the last hour", p.name);
         let msg = if level.is_issue() { title.clone() } else { format!("{} errors back to normal", p.name) };
-        errors.push(Finding::new(AREA_PORT_ERRORS, p.name.clone(), p.name.clone(), level).text(title, msg).value(Some(e as f64), ""));
+        errors.push(Finding::new(AREA_PORT_ERRORS, p.name.clone(), p.name.clone(), level).text(title, msg).value(Some(e as f64), "").alert("InterfaceErrors", true));
         let f = d.link_downs;
         let level = count_level(f as f64, t.flaps_per_hour);
         let title = format!("{} link went down {f}× in the last hour", p.name);
         let msg = if level.is_issue() { title.clone() } else { format!("{} link stable again", p.name) };
-        flaps.push(Finding::new(AREA_LINK_FLAP, p.name.clone(), p.name.clone(), level).text(title, msg).value(Some(f as f64), ""));
+        flaps.push(Finding::new(AREA_LINK_FLAP, p.name.clone(), p.name.clone(), level).text(title, msg).value(Some(f as f64), "").alert("LinkFlap", true));
     }
     (errors, flaps)
 }

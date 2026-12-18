@@ -5,13 +5,13 @@ import { mdiCheckCircle, mdiChevronRight } from '@mdi/js';
 import { api } from '../api';
 import { Card, FilterChip, SkeletonChart } from './ui';
 import { MdiIcon } from './MdiIcon';
-import { AREA_CATEGORY, issueLink, severityText } from './device/deviceInsights';
+import { AREA_CATEGORY, issueTarget, severityText } from './device/deviceInsights';
 import { StateBadge, formatAgo } from './device/shared';
 import styles from './device/device.module.css';
 import own from './DeviceIssuesCard.module.css';
 
-type Category = 'All' | 'Hardware' | 'Ports' | 'VPN' | 'Routing';
-const CATEGORIES: Category[] = ['All', 'Hardware', 'Ports', 'VPN', 'Routing'];
+type Category = 'All' | 'Hardware' | 'Ports' | 'VPN' | 'Routing' | 'Network';
+const CATEGORIES: Category[] = ['All', 'Hardware', 'Ports', 'VPN', 'Routing', 'Network'];
 
 /** Every open issue of the RouterOS fleet in one card, worst and newest first (§2.11). */
 export function DeviceIssuesCard() {
@@ -20,7 +20,7 @@ export function DeviceIssuesCard() {
   const [showAll, setShowAll] = useState(false);
 
   const counts = useMemo(() => {
-    const c: Record<Category, number> = { All: 0, Hardware: 0, Ports: 0, VPN: 0, Routing: 0 };
+    const c: Record<Category, number> = { All: 0, Hardware: 0, Ports: 0, VPN: 0, Routing: 0, Network: 0 };
     for (const i of data?.issues ?? []) { c.All++; c[AREA_CATEGORY[i.area]]++; }
     return c;
   }, [data]);
@@ -44,7 +44,7 @@ export function DeviceIssuesCard() {
         </div>
         <div className={`${styles.list} ${own.list}`}>
           {shown.map(i => (
-            <Link key={i.id} to={issueLink(i.deviceId, i.tab, i.itemParam)} className={styles.listRow}>
+            <Link key={i.id} to={issueTarget(i).to} className={styles.listRow}>
               <StateBadge state={i.severity} iconOnly />
               <span className={styles.listMain}>
                 <span className={own.rowTop}>

@@ -445,6 +445,7 @@ async fn seed_main(ctx: &AppCtx, d: &Device) -> anyhow::Result<()> {
                 OspfNeighbor { router_id: "10.0.0.3".into(), address: Some("10.0.12.3".into()), interface: Some("ether3".into()), state: "2-Way".into(), adjacency_secs: Some(262_800.0), state_changes: Some(2) },
             ])),
             queues: Some(Area::Ok(simple.iter().chain(tree.iter()).cloned().collect())),
+            dhcp_alerts: None,
         };
         if pass == 0 {
             // Only the routing reading matters on the first pass (upstream-b ever established)
@@ -523,6 +524,7 @@ async fn seed_lab(ctx: &AppCtx, d: &Device) -> anyhow::Result<()> {
             bgp: Some(Area::Ok(vec![])),
             ospf: Some(Area::Ok(vec![])),
             queues: Some(Area::Ok(vec![])),
+            dhcp_alerts: None,
         };
         persist(ctx, d, Some(&Area::Ok(vec![])), &ins).await;
     }

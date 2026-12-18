@@ -4,7 +4,7 @@ import {
   mdiCheckCircle, mdiAlert, mdiAlertOctagon, mdiCircleOutline, mdiCancel, mdiHelpCircleOutline, mdiTimerSand,
 } from '@mdi/js';
 import type { BadgeVariant } from '../ui';
-import type { DeviceDto, InsightTab, IssueArea, Severity } from '../../api';
+import type { DeviceDto, InsightTab, Issue, IssueArea, Severity } from '../../api';
 
 export const isRouterOs = (deviceType: string) => deviceType === 'RouterOsRouter' || deviceType === 'RouterOsSwitch';
 
@@ -97,17 +97,23 @@ export const AREA_LABEL: Record<IssueArea, string> = {
   optics: 'Ports',
   port_errors: 'Ports',
   link_flap: 'Ports',
+  link_speed: 'Ports',
   vpn: 'VPN',
   routing: 'Routing',
+  ip_conflict: 'Network',
+  dhcp: 'Network',
 };
 
 /** Dashboard chip category of an issue area. */
-export const AREA_CATEGORY: Record<IssueArea, 'Hardware' | 'Ports' | 'VPN' | 'Routing'> = {
-  hardware: 'Hardware', poe: 'Ports', optics: 'Ports', port_errors: 'Ports', link_flap: 'Ports', vpn: 'VPN', routing: 'Routing',
+export const AREA_CATEGORY: Record<IssueArea, 'Hardware' | 'Ports' | 'VPN' | 'Routing' | 'Network'> = {
+  hardware: 'Hardware', poe: 'Ports', optics: 'Ports', port_errors: 'Ports', link_flap: 'Ports', link_speed: 'Ports', vpn: 'VPN', routing: 'Routing',
+  ip_conflict: 'Network', dhcp: 'Network',
 };
 
-export const TAB_OF_AREA: Record<IssueArea, InsightTab> = {
-  hardware: 'health', poe: 'ports', optics: 'ports', port_errors: 'ports', link_flap: 'ports', vpn: 'vpn', routing: 'routing',
+/** Network issues (duplicate IP, unknown DHCP server) are listed on the router's overview. */
+export const TAB_OF_AREA: Record<IssueArea, InsightTab | 'overview'> = {
+  hardware: 'health', poe: 'ports', optics: 'ports', port_errors: 'ports', link_flap: 'ports', link_speed: 'ports', vpn: 'vpn', routing: 'routing',
+  ip_conflict: 'overview', dhcp: 'overview',
 };
 
 export function severityText(s: Severity): string {
@@ -117,6 +123,19 @@ export function severityText(s: Severity): string {
 /** `/devices/:id?tab=…&port=…` for an issue. */
 export function issueLink(deviceId: string, tab: string, itemParam: string | null): string {
   return `/devices/${deviceId}?tab=${tab}${itemParam ? `&${itemParam}` : ''}`;
+}
+
+/**
+ * Where an issue row leads: a duplicate IP address to the clients using it, anything else to its
+ * device tab. `null` on the device page for issues shown on the tab that is open (`onTab`).
+ */
+type IssueRef = Pick<Issue, 'deviceId' | 'area' | 'item' | 'tab' | 'itemParam'>;
+export function issueTarget(i: IssueRef): { to: string; label: string };
+export function issueTarget(i: IssueRef, onTab: string): { to: string; label: string } | null;
+export function issueTarget(i: IssueRef, onTab?: string): { to: string; label: string } | null {
+  if (i.area === 'ip_conflict' && i.item !== 'more') return { to: `/clients?q=${encodeURIComponent(i.item)}`, label: 'Show clients' };
+  if (onTab !== undefined && i.tab === onTab) return null;
+  return { to: issueLink(i.deviceId, i.tab, i.itemParam), label: 'Open' };
 }
 
 /*

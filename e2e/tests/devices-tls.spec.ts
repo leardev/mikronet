@@ -187,6 +187,42 @@ test('alert rules offer the device insight events', async ({ page }) => {
   await d.getByRole('button', { name: 'Cancel' }).click();
 });
 
+test('alert rules offer the network alert events', async ({ page }) => {
+  await openSettingsTab(page, 'Alerts');
+  await page.getByRole('button', { name: /Add Rule/ }).click();
+  const d = dialog(page, 'Add Alert Rule');
+  const type = d.getByLabel('Event Type');
+  await type.selectOption('InterfaceErrors');
+  await expect(d.getByLabel('Minimum severity')).toHaveValue('1');
+  await expect(d).toContainText('judged by the Monitoring Thresholds above');
+  await type.selectOption('LinkFlap');
+  await expect(d).toContainText('A port that keeps going down');
+  await type.selectOption('LinkSpeedDrop');
+  await expect(d).toContainText('runs slower than usual for 15 minutes');
+  await expect(d.getByLabel('Minimum severity')).toHaveCount(0);
+  await type.selectOption('RogueDhcp');
+  await expect(d.getByLabel('Minimum severity')).toHaveCount(0);
+  await expect(d.getByLabel('Threshold (optional)')).toHaveCount(0);
+  await expect(d).toContainText('Needs DHCP alerts set up on the router.');
+  await expect(d).toContainText('You\'ll also get a message when it recovers.');
+  await type.selectOption('DuplicateIp');
+  await expect(d).toContainText('Two devices answer for the same IP address.');
+  await type.selectOption('UploadAnomaly');
+  await expect(d).not.toContainText('when it recovers');
+  const min = d.getByLabel('Minimum upload in MB per hour (default 1000)');
+  await expect(min).toHaveAttribute('placeholder', '1000');
+  await expect(d).toContainText('Uploads under 100 MB an hour are never checked.');
+  // Below the floor the rule can't be saved
+  await d.getByLabel('Name').fill('Upload');
+  await min.fill('50');
+  await expect(d).toContainText('Enter 100 MB or more.');
+  await expect(d.getByRole('button', { name: 'Create' })).toBeDisabled();
+  await min.fill('500');
+  await expect(d.getByRole('button', { name: 'Create' })).toBeEnabled();
+  await expect(type.locator('optgroup[label="Network"] option')).toHaveCount(2);
+  await d.getByRole('button', { name: 'Cancel' }).click();
+});
+
 test('data retention lists the insight history', async ({ page }) => {
   await openSettingsTab(page, 'Data Retention');
   for (const label of ['Hardware Health', 'Port Statistics', 'Queue & Firewall Counters', 'Device Events']) {

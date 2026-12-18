@@ -686,6 +686,8 @@ pub struct Insights {
     pub ospf: Option<Area<Vec<OspfNeighbor>>>,
     pub queues: Option<Area<Vec<Queue>>>,
     pub firewall: Option<Area<Vec<FirewallRule>>>,
+    /// `/ip/dhcp-server/alert` (routers): unknown DHCP servers the router detected.
+    pub dhcp_alerts: Option<Area<Vec<crate::services::network_alerts::rogue_dhcp::DhcpAlert>>>,
 }
 
 impl Insights {
@@ -699,6 +701,7 @@ impl Insights {
             && self.ospf.is_none()
             && self.queues.is_none()
             && self.firewall.is_none()
+            && self.dhcp_alerts.is_none()
     }
 }
 
@@ -718,7 +721,7 @@ fn area<T>(r: Result<T, String>) -> Option<Area<T>> {
 pub const SLOW_INTERVAL_SECS: u64 = 60;
 pub const FAST_INTERVAL_SECS: u64 = 30;
 
-/// Ports and PoE (all RouterOS devices) plus firewall counters (routers).
+/// Ports and PoE (all RouterOS devices) plus firewall counters and DHCP alerts (routers).
 pub async fn read_slow(c: &mut RouterOsClient, is_router: bool, out: &mut Insights) {
     let ifaces = rows(c, "/interface/print", &["=stats="]).await;
     let ether_names: Vec<String> = match &ifaces {
@@ -746,6 +749,8 @@ pub async fn read_slow(c: &mut RouterOsClient, is_router: bool, out: &mut Insigh
     });
     if is_router {
         out.firewall = area(rows(c, "/ip/firewall/filter/print", &["=stats="]).await.map(|r| parse_firewall_filter(&r)));
+        out.dhcp_alerts =
+            area(rows(c, "/ip/dhcp-server/alert/print", &[]).await.map(|r| crate::services::network_alerts::rogue_dhcp::parse_dhcp_alerts(&r)));
     }
 }
 

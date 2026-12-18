@@ -16,10 +16,11 @@ import { ChannelHeader } from './ChannelHeader';
 /** The backend's ALERT_EVENT_TYPES, grouped with readable labels. */
 const EVENT_GROUPS: { label: string; types: [string, string][] }[] = [
   { label: 'Devices', types: [['DeviceOffline', 'Device offline'], ['DeviceOnline', 'Device online'], ['HighCpu', 'High CPU'], ['HighMemory', 'High memory'], ['TlsCertificateChanged', 'TLS certificate changed'], ['FirmwareAvailable', 'Firmware available']] },
-  { label: 'Hardware & ports', types: [['HardwareHealth', 'Hardware health'], ['PoeFault', 'PoE fault'], ['OpticsOutOfRange', 'Optics out of range']] },
+  { label: 'Hardware & ports', types: [['HardwareHealth', 'Hardware health'], ['PoeFault', 'PoE fault'], ['OpticsOutOfRange', 'Optics out of range'], ['InterfaceErrors', 'Interface errors'], ['LinkFlap', 'Unstable link'], ['LinkSpeedDrop', 'Slower link speed']] },
   { label: 'VPN & routing', types: [['VpnPeerDown', 'VPN peer down'], ['RoutingPeerDown', 'Routing peer down']] },
   { label: 'Latency', types: [['HighLatency', 'High latency'], ['LatencyTimeout', 'Latency timeout'], ['InternetDown', 'Internet down']] },
-  { label: 'Clients', types: [['NewClient', 'New client']] },
+  { label: 'Network', types: [['DuplicateIp', 'Duplicate IP address'], ['RogueDhcp', 'Unknown DHCP server']] },
+  { label: 'Clients', types: [['NewClient', 'New client'], ['UploadAnomaly', 'Unusual upload']] },
   { label: 'Watchdog', types: [['WatchdogDnsChanged', 'Watchdog DNS changed'], ['WatchdogLatencyChanged', 'Watchdog latency changed'], ['WatchdogUnreachable', 'Watchdog unreachable'], ['WatchdogRecovered', 'Watchdog recovered']] },
   { label: 'Security', types: [['IdsIncident', 'IDS incident']] },
 ];
@@ -29,9 +30,18 @@ const INSIGHT_SEVERITY_LEVELS = [
   { value: 1, label: 'Warning and above' },
   { value: 2, label: 'Critical only' },
 ];
-const SEVERITY_EVENTS = ['HardwareHealth', 'OpticsOutOfRange'];
-const NO_THRESHOLD_EVENTS = ['PoeFault', 'VpnPeerDown', 'RoutingPeerDown', 'TlsCertificateChanged', 'LatencyTimeout', 'InternetDown', 'NewClient'];
-const RECOVERY_EVENTS = ['HardwareHealth', 'PoeFault', 'OpticsOutOfRange', 'VpnPeerDown', 'RoutingPeerDown', 'InternetDown'];
+const SEVERITY_EVENTS = ['HardwareHealth', 'OpticsOutOfRange', 'InterfaceErrors', 'LinkFlap'];
+const NO_THRESHOLD_EVENTS = ['PoeFault', 'VpnPeerDown', 'RoutingPeerDown', 'TlsCertificateChanged', 'LatencyTimeout', 'InternetDown', 'NewClient', 'DuplicateIp', 'RogueDhcp', 'LinkSpeedDrop'];
+const RECOVERY_EVENTS = ['HardwareHealth', 'PoeFault', 'OpticsOutOfRange', 'VpnPeerDown', 'RoutingPeerDown', 'InternetDown', 'InterfaceErrors', 'LinkFlap', 'DuplicateIp', 'RogueDhcp', 'LinkSpeedDrop'];
+/** What each network alert reacts to, shown under the event type when adding a rule. */
+const EVENT_HINTS: Record<string, string> = {
+  InterfaceErrors: 'Errors per port in the last hour, judged by the Monitoring Thresholds above.',
+  LinkFlap: 'A port that keeps going down, judged by the Monitoring Thresholds above.',
+  LinkSpeedDrop: 'A port that runs slower than usual for 15 minutes, for example at 100 Mbps instead of 1 Gbps. A PC whose network card slows down for Wake-on-LAN while it sleeps causes this too.',
+  DuplicateIp: 'Two devices answer for the same IP address. Checked on routers.',
+  RogueDhcp: "A DHCP server the router doesn't know. Needs DHCP alerts set up on the router.",
+  UploadAnomaly: 'A client uploads at least 10× its usual amount per hour. Uploads under 100 MB an hour are never checked.',
+};
 const CHANNELS = ['Email', 'Webhook', 'Telegram', ...PUSH_CHANNELS] as const;
 
 /** IDS incidents use the threshold as a minimum severity (IdsSeverity on the backend). */
@@ -41,8 +51,20 @@ const IDS_SEVERITY_LEVELS = [
   { value: 3, label: 'Critical only' },
 ];
 
+/** Readable name of each event type, for the rules and the history. */
+const EVENT_LABELS: Record<string, string> = Object.fromEntries(EVENT_GROUPS.flatMap(g => g.types));
+/** Smallest upload (MB per hour) the unusual-upload check looks at. */
+const UPLOAD_FLOOR_MB = 100;
+
+/** Label and placeholder of the threshold field of events with a measured level. */
+const THRESHOLD_LABELS: Record<string, [string, string]> = {
+  HighLatency: ['Threshold in ms (default 100)', '100'],
+  UploadAnomaly: ['Minimum upload in MB per hour (default 1000)', '1000'],
+};
+
 function formatThreshold(eventType: string, threshold: number | null): string {
   if (threshold === null) return '—';
+  if (eventType === 'UploadAnomaly') return `${threshold} MB`;
   if (eventType === 'IdsIncident') return IDS_SEVERITY_LEVELS.find(l => l.value === threshold)?.label ?? String(threshold);
   if (SEVERITY_EVENTS.includes(eventType)) return INSIGHT_SEVERITY_LEVELS.find(l => l.value === threshold)?.label ?? String(threshold);
   return String(threshold);
@@ -213,7 +235,7 @@ function AlertRulesSection() {
               {rules.map((r) => (
                 <tr key={r.id}>
                   <td>{r.name}</td>
-                  <td>{r.eventType}</td>
+                  <td>{EVENT_LABELS[r.eventType] ?? r.eventType}</td>
                   <td>{channelLabel(r.channel)}</td>
                   <td>{formatThreshold(r.eventType, r.threshold)}</td>
                   <td>{r.cooldownMinutes}m</td>
@@ -274,8 +296,13 @@ function RuleModal({ rule, onClose }: { rule?: AlertRuleDto; onClose: () => void
     onError: (e) => toast.error(errorMessage(e)),
   });
 
+  const eventHint = [EVENT_HINTS[form.eventType], RECOVERY_EVENTS.includes(form.eventType) ? "You'll also get a message when it recovers." : ''].filter(Boolean).join(' ');
+  const thresholdError = form.eventType === 'UploadAnomaly' && form.threshold !== undefined && form.threshold < UPLOAD_FLOOR_MB
+    ? `Enter ${UPLOAD_FLOOR_MB} MB or more. Smaller uploads aren't checked.`
+    : undefined;
+
   const handleSubmit = () => {
-    if (!form.name.trim()) return;
+    if (!form.name.trim() || thresholdError) return;
     saveMut.mutate({ ...form, name: form.name.trim() });
   };
 
@@ -283,14 +310,14 @@ function RuleModal({ rule, onClose }: { rule?: AlertRuleDto; onClose: () => void
     <Modal open onClose={onClose} title={rule ? 'Edit Alert Rule' : 'Add Alert Rule'} footer={
       <div className={styles.formActions}>
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button onClick={handleSubmit} disabled={saveMut.isPending || !form.name.trim()}>
+        <Button onClick={handleSubmit} disabled={saveMut.isPending || !form.name.trim() || !!thresholdError}>
           {saveMut.isPending ? 'Saving...' : rule ? 'Save' : 'Create'}
         </Button>
       </div>
     }>
       <div className={styles.form}>
         <Input label="Name" value={form.name} onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))} placeholder="e.g. Router offline alert" />
-        <Select label="Event Type" value={form.eventType} onChange={(e) => {
+        <Select label="Event Type" aria-describedby={eventHint ? 'rule-event-hint' : undefined} value={form.eventType} onChange={(e) => {
           const eventType = e.target.value;
           setForm(f => ({ ...f, eventType, threshold: eventType === 'IdsIncident' ? 2 : SEVERITY_EVENTS.includes(eventType) ? 1 : undefined }));
         }}>
@@ -300,7 +327,7 @@ function RuleModal({ rule, onClose }: { rule?: AlertRuleDto; onClose: () => void
             </optgroup>
           ))}
         </Select>
-        {RECOVERY_EVENTS.includes(form.eventType) && <span className={styles.hint}>You'll also get a message when it recovers.</span>}
+        {eventHint && <span id="rule-event-hint" className={styles.hint}>{eventHint}</span>}
         <Select label="Channel" value={form.channel} onChange={(e) => setForm(f => ({ ...f, channel: e.target.value }))}>
           {CHANNELS.map(c => <option key={c} value={c}>{channelLabel(c)}</option>)}
         </Select>
@@ -313,7 +340,7 @@ function RuleModal({ rule, onClose }: { rule?: AlertRuleDto; onClose: () => void
             {INSIGHT_SEVERITY_LEVELS.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}
           </Select>
         ) : NO_THRESHOLD_EVENTS.includes(form.eventType) ? null : (
-          <Input label={form.eventType === 'HighLatency' ? 'Threshold in ms (default 100)' : 'Threshold (optional)'} type="number" value={form.threshold ?? ''} onChange={(e) => setForm(f => ({ ...f, threshold: e.target.value ? Number(e.target.value) : undefined }))} placeholder={form.eventType === 'HighLatency' ? '100' : 'e.g. 90'} />
+          <Input label={THRESHOLD_LABELS[form.eventType]?.[0] ?? 'Threshold (optional)'} type="number" min={form.eventType === 'UploadAnomaly' ? UPLOAD_FLOOR_MB : undefined} error={thresholdError} value={form.threshold ?? ''} onChange={(e) => setForm(f => ({ ...f, threshold: e.target.value ? Number(e.target.value) : undefined }))} placeholder={THRESHOLD_LABELS[form.eventType]?.[1] ?? 'e.g. 90'} />
         )}
         <Input label="Cooldown (minutes)" type="number" value={form.cooldownMinutes ?? 15} onChange={(e) => setForm(f => ({ ...f, cooldownMinutes: Number(e.target.value) || 15 }))} />
       </div>
@@ -498,7 +525,7 @@ function NotificationHistorySection() {
             <tbody>
               {notifications.map((n) => (
                 <tr key={n.id}>
-                  <td>{n.eventType}</td>
+                  <td>{EVENT_LABELS[n.eventType] ?? n.eventType}</td>
                   <td>{channelLabel(n.channel)}</td>
                   <td><span className={styles.truncated} title={n.message}>{n.message}</span></td>
                   <td><DeliveryStatus n={n} /></td>

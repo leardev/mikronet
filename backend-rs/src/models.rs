@@ -372,6 +372,12 @@ pub const ALERT_EVENT_TYPES: &[&str] = &[
     "RoutingPeerDown",
     "TlsCertificateChanged",
     "InternetDown",
+    "InterfaceErrors",
+    "LinkFlap",
+    "DuplicateIp",
+    "RogueDhcp",
+    "UploadAnomaly",
+    "LinkSpeedDrop",
 ];
 pub const ALERT_CHANNELS: &[&str] = &["Email", "Webhook", "Telegram", "Ntfy", "Gotify", "Pushover"];
 

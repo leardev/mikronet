@@ -19,6 +19,7 @@ pub mod maintenance;
 pub mod metrics;
 pub mod modules;
 pub mod net;
+pub mod network_alerts;
 pub mod notify;
 pub mod ping;
 pub mod reports;

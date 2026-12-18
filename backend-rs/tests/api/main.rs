@@ -32,6 +32,7 @@ mod db_migrate;
 mod service_alerts;
 mod service_demo_seed;
 mod service_ids;
+mod service_network_alerts;
 mod service_notify;
 mod service_polling;
 mod service_problems;
