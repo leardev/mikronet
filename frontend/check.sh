@@ -7,9 +7,13 @@
 #   ./check.sh build      production build (type-check + vite build into dist/)
 #   DEMO=1 ./check.sh build   the demo: static files with recorded data, no backend (docs/demo.md)
 #   ./check.sh audit      npm audit of the production dependencies
-# node_modules lives in a Docker volume, so the host's node_modules is never touched.
+# node_modules lives in a Docker volume per checkout (mnfe-node-modules-<checkout id>), so the host's
+# node_modules is never touched and clones or git worktrees with different lockfiles don't share one.
 set -euo pipefail
 cd "$(dirname "$0")"
+# shellcheck source=SCRIPTDIR/../scripts/checkout-id.sh
+. ../scripts/checkout-id.sh
+MODULES_VOLUME=mnfe-node-modules-$(checkout_id)
 IMAGE=$(sed -n 's/^FROM \(node:[^ ]*\).*/\1/p' Dockerfile | head -1)
 cmd=${1:-check}; shift || true
 
@@ -17,7 +21,7 @@ run() {
   docker run --rm \
     -v "$PWD":/app:z \
     -v "$PWD/check.sh":/app/check.sh:ro,z \
-    -v mnfe-node-modules:/app/node_modules \
+    -v "$MODULES_VOLUME":/app/node_modules \
     -w /app -e CI=1 -e NO_COLOR=1 -e DEMO \
     "$IMAGE" sh -c '
       # Reinstall only when the lockfile changed since the last install into the volume

@@ -21,8 +21,10 @@ e2e/run.sh --project=destructive --no-deps         # destructive alone, as CI do
 E2E_WORKERS=6 e2e/run.sh                           # more parallel browsers
 ```
 
-The Compose project name is fixed (`mikrotik-network-e2e`): **only one run at a time** on this
-machine. On failure `run.sh` prints the backend log tail; traces are in `e2e/test-results/`.
+Each checkout (clone or `git worktree`) runs in a Compose project of its own, `mikronet-e2e-<checkout id>`
+(`scripts/checkout-id.sh`), with its own image tags, so runs from different checkouts can go at the same
+time; within one checkout, **one run at a time**. On failure `run.sh` prints the backend log tail; traces are
+in `e2e/test-results/`. Images of removed checkouts: `docker image ls 'mikrotik-network-*'`.
 
 ## Projects (`e2e/playwright.config.ts`)
 

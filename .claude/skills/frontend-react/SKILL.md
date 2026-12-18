@@ -15,8 +15,8 @@ description: "How to build, check and change the React + TypeScript frontend (fr
 | `frontend/check.sh build`   | production build (`tsc -b && vite build` into `dist/`)               |
 | `frontend/check.sh audit`   | `npm audit --omit=dev`                                               |
 
-`node_modules` for these lives in the Docker volume `mnfe-node-modules`; it reinstalls when
-`package-lock.json` changes. For a live dev server: `docker compose -f docker-compose.yml -f
+`node_modules` for these lives in a Docker volume per checkout, `mnfe-node-modules-<checkout id>`; it
+reinstalls when `package-lock.json` changes. For a live dev server: `docker compose -f docker-compose.yml -f
 docker-compose.dev.yml up` (http://localhost:5173) — **this backend polls the devices configured in
 the real database**, so only start it when the user asks. UI behaviour is tested by the Playwright
 suite (`e2e-playwright` skill).

@@ -7,8 +7,13 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 NODE_IMAGE=$(sed -n 's/^FROM \(node:[^ ]*\).*/\1/p' ../frontend/Dockerfile | head -1)
 RECORDER_USER="$(id -u):$(id -g)"
-export NODE_IMAGE RECORDER_USER
-compose=(docker compose -p mikronet-demo-recorder -f docker-compose.yml -f demo/docker-compose.yml)
+# A project and backend image of this checkout's own, as in run.sh
+# shellcheck source=SCRIPTDIR/../../scripts/checkout-id.sh
+. ../scripts/checkout-id.sh
+checkout=$(checkout_id)
+: "${E2E_BACKEND_IMAGE:=mikrotik-network-backend:e2e-$checkout}"
+export NODE_IMAGE RECORDER_USER E2E_BACKEND_IMAGE
+compose=(docker compose -p "mikronet-demo-recorder-$checkout" -f docker-compose.yml -f demo/docker-compose.yml)
 
 cleanup() { "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true; }
 trap cleanup EXIT

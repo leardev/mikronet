@@ -8,11 +8,24 @@
 #
 # E2E_PULL=1 pulls E2E_BACKEND_IMAGE / E2E_FRONTEND_IMAGE / E2E_DEMO_IMAGE from a registry instead of building them;
 # E2E_PREBUILT=1 uses them as already loaded into Docker (GitHub Actions).
+#
+# Each checkout (clone or git worktree) gets a Compose project and image tags of its own
+# (mikronet-e2e-<checkout id>), so runs from different checkouts can go at the same time. Two runs from
+# the same checkout share them: one at a time there.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
+# shellcheck source=SCRIPTDIR/../scripts/checkout-id.sh
+. ../scripts/checkout-id.sh
+id=$(checkout_id)
 
-compose=(docker compose -f docker-compose.yml)
-runner=mikrotik-network-e2e-runner-$$
+# Images this run builds are tagged per checkout; images given from outside (CI) are used as they are
+: "${E2E_BACKEND_IMAGE:=mikrotik-network-backend:e2e-$id}" "${E2E_FRONTEND_IMAGE:=mikrotik-network-frontend:e2e-$id}"
+: "${E2E_DEMO_IMAGE:=mikrotik-network-demo:e2e-$id}" "${E2E_RUNNER_IMAGE:=mikrotik-network-e2e-runner:e2e-$id}"
+export E2E_BACKEND_IMAGE E2E_FRONTEND_IMAGE E2E_DEMO_IMAGE E2E_RUNNER_IMAGE
+
+project=mikronet-e2e-$id
+compose=(docker compose -p "$project" -f docker-compose.yml)
+runner=$project-runner-$$
 
 cleanup() {
   docker rm -f "$runner" >/dev/null 2>&1 || true

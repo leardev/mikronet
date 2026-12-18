@@ -9,9 +9,15 @@ COPY data ./data
 # Release tag from CI (empty otherwise); compiled into the outbound User-Agent
 ARG APP_VERSION=
 ENV APP_VERSION=${APP_VERSION}
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
-    cargo build --release --locked --bin mikrotik-network \
+# The target cache is shared by every build on this host (other clones and git worktrees too) and cargo
+# judges it by file times: touching the sources makes it compile this crate from these files, while the
+# dependencies stay cached. "locked": one build at a time, so none copies another one's binary or races on
+# a download (cargo's package-cache lock sits outside the registry mount); the ids keep builds from older
+# Dockerfiles, which neither touch nor lock, out of these caches.
+RUN --mount=type=cache,id=mikronet-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=mikronet-backend-target,target=/src/target,sharing=locked \
+    find src benches -name '*.rs' -exec touch {} + \
+    && cargo build --release --locked --bin mikrotik-network \
     && cp target/release/mikrotik-network /usr/local/bin/mikrotik-network
 
 FROM debian:trixie-slim AS runtime
