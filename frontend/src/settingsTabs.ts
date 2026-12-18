@@ -2,7 +2,7 @@
 export type SettingsTab = 'general' | 'modules' | 'traffic' | 'retention' | 'auth' | 'alerts' | 'audit';
 
 export const SETTINGS_TABS: { id: SettingsTab; label: string; keywords: string }[] = [
-  { id: 'general', label: 'General', keywords: 'instance name branding' },
+  { id: 'general', label: 'General', keywords: 'instance name branding guided setup wizard first run' },
   { id: 'modules', label: 'Modules', keywords: 'enable disable sections features' },
   { id: 'traffic', label: 'Traffic', keywords: 'classification dns enrichment local domains geoip ipinfo token map country asn' },
   { id: 'retention', label: 'Data Retention', keywords: 'storage history database purge delete' },

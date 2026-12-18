@@ -203,3 +203,31 @@ async fn geoip_token_from_the_environment_cannot_be_changed_in_the_ui() {
     assert!(r.json()["error"].as_str().unwrap().contains("IPINFO_TOKEN"));
     assert_eq!(saved_geoip_token(&app).await, None);
 }
+
+#[tokio::test]
+async fn setup_state_is_pending_until_completed_or_put_off() {
+    let app = TestApp::new().await;
+    assert_eq!(app.get("/api/v1/settings/setup").await.ok()["state"], "pending");
+    assert_eq!(app.get_as("/api/v1/settings/setup", As::Viewer).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.request(Method::PUT, "/api/v1/settings/setup", Some(json!({ "state": "completed" })), As::Viewer).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.get_as("/api/v1/settings/setup", As::Anonymous).await.status, StatusCode::UNAUTHORIZED);
+
+    assert_eq!(app.put("/api/v1/settings/setup", json!({ "state": "dismissed" })).await.ok()["state"], "dismissed");
+    assert_eq!(app.get("/api/v1/settings/setup").await.ok()["state"], "dismissed");
+    assert_eq!(app.put("/api/v1/settings/setup", json!({ "state": "completed" })).await.ok()["state"], "completed");
+    assert_eq!(app.get("/api/v1/settings/setup").await.ok()["state"], "completed");
+
+    for bad in [json!({ "state": "done" }), json!({}), json!({ "state": 1 })] {
+        assert_eq!(app.put("/api/v1/settings/setup", bad.clone()).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(app.get("/api/v1/settings/setup").await.ok()["state"], "completed");
+
+    // Pending again removes the stored value
+    assert_eq!(app.put("/api/v1/settings/setup", json!({ "state": "pending" })).await.ok()["state"], "pending");
+    let stored: Option<String> = sqlx::query_scalar(r#"SELECT "Value" FROM "AppSettings" WHERE "Key" = 'app.setupState'"#)
+        .fetch_optional(&app.db).await.unwrap();
+    assert_eq!(stored, None);
+
+    let audit = app.get("/api/v1/audit").await.ok();
+    assert!(audit.to_string().contains("Guided setup completed"), "audited: {audit}");
+}

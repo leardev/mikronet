@@ -144,7 +144,15 @@ Open **http://localhost:8080** in your browser. The database schema is migrated 
 > administrator. Keep it on a trusted network until then, and serve it over HTTPS. See
 > [Authentication](docs/authentication.md).
 
-### 3. Add a MikroTik device
+### 3. First run: the guided setup
+
+The first time an administrator opens MikroNet with no devices, a guided setup takes over the dashboard.
+It walks through adding your first device (with a connection test that says what to fix on the router),
+the optional IPinfo token for the world map, and where to set up alerts. Choose **Set up later** to skip
+it; it stays away until you start it again from **Settings → General → Run setup again**. Viewers see a
+note that an administrator has to set MikroNet up first.
+
+### 4. Add more MikroTik devices
 
 Go to **Devices → Add Device** and enter the device's IP, API port (`8728`, or `8729` for API-SSL)
 and credentials. A read-only RouterOS user is enough, and **Prepare router for MikroNet…** in the dialog

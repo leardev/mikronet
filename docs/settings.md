@@ -6,6 +6,9 @@ Everything here is under **Settings** and needs the admin role.
 
 - **Instance name**: shown in the sidebar, the browser tab and on the sign-in screen. Useful when
   you run more than one MikroNet.
+- **Guided setup**: **Run setup again** opens the first-run setup (first device, GeoIP token, alerts).
+  It changes nothing by itself. It opens on its own only while there are no devices and nobody has
+  finished it or chosen **Set up later**.
 - **Backup**: see [Backup and restore](backup-and-export.md).
 
 ## Modules
