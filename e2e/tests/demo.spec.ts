@@ -158,3 +158,9 @@ test('the UniFi console lists its devices, clients, networks and Wi-Fi', async (
     await expect(page.getByRole('cell', { name: row, exact: true })).toBeVisible();
   }
 });
+
+test('the guided setup never shows in the demo', async ({ page }) => {
+  await open(page, '/setup');
+  await expect(page).not.toHaveURL(/\/setup/);
+  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+});

@@ -1,0 +1,231 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  max-width: 880px;
+}
+
+/* Progress */
+.stepCount {
+  display: none;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.steps {
+  display: flex;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-top: var(--space-2);
+  border-top: 2px solid var(--border-strong);
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.stepDone {
+  border-top-color: var(--color-primary);
+  color: var(--text-secondary);
+}
+
+.stepCurrent {
+  border-top-color: var(--color-primary);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.stepMarker {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stepDone .stepMarker,
+.stepCurrent .stepMarker {
+  border-color: var(--color-primary);
+  background: var(--color-primary-subtle);
+  color: var(--color-blue-light);
+}
+
+.stepLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Step */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.heading {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.heading:focus {
+  outline: none;
+}
+
+.heading:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 4px;
+  border-radius: var(--radius-sm);
+}
+
+.optional {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+
+.muted {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.needs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: var(--space-5);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.deviceList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.deviceRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 14px;
+}
+
+.deviceName {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.addMore {
+  display: flex;
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-2) var(--space-6);
+  margin: 0;
+  font-size: 14px;
+}
+
+.summary dt {
+  color: var(--text-secondary);
+}
+
+.summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Footer */
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.footerHint {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 767px) {
+  .page {
+    gap: var(--space-4);
+  }
+
+  /* The phone shows "Step n of 5: Label" over a bar of plain segments */
+  .stepCount {
+    display: block;
+    margin-bottom: var(--space-2);
+  }
+
+  .step {
+    gap: 0;
+    padding-top: 0;
+  }
+
+  .stepMarker,
+  .stepLabel {
+    display: none;
+  }
+
+  .footer > :global(button) {
+    flex: 1 1 100%;
+  }
+
+  .spacer {
+    display: none;
+  }
+
+  .footerHint {
+    flex: 1 1 100%;
+    order: -1;
+  }
+
+  .summary {
+    grid-template-columns: 1fr;
+    gap: var(--space-1);
+  }
+
+  .summary dd + dt {
+    margin-top: var(--space-2);
+  }
+}

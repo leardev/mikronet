@@ -18,6 +18,8 @@ import type {
   PasskeyOptionsDto,
   PasskeySignInDto,
   SessionDto,
+  SetupState,
+  SetupStateDto,
   UpdateUserDto,
   UserDto,
   BrandingDto,
@@ -277,6 +279,8 @@ export const api = {
   getGeoIpStatus: () => fetchJson<GeoIpStatusDto>('/settings/geoip'),
   /** Empty token removes the saved one */
   setGeoIpToken: (token: string) => putJson<GeoIpStatusDto>('/settings/geoip', { token }),
+  getSetupState: () => fetchJson<SetupStateDto>('/settings/setup'),
+  setSetupState: (state: SetupState) => putJson<SetupStateDto>('/settings/setup', { state }),
   updateAppSettings: (dto: AppSettingsUpdateDto) => putJson<AppSettingsDto>('/settings', dto),
   purgeExpiredData: () => postJson<DataPurgeResultDto>('/settings/purge', {}),
   purgeAllData: () => postJson<DataPurgeResultDto>('/settings/purge/all', {}),

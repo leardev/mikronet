@@ -12,6 +12,7 @@ import { MdiIcon } from './components/MdiIcon';
 import { mdiPuzzleRemoveOutline } from '@mdi/js';
 import { useModules } from './hooks/useModules';
 import { ApiError, type ModuleId } from './api';
+import { SetupGate } from './components/setup/SetupGate';
 
 /*
  * Each page is its own chunk: the first load no longer downloads every page (the Map page's 3D
@@ -40,6 +41,7 @@ const pageLoaders = definePages({
   reports: () => import('./pages/ReportsPage').then(m => ({ default: m.ReportsPage })),
   settings: () => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })),
   account: () => import('./pages/AccountPage').then(m => ({ default: m.AccountPage })),
+  setup: () => import('./pages/SetupPage').then(m => ({ default: m.SetupPage })),
 });
 
 const DashboardPage = lazy(pageLoaders.dashboard);
@@ -58,6 +60,7 @@ const LogsPage = lazy(pageLoaders.logs);
 const ReportsPage = lazy(pageLoaders.reports);
 const SettingsPage = lazy(pageLoaders.settings);
 const AccountPage = lazy(pageLoaders.account);
+const SetupPage = lazy(pageLoaders.setup);
 
 /** Suspense per route, inside the layout, so the sidebar never blanks while a page chunk loads. */
 function Page({ children }: { children: ReactNode }) {
@@ -127,7 +130,7 @@ export default function App() {
             <BrowserRouter>
               <Routes>
                 <Route element={<Layout />}>
-                  <Route index element={<Page><DashboardPage /></Page>} />
+                  <Route index element={<Page><SetupGate><DashboardPage /></SetupGate></Page>} />
                   <Route path="devices" element={<Page><DevicesPage /></Page>} />
                   <Route path="devices/:id" element={<Page><DevicePage /></Page>} />
                   <Route path="clients" element={<ModulePage module="clients"><ClientsPage /></ModulePage>} />
@@ -146,6 +149,7 @@ export default function App() {
                   <Route path="reports" element={<ModulePage module="reports"><ReportsPage /></ModulePage>} />
                   <Route path="settings" element={<Page><SettingsPage /></Page>} />
                   <Route path="account" element={<Page><AccountPage /></Page>} />
+                  <Route path="setup" element={<Page><SetupPage /></Page>} />
                 </Route>
               </Routes>
             </BrowserRouter>

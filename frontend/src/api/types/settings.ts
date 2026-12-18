@@ -10,6 +10,13 @@ export interface GeoIpStatusDto {
   downloadError: string | null;
 }
 
+/** The guided first-run setup: pending until an admin finishes it or puts it off. */
+export type SetupState = 'pending' | 'completed' | 'dismissed';
+
+export interface SetupStateDto {
+  state: SetupState;
+}
+
 export interface AppSettingsDto {
   dnsEnrichment: boolean;
   dnsLocalDomains: string[];

@@ -25,6 +25,7 @@ pub fn routes() -> Router<AppCtx> {
         .route("/api/v1/settings", get(get_settings).put(update_settings))
         .route("/api/v1/settings/branding", get(get_branding).put(update_branding))
         .route("/api/v1/settings/geoip", get(get_geoip).put(update_geoip_token))
+        .route("/api/v1/settings/setup", get(get_setup).put(update_setup))
         .route("/api/v1/settings/purge", post(purge_now))
         .route("/api/v1/settings/purge/all", post(purge_all))
         .route("/api/v1/modules", get(get_modules).put(update_modules))
@@ -241,6 +242,56 @@ async fn update_geoip_token(State(ctx): State<AppCtx>, Admin(user): Admin, Body(
     audit(&ctx, &user, "Update", "Settings", Some("geoip".into()), Some(if token.is_empty() { "IPinfo token removed" } else { "IPinfo token set" }.into())).await?;
     ctx.geo.request_download();
     geoip_status(&ctx).await
+}
+
+/// Whether an admin finished or put off the guided first-run setup; unset means it is still pending.
+const SETUP_STATE_KEY: &str = "app.setupState";
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum SetupState {
+    Pending,
+    Completed,
+    Dismissed,
+}
+
+impl SetupState {
+    /// The stored value; pending is stored as no value at all.
+    fn stored(self) -> Option<&'static str> {
+        match self {
+            Self::Pending => None,
+            Self::Completed => Some("completed"),
+            Self::Dismissed => Some("dismissed"),
+        }
+    }
+
+    fn from_stored(value: Option<&str>) -> Self {
+        [Self::Completed, Self::Dismissed].into_iter().find(|s| s.stored() == value).unwrap_or(Self::Pending)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct SetupStateDto {
+    state: SetupState,
+}
+
+async fn get_setup(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
+    let state = SetupState::from_stored(settings::get(&ctx.db, SETUP_STATE_KEY).await?.as_deref());
+    ok(SetupStateDto { state })
+}
+
+async fn update_setup(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<SetupStateDto>) -> ApiResult<Response> {
+    let detail = match d.state {
+        SetupState::Pending => "Guided setup reset",
+        SetupState::Completed => "Guided setup completed",
+        SetupState::Dismissed => "Guided setup put off",
+    };
+    match d.state.stored() {
+        Some(v) => settings::upsert(&ctx.db, SETUP_STATE_KEY, v).await?,
+        None => settings::delete(&ctx.db, SETUP_STATE_KEY).await?,
+    }
+    audit(&ctx, &user, "Update", "Settings", Some("setup".into()), Some(detail.into())).await?;
+    ok(SetupStateDto { state: d.state })
 }
 
 #[derive(Serialize, Default)]
