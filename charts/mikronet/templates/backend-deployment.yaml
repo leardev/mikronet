@@ -101,6 +101,8 @@ spec:
               value: {{ $b.trustedProxies | quote }}
             - name: EXPORT_SECRETS_WITHOUT_SIGN_IN
               value: {{ $b.exportSecretsWithoutSignIn | quote }}
+            - name: METRICS_ENABLED
+              value: {{ .Values.metrics.enabled | quote }}
             {{- if $b.idsRules }}
             - name: Ids__RulesFile
               value: /etc/mikronet/ids/rules.json

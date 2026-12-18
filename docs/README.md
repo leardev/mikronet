@@ -23,6 +23,7 @@ turn on what you need.
 | [Alerts and maintenance](alerts.md) | Email, Telegram, ntfy, Gotify, Pushover and webhook alerts, problems, maintenance windows |
 | [Backup and restore](backup-and-export.md) | The encrypted settings backup, and when it includes passwords |
 | [Settings reference](settings.md) | Modules, retention, DNS enrichment, local domains, domain categories |
+| [Prometheus metrics](metrics.md) | Turning on `/metrics`, the API key for Prometheus, scrape config, every metric |
 
 ## Customising detection
 

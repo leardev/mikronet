@@ -47,6 +47,10 @@ export default defineConfig({
         target: process.env.API_TARGET || 'http://localhost:5130',
         changeOrigin: true,
       },
+      '/metrics': {
+        target: process.env.API_TARGET || 'http://localhost:5130',
+        changeOrigin: true,
+      },
     },
   },
 })

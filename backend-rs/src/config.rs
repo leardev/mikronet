@@ -20,6 +20,8 @@ pub struct Config {
     /// Let a settings export include device passwords and alert secrets while sign-in is off. Off by
     /// default: without sign-in anyone on the network can call the export.
     pub export_secrets_without_sign_in: bool,
+    /// Serve Prometheus metrics at /metrics (to a signed-in viewer, e.g. with an API key). Off by default.
+    pub metrics_enabled: bool,
 }
 
 /// Comma-separated networks or single addresses; entries that are neither are reported and skipped.
@@ -84,6 +86,7 @@ impl Config {
             dns_syslog_port: env("DNS_SYSLOG_PORT").and_then(|p| p.parse().ok()).unwrap_or(5353),
             disable_background: env("DISABLE_BACKGROUND_SERVICES").is_some_and(|v| v.eq_ignore_ascii_case("true")),
             export_secrets_without_sign_in: env("EXPORT_SECRETS_WITHOUT_SIGN_IN").is_some_and(|v| v.eq_ignore_ascii_case("true")),
+            metrics_enabled: env("METRICS_ENABLED").is_some_and(|v| v.eq_ignore_ascii_case("true")),
         }
     }
 

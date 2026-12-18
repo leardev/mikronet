@@ -52,6 +52,7 @@ For the ISP page the backend looks up your public address at `ip.leardev.de` eve
 | PersistentVolumeClaim `data-<release>-timescaledb-0` | The database |
 | Secret `<release>-db` | Database password, generated on first install unless you give one |
 | NetworkPolicies | Only the backend reaches the database, only the web UI reaches the backend's API |
+| ServiceMonitor `<release>-backend` | Prometheus Operator scrape of `/metrics`, when `metrics.serviceMonitor.enabled` |
 
 `<release>` stands for `<release name>-mikronet`, or just the release name when it contains
 `mikronet` (as in `helm install mikronet …`).
@@ -164,6 +165,43 @@ backend:
       - id: dns-doh
         enabled: false
 ```
+
+### Prometheus metrics
+
+`metrics.enabled` serves `/metrics` on the backend and through the web UI
+([Prometheus metrics](https://github.com/leardev/mikronet/blob/main/docs/metrics.md)). It answers only
+requests with an API key: turn sign-in on, create a **Viewer** key for Prometheus under
+**Settings → Authentication → API keys** and store it in a secret. With the Prometheus Operator, the
+chart creates a `ServiceMonitor` that sends the key:
+
+```bash
+kubectl -n mikronet create secret generic mikronet-prometheus --from-literal=api-key='mnk_…'
+```
+
+```yaml
+metrics:
+  enabled: true
+  # The NetworkPolicy lets only the web UI reach the backend; add your Prometheus pods
+  scrapeFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: prometheus
+    apiKeySecret: mikronet-prometheus
+```
+
+`scrapeFrom` opens the backend's whole API port to those pods, not only `/metrics`: a NetworkPolicy
+can't filter by path. Keep it to the Prometheus pods (the `podSelector` above), and leave it empty when
+Prometheus scrapes through the web UI's `/metrics` instead, which needs no entry.
+
+Without the Operator, point a scrape job at `http://<release>-backend.<namespace>.svc:8080/metrics`,
+or at `/metrics` on your ingress host, with the key as bearer token.
 
 ### Your own PostgreSQL
 
@@ -368,6 +406,12 @@ The bundled database image stays on the version in the chart's values. Keep its 
 | `httpRoute.*` | disabled | Gateway API HTTPRoute for the web UI |
 | `networkPolicy.enabled` | `true` | Restrict incoming traffic between the components |
 | `networkPolicy.frontendFrom` | `[]` | Who may reach the web UI (NetworkPolicy peers); empty: everyone. The `helm test` pod is always allowed |
+| `metrics.enabled` | `false` | Serve Prometheus metrics at `/metrics` (backend and web UI); an API key is required |
+| `metrics.scrapeFrom` | `[]` | Who may scrape the backend service directly while `networkPolicy.enabled` (NetworkPolicy peers). Opens the whole API port to them; not needed to scrape through the web UI |
+| `metrics.serviceMonitor.enabled` | `false` | Create a Prometheus Operator `ServiceMonitor`; needs `metrics.enabled`, `apiKeySecret` and, with the NetworkPolicy, `scrapeFrom` |
+| `metrics.serviceMonitor.labels` | `{}` | Extra labels, e.g. the one your Prometheus selects ServiceMonitors by |
+| `metrics.serviceMonitor.interval`, `scrapeTimeout` | `60s`, `10s` | Scrape interval and timeout |
+| `metrics.serviceMonitor.apiKeySecret`, `apiKeySecretKey` | `""`, `api-key` | Secret (release namespace) and key holding the API key |
 
 Every component also takes `podAnnotations`, `podLabels`, `nodeSelector`, `tolerations`,
 `affinity` and `priorityClassName`. `values.schema.json` rejects unknown keys and wrong types.

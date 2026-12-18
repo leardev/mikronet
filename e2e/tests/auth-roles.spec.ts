@@ -159,3 +159,21 @@ test.describe('local accounts by role', () => {
     await expect(page.getByRole('button', { name: 'Change password' })).toHaveCount(0);
   });
 });
+
+// Through the web UI's nginx, which passes /metrics to the backend (METRICS_ENABLED in docker-compose.yml)
+test.describe('Prometheus metrics', () => {
+  test('unauthenticated scrapes are refused by the backend', async ({ request }) => {
+    const response = await request.get('/metrics');
+    expect(response.status()).toBe(401);
+  });
+
+  test('a viewer gets the text exposition format', async ({ request, authHeaders }) => {
+    const response = await request.get('/metrics', { headers: await authHeaders('viewer') });
+    expect(response.status()).toBe(200);
+    expect(response.headers()['content-type']).toBe('text/plain; version=0.0.4; charset=utf-8');
+    const body = await response.text();
+    expect(body).toContain('# TYPE mikronet_device_up gauge');
+    expect(body).toMatch(/^mikronet_device_up\{device="[^"]+",device_id="[0-9a-f-]{36}"\} [01]$/m);
+    expect(body).toMatch(/^mikronet_clients_connected \d+$/m);
+  });
+});

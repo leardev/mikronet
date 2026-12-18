@@ -45,6 +45,8 @@ services:
       TRUSTED_PROXIES: "${TRUSTED_PROXIES:-172.16.0.0/12}"
       # Settings exports leave out device passwords and alert secrets while sign-in is off, unless "true"
       EXPORT_SECRETS_WITHOUT_SIGN_IN: "${EXPORT_SECRETS_WITHOUT_SIGN_IN:-false}"
+      # Prometheus metrics at /metrics, for requests with an API key only (docs/metrics.md)
+      METRICS_ENABLED: "${METRICS_ENABLED:-false}"
     volumes:
       - geoip_data:/data/geoip
       - dpkeys:/data/dpkeys

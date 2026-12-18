@@ -97,6 +97,7 @@ curl -H "Authorization: Bearer mnk_…" https://mikronet.example/api/v1/dashboar
 ```
 
 The API is described at `/openapi/v1.json`. **Revoke** ends a key at once. Only a hash of each key is stored.
+Prometheus scrapes [`/metrics`](metrics.md) with a Viewer key.
 
 ## Single sign-on (OIDC)
 
