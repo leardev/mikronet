@@ -7510,6 +7510,36 @@
           }
         }
       }
+    },
+    "/metrics": {
+      "get": {
+        "tags": [
+          "Metrics"
+        ],
+        "summary": "Prometheus metrics",
+        "description": "Devices, interfaces, hardware sensors, WAN, latency, client counts and open incidents in the Prometheus text exposition format (version 0.0.4). Served only when the backend runs with METRICS_ENABLED=true, and only to a signed-in viewer or admin: send an API key as `Authorization: Bearer <key>`. Never answered while sign-in is off. The text is cached for 10 seconds. Every metric is listed in docs/metrics.md.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain; version=0.0.4": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid token, or sign-in is off"
+          },
+          "403": {
+            "description": "The token has neither the viewer nor the admin role"
+          },
+          "404": {
+            "description": "Metrics are switched off (METRICS_ENABLED is not true)"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -14383,6 +14413,9 @@
     },
     {
       "name": "ApiKeys"
+    },
+    {
+      "name": "Metrics"
     }
   ]
 }

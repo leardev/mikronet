@@ -70,6 +70,7 @@ your devices is enough for monitoring.
 - **Intrusion detection** — JSON-defined rules over connections, DNS, router logs and ARP, overridable at runtime.
 - **Reports, logs and audit** — exportable reports, router logs and an audit trail of who changed what.
 - **Integrations** — UniFi Network Application (devices, clients, networks) and TP-Link Easy Smart switches.
+- **Prometheus metrics** — devices, interfaces, sensors, latency and incidents at `/metrics`, for Grafana and Alertmanager (off by default, API key required).
 - **Security** — OIDC single sign-on with admin and viewer roles, credentials encrypted at rest, TLS certificate pinning for the RouterOS API.
 - **Dual stack** — IPv4 and IPv6 throughout.
 - **Live updates** — the UI updates in real time over Server-Sent Events; light and dark themes; installable as a PWA.
@@ -123,6 +124,7 @@ Edit `.env` and set your values ([all settings](docs/installation.md)):
 | `IPINFO_TOKEN`      | No       | Free token from [ipinfo.io](https://ipinfo.io/signup) for GeoIP lookups; can be saved in Settings → Traffic instead |
 | `ABUSECH_AUTH_KEY`  | No       | Free [abuse.ch](https://auth.abuse.ch/) Auth-Key for the URLhaus and ThreatFox feeds; can be saved in Security → Feeds instead |
 | `EXPORT_SECRETS_WITHOUT_SIGN_IN` | No | `true` lets a settings backup include device passwords and alert secrets while sign-in is off (default: `false`, because without sign-in anyone on your network can export) |
+| `METRICS_ENABLED` | No | `true` serves [Prometheus metrics](#prometheus-metrics) at `/metrics` (default: `false`) |
 
 ### 2. Start it
 
@@ -158,6 +160,31 @@ Go to **Devices → Add Device** and enter the device's IP, API port (`8728`, or
 and credentials. A read-only RouterOS user is enough, and **Prepare router for MikroNet…** in the dialog
 writes the RouterOS commands that create one. Metrics start arriving within seconds. See [Devices](docs/devices.md).
 
+## Prometheus metrics
+
+MikroNet can serve devices, interfaces, hardware sensors, WAN, latency, client counts and open
+incidents at `/metrics` in the Prometheus format, for Grafana dashboards and Alertmanager rules.
+
+1. Set `METRICS_ENABLED=true` in `.env` and run `docker compose up -d` (Helm: `metrics.enabled`).
+2. Turn sign-in on, then create an API key with the **Viewer** role for Prometheus under
+   **Settings → Authentication → API keys**. `/metrics` never answers without a key, not even
+   while sign-in is off.
+3. Add a scrape job that sends the key as a bearer token:
+
+```yaml
+scrape_configs:
+  - job_name: mikronet
+    scrape_interval: 60s
+    scheme: https
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/mikronet.key
+    static_configs:
+      - targets: ["mikronet.example.com"]
+```
+
+[Prometheus metrics](docs/metrics.md) lists every metric and covers the Kubernetes `ServiceMonitor`.
+
 ## Documentation
 
 The [documentation](docs/README.md) explains setup and every feature that needs configuring:
@@ -170,6 +197,7 @@ The [documentation](docs/README.md) explains setup and every feature that needs 
 - [GeoIP](docs/geoip.md): the free IPinfo token for the map and classification
 - [UniFi](docs/unifi.md), [Alerts and maintenance](docs/alerts.md), [Backup and restore](docs/backup-and-export.md), [Settings](docs/settings.md)
 - [Traffic classification](docs/traffic-classification.md) and [intrusion detection rules](docs/intrusion-detection.md)
+- [Prometheus metrics](docs/metrics.md): turning on `/metrics`, the API key for Prometheus, every metric
 
 ## Architecture
 

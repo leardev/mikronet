@@ -334,3 +334,28 @@ networkPolicy:
   enabled: true
   # -- Who may reach the web UI (NetworkPolicy peers); empty allows everyone
   frontendFrom: []
+
+# ─── Prometheus metrics ──────────────────────────────────────────────────────────────────────────
+# /metrics on the backend (docs/metrics.md). Only for a signed-in viewer or admin: give Prometheus
+# an API key (Settings → Authentication → API keys), never anonymous, and never while sign-in is off.
+metrics:
+  # -- Serve /metrics (sets METRICS_ENABLED on the backend)
+  enabled: false
+  # -- Who may scrape the backend service directly while networkPolicy is enabled (NetworkPolicy
+  # peers). This opens the backend's whole API port to them, not just /metrics: a NetworkPolicy
+  # can't filter by path, so narrow it to the Prometheus pods with a podSelector next to the
+  # namespaceSelector. Scraping through the web UI's /metrics needs no entry here.
+  scrapeFrom: []
+  # A Prometheus Operator ServiceMonitor for the backend service (needs the monitoring.coreos.com CRDs)
+  serviceMonitor:
+    enabled: false
+    # -- Extra labels, e.g. the one your Prometheus selects ServiceMonitors by
+    labels: {}
+    # -- How often Prometheus scrapes /metrics (the backend caches the text for 10 seconds)
+    interval: 60s
+    # -- How long one scrape may take
+    scrapeTimeout: 10s
+    # -- Secret in the release namespace holding the API key Prometheus sends as Bearer token (required)
+    apiKeySecret: ""
+    # -- Key of the API key in apiKeySecret
+    apiKeySecretKey: api-key

@@ -160,6 +160,7 @@ Set at least `POSTGRES_PASSWORD` in `.env`. Everything else has a default.
 | `IPINFO_TOKEN` | empty | Free IPinfo token for the world map and ASN-based classification. You can also save it in **Settings → Traffic**; set here, it wins and the web UI can't change it. See [GeoIP](geoip.md) |
 | `ABUSECH_AUTH_KEY` | empty | Free abuse.ch Auth-Key for the URLhaus and ThreatFox threat feeds. You can also save it on **Security → Feeds**; set here, it wins and the web UI can't change it |
 | `EXPORT_SECRETS_WITHOUT_SIGN_IN` | `false` | Lets settings backups include passwords while sign-in is off. See [Backup](backup-and-export.md#passwords-while-sign-in-is-off) |
+| `METRICS_ENABLED` | `false` | Serves Prometheus metrics at `/metrics`, to requests with an API key only. See [Prometheus metrics](metrics.md) |
 
 ### 2. Start it
 

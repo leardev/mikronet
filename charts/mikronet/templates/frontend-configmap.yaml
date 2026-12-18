@@ -30,3 +30,18 @@ data:
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
+    {{- if .Values.metrics.enabled }}
+    # Prometheus metrics (an API key is required)
+    location = /metrics {
+        proxy_pass http://{{ include "mikronet.componentName" (dict "root" . "component" "backend") }}.{{ .Release.Namespace }}.svc:{{ .Values.backend.service.port }};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    {{- else }}
+    # Metrics are off: answer like the backend does, not with the web UI's page
+    location = /metrics {
+        return 404;
+    }
+    {{- end }}

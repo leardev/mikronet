@@ -34,6 +34,7 @@ pub mod misc;
 pub mod icons;
 pub mod ids;
 pub mod insights;
+pub mod metrics;
 pub mod dns;
 
 /// JSON body; malformed bodies become 400 validation problems like [ApiController] does.
@@ -141,4 +142,5 @@ pub fn router(ctx: AppCtx) -> axum::Router<AppCtx> {
         .merge(unifi::routes())
         .merge(watchdog::routes())
         .merge(openapi::routes())
+        .merge(metrics::routes())
 }

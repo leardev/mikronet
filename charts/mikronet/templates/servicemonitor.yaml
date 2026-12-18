@@ -1,0 +1,38 @@
+{{- $m := .Values.metrics }}
+{{- if $m.serviceMonitor.enabled }}
+{{- if not $m.enabled }}
+{{- fail "metrics.serviceMonitor needs metrics.enabled: without it the backend has no /metrics" }}
+{{- end }}
+{{- if not $m.serviceMonitor.apiKeySecret }}
+{{- fail "metrics.serviceMonitor.apiKeySecret is required: /metrics answers only requests with an API key" }}
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (not $m.scrapeFrom) }}
+{{- fail "metrics.serviceMonitor needs metrics.scrapeFrom while networkPolicy is enabled: otherwise the policy blocks Prometheus" }}
+{{- end }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "mikronet.componentName" (dict "root" . "component" "backend") }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "mikronet.labels" (dict "root" . "component" "backend") | nindent 4 }}
+    {{- with $m.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "mikronet.selectorLabels" (dict "root" . "component" "backend") | nindent 6 }}
+  namespaceSelector:
+    matchNames: [{{ .Release.Namespace | quote }}]
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ $m.serviceMonitor.interval }}
+      scrapeTimeout: {{ $m.serviceMonitor.scrapeTimeout }}
+      authorization:
+        type: Bearer
+        credentials:
+          name: {{ $m.serviceMonitor.apiKeySecret | quote }}
+          key: {{ $m.serviceMonitor.apiKeySecretKey | quote }}
+{{- end }}

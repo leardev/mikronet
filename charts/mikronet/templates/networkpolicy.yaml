@@ -46,6 +46,14 @@ spec:
       ports:
         - port: http
           protocol: TCP
+    {{- if and .Values.metrics.enabled .Values.metrics.scrapeFrom }}
+    # Prometheus, scraping /metrics on the backend service
+    - from:
+        {{- toYaml .Values.metrics.scrapeFrom | nindent 8 }}
+      ports:
+        - port: http
+          protocol: TCP
+    {{- end }}
     {{- if .Values.backend.dnsSyslog.enabled }}
     # DNS logs from the router: who may send is limited by the service (loadBalancerSourceRanges)
     - ports:

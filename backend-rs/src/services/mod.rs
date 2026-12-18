@@ -16,6 +16,7 @@ pub mod local_auth;
 pub mod passkeys;
 pub mod mac_vendor;
 pub mod maintenance;
+pub mod metrics;
 pub mod modules;
 pub mod net;
 pub mod notify;
