@@ -141,13 +141,23 @@ impl Retention {
             // The policy only refreshes recent buckets, so deleted history would stay in the rollup.
             // A refresh rebuilds only whole buckets in its window: the end goes past the cutoff so the
             // bucket containing it is rebuilt too (rows after the cutoff were kept, so it stays exact).
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                r#"CALL refresh_continuous_aggregate('"{rollup}"', NULL, $1::timestamptz + INTERVAL '1 hour')"#
-            )))
-            .bind(cutoff)
-            .execute(db)
-            .await
-            .with_context(|| format!("deleted {n} rows from {}, but refreshing {rollup} failed", t.table))?;
+            // A second refresh with an explicit start follows: after the open-start one alone, TimescaleDB
+            // 2.28 was seen to keep the cutoff's bucket unrefreshed (its invalidation stayed in the log).
+            // The policy never looks back that far, so the rollup kept the deleted rows' counts.
+            let windows: &[&str] = if cutoff.is_some() {
+                &["NULL", "$1::timestamptz - INTERVAL '1 hour'"]
+            } else {
+                &["NULL"]
+            };
+            for start in windows {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    r#"CALL refresh_continuous_aggregate('"{rollup}"', {start}, $1::timestamptz + INTERVAL '1 hour')"#
+                )))
+                .bind(cutoff)
+                .execute(db)
+                .await
+                .with_context(|| format!("deleted {n} rows from {}, but refreshing {rollup} failed", t.table))?;
+            }
         }
         Ok(n)
     }
