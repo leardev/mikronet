@@ -18,6 +18,7 @@ pub mod mac_vendor;
 pub mod maintenance;
 pub mod modules;
 pub mod net;
+pub mod notify;
 pub mod ping;
 pub mod reports;
 pub mod retention;

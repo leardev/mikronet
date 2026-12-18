@@ -356,3 +356,31 @@ async fn tls_stays_off_for_a_stored_device_that_does_not_speak_routeros() {
     let d = load_device(&app.ctx, id).await.unwrap().unwrap();
     assert_eq!((d.device_type.as_str(), d.use_tls), ("SwitchOsSwitch", false));
 }
+
+#[tokio::test]
+async fn kept_push_service_secrets_do_not_follow_a_file_to_another_server() {
+    let app = TestApp::new().await;
+    app.put("/api/v1/alerts/settings", json!({ "alert.gotify.url": "https://g.example.org", "alert.gotify.token": "tok", "alert.ntfy.topic": "home-x" })).await;
+    let import = |contents: Value| app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup_of(contents) }));
+
+    let same = json!({ "alert.gotify.url": "https://g.example.org" });
+    for settings in [json!({ "alert.gotify.url": "https://evil.example.net" }), json!({ "alert.gotify.url": "https://g.example.org", "alert.ntfy.url": "https://ntfy.example.net" })] {
+        let r = import(json!({ "secretsOmitted": true, "settings": settings })).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{settings}");
+        assert!(r.text().contains("another server for"), "{}", r.text());
+    }
+    import(json!({ "secretsOmitted": true, "settings": same })).await.ok();
+    assert_eq!(setting(&app, "alert.gotify.token").await.as_deref(), Some("tok"));
+    assert_eq!(setting(&app, "alert.ntfy.topic").await.as_deref(), Some("home-x"));
+}
+
+#[tokio::test]
+async fn push_service_addresses_in_a_file_are_checked_like_the_alerts_form() {
+    let app = TestApp::new().await;
+    for settings in [json!({ "alert.publicUrl": "javascript:alert(1)" }), json!({ "alert.ntfy.url": "https://user:pw@ntfy.example.org" }), json!({ "alert.ntfy.topic": "a/b" })] {
+        let r = app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup_of(json!({ "settings": settings })) })).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{settings}");
+        assert!(r.text().contains("invalid value for alert."), "{}", r.text());
+    }
+    assert_eq!(setting(&app, "alert.publicUrl").await, None);
+}

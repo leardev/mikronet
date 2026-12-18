@@ -34,7 +34,7 @@ fast, dark-themed web UI that also works on a phone. It answers the questions yo
 
 - **What is on my network?** Clients from ARP, DHCP and bridge tables, with vendor, connection, IPv4/IPv6 addresses and live throughput.
 - **Where does my bandwidth go?** Every connection is classified into an application (Netflix, Steam, Discord, …) and placed on a world map.
-- **Is something wrong?** Device health, port errors, VPN and BGP state, latency and internet outages become *problems*, grouped by cause, with alerts by email, Telegram or webhook.
+- **Is something wrong?** Device health, port errors, VPN and BGP state, latency and internet outages become *problems*, grouped by cause, with alerts by email, Telegram, ntfy, Gotify, Pushover or webhook.
 - **Is something suspicious?** A built-in intrusion detection engine flags port scans, DNS bypass, DNS-over-HTTPS, tunnels, lateral movement and more.
 
 It runs entirely on your own hardware: no cloud account, no telemetry, and a read-only API user on
@@ -66,7 +66,7 @@ your devices is enough for monitoring.
 - **DNS insights** — the router's DNS queries (via syslog), grouped by domain, category and client.
 - **Topology** — physical links, VLANs, access points and attached clients.
 - **Latency & watchdog** — continuous pings to Google, Cloudflare, Facebook or your own hosts, plus service checks with history.
-- **Problems & alerts** — one list of everything that is wrong, root causes first; alerts by email (SMTP), Telegram and webhooks, with retries and maintenance windows.
+- **Problems & alerts** — one list of everything that is wrong, root causes first; alerts by email (SMTP), Telegram, ntfy, Gotify, Pushover and webhooks, with retries and maintenance windows.
 - **Intrusion detection** — JSON-defined rules over connections, DNS, router logs and ARP, overridable at runtime.
 - **Reports, logs and audit** — exportable reports, router logs and an audit trail of who changed what.
 - **Integrations** — UniFi Network Application (devices, clients, networks) and TP-Link Easy Smart switches.

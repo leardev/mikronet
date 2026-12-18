@@ -70,6 +70,7 @@ pub struct AlertService {
     /// Channels that just failed, and when to try them again.
     paused: DashMap<String, Ts>,
     telegram_api: String,
+    pushover_api: String,
 }
 
 /// Retried failures are given up after this long.
@@ -103,12 +104,12 @@ impl std::fmt::Display for Permanent {
 
 impl std::error::Error for Permanent {}
 
-fn permanent(msg: impl Into<String>) -> anyhow::Error {
+pub(crate) fn permanent(msg: impl Into<String>) -> anyhow::Error {
     Permanent(msg.into()).into()
 }
 
 /// An HTTP error response; only timeouts, rate limits and server errors are worth retrying.
-fn http_failure(status: reqwest::StatusCode, msg: String) -> anyhow::Error {
+pub(crate) fn http_failure(status: reqwest::StatusCode, msg: String) -> anyhow::Error {
     if status.is_server_error() || matches!(status.as_u16(), 408 | 429) { anyhow!(msg) } else { permanent(msg) }
 }
 
@@ -139,11 +140,12 @@ impl PendingNotification {
         Some(AlertEvent {
             event_type: ALERT_EVENT_TYPES.iter().find(|t| **t == self.event_type)?,
             message: text("message").unwrap_or_else(|| self.message.clone()),
-            target_id: None,
+            // Kept for the severity: a recovery, an IDS incident's level
+            target_id: text("targetId"),
             timestamp: self.created_at,
             details,
             title: text("title"),
-            level: None,
+            level: self.payload.as_ref().and_then(|p| p["level"].as_f64()),
         })
     }
 }
@@ -151,7 +153,8 @@ impl PendingNotification {
 /// Alert settings that hold a password, a token or a URL with a secret in it: encrypted in the database,
 /// masked in the settings API and left out of exports without sign-in.
 pub fn is_secret_key(k: &str) -> bool {
-    k.starts_with("alert.") && (k.contains("password") || k.contains("token") || k.contains("Token") || k == "alert.webhook.url")
+    k.starts_with("alert.")
+        && (k.contains("password") || k.contains("token") || k.contains("Token") || k == "alert.pushover.userKey" || k == "alert.webhook.url" || k == "alert.ntfy.topic")
 }
 
 const SEALED_PREFIX: &str = "enc:";
@@ -223,6 +226,18 @@ impl AlertService {
         creds: Arc<CredentialProtection>,
         telegram_api: impl Into<String>,
     ) -> Arc<Self> {
+        Self::with_api_bases(db, http, hub, creds, telegram_api.into(), crate::services::notify::PUSHOVER_API.into())
+    }
+
+    /// Like [`AlertService::new`], sending Telegram and Pushover messages to other API base URLs.
+    pub fn with_api_bases(
+        db: PgPool,
+        http: reqwest::Client,
+        hub: Hub,
+        creds: Arc<CredentialProtection>,
+        telegram_api: String,
+        pushover_api: String,
+    ) -> Arc<Self> {
         Arc::new(AlertService {
             db,
             http,
@@ -231,7 +246,8 @@ impl AlertService {
             queue: Mutex::new(vec![]),
             cooldowns: DashMap::new(),
             paused: DashMap::new(),
-            telegram_api: telegram_api.into(),
+            telegram_api,
+            pushover_api,
         })
     }
 
@@ -339,7 +355,7 @@ impl AlertService {
             .bind(&rule.channel)
             .bind(evt.message.chars().take(500).collect::<String>())
             .bind(evt.timestamp)
-            .bind(json!({ "message": evt.message, "details": evt.details, "title": evt.title }))
+            .bind(json!({ "message": evt.message, "details": evt.details, "title": evt.title, "targetId": evt.target_id, "level": evt.level }))
             .execute(&mut *tx)
             .await?;
             keys.push(key);
@@ -436,6 +452,7 @@ impl AlertService {
             "Email" => self.send_email(evt, settings).await,
             "Webhook" => self.send_webhook(evt, settings).await,
             "Telegram" => self.send_telegram(evt, settings).await,
+            "Ntfy" | "Gotify" | "Pushover" => crate::services::notify::send(channel, evt, settings, &self.pushover_api).await,
             _ => Ok(()),
         }
     }
@@ -562,7 +579,7 @@ pub async fn send_mail(
     Ok(())
 }
 
-fn build_plain_body(evt: &AlertEvent) -> String {
+pub(crate) fn build_plain_body(evt: &AlertEvent) -> String {
     match evt.details.as_ref().filter(|d| !d.trim().is_empty()) {
         Some(d) => format!("{}\n\n{}", evt.message, d),
         None => evt.message.clone(),

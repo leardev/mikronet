@@ -197,7 +197,7 @@ address.
 | `geoip_data` | `/data/geoip` | IPinfo GeoIP database (downloaded again if lost) |
 | `ids_rules` | `/data/ids` | Optional IDS rule overrides (`rules.json`) |
 
-Device passwords, API keys and alert channel secrets (SMTP password, Telegram bot token, webhook URL)
+Device passwords, API keys and alert channel secrets (SMTP password, Telegram bot token, ntfy, Gotify and Pushover tokens, webhook URL)
 are encrypted at rest (AES-256-CBC with an HMAC) with the key ring in `dpkeys`.
 
 > **If `dpkeys` is lost, every stored password and API key can't be decrypted any more.** You then

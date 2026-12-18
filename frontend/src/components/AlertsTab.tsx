@@ -3,12 +3,15 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorMessage, type AlertRuleCreateDto, type AlertNotificationDto, type AlertRuleDto, type MonitoringThresholds, type Pair } from '../api';
 import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, Toggle, IconButton, NumberStepper, ConfirmModal, LoadError } from './ui';
 import { MdiIcon } from './MdiIcon';
-import { mdiPlus, mdiDelete, mdiPencil, mdiChevronDown, mdiChevronRight, mdiEmail, mdiWebhook, mdiSend, mdiBellOutline } from '@mdi/js';
+import { mdiPlus, mdiDelete, mdiPencil, mdiEmail, mdiWebhook, mdiSend, mdiBellOutline } from '@mdi/js';
 import { MaintenanceCard } from './Maintenance';
 import { LatencyTargetsCard } from './LatencyTargets';
 import { useToast } from '../hooks/useToast';
 import styles from './AlertsTab.module.css';
 import { DocsLink } from './DocsLink';
+import { PushServiceChannels } from './PushServiceChannels';
+import { PUSH_CHANNELS, channelLabel, pushSectionOf, fieldId, selectMask } from './pushChannels';
+import { ChannelHeader } from './ChannelHeader';
 
 /** The backend's ALERT_EVENT_TYPES, grouped with readable labels. */
 const EVENT_GROUPS: { label: string; types: [string, string][] }[] = [
@@ -29,7 +32,7 @@ const INSIGHT_SEVERITY_LEVELS = [
 const SEVERITY_EVENTS = ['HardwareHealth', 'OpticsOutOfRange'];
 const NO_THRESHOLD_EVENTS = ['PoeFault', 'VpnPeerDown', 'RoutingPeerDown', 'TlsCertificateChanged', 'LatencyTimeout', 'InternetDown', 'NewClient'];
 const RECOVERY_EVENTS = ['HardwareHealth', 'PoeFault', 'OpticsOutOfRange', 'VpnPeerDown', 'RoutingPeerDown', 'InternetDown'];
-const CHANNELS = ['Email', 'Webhook', 'Telegram'] as const;
+const CHANNELS = ['Email', 'Webhook', 'Telegram', ...PUSH_CHANNELS] as const;
 
 /** IDS incidents use the threshold as a minimum severity (IdsSeverity on the backend). */
 const IDS_SEVERITY_LEVELS = [
@@ -211,7 +214,7 @@ function AlertRulesSection() {
                 <tr key={r.id}>
                   <td>{r.name}</td>
                   <td>{r.eventType}</td>
-                  <td>{r.channel}</td>
+                  <td>{channelLabel(r.channel)}</td>
                   <td>{formatThreshold(r.eventType, r.threshold)}</td>
                   <td>{r.cooldownMinutes}m</td>
                   <td>
@@ -244,7 +247,7 @@ function AlertRulesSection() {
         onConfirm={() => deleting && deleteMut.mutate(deleting.id)}
         onClose={() => setDeleting(null)}
       >
-        You won&apos;t get {deleting?.channel} alerts from this rule any more. To silence it for a while, turn it off instead.
+        You won&apos;t get {channelLabel(deleting?.channel ?? '')} alerts from this rule any more. To silence it for a while, turn it off instead.
       </ConfirmModal>
     </Card>
   );
@@ -299,7 +302,7 @@ function RuleModal({ rule, onClose }: { rule?: AlertRuleDto; onClose: () => void
         </Select>
         {RECOVERY_EVENTS.includes(form.eventType) && <span className={styles.hint}>You'll also get a message when it recovers.</span>}
         <Select label="Channel" value={form.channel} onChange={(e) => setForm(f => ({ ...f, channel: e.target.value }))}>
-          {CHANNELS.map(c => <option key={c} value={c}>{c}</option>)}
+          {CHANNELS.map(c => <option key={c} value={c}>{channelLabel(c)}</option>)}
         </Select>
         {form.eventType === 'IdsIncident' ? (
           <Select label="Minimum severity" value={form.threshold ?? 2} onChange={(e) => setForm(f => ({ ...f, threshold: Number(e.target.value) }))}>
@@ -322,18 +325,6 @@ function RuleModal({ rule, onClose }: { rule?: AlertRuleDto; onClose: () => void
 
 const SMTP_PASSWORD = 'alert.smtp.password';
 
-/** Stored secrets are shown as a mask: typing replaces it as a whole. */
-const selectMask = (e: React.FocusEvent<HTMLInputElement>) => { if (e.target.value === '***') e.target.select(); };
-
-function ChannelHeader({ icon, title, expanded, onToggle }: { icon: string; title: string; expanded: boolean; onToggle: () => void }) {
-  return (
-    <button type="button" className={styles.channelHeader} aria-expanded={expanded} onClick={onToggle}>
-      <span className={styles.channelTitle}><MdiIcon path={icon} size={16} /> {title}</span>
-      <MdiIcon path={expanded ? mdiChevronDown : mdiChevronRight} size={16} />
-    </button>
-  );
-}
-
 function ChannelSettingsSection() {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -343,8 +334,10 @@ function ChannelSettingsSection() {
 
   const merged = { ...settings, ...local };
   const [passwordError, setPasswordError] = useState<string>();
+  const [pushError, setPushError] = useState<{ field: string; message: string }>();
   const set = (key: string, val: string) => {
     if (key === SMTP_PASSWORD) setPasswordError(undefined);
+    if (key === pushError?.field) setPushError(undefined);
     setLocal(prev => ({ ...prev, [key]: val }));
   };
 
@@ -354,6 +347,7 @@ function ChannelSettingsSection() {
       queryClient.invalidateQueries({ queryKey: ['alert-settings'] });
       setLocal({});
       setPasswordError(undefined);
+      setPushError(undefined);
       toast.success('Channel settings saved');
     },
     onError: (e) => {
@@ -361,6 +355,11 @@ function ChannelSettingsSection() {
         setPasswordError(e.message);
         setExpanded('email');
         setTimeout(() => document.getElementById('smtp-password')?.focus(), 0);
+      } else if (e instanceof ApiError && e.field && pushSectionOf(e.field)) {
+        const field = e.field;
+        setPushError({ field, message: e.message });
+        setExpanded(pushSectionOf(field) ?? null);
+        setTimeout(() => document.getElementById(fieldId(field))?.focus(), 0);
       } else toast.error(errorMessage(e));
     },
   });
@@ -444,6 +443,18 @@ function ChannelSettingsSection() {
           </div>
         )}
       </div>
+
+      <PushServiceChannels
+        values={merged}
+        set={set}
+        expanded={expanded}
+        toggle={toggle}
+        onSave={() => saveMut.mutate()}
+        onTest={(c) => testMut.mutate(c)}
+        saving={saveMut.isPending}
+        testing={testMut.isPending}
+        fieldError={pushError}
+      />
     </Card>
   );
 }
@@ -488,7 +499,7 @@ function NotificationHistorySection() {
               {notifications.map((n) => (
                 <tr key={n.id}>
                   <td>{n.eventType}</td>
-                  <td>{n.channel}</td>
+                  <td>{channelLabel(n.channel)}</td>
                   <td><span className={styles.truncated} title={n.message}>{n.message}</span></td>
                   <td><DeliveryStatus n={n} /></td>
                   <td><span className={styles.truncated} title={n.error ?? ''}>{n.error ?? '—'}</span></td>

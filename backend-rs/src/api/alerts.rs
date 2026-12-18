@@ -16,7 +16,7 @@ use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, created, no_content, ok};
 use crate::models::{ALERT_CHANNELS, ALERT_EVENT_TYPES, AlertRule, Ts, parse_enum};
 use crate::services::alerts::{alert_settings, is_secret_key, moves_smtp_password, seal_setting};
-use crate::services::settings;
+use crate::services::{notify, settings};
 use crate::state::AppCtx;
 
 pub fn routes() -> Router<AppCtx> {
@@ -214,14 +214,19 @@ async fn get_settings(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Respons
 
 async fn update_settings(State(ctx): State<AppCtx>, Admin(user): Admin, Body(s): Body<HashMap<String, String>>) -> ApiResult<Response> {
     let changes: HashMap<String, String> = s.into_iter().filter(|(k, v)| k.starts_with("alert.") && v != MASK).collect();
-    if !changes.contains_key(SMTP_PASSWORD) {
-        let old = alert_settings(&ctx.db, &ctx.creds).await?;
-        let mut new = old.clone();
-        new.extend(changes.clone());
-        if moves_smtp_password(&old, &new) {
-            let message = "Enter the SMTP password again. The saved one is only sent to the server and with the encryption it was saved for.";
-            return Err(ApiError::bad_request_json(json!({ "field": SMTP_PASSWORD, "message": message, "error": message })));
-        }
+    if let Err(e) = notify::validate(&changes) {
+        return Err(ApiError::bad_request_json(json!({ "field": e.field, "message": e.message, "error": e.message })));
+    }
+    let old = alert_settings(&ctx.db, &ctx.creds).await?;
+    let mut new = old.clone();
+    new.extend(changes.clone());
+    if !changes.contains_key(SMTP_PASSWORD) && moves_smtp_password(&old, &new) {
+        let message = "Enter the SMTP password again. The saved one is only sent to the server and with the encryption it was saved for.";
+        return Err(ApiError::bad_request_json(json!({ "field": SMTP_PASSWORD, "message": message, "error": message })));
+    }
+    if let Some(field) = notify::moved_secret(&old, &new, |k| changes.contains_key(k)) {
+        let message = "You changed the server: enter this again. Saved tokens, passwords and topics are only sent to the server they were saved for.";
+        return Err(ApiError::bad_request_json(json!({ "field": field, "message": message, "error": message })));
     }
     let mut tx = ctx.db.begin().await?;
     let mut keys = vec![];
@@ -278,7 +283,7 @@ struct AlertTestDto {
 async fn test_alert(State(ctx): State<AppCtx>, _a: Admin, Body(dto): Body<AlertTestDto>) -> ApiResult<Response> {
     let ch = parse_enum(ALERT_CHANNELS, &dto.channel).ok_or_else(|| err(format!("Invalid channel: {}", dto.channel)))?;
     match ctx.alerts.send_test(ch).await {
-        Ok(()) => ok(json!({ "message": format!("Test alert sent via {ch}") })),
+        Ok(()) => ok(json!({ "message": format!("Test alert sent via {}", if ch == "Ntfy" { "ntfy" } else { ch }) })),
         Err(e) => Err(err(e.to_string())),
     }
 }

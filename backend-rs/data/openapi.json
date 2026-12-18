@@ -7933,6 +7933,7 @@
         "type": "object",
         "properties": {
           "channel": {
+            "description": "Email, Webhook, Telegram, Ntfy, Gotify or Pushover",
             "type": "string"
           }
         }
