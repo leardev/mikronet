@@ -7,7 +7,7 @@ import { ThemeProvider } from './components/ThemeProvider';
 import { ToastProvider } from './components/Toast';
 import { Layout } from './components/Layout';
 import { TrafficArea } from './components/TrafficArea';
-import { SkeletonChart, EmptyState } from './components/ui';
+import { SkeletonPage, EmptyState } from './components/ui';
 import { MdiIcon } from './components/MdiIcon';
 import { mdiPuzzleRemoveOutline } from '@mdi/js';
 import { useModules } from './hooks/useModules';
@@ -64,13 +64,13 @@ const SetupPage = lazy(pageLoaders.setup);
 
 /** Suspense per route, inside the layout, so the sidebar never blanks while a page chunk loads. */
 function Page({ children }: { children: ReactNode }) {
-  return <Suspense fallback={<SkeletonChart height={320} />}>{children}</Suspense>;
+  return <Suspense fallback={<SkeletonPage />}>{children}</Suspense>;
 }
 
 /** A page belonging to a switchable module; bookmarked links to a disabled one explain why it is gone. */
 function ModulePage({ module, children }: { module: ModuleId; children: ReactNode }) {
   const enabled = useModules().isEnabled(module);
-  if (enabled === undefined) return <SkeletonChart height={320} />;
+  if (enabled === undefined) return <SkeletonPage />;
   if (!enabled) {
     return (
       <EmptyState

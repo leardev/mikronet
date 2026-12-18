@@ -13,7 +13,7 @@ import { BottomSheet } from './Sheet';
 import { CommandPalette, PALETTE_SHORTCUT, usePaletteShortcut } from './CommandPalette';
 import { useNavBadges } from '../hooks/useNavBadges';
 import { OverflowMenuHost } from './HeaderOverflow';
-import { Notice, SkeletonChart } from './ui';
+import { LoadingAnnouncer, Notice, SkeletonPage } from './ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useAuth } from '../hooks/useAuth';
@@ -372,6 +372,7 @@ export function Layout() {
           onTouchMove={onTouchMove}
           onTouchEnd={onTouchEnd}
         >
+          <LoadingAnnouncer />
           {pullDistance > 0 && (
             <div
               className={`${styles.pullIndicator} ${refreshing ? styles.pullRefreshing : ''}`}
@@ -383,7 +384,7 @@ export function Layout() {
           {authLoading ? (
             <>
               {serverUnreachable && <Notice tone="warning" title="Can't reach the server">MikroNet keeps trying. Check that the backend is running.</Notice>}
-              <SkeletonChart height={320} />
+              <SkeletonPage />
             </>
           ) : authEnabled && !authenticated ? (
             <LoginScreen instanceName={instanceName} />

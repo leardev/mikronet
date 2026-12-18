@@ -3,7 +3,7 @@ import { Navigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { mdiServerNetwork, mdiViewDashboard } from '@mdi/js';
 import { api } from '../../api';
-import { Card, EmptyState, Skeleton } from '../ui';
+import { Card, EmptyState, SkeletonChart } from '../ui';
 import { MdiIcon } from '../MdiIcon';
 import { PageHeader } from '../PageHeader';
 import { useAuth } from '../../hooks/useAuth';
@@ -25,7 +25,12 @@ export function SetupGate({ children }: { children: ReactNode }) {
 
   if (__DEMO__ || !empty) return children;
   if (isAdmin) {
-    if (setup === undefined && !isError) return <div className={styles.page} role="status" aria-busy="true" aria-label="Loading"><Skeleton height={320} /></div>;
+    if (setup === undefined && !isError) return (
+      <div className={styles.page}>
+        <PageHeader title="Dashboard" icon={mdiViewDashboard} subtitle="Network overview" />
+        <Card><SkeletonChart height={320} /></Card>
+      </div>
+    );
     return setup?.state === 'pending' ? <Navigate to="/setup" replace /> : children;
   }
   return (

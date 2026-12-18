@@ -7,7 +7,7 @@ import {
 } from '@mdi/js';
 import { api, ApiError, type DeviceDto, type InsightTab, type Issue } from '../api';
 import { LIVE_FALLBACK_MS } from '../liveEvents';
-import { Button, EmptyState, Notice, Skeleton, SkeletonChart, StatusBadge, Tabs, DeviceTypeIcon, type TabItem } from '../components/ui';
+import { Button, Card, EmptyState, Notice, Skeleton, SkeletonChart, StatusBadge, Tabs, DeviceTypeIcon, type TabItem } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { HeaderActions } from '../components/HeaderOverflow';
 import { RefreshButton } from '../components/RefreshButton';
@@ -124,10 +124,18 @@ export function DevicePage() {
   if (isLoading) {
     return (
       <div className={styles.page}>
-        <Skeleton width={120} height={14} />
-        <Skeleton width="40%" height={28} />
-        <Skeleton width="60%" height={14} />
-        <SkeletonChart height={240} />
+        <Link to={backTo} className={pageStyles.back}><MdiIcon path={mdiArrowLeft} size={14} /> Devices</Link>
+        <div className={pageStyles.header}>
+          <div className={pageStyles.titleBlock}>
+            <Skeleton width={260} height={28} />
+            <Skeleton width={180} height={20} />
+            <Skeleton width={320} height={14} />
+          </div>
+        </div>
+        <div className={pageStyles.tabsSkeleton}>
+          {[72, 64, 56, 48, 64, 56, 72].map((w, i) => <Skeleton key={i} width={w} height={24} style={{ borderRadius: 'var(--radius-sm)' }} />)}
+        </div>
+        <Card><SkeletonChart height={240} /></Card>
       </div>
     );
   }

@@ -139,7 +139,7 @@ export function TopologyPage() {
         <RefreshButton queryKeys={['topology']} onRefresh={refreshDeviceConfig} />
       </PageHeader>
       {isLoading ? (
-        <SkeletonChart height={500} />
+        <div className={`${styles.flowWrap} ${styles.flowLoading}`}><SkeletonChart height="100%" /></div>
       ) : error && !data ? (
         <LoadError what="the topology" error={error} onRetry={() => void refetch()} />
       ) : !data || data.nodeCount === 0 ? (

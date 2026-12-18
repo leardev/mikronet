@@ -50,7 +50,7 @@ export function VpnTab({ device }: { device: DeviceDto }) {
   ].filter(Boolean).join(' · ');
 
   return (
-    <AreaState meta={data?.meta} copy={areaCopy('vpn', formatDeviceType(device.deviceType))} loading={isLoading} error={error} onRetry={() => refetch()} skeleton={<SkeletonTable cols={8} />}>
+    <AreaState meta={data?.meta} copy={areaCopy('vpn', formatDeviceType(device.deviceType))} loading={isLoading} error={error} onRetry={() => refetch()} skeleton={<Card><SkeletonTable cols={8} /></Card>}>
       <div className={styles.stack}>
         <div className={styles.toolbar}>
           <span className={styles.secondary}>{summary}</span>

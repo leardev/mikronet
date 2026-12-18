@@ -721,3 +721,8 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* While loading: the frame with its skeleton inside, as high as the loaded content */
+.globeLoading {
+  padding: 18px;
+}

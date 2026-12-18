@@ -57,7 +57,7 @@ export function QueuesTab({ device }: { device: DeviceDto }) {
   ];
 
   return (
-    <AreaState meta={data?.meta} copy={areaCopy('queues', formatDeviceType(device.deviceType))} loading={isLoading} error={error} onRetry={() => refetch()} skeleton={<SkeletonTable cols={7} />}>
+    <AreaState meta={data?.meta} copy={areaCopy('queues', formatDeviceType(device.deviceType))} loading={isLoading} error={error} onRetry={() => refetch()} skeleton={<Card><SkeletonTable cols={7} /></Card>}>
       <div className={styles.stack}>
         <div className={styles.toolbar}>
           {options.length > 1 ? <SegmentedControl options={options} value={view} onChange={v => { setView(v); setSort('order'); }} aria-label="Queue type" /> : <span className={styles.secondary}>{options[0]?.label}</span>}

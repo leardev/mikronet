@@ -533,7 +533,7 @@ function AuthenticationTab() {
     setHasChanges(true);
   }
 
-  if (isLoading) return <SkeletonChart height={200} />;
+  if (isLoading) return <Card title="Single sign-on (OIDC)"><SkeletonChart height={200} /></Card>;
   // Saving a blank form would replace the stored settings
   if (error && !oidcConfig) return <Card title="Single sign-on (OIDC)"><LoadError what="the sign-in settings" error={error} onRetry={() => void refetch()} /></Card>;
 

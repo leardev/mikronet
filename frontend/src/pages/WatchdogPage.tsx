@@ -107,16 +107,14 @@ export function WatchdogPage() {
             </PageHeader>
 
             {error && !data ? <Card><LoadError what="watchdog targets" error={error} onRetry={() => void refetch()} /></Card> : <>
-            <div className={`${styles.stats} stat-strip`}>
-                {isLoading ? <SkeletonStatRow count={4} /> : (
-                    <>
-                        <StatCard label="Targets" value={data?.summary.totalTargets ?? 0} />
-                        <StatCard label="Enabled" value={data?.summary.enabledTargets ?? 0} />
-                        <StatCard label="Failing" value={data?.summary.failingTargets ?? 0} />
-                        <StatCard label="Changes in range" value={data?.summary.changesInRange ?? 0} />
-                    </>
-                )}
-            </div>
+            {isLoading ? <SkeletonStatRow count={4} className={`${styles.stats} stat-strip`} /> : (
+                <div className={`${styles.stats} stat-strip`}>
+                    <StatCard label="Targets" value={data?.summary.totalTargets ?? 0} />
+                    <StatCard label="Enabled" value={data?.summary.enabledTargets ?? 0} />
+                    <StatCard label="Failing" value={data?.summary.failingTargets ?? 0} />
+                    <StatCard label="Changes in range" value={data?.summary.changesInRange ?? 0} />
+                </div>
+            )}
 
             <Card title="Monitored Targets">
                 {isLoading ? <SkeletonTable cols={8} rows={4} /> : targets.length === 0 ? (

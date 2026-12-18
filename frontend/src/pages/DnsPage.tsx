@@ -300,18 +300,14 @@ export function DnsPage() {
       {/* ── Stats ── */}
       {statsError && !stats ? (
         <Card><LoadError what="DNS lookups" error={statsError} onRetry={() => void refetchStats()} /></Card>
+      ) : statsLoading ? (
+        <SkeletonStatRow count={4} className={`${styles.stats} stat-strip`} />
       ) : (
       <div className={`${styles.stats} stat-strip`}>
-        {statsLoading ? (
-          <SkeletonStatRow count={4} />
-        ) : (
-          <>
-            <StatCard label="Total Queries" value={(stats?.totalQueries ?? 0).toLocaleString()} />
-            <StatCard label="Unique Clients" value={stats?.uniqueClients ?? 0} />
-            <StatCard label="Unique Domains" value={(stats?.uniqueDomains ?? 0).toLocaleString()} />
-            <StatCard label="Queries / min" value={(stats?.queriesPerMinute ?? 0).toFixed(1)} />
-          </>
-        )}
+        <StatCard label="Total Queries" value={(stats?.totalQueries ?? 0).toLocaleString()} />
+        <StatCard label="Unique Clients" value={stats?.uniqueClients ?? 0} />
+        <StatCard label="Unique Domains" value={(stats?.uniqueDomains ?? 0).toLocaleString()} />
+        <StatCard label="Queries / min" value={(stats?.queriesPerMinute ?? 0).toFixed(1)} />
       </div>
       )}
 
@@ -501,7 +497,9 @@ export function DnsPage() {
               <Card title="Top Clients">
                 {topClientsError && !topClients ? (
                   <LoadError what="clients" error={topClientsError} onRetry={() => void refetchTopClients()} />
-                ) : !topClients?.items.length ? (
+                ) : !topClients ? (
+                  <SkeletonTable cols={2} rows={8} />
+                ) : !topClients.items.length ? (
                   <div className={styles.noData}>{EMPTY_DOMAINS[scope]}</div>
                 ) : (
                   <div className={styles.rankList}>

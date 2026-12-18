@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tansta
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import { mdiShieldCheckOutline, mdiCheck, mdiCheckAll, mdiBellOffOutline, mdiSwapHorizontal } from '@mdi/js';
 import { api, errorMessage, type IdsEvidenceDto, type IdsIncidentDto, type IdsIncidentFilter, type IdsRuleDto, type IdsSeverity, type IdsSuppressionSaveDto } from '../../api';
-import { Card, StatCard, Button, Modal, EmptyState, SkeletonTable, SkeletonStatRow, SegmentedControl, SearchInput, Input, Pagination, LoadError, RowButton } from '../../components/ui';
+import { Card, StatCard, Button, Modal, EmptyState, SkeletonTable, SkeletonStatRow, SkeletonChart, SegmentedControl, SearchInput, Input, Pagination, LoadError, RowButton } from '../../components/ui';
 import { DetailPanel } from '../../components/DetailPanel';
 import { MobileList, MobileListRow, MobileFilters, Facts } from '../../components/MobileList';
 import { useIsMobile } from '../../hooks/useIsMobile';
@@ -137,7 +137,7 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
   const overview = (summary || summaryLoading) && (
       <div className={styles.overview}>
         <Card title="Incidents Over Time">
-          {timeline.length === 0 ? <div className={styles.chartEmpty} /> : (
+          {summaryLoading ? <SkeletonChart height={180} /> : timeline.length === 0 ? <div className={styles.chartEmpty} /> : (
             <ResponsiveContainer width="100%" height={180}>
               <BarChart data={timeline} margin={{ top: 4, right: 8, bottom: 0, left: -20 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" vertical={false} />
@@ -155,18 +155,18 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
           )}
         </Card>
         <Card title="Top Rules">
-          <TopList
+          {summaryLoading ? <SkeletonTable cols={2} rows={5} /> : <TopList
             items={summary?.byRule ?? []}
             active={key => ruleFilter.has(key)}
             onSelect={key => setRuleFilter(ruleFilter.has(key) && ruleFilter.size === 1 ? new Set() : new Set([key]))}
-          />
+          />}
         </Card>
         <Card title="Top Clients">
-          <TopList
+          {summaryLoading ? <SkeletonTable cols={2} rows={5} /> : <TopList
             items={summary?.byClient ?? []}
             active={key => client === key}
             onSelect={key => setClient(client === key ? null : key)}
-          />
+          />}
         </Card>
       </div>
   );
@@ -190,17 +190,15 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
 
   return (
     <>
-      <div className={`${styles.stats} stat-strip`}>
-        {summaryLoading ? <SkeletonStatRow count={5} /> : (
-          <>
-            <StatCard label="Open critical" value={<span className={summary?.openCritical ? styles.textCritical : ''}>{summary?.openCritical ?? '—'}</span>} />
-            <StatCard label="Open warnings" value={<span className={summary?.openWarning ? styles.textWarning : ''}>{summary?.openWarning ?? '—'}</span>} />
-            <StatCard label="Open info" value={summary?.openInfo ?? '—'} />
-            <StatCard label="Unacknowledged" value={summary?.unacknowledged ?? '—'} />
-            <StatCard label="Incidents in range" value={summary?.inRange ?? '—'} />
-          </>
-        )}
-      </div>
+      {summaryLoading ? <SkeletonStatRow count={5} className={`${styles.stats} stat-strip`} /> : (
+        <div className={`${styles.stats} stat-strip`}>
+          <StatCard label="Open critical" value={<span className={summary?.openCritical ? styles.textCritical : ''}>{summary?.openCritical ?? '—'}</span>} />
+          <StatCard label="Open warnings" value={<span className={summary?.openWarning ? styles.textWarning : ''}>{summary?.openWarning ?? '—'}</span>} />
+          <StatCard label="Open info" value={summary?.openInfo ?? '—'} />
+          <StatCard label="Unacknowledged" value={summary?.unacknowledged ?? '—'} />
+          <StatCard label="Incidents in range" value={summary?.inRange ?? '—'} />
+        </div>
+      )}
 
       {/* Phones: the incident list first; the overview charts follow it */}
       {!isMobile && overview}

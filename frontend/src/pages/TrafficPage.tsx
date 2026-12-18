@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect, useRef, useCallback, type ReactNode } fro
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../hooks/useAuth';
 import { api, type TrafficByClientDto, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
-import { Card, EmptyState, Skeleton, SkeletonStatRow, SkeletonChart, SkeletonTable, SearchInput, Tabs, SegmentedControl, LoadError, RowButton } from '../components/ui';
+import { Card, EmptyState, Skeleton, SkeletonChart, SkeletonTable, SearchInput, Tabs, SegmentedControl, LoadError, RowButton } from '../components/ui';
 import { PortProtocolBadge } from '../components/PortProtocolBadge';
 import { formatBytes, formatShare, compareSortValues } from '../utils';
 import { isPublicIp } from '../components/connections/connectionAnalysis';
@@ -315,9 +315,12 @@ export function TrafficPage() {
 
       {isLoading ? (
         <>
-          <SkeletonStatRow count={2} />
-          <Card title="Top Applications"><SkeletonChart height={300} /></Card>
-          <SkeletonTable cols={5} rows={8} />
+          <div className={styles.statsRow}>
+            <Card title="Download"><Skeleton width="45%" height={34} /></Card>
+            <Card title="Upload"><Skeleton width="45%" height={34} /></Card>
+          </div>
+          <Card title={`Applications (${formatTimeRange(hours)})`}><SkeletonTable cols={5} rows={7} /></Card>
+          <Card title={`Bandwidth Timeline (${formatTimeRange(hours)})`}><SkeletonChart height={240} /></Card>
         </>
       ) : error && !data ? (
         <Card><LoadError what="traffic" error={error} onRetry={() => void refetch()} /></Card>
@@ -540,7 +543,7 @@ function CardSkeletons({ count }: { count: number }) {
             <Skeleton width={16} height={16} />
             <div className={styles.destCardName}>
               <Skeleton width="70%" height={12} />
-              <Skeleton width="45%" height={9} />
+              <Skeleton width="45%" height={9} style={{ marginTop: 4 }} />
             </div>
             <Skeleton width={52} height={12} />
           </div>
@@ -752,7 +755,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
                     <div key={i} className={styles.detailItem}>
                       <div className={styles.destInfo}>
                         <Skeleton width="60%" height={12} />
-                        <Skeleton width="40%" height={10} />
+                        <Skeleton width="40%" height={10} style={{ marginTop: 4 }} />
                       </div>
                       <Skeleton width={80} height={12} />
                     </div>

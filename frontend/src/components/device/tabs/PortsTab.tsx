@@ -100,7 +100,7 @@ export function PortsTab({ device }: { device: DeviceDto }) {
       loading={isLoading}
       error={error}
       onRetry={() => refetch()}
-      skeleton={<><SkeletonStatRow count={4} /><SkeletonTable cols={8} /></>}
+      skeleton={<><SkeletonStatRow count={4} className={`${styles.portStats} stat-strip`} /><SkeletonTable cols={8} rows={8} /></>}
     >
       <div className={styles.stack}>
         <div className={styles.toolbar}>

@@ -36,7 +36,7 @@ export function RoutingTab({ device }: { device: DeviceDto }) {
   ].filter(Boolean).join(' · ');
 
   return (
-    <AreaState meta={data?.meta} copy={areaCopy('routing', formatDeviceType(device.deviceType))} loading={isLoading} error={error} onRetry={() => refetch()} skeleton={<SkeletonTable cols={6} />}>
+    <AreaState meta={data?.meta} copy={areaCopy('routing', formatDeviceType(device.deviceType))} loading={isLoading} error={error} onRetry={() => refetch()} skeleton={<Card><SkeletonTable cols={6} /></Card>}>
       <div className={styles.stack}>
         <div className={styles.toolbar}>
           <span className={styles.secondary}>{summary}</span>

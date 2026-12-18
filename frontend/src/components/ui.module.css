@@ -1011,38 +1011,151 @@
   100% { background-position: 400px 0; }
 }
 
+/* Tones mixed from the text colour: visible on dark and on white cards alike */
 .skeleton {
-  background: linear-gradient(90deg, var(--bg-surface) 25%, var(--bg-hover) 50%, var(--bg-surface) 75%);
+  --skeleton-base: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  --skeleton-shine: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  background: linear-gradient(90deg, var(--skeleton-base) 25%, var(--skeleton-shine) 50%, var(--skeleton-base) 75%);
   background-size: 800px 100%;
   animation: shimmer 1.5s infinite ease-in-out;
   border-radius: 4px;
 }
 
+/* Inside the table's Card, like the table itself: no frame, the tables' row heights and lines */
 .skeletonTable {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
+  width: 100%;
   overflow: hidden;
 }
 
-.skeletonTableHeader {
+.skeletonTableHeader,
+.skeletonTableRow {
   display: flex;
+  align-items: center;
   gap: 24px;
-  padding: 10px 16px;
+  padding: 0 16px;
+}
+
+.skeletonTableHeader {
+  height: 36px;
   border-bottom: 1px solid var(--border-default);
 }
 
-.skeletonStatRow {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 12px;
+.skeletonTableRow {
+  height: 40px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
-.skeletonStatCard {
-  padding: 16px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
+.skeletonTableRow:last-child {
+  border-bottom: none;
+}
+
+.skeletonCell {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.skeletonCell > .skeleton {
+  display: block;
+  width: var(--bar-width);
+  height: 14px;
+}
+
+.skeletonTableHeader .skeletonCell > .skeleton {
+  height: 10px;
+}
+
+/* Phones: the pages show lists, so each row has a list row's shape (as MobileList: 56px, title, line under
+   it, value on the right) instead of many columns too narrow to see */
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .skeletonTableHeader {
+    display: none;
+  }
+
+  .skeletonTableRow {
+    display: grid;
+    grid-template-columns: 1fr 64px;
+    grid-template-rows: auto auto;
+    align-content: center;
+    gap: 6px 12px;
+    height: auto;
+    min-height: 56px;
+    padding: 8px 2px;
+  }
+
+  .skeletonTableRow > .skeletonCell {
+    display: none;
+  }
+
+  .skeletonTableRow > .skeletonCell:first-child {
+    display: block;
+    grid-area: 1 / 1;
+  }
+
+  .skeletonTableRow > .skeletonCell:nth-child(2) {
+    display: block;
+    grid-area: 2 / 1;
+  }
+
+  .skeletonTableRow > .skeletonCell:nth-child(2) > .skeleton {
+    height: 10px;
+  }
+
+  .skeletonTableRow > .skeletonCell:last-child {
+    display: block;
+    grid-area: 1 / 2 / 3 / 3;
+    align-self: center;
+  }
+
+  .skeletonTableRow > .skeletonCell:last-child > .skeleton {
+    width: 100%;
+  }
+}
+
+/* The pages' stat grids: same columns and gap */
+.skeletonStatRow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 16px;
+}
+
+.skeletonStatCard:hover {
+  border-color: var(--border-default);
+}
+
+.skeletonStatHint {
+  display: none;
+}
+
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .skeletonStatHint {
+    display: block;
+  }
+}
+
+/* The pages' own column: title, then sections 24px apart */
+.skeletonPage {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.skeletonBlock {
+  position: relative;
+}
+
+/* Read by screen readers only, and out of the flow: no flex item, no gap, no height in the page. (Not named
+   "loading…": the e2e helpers wait for elements with "loading" or "skeleton" in their class to go away.) */
+.busyAnnouncer {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
 }
 
 /* ---- Live Number ---- */
