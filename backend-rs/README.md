@@ -20,8 +20,17 @@ No local Rust toolchain is needed. Everything runs in `rust:1.100.1-slim-trixie`
 ./build.sh cargo fmt    # any raw cargo command
 ```
 
-The cargo registry and `target/` live in Docker volumes (`mnrs-cargo-registry`, `mnrs-target`), so
-rebuilds are incremental.
+The cargo home and `target/` live in Docker volumes, so rebuilds are incremental. `target/` has one
+volume per checkout (`mnrs-target-<checkout id>`, see `scripts/checkout-id.sh`), so clones and git
+worktrees can build at the same time without reusing each other's builds; the cargo home
+(`mnrs-cargo-home`: registry, git dependencies and cargo's download lock) is shared.
+
+Cleaning up: `docker volume ls -q --filter name=mnrs-target- --filter name=mnfe-node-modules-` and
+`docker image ls 'mikrotik-network-*'` list the volumes and e2e images per checkout; remove those of
+checkouts that are gone with `docker volume rm` / `docker image rm`. Left over from before the
+per-checkout names and no longer used: the volumes `mnrs-cargo-registry`, `mnrs-target` and
+`mnfe-node-modules`, and the images tagged `:e2e` (`mikrotik-network-backend:e2e` and so on) and
+`mikrotik-network-e2e-runner:latest`.
 
 ## Tests
 

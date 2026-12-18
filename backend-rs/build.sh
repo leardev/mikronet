@@ -2,8 +2,14 @@
 # Builds/tests inside Docker only (no local Rust toolchain needed).
 #   ./build.sh check | build | test [cargo test args] | clippy | bench
 # `test` also starts a throwaway TimescaleDB for the API/database tests (tests/api) and removes it afterwards.
+# target/ is a Docker volume per checkout (mnrs-target-<checkout id>), so clones and git worktrees can build
+# at the same time without reusing each other's builds. The cargo home (registry, git checkouts and the
+# package-cache lock that keeps concurrent downloads apart) is one shared volume, mnrs-cargo-home.
 set -euo pipefail
 cd "$(dirname "$0")"
+# shellcheck source=SCRIPTDIR/../scripts/checkout-id.sh
+. ../scripts/checkout-id.sh
+TARGET_VOLUME=mnrs-target-$(checkout_id)
 IMAGE=rust:1.100.1-slim-trixie
 DB_IMAGE=timescale/timescaledb:latest-pg18
 cmd=${1:-build}; shift || true
@@ -12,8 +18,8 @@ run() {
   docker run --rm \
     -v "$PWD":/src:z \
     -v "$PWD/build.sh":/src/build.sh:ro,z \
-    -v mnrs-cargo-registry:/usr/local/cargo/registry \
-    -v mnrs-target:/src/target \
+    -v mnrs-cargo-home:/cargo-home -e CARGO_HOME=/cargo-home \
+    -v "$TARGET_VOLUME":/src/target \
     -w /src -e CARGO_TERM_COLOR=never \
     "$@"
 }

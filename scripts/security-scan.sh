@@ -44,16 +44,21 @@ secrets() {
   else
     echo "No pending changes."
   fi
-  local range=HEAD
-  git rev-parse -q --verify origin/main >/dev/null && range="origin/main..HEAD"
-  docker run --rm --network none -v "$PWD/.git":/repo/.git:ro,z "$GITLEAKS_IMAGE" git /repo --no-banner --no-color --redact \
+  # As commit ids: in a git worktree the container sees the shared repository, whose HEAD is another checkout's
+  local range
+  range=$(git rev-parse HEAD) || return 1
+  git rev-parse -q --verify origin/main >/dev/null && range="$(git rev-parse origin/main)..$range"
+  docker run --rm --network none -v "$(git_dir)":/repo/.git:ro,z "$GITLEAKS_IMAGE" git /repo --no-banner --no-color --redact \
     --log-opts="$range" || status=1
   return "$status"
 }
 
+# The repository's own .git directory; in a git worktree, .git is only a file that points into it
+git_dir() { git rev-parse --path-format=absolute --git-common-dir; }
+
 history() {
   echo "== Secrets in the full git history (gitleaks) =="
-  docker run --rm --network none -v "$PWD/.git":/repo/.git:ro,z "$GITLEAKS_IMAGE" git /repo --no-banner --no-color --redact
+  docker run --rm --network none -v "$(git_dir)":/repo/.git:ro,z "$GITLEAKS_IMAGE" git /repo --no-banner --no-color --redact
 }
 
 case "$cmd" in

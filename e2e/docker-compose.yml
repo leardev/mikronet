@@ -6,6 +6,7 @@
 # bridges that network and the runner's, whose browser still loads the map data and flags from CDNs.
 #
 # E2E_BACKEND_IMAGE / E2E_FRONTEND_IMAGE / E2E_DEMO_IMAGE select prebuilt images (CI); without them all are built here.
+# run.sh sets the project name and the image tags per checkout; the defaults here are for direct use.
 name: mikrotik-network-e2e
 
 services:
@@ -71,7 +72,7 @@ services:
       retries: 30
 
   tests:
-    image: mikrotik-network-e2e-runner
+    image: ${E2E_RUNNER_IMAGE:-mikrotik-network-e2e-runner}
     build:
       context: .
     environment:
