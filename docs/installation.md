@@ -274,3 +274,9 @@ default) and `Ids__RulesFile` (only with `backend.idsRules`).
 | `DISABLE_BACKGROUND_SERVICES` | not set (`false`) | Turns off all polling and background jobs (for tests) |
 
 Never set `TEST_JWT_KEY` in production. It turns on a test sign-in that issues tokens to anyone.
+
+## Public address lookup
+
+Every 5 minutes the backend asks `ip.leardev.de`, `ip4.leardev.de` and `ip6.leardev.de` (run by the
+MikroNet maintainer) for your public IPv4 and IPv6 address and your provider's network (AS) name,
+shown on the ISP page. These requests send nothing about your network or devices.

@@ -6,6 +6,9 @@ COPY src ./src
 COPY benches ./benches
 COPY migrations ./migrations
 COPY data ./data
+# Release tag from CI (empty otherwise); compiled into the outbound User-Agent
+ARG APP_VERSION=
+ENV APP_VERSION=${APP_VERSION}
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked --bin mikrotik-network \

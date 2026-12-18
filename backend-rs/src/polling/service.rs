@@ -974,8 +974,22 @@ async fn persist_layer2(ctx: &AppCtx, device: &Device, hosts: &[PolledBridgeHost
     Ok(())
 }
 
+/// "MikroNet/<version>": the release tag CI passes as APP_VERSION at build time ("v2.1.0" → 2.1.0),
+/// or "dev" for every other build, as in the frontend
+fn user_agent(app_version: Option<&str>) -> String {
+    let version = app_version
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map_or("dev", |v| v.strip_prefix(['v', 'V']).unwrap_or(v));
+    format!("MikroNet/{version}")
+}
+
 async fn fetch_external_wan_info(cache: &mut WanCache, wan_ip: Option<&str>) {
-    let client = reqwest::Client::builder().timeout(StdDuration::from_secs(10)).build().unwrap_or_default();
+    let client = reqwest::Client::builder()
+        .timeout(StdDuration::from_secs(10))
+        .user_agent(user_agent(option_env!("APP_VERSION")))
+        .build()
+        .unwrap_or_default();
     if let Ok(r) = client.get("https://ip.leardev.de/as").send().await
         && let Ok(t) = r.text().await
     {
@@ -1223,6 +1237,14 @@ fn _assert_dt(_: DateTime<Utc>) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn user_agent_version() {
+        assert_eq!(user_agent(None), "MikroNet/dev");
+        assert_eq!(user_agent(Some("")), "MikroNet/dev");
+        assert_eq!(user_agent(Some(" v2.1.0 ")), "MikroNet/2.1.0");
+        assert_eq!(user_agent(Some("V2.1.0")), "MikroNet/2.1.0");
+        assert_eq!(user_agent(Some("2.1.0")), "MikroNet/2.1.0");
+    }
     #[test]
     fn addresses() {
         assert_eq!(parse_address("1.2.3.4:443"), (Some("1.2.3.4".into()), Some(443)));
