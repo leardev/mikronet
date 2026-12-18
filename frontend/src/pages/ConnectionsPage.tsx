@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { api, type ActiveConnectionDto } from '../api';
-import { Card, EmptyState, SkeletonTable, NumberStepper, SearchInput, Button, Select, Tabs, StatCard, LoadError } from '../components/ui';
+import { Card, EmptyState, SkeletonStatRow, SkeletonTable, NumberStepper, SearchInput, Button, Select, Tabs, StatCard, LoadError } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiArrowCollapse, mdiArrowExpand, mdiClose, mdiSwapHorizontal } from '@mdi/js';
 import { AppIcon, AsnIcon } from '../components/AppIcons';
@@ -594,7 +594,8 @@ export function ConnectionsPage() {
         </div>
       )}
 
-      {!focused && !(error && !data) && (
+      {!focused && isLoading && <SkeletonStatRow count={5} className={`${styles.stats} stat-strip`} />}
+      {!focused && !isLoading && !(error && !data) && (
       <div className={`${styles.stats} stat-strip`}>
         <StatCard label="Connections" value={totals.connections.toLocaleString()} />
         <StatCard label="Flows" value={sorted.length.toLocaleString()} />

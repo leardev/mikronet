@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type ClientDto } from '../api';
-import { Card, StatCard, EmptyState, SkeletonTable, SearchInput, Select, LiveNumber, LoadError } from '../components/ui';
+import { Card, StatCard, EmptyState, SkeletonStatRow, SkeletonTable, SearchInput, Select, LiveNumber, LoadError } from '../components/ui';
 import { formatBitsPerSec, compareSortValues } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiAccountMultiple } from '@mdi/js';
@@ -125,6 +125,7 @@ export function ClientsPage() {
         <RefreshButton queryKeys={['clients', 'client-traffic', 'client-sessions', 'client-timeline']} />
       </PageHeader>
 
+      {isLoading && <SkeletonStatRow count={5} className={`${styles.stats} stat-strip`} />}
       {sorted.length > 0 && (
         <div className={`${styles.stats} stat-strip`}>
           <StatCard label="Total" value={sorted.length} />

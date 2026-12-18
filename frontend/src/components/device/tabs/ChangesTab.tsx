@@ -29,7 +29,7 @@ export function ChangesTab({ device }: { device: DeviceDto }) {
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  if (isLoading) return <SkeletonTable cols={3} rows={5} />;
+  if (isLoading) return <div className={styles.stack}><Card title="Configuration changes"><SkeletonTable cols={3} rows={5} /></Card></div>;
   if (error || !data) {
     return (
       <EmptyState icon={<MdiIcon path={mdiHistory} size={24} />} title="Couldn't load the configuration history" description={error?.message}>

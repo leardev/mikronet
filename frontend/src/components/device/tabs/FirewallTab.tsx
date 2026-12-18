@@ -55,7 +55,7 @@ export function FirewallTab({ device }: { device: DeviceDto }) {
   );
 
   return (
-    <AreaState meta={data?.meta} copy={areaCopy('firewall', formatDeviceType(device.deviceType))} loading={isLoading} error={error} onRetry={() => refetch()} skeleton={<SkeletonTable cols={8} />}>
+    <AreaState meta={data?.meta} copy={areaCopy('firewall', formatDeviceType(device.deviceType))} loading={isLoading} error={error} onRetry={() => refetch()} skeleton={<Card><SkeletonTable cols={8} /></Card>}>
       <div className={styles.stack}>
         <div className={styles.toolbar}>
           <SegmentedControl

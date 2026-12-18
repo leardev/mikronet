@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { mdiChevronUp, mdiChevronDown, mdiChevronLeft, mdiChevronRight, mdiMagnify, mdiClose, mdiInformationOutline, mdiAlert, mdiAlertOctagon, mdiCheckCircle } from '@mdi/js';
 import { Link } from 'react-router';
 import { MdiIcon } from './MdiIcon';
@@ -668,58 +668,92 @@ export function ConfirmModal({ open, title, confirmLabel, pendingLabel = 'Deleti
   );
 }
 
-/* ---- Skeleton Loading ---- */
+/* ---- Skeleton Loading ----
+ * A skeleton stands in for content inside the frame that content uses once loaded: a table or chart skeleton
+ * goes inside its Card (it has no frame of its own), stat card skeletons into the page's stat grid, and
+ * blocks of one page keep that page's gaps, so nothing jumps when the data arrives. The shapes are hidden from
+ * screen readers; while any is on screen, one LoadingAnnouncer (in the layout) says "Loading…" once. */
+let skeletonsShown = 0;
+const skeletonListeners = new Set<() => void>();
+const countSkeleton = (delta: number) => { skeletonsShown += delta; skeletonListeners.forEach(l => l()); };
+const subscribeSkeletons = (onChange: () => void) => { skeletonListeners.add(onChange); return () => { skeletonListeners.delete(onChange); }; };
+const anySkeletonShown = () => skeletonsShown > 0;
+
+/** The page's one polite "Loading…" for screen readers, while any skeleton block is shown. */
+export function LoadingAnnouncer() {
+  const loading = useSyncExternalStore(subscribeSkeletons, anySkeletonShown);
+  return <span role="status" className={styles.busyAnnouncer}>{loading ? 'Loading…' : ''}</span>;
+}
+
 export function Skeleton({ width, height = 14, style }: { width?: string | number; height?: string | number; style?: React.CSSProperties }) {
-  return <div className={styles.skeleton} style={{ width, height, ...style }} />;
+  return <div className={styles.skeleton} style={{ width, height, ...style }} aria-hidden="true" />;
 }
 
-export function SkeletonRow({ cols = 5 }: { cols?: number }) {
-  return (
-    <tr>
-      {Array.from({ length: cols }, (_, i) => (
-        <td key={i} style={{ padding: '10px 16px' }}>
-          <Skeleton width={i === 0 ? '60%' : `${40 + ((i * 17 + 13) % 30)}%`} />
-        </td>
-      ))}
-    </tr>
-  );
+function SkeletonBlock({ className, style, children }: { className?: string; style?: React.CSSProperties; children: ReactNode }) {
+  useEffect(() => { countSkeleton(1); return () => countSkeleton(-1); }, []);
+  return <div className={`${styles.skeletonBlock} ${className ?? ''}`} style={style} aria-hidden="true">{children}</div>;
 }
 
+/**
+ * A table's rows (36px header, 40px rows, as the tables have) without a frame: put it inside the table's Card.
+ * On phones, where the pages show lists, each row takes the list rows' shape: title, line under it, value.
+ */
 export function SkeletonTable({ cols = 5, rows = 6 }: { cols?: number; rows?: number }) {
+  // Bar widths vary by column; heights (and the phone shape) come from the stylesheet
+  const cells = (header: boolean) => Array.from({ length: cols }, (_, i) => (
+    <span key={i} className={styles.skeletonCell}>
+      <span className={styles.skeleton} style={{ '--bar-width': header || i > 0 ? `${40 + ((i * 17 + 13) % 30)}%` : '60%' } as React.CSSProperties} />
+    </span>
+  ));
   return (
-    <div className={styles.skeletonTable}>
-      <div className={styles.skeletonTableHeader}>
-        {Array.from({ length: cols }, (_, i) => (
-          <Skeleton key={i} width={`${50 + ((i * 17 + 13) % 30)}%`} height={10} />
-        ))}
-      </div>
-      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-        <tbody>
-          {Array.from({ length: rows }, (_, i) => (
-            <SkeletonRow key={i} cols={cols} />
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <SkeletonBlock className={styles.skeletonTable}>
+      <div className={styles.skeletonTableHeader}>{cells(true)}</div>
+      {Array.from({ length: rows }, (_, i) => <div key={i} className={styles.skeletonTableRow}>{cells(false)}</div>)}
+    </SkeletonBlock>
   );
 }
 
-export function SkeletonStatRow({ count = 4 }: { count?: number }) {
+/**
+ * Stat card placeholders with the stat cards' frame, label and value lines (so they are as high as the cards).
+ * On phones the strip's tiles all take the tallest one's height, which usually has a second line (a hint or
+ * a wrapped value), so there the placeholders have one more line.
+ * `className` is the page's own stat grid (with its gap).
+ */
+export function SkeletonStatRow({ count = 4, className }: { count?: number; className?: string }) {
   return (
-    <div className={styles.skeletonStatRow}>
+    <SkeletonBlock className={className ?? styles.skeletonStatRow}>
       {Array.from({ length: count }, (_, i) => (
-        <div key={i} className={styles.skeletonStatCard}>
-          <Skeleton width="40%" height={24} />
-          <Skeleton width="60%" height={10} style={{ marginTop: 8 }} />
+        <div key={i} className={`${styles.statCard} ${styles.skeletonStatCard}`}>
+          <div className={styles.statLabel}><Skeleton width="55%" height="1lh" style={LINE_BAR} /></div>
+          <div className={styles.statValue}><Skeleton width="40%" height="1lh" style={LINE_BAR} /></div>
+          <div className={`${styles.statHint} ${styles.skeletonStatHint}`}><Skeleton width="35%" height="1lh" style={LINE_BAR} /></div>
         </div>
       ))}
+    </SkeletonBlock>
+  );
+}
+
+/** A bar as high as a line of text, drawn thinner inside it */
+const LINE_BAR: React.CSSProperties = { paddingBlock: '0.15lh', backgroundClip: 'content-box', boxSizing: 'border-box' };
+
+export function SkeletonChart({ height = 200 }: { height?: number | string }) {
+  return (
+    <SkeletonBlock style={typeof height === 'string' ? { height } : undefined}>
+      <Skeleton width="100%" height={height} style={{ borderRadius: 'var(--radius-md)' }} />
+    </SkeletonBlock>
+  );
+}
+
+/** A page whose content isn't known yet (its code or the sign-in is still loading): a title, then one card. */
+export function SkeletonPage() {
+  return (
+    <div className={styles.skeletonPage}>
+      <Skeleton width={220} height={28} />
+      <Card><SkeletonChart height={320} /></Card>
     </div>
   );
 }
 
-export function SkeletonChart({ height = 200 }: { height?: number }) {
-  return <Skeleton width="100%" height={height} style={{ borderRadius: 8 }} />;
-}
 export function EmptyState({ icon, title, description, children, compact }: {
   icon: ReactNode;
   title: string;

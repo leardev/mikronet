@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type DashboardLatencyDto, type DeviceDto } from '../api';
 import { LIVE_FALLBACK_MS } from '../liveEvents';
-import { StatCard, Card, StatusBadge, EmptyState, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonTable, SkeletonChart, LiveNumber, LoadError } from '../components/ui';
+import { StatCard, Card, StatusBadge, EmptyState, formatDeviceType, DeviceTypeIcon, SkeletonStatRow, SkeletonChart, LiveNumber, LoadError } from '../components/ui';
 import { formatBitsPerSec, formatClock, formatUptime, formatLatency, compareSortValues } from '../utils';
 import { mdiServer, mdiArrowDown, mdiArrowUp, mdiViewDashboard } from '@mdi/js';
 import { MdiIcon } from '../components/MdiIcon';
@@ -36,10 +36,16 @@ export function DashboardPage() {
   if (isLoading) return (
     <div className={styles.page}>
       {header}
-      <SkeletonStatRow count={6} />
-      <Card title="ISP Information"><SkeletonChart height={80} /></Card>
-      <Card title="Latency"><SkeletonChart height={160} /></Card>
-      <Card title="Devices"><SkeletonTable cols={7} rows={4} /></Card>
+      <SkeletonStatRow count={6} className={`${styles.stats} stat-strip`} />
+      {/* The loaded page's sections, in its order. Device Issues, Latency and ISP Information aren't there on
+          every setup (no RouterOS device, no targets, no WAN): their skeletons are kept, but short, so the
+          common case jumps little and the full case doesn't jump down */}
+      <Card title="Device Issues"><SkeletonChart height={80} /></Card>
+      <Card title="Devices"><SkeletonChart height={140} /></Card>
+      <div className={styles.columns}>
+        <div className={styles.mainColumn}><Card title="Latency"><SkeletonChart height={220} /></Card></div>
+        <div className={styles.sideColumn}><Card title="ISP Information"><SkeletonChart height={160} /></Card></div>
+      </div>
     </div>
   );
   if (!data) return (

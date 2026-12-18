@@ -457,9 +457,10 @@ export function MapPage() {
 
       {isLoading ? (
         <>
-          <SkeletonStatRow count={5} />
-          <SkeletonChart height={globeHeight} />
-          <SkeletonTable cols={7} rows={6} />
+          <SkeletonStatRow count={5} className={`${styles.statsRow} stat-strip`} />
+          {/* globeHeight less .globeLoading's padding (2 × 18px): as high as the loaded globe */}
+          <div className={`${styles.globeWrapper} ${styles.globeLoading}`}><SkeletonChart height={globeHeight - 36} /></div>
+          <Card title="Country Breakdown"><SkeletonTable cols={7} rows={6} /></Card>
         </>
       ) : error && effectiveGeoData.length === 0 && !geoData ? (
         <Card><LoadError what="traffic by country" error={error} onRetry={() => void refetch()} /></Card>

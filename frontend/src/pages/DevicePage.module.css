@@ -103,3 +103,11 @@
     font-size: 19px;
   }
 }
+
+/* While loading: the tab bar as a row of short tabs */
+.tabsSkeleton {
+  display: flex;
+  gap: 16px;
+  padding: 8px 0;
+  overflow: hidden;
+}

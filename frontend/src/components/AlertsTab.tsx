@@ -374,7 +374,7 @@ function ChannelSettingsSection() {
   // Before alert.smtp.encryption, alert.smtp.ssl chose between STARTTLS (the default) and none
   const smtpEncryption = merged['alert.smtp.encryption'] || (merged['alert.smtp.ssl'] === 'false' ? 'none' : 'starttls');
 
-  if (isLoading) return <SkeletonChart height={120} />;
+  if (isLoading) return <Card title="Channel Settings"><SkeletonChart height={120} /></Card>;
   // Blank fields would look like channels that aren't set up
   if (error && !settings) return <Card title="Channel Settings"><LoadError what="the channel settings" error={error} onRetry={() => void refetch()} /></Card>;
 

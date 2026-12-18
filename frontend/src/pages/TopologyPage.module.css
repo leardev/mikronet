@@ -465,3 +465,8 @@
     min-height: 200px;
   }
 }
+
+/* While loading: the frame with its skeleton inside, as high as the loaded content */
+.flowLoading {
+  padding: 18px;
+}

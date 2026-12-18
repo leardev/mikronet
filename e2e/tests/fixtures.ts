@@ -382,3 +382,51 @@ export async function openDevice(page: Page, name: string, query = ''): Promise<
   await expect(page.locator('main h1')).toHaveText(name);
   return id;
 }
+
+/* ── Loading states ── */
+
+/** API calls the app shell needs to show a page at all; everything else is the page's own data. */
+const SHELL_API = /\/api\/v1\/(auth\/|settings\/branding|modules|events|dashboard\/layout)/;
+
+/** Holds the page's API reads (except `pass`) until the returned function is called, so the loading state stays on screen. */
+export async function holdPageData(page: Page, pass?: RegExp): Promise<() => void> {
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  await page.route(/\/api\/v1\//, async route => {
+    const url = route.request().url();
+    if (route.request().method() !== 'GET' || SHELL_API.test(url) || pass?.test(url)) return route.fallback();
+    await gate;
+    await route.fallback().catch(() => {});
+  });
+  return release;
+}
+
+/** Waits for the page's own skeletons (past the sign-in check and the code-loading placeholder). */
+export async function waitForPageSkeletons(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => document.querySelectorAll('nav a[href]').length > 0
+      && !document.querySelector('[class*="_skeletonPage_"]')
+      && !!document.querySelector('main [class*="_skeletonBlock_"]'),
+  );
+}
+
+/** Every pair of skeleton blocks and skeleton stat cards on screen is at least `min` px apart. */
+export async function expectSkeletonGaps(page: Page, min = 8): Promise<void> {
+  const touching = await page.evaluate((min) => {
+    const els = [...document.querySelectorAll('main [class*="_skeletonBlock_"], main [class*="_skeletonStatCard_"]')]
+      .filter(el => (el as HTMLElement).offsetParent !== null);
+    const bad: string[] = [];
+    for (let i = 0; i < els.length; i++) {
+      for (let j = i + 1; j < els.length; j++) {
+        const a = els[i], b = els[j];
+        if (a.contains(b) || b.contains(a)) continue;
+        const r = a.getBoundingClientRect(), s = b.getBoundingClientRect();
+        const dx = Math.max(s.left - r.right, r.left - s.right);
+        const dy = Math.max(s.top - r.bottom, r.top - s.bottom);
+        if (Math.max(dx, dy) < min) bad.push(`${Math.round(Math.max(dx, dy))}px between blocks ${i} and ${j}`);
+      }
+    }
+    return bad;
+  }, min);
+  expect(touching, 'skeleton blocks closer than the page gap').toEqual([]);
+}

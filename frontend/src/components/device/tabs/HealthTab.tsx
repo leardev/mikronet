@@ -82,7 +82,7 @@ export function HealthTab({ device }: { device: DeviceDto }) {
       loading={isLoading}
       error={error}
       onRetry={() => refetch()}
-      skeleton={<><SkeletonStatRow count={4} /><SkeletonChart height={200} /></>}
+      skeleton={<><SkeletonStatRow count={4} /><Card title="History"><SkeletonChart height={200} /></Card></>}
     >
       <div className={styles.stack}>
         <div className={styles.toolbar}>

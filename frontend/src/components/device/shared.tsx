@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { mdiContentCopy, mdiAlert, mdiTimerSand, mdiHelpCircleOutline, mdiChevronRight, mdiChevronDown } from '@mdi/js';
 import { MdiIcon } from '../MdiIcon';
-import { EmptyState, IconButton, Notice, Skeleton, StatusBadge } from '../ui';
+import { Card, EmptyState, IconButton, Notice, SkeletonChart, StatusBadge } from '../ui';
 import { useToast } from '../../hooks/useToast';
 import { useAuth } from '../../hooks/useAuth';
 import type { AreaMeta } from '../../api';
@@ -155,7 +155,8 @@ export function AreaState({ meta, copy, loading, skeleton, error, onRetry, child
   children: ReactNode;
   hint?: ReactNode;
 }) {
-  if (loading && !meta) return <>{skeleton ?? <Skeleton height={200} />}</>;
+  // While loading: the tab's own stack, with the skeleton inside the frames the loaded content uses
+  if (loading && !meta) return <div className={styles.stack}>{skeleton ?? <Card><SkeletonChart height={200} /></Card>}</div>;
   if (error && !meta) {
     return (
       <EmptyState icon={<MdiIcon path={mdiHelpCircleOutline} size={24} />} title={`Couldn't load ${copy.name}`} description={error instanceof Error ? error.message : undefined}>

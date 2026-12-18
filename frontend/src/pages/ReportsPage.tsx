@@ -131,7 +131,7 @@ export function ReportsPage() {
       </Modal>
 
       {detailLoading ? (
-        <SkeletonChart height={240} />
+        <Card title="Report"><SkeletonChart height={240} /></Card>
       ) : detailError && !detail ? (
         <Card><LoadError what="the report" error={detailError} onRetry={() => void refetchDetail()} /></Card>
       ) : detail ? (
@@ -217,7 +217,7 @@ function ReportSettingsCard() {
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  if (isLoading) return <SkeletonChart height={80} />;
+  if (isLoading) return <Card title="Email Delivery"><SkeletonChart height={80} /></Card>;
   // An empty form would overwrite the stored settings
   if (error && !settings) return <Card title="Email Delivery"><LoadError what="the delivery settings" error={error} onRetry={() => void refetch()} /></Card>;
 
