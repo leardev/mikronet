@@ -12,7 +12,7 @@ restore an installation, or to move it to another server.
 | Sign-in (OIDC) settings | Modules, local domains and other settings |
 | Data retention periods | IDS rule overrides (`rules.json`) |
 | Alert rules | |
-| Alert channels: SMTP, webhook and Telegram, with their secrets (only while sign-in is on) | |
+| Alert channels: SMTP, webhook, Telegram, ntfy, Gotify and Pushover, with their secrets (only while sign-in is on) | |
 
 To keep the collected data as well, back up the database and the `dpkeys` volume, as described
 under [Upgrading](installation.md#upgrading).

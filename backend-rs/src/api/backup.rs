@@ -320,6 +320,11 @@ async fn import(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Imp
             values.push((k.as_str(), v));
         }
     }
+    // Push service addresses and the ntfy topic, checked like the Alerts form checks them
+    let pushed: HashMap<String, String> = values.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+    if let Err(e) = crate::services::notify::validate(&pushed) {
+        return Err(file_error(&format!("The backup has an invalid value for {}.", e.field)));
+    }
     let devices = contents.devices.into_iter().map(|d| device_row(d, &ctx)).collect::<Result<Vec<_>, _>>()?;
     let rules = contents.alert_rules.into_iter().map(alert_rule).collect::<Result<Vec<_>, _>>()?;
     let mut hosts = BTreeSet::new();
@@ -355,6 +360,13 @@ async fn import(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Imp
         return Err(file_error(
             "The backup has another SMTP server or encryption, but not its password. Change the SMTP settings under Alerts to match the backup first, then import it again.",
         ));
+    }
+    if let Some(secret) = crate::services::notify::moved_secret(&old, &new, |k| after.contains_key(k) || removed(k)) {
+        return Err(file_error(&format!(
+            "The backup has another server for {}, but not the {} itself. Change the server under Alerts to match the backup first, then import it again.",
+            crate::services::notify::service_of(secret),
+            crate::services::notify::secret_label(secret)
+        )));
     }
     let saved_devices = sqlx::query_as::<_, Device>(sqlx::AssertSqlSafe(format!(r#"SELECT {DEVICE_COLUMNS} FROM "Devices""#))).fetch_all(&mut *tx).await?;
     for d in devices.iter().filter(|d| d.encrypted_password.is_none()) {

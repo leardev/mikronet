@@ -20,7 +20,7 @@ export function SettingsBackup() {
     <Card title="Backup" actions={<DocsLink page="backup-and-export.md" topic="backups" />}>
       <p className={styles.intro}>
         Save your devices, sign-in settings, data retention periods, alert rules and alert channels (email, webhook,
-        Telegram) in one encrypted file, to restore this installation or move it to another server. With sign-in on,
+        Telegram, ntfy, Gotify, Pushover) in one encrypted file, to restore this installation or move it to another server. With sign-in on,
         the file includes device passwords and alert secrets. Collected data isn't included.
       </p>
       <div className={styles.row}>

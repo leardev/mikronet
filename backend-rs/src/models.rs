@@ -373,7 +373,7 @@ pub const ALERT_EVENT_TYPES: &[&str] = &[
     "TlsCertificateChanged",
     "InternetDown",
 ];
-pub const ALERT_CHANNELS: &[&str] = &["Email", "Webhook", "Telegram"];
+pub const ALERT_CHANNELS: &[&str] = &["Email", "Webhook", "Telegram", "Ntfy", "Gotify", "Pushover"];
 
 /// Enum.TryParse(value, ignoreCase: true) over a list of names (numeric values allowed).
 pub fn parse_enum(names: &'static [&'static str], s: &str) -> Option<&'static str> {

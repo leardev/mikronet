@@ -62,7 +62,51 @@ Any 2xx response counts as delivered. The `text` field means services that read 
 (Slack and Mattermost incoming webhooks, for example) work without adaptation. Put a secret into the
 URL if the receiver needs one: MikroNet keeps the URL out of error messages and logs.
 
-Channel passwords, the bot token and the webhook URL are stored encrypted and shown as `***`. They are part of the
+**ntfy**
+
+[ntfy](https://ntfy.sh) delivers push notifications to its Android, iOS and web apps.
+
+1. Pick a topic that is hard to guess (for example `mikronet-7f3k9q`) and subscribe to it in the ntfy app.
+   On the public server, anyone who knows the topic can read the messages.
+2. Enter it under **Topic**. Leave **Server URL** empty for the public server `https://ntfy.sh`, or
+   enter your own server.
+3. If your server requires sign-in, enter an **Access token** (`tk_…`) or a **Username** and **Password**.
+   The token wins if you enter both.
+
+**Gotify**
+
+1. In your [Gotify](https://gotify.net) server, create an application under **Apps** and copy its token.
+2. Enter the server's address under **Server URL** (for example `https://gotify.example.com`, with
+   the path if Gotify runs under one) and the token under **Application token**.
+
+**Pushover**
+
+1. Copy your **User key** from the [Pushover](https://pushover.net) dashboard.
+2. Create an application there and copy its API token into **Application token**.
+3. Optionally enter a **Device** name to send to one device only; empty sends to all of them.
+4. **Critical alerts** are sent with high priority. Choose **Emergency** to have Pushover repeat them
+   every 5 minutes for up to an hour until someone acknowledges them; emergency alerts can break
+   through quiet hours.
+
+Each service gets a priority from the alert's severity:
+
+| Severity | Examples | ntfy | Gotify | Pushover |
+|---|---|---|---|---|
+| Critical | Device offline, internet down, critical hardware health or IDS incident | 5 (urgent) | 8 | 1 (high), or 2 (emergency) if chosen |
+| Warning | High CPU, high latency, VPN peer down | 4 (high) | 5 | 0 (normal) |
+| Info | New client, firmware available | 3 (default) | 3 | -1 (quiet) |
+| Recovered | Device online, a problem that is gone | 2 (low) | 2 | -1 (quiet) |
+
+**MikroNet address for message links**: enter the address you open MikroNet at (for example
+`https://mikronet.example.com`) under **MikroNet address**. ntfy, Gotify and Pushover messages then link to its
+Problems page.
+
+The server addresses must start with `http://` or `https://`. Use `http://` only on a trusted network:
+messages and the token or password travel unencrypted. MikroNet doesn't follow redirects to these
+servers, so enter the final address. When you change the ntfy or Gotify server, enter the topic,
+token or password again: saved ones are only sent to the server they were saved for.
+
+Channel passwords, tokens, the Pushover user key, the ntfy topic and the webhook URL are stored encrypted and shown as `***`. They are part of the
 [settings backup](backup-and-export.md) when sign-in is on.
 
 ### 2. Rules
