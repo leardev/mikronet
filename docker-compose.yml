@@ -25,6 +25,8 @@ services:
     build:
       context: ./backend-rs
       dockerfile: Dockerfile
+      args:
+        APP_VERSION: ${APP_VERSION:-}
     ports:
       # This host only: the frontend proxies the API. Set BACKEND_BIND=0.0.0.0 to publish it directly.
       - "${BACKEND_BIND:-127.0.0.1}:5130:8080"

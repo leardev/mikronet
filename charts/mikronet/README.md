@@ -38,6 +38,9 @@ kubectl port-forward --namespace mikronet service/mikronet-frontend 8080:80
   UI and the backend listen on IPv4 inside their pods. Users on IPv6 connect through your ingress
   controller or gateway. The DNS syslog listener and the database take both families.
 
+For the ISP page the backend looks up your public address at `ip.leardev.de` every 5 minutes; see
+[Public address lookup](../../docs/installation.md#public-address-lookup).
+
 ## What it creates
 
 | Resource | Purpose |
