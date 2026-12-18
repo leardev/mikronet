@@ -353,6 +353,15 @@ async fn purge(db: &sqlx::PgPool, settings: Option<&HashMap<String, String>>) ->
         dns_queries_deleted: p(&ret::DNS_QUERIES).await,
         ids_incidents_deleted: if settings.is_some() { p(&ret::IDS).await } else { 0 },
     };
+    // The hourly upload per client is derived from the traffic: it goes with it, but isn't counted as traffic rows
+    let upload = match settings {
+        Some(s) => crate::services::network_alerts::upload::prune(db, ret::TRAFFIC.days(s), now).await,
+        None => crate::services::network_alerts::upload::clear(db).await,
+    };
+    if let Err(e) = upload {
+        tracing::error!("Purging ClientUploadHours failed: {e:#}");
+        failed.lock().push("ClientUploadHours");
+    }
     (counts, failed.into_inner())
 }
 
@@ -416,5 +425,11 @@ async fn update_modules(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): 
     audit(&ctx, &user, "Update", "Modules", None, Some(format!("Modules: {}", changes.join(", ")))).await?;
     let state = modules::load(&ctx.db).await?;
     ctx.modules.set(state.clone());
+    // Without the traffic module there is no upload to compare with: its hourly baseline goes too
+    if !state.traffic()
+        && let Err(e) = crate::services::network_alerts::upload::clear(&ctx.db).await
+    {
+        tracing::error!("Clearing ClientUploadHours failed: {e:#}");
+    }
     ok(modules_dto(&state))
 }

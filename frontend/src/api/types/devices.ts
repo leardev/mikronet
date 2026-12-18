@@ -46,7 +46,7 @@ export type InsightTab = 'health' | 'ports' | 'vpn' | 'routing' | 'queues' | 'fi
 
 export type TabAvailability = 'available' | 'not_configured' | 'not_collected' | 'unsupported' | 'unavailable' | 'waiting';
 
-export type IssueArea = 'hardware' | 'poe' | 'optics' | 'port_errors' | 'link_flap' | 'vpn' | 'routing';
+export type IssueArea = 'hardware' | 'poe' | 'optics' | 'port_errors' | 'link_flap' | 'link_speed' | 'vpn' | 'routing' | 'ip_conflict' | 'dhcp';
 
 export type Severity = 'warning' | 'critical';
 
@@ -78,7 +78,8 @@ export interface Issue {
   item: string;
   label: string;
   since: string;
-  tab: InsightTab;
+  /** 'overview' for network issues (duplicate IP, unknown DHCP server) */
+  tab: InsightTab | 'overview';
   itemParam: string | null;
 }
 

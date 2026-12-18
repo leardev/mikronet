@@ -15,7 +15,9 @@ use uuid::Uuid;
 
 use crate::models::{DeviceType, Ts};
 use crate::services::alerts::default_threshold;
-use crate::services::insights::{AREA_HARDWARE, AREA_OPTICS, AREA_POE, AREA_ROUTING, AREA_VPN};
+use crate::services::insights::{
+    AREA_DHCP, AREA_HARDWARE, AREA_IP_CONFLICT, AREA_LINK_FLAP, AREA_LINK_SPEED, AREA_OPTICS, AREA_POE, AREA_PORT_ERRORS, AREA_ROUTING, AREA_VPN,
+};
 use crate::services::maintenance;
 use crate::state::AppCtx;
 
@@ -395,6 +397,11 @@ async fn held_alert(ctx: &AppCtx, c: &Condition) -> anyhow::Result<Option<Alert>
         (DEVICE_ISSUE, Some(AREA_POE)) => "PoeFault",
         (DEVICE_ISSUE, Some(AREA_OPTICS)) => "OpticsOutOfRange",
         (DEVICE_ISSUE, Some(AREA_VPN)) => "VpnPeerDown",
+        (DEVICE_ISSUE, Some(AREA_PORT_ERRORS)) => "InterfaceErrors",
+        (DEVICE_ISSUE, Some(AREA_LINK_FLAP)) => "LinkFlap",
+        (DEVICE_ISSUE, Some(AREA_LINK_SPEED)) => "LinkSpeedDrop",
+        (DEVICE_ISSUE, Some(AREA_IP_CONFLICT)) => "DuplicateIp",
+        (DEVICE_ISSUE, Some(AREA_DHCP)) => "RogueDhcp",
         (DEVICE_ISSUE, Some(AREA_ROUTING)) => {
             // As when detected: sessions that never came up do not alert
             let item = c.key.splitn(3, ':').nth(2).unwrap_or_default();

@@ -171,6 +171,7 @@ pub struct PollingService {
     wan_cache: tokio::sync::Mutex<WanCache>,
     /// Held while the `Clients` table is loaded, merged and written back.
     pub(crate) client_sync: tokio::sync::Mutex<()>,
+    pub network_alerts: crate::services::network_alerts::NetworkAlertState,
 }
 
 /// Marks a device's poll as finished however it ends, so the next one can start.
@@ -370,6 +371,7 @@ impl PollingService {
         self.active_geo.retain(|k, _| known.contains(k));
         self.last_poll_start.retain(|k, _| known.contains(k));
         self.dns_schedule.retain_devices(known);
+        self.network_alerts.retain_devices(known);
         let gone: Vec<Uuid> = self.last_address_list_poll.iter().map(|e| *e.key()).filter(|k| !known.contains(k)).collect();
         for id in gone {
             self.last_address_list_poll.remove(&id);
@@ -550,6 +552,9 @@ impl PollingService {
 
         if device.device_type == DeviceType::RouterOsRouter && modules.security() {
             ctx.ext.ids.observe_arp(ctx, device.id, &result.arp_entries, now);
+        }
+        if device.device_type == DeviceType::RouterOsRouter {
+            crate::services::network_alerts::ip_conflict::evaluate(ctx, device, &result.arp_entries, now).await;
         }
 
         for a in arps.iter_mut() {

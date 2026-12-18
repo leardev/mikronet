@@ -468,7 +468,7 @@ test('alerts: add, toggle, edit and delete a rule', async ({ page }) => {
   await expect(add).toHaveCount(0);
 
   const row = tableRows(page).filter({ hasText: name });
-  await expect(row).toContainText('HighCpu');
+  await expect(row).toContainText('High CPU');
   await expect(row).toContainText('Webhook');
   await row.getByRole('switch', { name: 'Disable' }).click();
   await expect(row.getByRole('switch', { name: 'Enable' })).toBeVisible();

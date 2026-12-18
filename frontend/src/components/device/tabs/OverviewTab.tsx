@@ -5,7 +5,7 @@ import { Button, Card, Notice, Skeleton, formatDeviceType } from '../../ui';
 import { MdiIcon } from '../../MdiIcon';
 import { formatBytes, formatUptime, formatPercent } from '../../../utils';
 import {
-  AREA_LABEL, connectionState, errorCopy, formatDate, formatDateTime, isRouterOs, issueLink, severityText, STATE_META,
+  AREA_LABEL, connectionState, errorCopy, formatDate, formatDateTime, isRouterOs, issueTarget, severityText, STATE_META,
 } from '../deviceInsights';
 import { DetailGrid, Fingerprint, LiveTimeAgo, StateBadge, useIsAdmin } from '../shared';
 import styles from '../device.module.css';
@@ -31,7 +31,7 @@ function areaStatusText(d: DeviceDto, tab: InsightTab, issues: Issue[]): string 
     case 'waiting': return 'Waiting for first reading';
     case 'unavailable': return 'Couldn\'t read';
     default: {
-      const tabIssues = issues.filter(i => (i.tab as string) === tab);
+      const tabIssues = issues.filter(i => i.tab === tab);
       const crit = tabIssues.filter(i => i.severity === 'critical').length;
       const warn = tabIssues.length - crit;
       const parts = [crit && `${crit} critical`, warn && `${warn} warning${warn === 1 ? '' : 's'}`].filter(Boolean);
@@ -66,16 +66,25 @@ export function OverviewTab({ device: d, issues: loadedIssues, onReviewCert }: {
             <p className={ov.noIssues}><MdiIcon path={mdiCheckCircle} size={16} /> No issues</p>
           ) : (
             <div className={styles.list}>
-              {issues.map(i => (
-                <Link key={i.id} to={issueLink(d.id, i.tab, i.itemParam)} className={styles.listRow}>
-                  <StateBadge state={i.severity} iconOnly />
-                  <span className={styles.listMain}>
-                    <span className={styles.listTitle}>{AREA_LABEL[i.area]} · {i.title}</span>
-                    <span className={styles.listMeta}>{severityText(i.severity)} · since {formatDateTime(i.since)}</span>
-                  </span>
-                  <span className={styles.listEnd}>Open <MdiIcon path={mdiChevronRight} size={14} /></span>
-                </Link>
-              ))}
+              {issues.map(i => {
+                const target = issueTarget(i, 'overview');
+                const body = (
+                  <>
+                    <StateBadge state={i.severity} iconOnly />
+                    <span className={styles.listMain}>
+                      <span className={styles.listTitle}>{AREA_LABEL[i.area]} · {i.title}</span>
+                      <span className={styles.listMeta}>{severityText(i.severity)} · since {formatDateTime(i.since)}</span>
+                    </span>
+                  </>
+                );
+                // Network issues are about this page: nothing to open, unless clients can be shown
+                return target ? (
+                  <Link key={i.id} to={target.to} className={styles.listRow}>
+                    {body}
+                    <span className={styles.listEnd}>{target.label} <MdiIcon path={mdiChevronRight} size={14} /></span>
+                  </Link>
+                ) : <div key={i.id} className={styles.listRow}>{body}</div>;
+              })}
             </div>
           )}
         </Card>

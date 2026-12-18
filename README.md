@@ -59,6 +59,7 @@ your devices is enough for monitoring.
 
 - **Dashboard** — devices, clients, live throughput, device issues, ISP/WAN details and latency at a glance.
 - **Device monitoring** — CPU, memory, temperature, PSUs, PoE, SFP levels, port errors and flaps, VPN peers (WireGuard, IPsec), BGP sessions, queues, firewall counters and firmware updates.
+- **Network alerts** — duplicate IPv4/IPv6 addresses, unknown DHCP servers, rising port errors, unstable links, slower link speeds and clients uploading far more than usual ([details](docs/alerts.md#network-alerts)).
 - **Configuration history** — RouterOS configuration is compared every 15 minutes and every change is shown as a diff.
 - **Clients** — ARP, DHCP and bridge data merged into one client list with MAC vendor lookup, IPv4 and IPv6 addresses and per-client traffic.
 - **Traffic analysis** — connection tracking classified into applications by a scored, data-driven rule set (ports, domains, ASNs).

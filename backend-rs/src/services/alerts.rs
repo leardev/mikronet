@@ -51,6 +51,7 @@ impl AlertEvent {
             "IdsIncident" => severity_name(self.level.unwrap_or_default() as i32),
             // Device insights: warning = 1, critical = 2. Other events' levels are measurements (ms, %).
             "HardwareHealth" | "PoeFault" | "OpticsOutOfRange" | "VpnPeerDown" | "RoutingPeerDown" | "TlsCertificateChanged"
+            | "InterfaceErrors" | "LinkFlap" | "DuplicateIp" | "RogueDhcp"
                 if self.level.is_some_and(|l| l >= 2.0) =>
             {
                 "critical"
@@ -88,8 +89,13 @@ fn retry_delay(attempts: i32) -> chrono::Duration {
 
 /// Minimum level of rules saved without a threshold.
 pub fn default_threshold(event_type: &str) -> Option<f64> {
-    // ms
-    (event_type == "HighLatency").then_some(100.0)
+    match event_type {
+        // ms
+        "HighLatency" => Some(100.0),
+        // MB uploaded in the last hour
+        "UploadAnomaly" => Some(crate::services::network_alerts::upload::DEFAULT_THRESHOLD_MB),
+        _ => None,
+    }
 }
 
 /// A failure that trying again cannot fix (missing settings, rejected request).
@@ -621,6 +627,12 @@ fn emoji_for(t: &str) -> &'static str {
         "HardwareHealth" => "🌡",
         "TlsCertificateChanged" => "🔐",
         "InternetDown" => "🌍",
+        "InterfaceErrors" => "⚠️",
+        "LinkFlap" => "🔌",
+        "DuplicateIp" => "👥",
+        "RogueDhcp" => "🚨",
+        "UploadAnomaly" => "📤",
+        "LinkSpeedDrop" => "🐢",
         _ => "🔔",
     }
 }
@@ -665,6 +677,12 @@ mod tests {
         // The level is in ms
         assert_eq!(of("HighLatency", "latency:1", Some(250.0)), "warning");
         assert_eq!(of("NewClient", "client:1", None), "info");
+        assert_eq!(of("RogueDhcp", "d:dhcp:bridge|AA", Some(2.0)), "critical");
+        assert_eq!(of("DuplicateIp", "d:ip_conflict:10.0.0.5", Some(1.0)), "warning");
+        assert_eq!(of("LinkFlap", "d:link_flap:ether1:recovery", None), "success");
+        // The level is in MB
+        assert_eq!(of("UploadAnomaly", "d:upload:AA", Some(5000.0)), "warning");
+        assert_eq!(of("LinkSpeedDrop", "d:link_speed:ether1", Some(1.0)), "warning");
     }
 }
 

@@ -13,7 +13,7 @@ import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
 import { LivePauseButton } from '../components/LivePauseButton';
 import { useLivePaused } from '../hooks/useLivePause';
-import { useUrlNumberState, useDetailSelection } from '../hooks/useUrlState';
+import { useUrlNumberState, useUrlState, useDetailSelection } from '../hooks/useUrlState';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useTableSort } from '../hooks/useTableSort';
 import { MobileList, MobileSortBar, MobileFilters } from '../components/MobileList';
@@ -49,7 +49,9 @@ function getSortValue(c: ClientDto, key: SortKey): string | number {
 
 export function ClientsPage() {
   const queryClient = useQueryClient();
-  const [search, setSearch] = useState('');
+  // Kept in the URL, so a duplicate IP address issue can link to the clients using the address
+  const [searchParam, setSearch] = useUrlState('q');
+  const search = searchParam ?? '';
   const [sourceFilter, setSourceFilter] = useState<string>('');
   const [selectedClientId] = useUrlNumberState('client');
   const detail = useDetailSelection();

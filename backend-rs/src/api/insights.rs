@@ -442,7 +442,7 @@ async fn device_ports(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<Uuid
     let now = Utc::now();
     let hour = ins::port_deltas(&ctx.db, id, now - chrono::Duration::hours(1), now).await?;
     let day = ins::port_deltas(&ctx.db, id, now - chrono::Duration::hours(24), now).await?;
-    let states = states_by_item(&ctx, id, &[ins::AREA_POE, ins::AREA_OPTICS, ins::AREA_PORT_ERRORS, ins::AREA_LINK_FLAP]).await?;
+    let states = states_by_item(&ctx, id, &[ins::AREA_POE, ins::AREA_OPTICS, ins::AREA_PORT_ERRORS, ins::AREA_LINK_FLAP, ins::AREA_LINK_SPEED]).await?;
     let out: Vec<Value> = ports
         .iter()
         .map(|p| {

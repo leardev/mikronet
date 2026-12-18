@@ -216,6 +216,12 @@ async fn purge(ctx: &AppCtx) -> anyhow::Result<()> {
             deleted.push(format!("{n} {}", t.table));
         }
     }
+    // Derived from the traffic: kept no longer than the traffic, whether the traffic module is on or not
+    match crate::services::network_alerts::upload::prune(&ctx.db, TRAFFIC.days(&s), now).await {
+        Ok(n) if n > 0 => deleted.push(format!("{n} ClientUploadHours")),
+        Ok(_) => {}
+        Err(e) => tracing::error!("Data retention purge of ClientUploadHours failed: {e:#}"),
+    }
     sqlx::query(r#"DELETE FROM "MaintenanceWindows" WHERE "EndsAt" < $1"#).bind(DEVICE_EVENTS.cutoff(&s, now)).execute(&ctx.db).await?;
     sqlx::query(r#"DELETE FROM "IdsSuppressions" WHERE "ExpiresAt" IS NOT NULL AND "ExpiresAt" < $1"#).bind(now).execute(&ctx.db).await?;
     let icons = sqlx::query(r#"DELETE FROM "IconCacheEntries" WHERE "ExpiresAt" < $1"#).bind(now).execute(&ctx.db).await?.rows_affected();

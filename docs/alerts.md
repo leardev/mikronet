@@ -3,7 +3,8 @@
 ## Problems
 
 The **Problems** page lists everything that is wrong right now: devices that are down, device issues
-(hardware, PoE, optics, port errors), VPN and routing peers that are down, silent latency and
+(hardware, PoE, optics, port errors, unstable or slower links), duplicate IP addresses and unknown
+DHCP servers, VPN and routing peers that are down, silent latency and
 watchdog targets, internet outages and, from the intrusion detection, security findings of severity
 warning and above.
 
@@ -117,17 +118,35 @@ which the same rule doesn't fire again.
 | Group | Events |
 |---|---|
 | Devices | Device offline / online, high CPU, high memory, TLS certificate changed, firmware available |
-| Hardware & ports | Hardware health, PoE fault, optics out of range |
+| Hardware & ports | Hardware health, PoE fault, optics out of range, interface errors, unstable link, slower link speed |
 | VPN & routing | VPN peer down, routing peer down |
 | Latency | High latency, latency timeout, internet down |
-| Clients | New client |
+| Network | Duplicate IP address, unknown DHCP server |
+| Clients | New client, unusual upload |
 | Watchdog | DNS changed, latency changed, unreachable, recovered |
 | Security | IDS incident (with a minimum severity) |
 
-Events that recover (hardware health, PoE, optics, VPN and routing peers, internet down) send a
-second message when the problem is gone. **Monitoring Thresholds** on the same tab sets when
+Events that recover (hardware health, PoE, optics, interface errors, unstable and slower links, duplicate IP
+addresses, unknown DHCP servers, VPN and routing peers, internet down) send a second message when
+the problem is gone. **Monitoring Thresholds** on the same tab sets when
 temperatures, optical RX power, port errors and link flaps count as a warning or critical, and
 how long a WireGuard peer may go without a handshake before it counts as down.
+
+### Network alerts
+
+| Event | When it fires | Severity | Tune it |
+|---|---|---|---|
+| **Interface errors** (`InterfaceErrors`) | RX, TX and FCS/CRC errors on a physical port in the last hour reach the warning or critical value. Counters that restart (a reboot, a reset) are not counted as errors | Warning from 10, critical from 1,000 errors an hour | **Monitoring Thresholds → Errors per hour**; **Minimum severity** on the rule |
+| **Unstable link** (`LinkFlap`) | A port's link went down too often in the last hour | Warning from 3, critical from 10 an hour | **Monitoring Thresholds → Link flaps per hour**; **Minimum severity** on the rule |
+| **Slower link speed** (`LinkSpeedDrop`) | A port has run slower than its usual speed for 15 minutes, for example 100 Mbps instead of 1 Gbps: a bad cable or a renegotiated link. The usual speed is the one the port had most often in the last 7 days, once there is an hour of history. A PC whose network card slows down for Wake-on-LAN while it sleeps does this too: turn this rule off if your PCs do, and you keep the link flap alerts | Warning | Nothing to set. A port that now runs slower on purpose counts as usual once most of a week's readings have the new speed; a port that went down keeps its issue for up to 7 days |
+| **Duplicate IP address** (`DuplicateIp`) | Two devices answer for the same IPv4 or IPv6 address: the router's ARP or neighbor table shows two MACs for it at once, or the address switches back to a MAC (or on to a third one) within 10 minutes. One switch is an address that moved, for example a new DHCP lease, and doesn't count. Virtual router addresses (VRRP, HSRP) are left out. It must last about a minute before it alerts. A Wi-Fi repeater in MAC-NAT mode or a router doing proxy ARP answers for the devices behind it and can look like a duplicate. At most 50 addresses get an issue of their own; more are summed up in one. After a restart, open issues are kept for 10 minutes until MikroNet has watched long enough to tell | Warning | Nothing to set: routers are checked. The issue clears once one device has answered alone for 10 minutes |
+| **Unknown DHCP server** (`RogueDhcp`) | The router reports a DHCP server it doesn't know. RouterOS only watches for them on interfaces with a DHCP alert, so set one up: `/ip dhcp-server alert add interface=bridge valid-server=<MAC of your DHCP server>` (add the MAC of every legitimate server). IPv4 only: RouterOS doesn't detect unknown DHCPv6 servers or router advertisements. At most 10 unknown servers per interface get an issue of their own; more (for example a DHCP starvation tool answering from random MACs) are summed up in one | Critical, at once | `valid-server` and `alert-timeout` on the router |
+| **Unusual upload** (`UploadAnomaly`) | A client uploaded at least 10× its usual amount in the last 60 minutes. Its usual amount is the median of its hours with traffic in the past week (not counting the last two hours), and it needs a day of such hours before it is judged. Checked every 10 minutes, only while the **Traffic** module is on; a client alerts once per hour of unusual upload (after a restart it can alert again within that hour, unless the rule's cooldown holds it back). The hourly totals are kept no longer than the traffic (at most 8 days) and are deleted when the Traffic module is turned off | Warning | **Minimum upload in MB per hour** on the rule (default 1000 MB). Below 100 MB nothing is checked |
+
+Duplicate IP addresses, unknown DHCP servers and slower links show up as issues of the router or
+switch that saw them, and on the **Problems** page. The intrusion detection's *ARP conflict* rule
+looks at the same ARP table for spoofing; the duplicate IP alert is for configuration mistakes, also
+covers IPv6, and works without the security module.
 
 ### Delivery
 
