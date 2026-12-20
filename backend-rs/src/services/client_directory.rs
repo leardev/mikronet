@@ -11,7 +11,7 @@ use sqlx::{FromRow, PgPool};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::models::Ts;
-use crate::services::net::{is_private_ip, normalize_ip};
+use crate::services::net::{is_placeholder_mac, is_private_ip, normalize_ip};
 
 #[derive(Debug, Clone)]
 pub struct ClientIdentity {
@@ -55,10 +55,6 @@ fn ipv6_network(ip: &Ipv6Addr) -> [u16; 4] {
     [s[0], s[1], s[2], s[3]]
 }
 
-pub fn is_placeholder_mac(mac: &str) -> bool {
-    let u = mac.to_uppercase();
-    u.starts_with("02:00:") || u.starts_with("02:01:") || u.starts_with("02:FF:")
-}
 
 impl ClientDirectorySnapshot {
     pub fn build(mut rows: Vec<ClientDirectoryRow>) -> Self {
@@ -77,14 +73,13 @@ impl ClientDirectorySnapshot {
                 mac: mac.clone(),
                 name: name.clone().unwrap_or_else(|| mac.clone()),
                 // The type the Clients page shows: the admin's pick, else the rules' guess
-                icon: crate::services::device_types::effective(
+                icon: crate::services::device_types::effective_for(
                     &r.icon,
-                    crate::services::device_types::Hints {
+                    crate::services::device_types::ClientFields {
                         hostname: r.hostname.as_deref(),
                         vendor: r.mac_vendor.as_deref(),
                         dhcp_vendor_class: r.dhcp_vendor_class.as_deref(),
-                        mac: Some(&r.mac_address),
-                        randomized_mac: crate::api::clients::is_randomized_mac(&r.mac_address),
+                        mac: &r.mac_address,
                     },
                 )
                 .0,

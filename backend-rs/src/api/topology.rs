@@ -471,7 +471,7 @@ async fn build(ctx: &AppCtx) -> anyhow::Result<Topology> {
             None,
             false,
         );
-        n.icon = Some(crate::api::clients::effective_icon(c).0);
+        n.icon = Some(crate::services::device_types::effective_for_client(c).0);
         n.mac_vendor = c.mac_vendor.clone();
         n.vlan_id = loc.as_ref().and_then(|l| l.2);
         nodes.push(n);

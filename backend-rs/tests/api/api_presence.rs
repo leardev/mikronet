@@ -41,11 +41,13 @@ async fn only_clients_marked_by_an_admin_are_shown_grouped_by_person() {
     let people = p["people"].as_array().unwrap();
     assert_eq!(people.len(), 2);
     assert_eq!((people[0]["name"].as_str(), people[0]["home"].as_bool()), (Some("Alex"), Some(true)), "people at home first");
+    assert_eq!(people[0]["key"], "person:alex");
     assert_eq!(people[0]["devices"].as_array().unwrap().len(), 2);
     assert_eq!(people[0]["devices"][0]["home"], true);
     assert_eq!(people[0]["devices"][0]["icon"], "phone", "the device type comes from data/device-types.json");
     // Without a person, the device stands alone under its own name; away with the time it left
     assert_eq!((people[1]["name"].as_str(), people[1]["home"].as_bool()), (Some("bea-pixel"), Some(false)));
+    assert!(people[1]["key"].as_str().unwrap().starts_with("client:"), "a device without a person is keyed by its client");
     assert!(people[1]["since"].is_string());
     assert_eq!(people[1]["intervals"].as_array().unwrap().len(), 1);
 }
