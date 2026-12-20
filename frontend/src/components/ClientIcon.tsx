@@ -2,14 +2,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { mdiRouter } from '@mdi/js';
 import { api, type ClientDto } from '../api';
-import { DeviceIcon, effectiveIcon, guessIcon } from './DeviceIcon';
+import { DeviceIcon } from './DeviceIcon';
 import { MdiIcon } from './MdiIcon';
 
 /*
  * The one place that decides which icon (and name) a client gets. Pages only know whatever
  * identifiers their own data carries — a MAC, an IPv4 or IPv6 address, a hostname — so they pass
- * those in and get exactly what the Clients page shows for that device: the icon the user picked,
- * or else the guess from hostname, vendor and DHCP hints.
+ * those in and get exactly what the Clients page shows for that device: the type the server gives it
+ * (an admin's pick, else its guess from data/device-types.json).
  */
 
 /** Whatever a page knows about a client. Any field may be missing. */
@@ -19,7 +19,6 @@ export interface ClientRef {
     hostname?: string | null;
     /** Icon the row's own DTO carries — used only when the client isn't in the directory */
     icon?: string | null;
-    vendor?: string | null;
 }
 
 export interface ClientDirectory {
@@ -88,9 +87,9 @@ export function useClientDirectory(): ClientDirectory {
 /** The icon key for a client reference — identical to the Clients page for known clients. */
 export function clientIconFor(ref: ClientRef, dir: ClientDirectory): string {
     const known = dir.find(ref);
-    if (known) return effectiveIcon(known);
-    if (ref.icon && ref.icon !== 'unknown') return ref.icon;
-    return guessIcon(ref.hostname ?? null, ref.vendor ?? null);
+    if (known) return known.icon;
+    // Not one of our clients: whatever the row's own data says
+    return ref.icon || 'unknown';
 }
 
 /** Display name of a known client: the user's name, else hostname, else MAC. */
@@ -117,6 +116,6 @@ interface ClientIconProps extends ClientRef {
 export function ClientIcon({ size = 16, className, router, client, ...ref }: ClientIconProps) {
     const dir = useClientDirectory();
     if (router) return <MdiIcon path={mdiRouter} size={size} className={className} />;
-    const icon = client ? effectiveIcon(client) : clientIconFor(ref, dir);
-    return <DeviceIcon icon={icon} size={size} className={className} />;
+    const icon = client ? client.icon : clientIconFor(ref, dir);
+    return <DeviceIcon icon={icon} size={size} className={className} labelled />;
 }

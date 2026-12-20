@@ -29,6 +29,7 @@ import type {
   ClientSessionDto,
   ClientTrafficSummaryDto,
   ClientUpdateDto,
+  PresenceDto,
   ConfigChangeSet,
   DashboardDto,
   DashboardLayoutDto,
@@ -267,6 +268,8 @@ export const api = {
   getClient: (id: number) => fetchJson<ClientDto>(`/clients/${id}`),
   updateClient: (id: number, dto: ClientUpdateDto) => putJson<ClientDto>(`/clients/${id}`, dto),
   getClientIcons: () => fetchJson<string[]>('/clients/icons'),
+  getPresence: (hours: number) => fetchJson<PresenceDto>(`/presence?hours=${hours}`),
+  setPresenceAwayMinutes: (awayAfterMinutes: number) => putJson<{ awayAfterMinutes: number }>('/presence/settings', { awayAfterMinutes }),
   getClientSessions: (id: number, limit?: number) =>
     fetchJson<ClientSessionDto[]>(`/clients/${id}/sessions${qs({ limit })}`),
   resetClients: () => deleteReq('/clients'),

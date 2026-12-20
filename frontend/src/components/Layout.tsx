@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback, type TouchEvent } from 'react';
 import { Outlet, Link, useLocation } from 'react-router';
 import { mdiServerNetwork,
-  mdiViewDashboard, mdiAccountMultiple, mdiSwapVertical, mdiEarth,
+  mdiViewDashboard, mdiAccountMultiple, mdiHomeAccount, mdiSwapVertical, mdiEarth,
   mdiCog, mdiBackburger, mdiDotsHorizontal,
   mdiRefresh, mdiMagnify, mdiLogin, mdiLogout, mdiAccountCircleOutline,
   mdiWeatherNight, mdiWeatherSunny,
@@ -52,6 +52,7 @@ const ALL_NAV_ITEMS: NavItem[] = [
   { to: '/', icon: mdiViewDashboard, label: 'Dashboard', adminOnly: false, group: 'Overview' },
   { to: '/devices', icon: mdiServerNetwork, label: 'Devices', adminOnly: false, group: 'Overview' },
   { to: '/clients', icon: mdiAccountMultiple, label: 'Clients', adminOnly: false, module: 'clients', group: 'Overview' },
+  { to: '/presence', icon: mdiHomeAccount, label: "Who's home", adminOnly: false, module: 'clients', group: 'Overview' },
   { to: '/topology', icon: mdiLan, label: 'Topology', adminOnly: false, module: 'topology', group: 'Overview' },
   { to: '/traffic', icon: mdiSwapVertical, label: 'Traffic', adminOnly: false, module: 'traffic', group: 'Traffic' },
   { to: '/connections', icon: mdiSwapHorizontal, label: 'Connections', adminOnly: false, module: 'connections', group: 'Traffic' },

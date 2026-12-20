@@ -118,3 +118,24 @@ async fn sessions_newest_first_with_limit() {
     assert_eq!(sessions.len(), 2);
     assert!(sessions[0]["connectedAt"].as_str().unwrap() > sessions[1]["connectedAt"].as_str().unwrap());
 }
+
+#[tokio::test]
+async fn the_device_type_is_guessed_until_an_admin_picks_one() {
+    let app = TestApp::new().await;
+    let id = add(&app, "AA:BB:CC:DD:EE:01", "192.168.1.1", "alexs-iphone").await;
+    app.sql(&format!(r#"UPDATE "Clients" SET "Icon" = 'unknown' WHERE "Id" = {id}"#)).await;
+    let c = app.get(&format!("/api/v1/clients/{id}")).await.ok();
+    assert_eq!((c["icon"].as_str(), c["iconSource"].as_str()), (Some("phone"), Some("auto")));
+
+    let c = app.put(&format!("/api/v1/clients/{id}"), json!({ "icon": "tablet" })).await.ok();
+    assert_eq!((c["icon"].as_str(), c["iconSource"].as_str()), (Some("tablet"), Some("manual")), "the admin's pick wins");
+    // "unknown" returns to the guess
+    let c = app.put(&format!("/api/v1/clients/{id}"), json!({ "icon": "unknown" })).await.ok();
+    assert_eq!((c["icon"].as_str(), c["iconSource"].as_str()), (Some("phone"), Some("auto")));
+    assert_eq!(app.put(&format!("/api/v1/clients/{id}"), json!({ "icon": "vacuum" })).await.ok()["icon"], "vacuum");
+
+    let nothing = add(&app, "00:11:22:33:44:55", "192.168.1.2", "box").await;
+    app.sql(&format!(r#"UPDATE "Clients" SET "Icon" = 'unknown' WHERE "Id" = {nothing}"#)).await;
+    let c = app.get(&format!("/api/v1/clients/{nothing}")).await.ok();
+    assert_eq!((c["icon"].as_str(), c["iconSource"].as_str()), (Some("unknown"), Some("none")));
+}

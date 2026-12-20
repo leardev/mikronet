@@ -13,7 +13,10 @@ export interface ClientDto {
   ipv6Address: string | null;
   hostname: string | null;
   displayName: string | null;
+  /** Device type shown: the one an admin picked, else the server's guess (data/device-types.json), else "unknown". */
   icon: string;
+  /** Where `icon` comes from: picked by an admin, guessed, or nothing known. */
+  iconSource: 'manual' | 'auto' | 'none';
   macVendor: string | null;
   /** DHCP vendor class (option 60) from the lease, e.g. "android-dhcp-14" or "MSFT 5.0". */
   dhcpVendorClass: string | null;
@@ -35,11 +38,52 @@ export interface ClientDto {
   uptimeSeconds: number | null;
   firstSeenAt: string;
   lastSeenAt: string;
+  /** Shown on the "Who's home" page (an admin opted this device in). */
+  trackPresence: boolean;
+  /** Who the device belongs to on the "Who's home" page. */
+  person: string | null;
 }
 
 export interface ClientUpdateDto {
   displayName?: string;
+  /** A device type; "unknown" returns to the automatic guess. */
   icon?: string;
+  trackPresence?: boolean;
+  /** Empty clears it. */
+  person?: string;
+}
+
+export interface PresenceInterval {
+  from: string;
+  to: string;
+}
+
+export interface PresenceDeviceDto {
+  clientId: number;
+  name: string;
+  icon: string;
+  home: boolean;
+  lastSeenAt: string;
+  isRandomizedMac: boolean;
+  intervals: PresenceInterval[];
+}
+
+export interface PresencePersonDto {
+  /** Unique per group: "person:<name>" or "client:<id>" for a device without a person. */
+  key: string;
+  name: string;
+  home: boolean;
+  /** When home: when the current stay began (no earlier than the range). When away: when a device was last seen. */
+  since: string | null;
+  intervals: PresenceInterval[];
+  devices: PresenceDeviceDto[];
+}
+
+export interface PresenceDto {
+  awayAfterMinutes: number;
+  from: string;
+  to: string;
+  people: PresencePersonDto[];
 }
 
 export interface ClientSessionDto {

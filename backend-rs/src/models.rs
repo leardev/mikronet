@@ -225,6 +225,10 @@ pub struct Client {
     pub uplink_device_mac: Option<String>,
     pub first_seen_at: Ts,
     pub last_seen_at: Ts,
+    /// Shown on the "Who's home" view (opt-in per client, set by an admin)
+    pub track_presence: bool,
+    /// Who the device belongs to on the "Who's home" view
+    pub person: Option<String>,
 }
 
 #[derive(Debug, Clone, FromRow, Default)]

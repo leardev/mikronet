@@ -1,0 +1,172 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.intro {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+/* ── People ── */
+.people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.person:first-child {
+  border-top: none;
+}
+
+.statusDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.home {
+  background: var(--color-success);
+}
+
+.away {
+  background: var(--text-tertiary);
+}
+
+.personMain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 140px;
+}
+
+.personName {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.personStatus {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.devices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 0 0 0 auto;
+  padding: 0;
+  justify-content: flex-end;
+}
+
+.device {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.device:hover {
+  background: var(--bg-hover);
+}
+
+.deviceAway {
+  color: var(--text-secondary);
+}
+
+/* ── Timeline ── */
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.timelineRow {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  align-items: center;
+  gap: 12px;
+}
+
+.timelineName {
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timelineBar {
+  position: relative;
+  height: 16px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.timelineSegment {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--color-success);
+}
+
+.timelineAxis {
+  display: flex;
+  justify-content: space-between;
+  margin-left: 152px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .page {
+    gap: 16px;
+  }
+
+  .person {
+    flex-wrap: wrap;
+  }
+
+  .devices {
+    margin-left: 22px;
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  /* Touch targets */
+  .device {
+    min-height: 44px;
+  }
+
+  .timelineRow {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .timelineAxis {
+    margin-left: 0;
+  }
+}

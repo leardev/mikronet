@@ -33,6 +33,8 @@ pub struct ClientDirectoryRow {
     pub display_name: Option<String>,
     pub hostname: Option<String>,
     pub icon: String,
+    pub mac_vendor: Option<String>,
+    pub dhcp_vendor_class: Option<String>,
     pub is_connected: bool,
     pub last_seen_at: Ts,
 }
@@ -74,7 +76,18 @@ impl ClientDirectorySnapshot {
                 id: r.id,
                 mac: mac.clone(),
                 name: name.clone().unwrap_or_else(|| mac.clone()),
-                icon: r.icon.clone(),
+                // The type the Clients page shows: the admin's pick, else the rules' guess
+                icon: crate::services::device_types::effective(
+                    &r.icon,
+                    crate::services::device_types::Hints {
+                        hostname: r.hostname.as_deref(),
+                        vendor: r.mac_vendor.as_deref(),
+                        dhcp_vendor_class: r.dhcp_vendor_class.as_deref(),
+                        mac: Some(&r.mac_address),
+                        randomized_mac: crate::api::clients::is_randomized_mac(&r.mac_address),
+                    },
+                )
+                .0,
                 has_name: name.is_some(),
             });
             s.by_mac.entry(mac).or_insert_with(|| identity.clone());
@@ -152,7 +165,7 @@ const MAX_AGE: Duration = Duration::from_secs(10);
 
 pub async fn query_rows(db: &PgPool) -> anyhow::Result<Vec<ClientDirectoryRow>> {
     Ok(sqlx::query_as::<_, ClientDirectoryRow>(
-        r#"SELECT "Id","MacAddress","IpAddress","Ipv6Address","LinkLocalIpv6","DisplayName","Hostname","Icon","IsConnected","LastSeenAt" FROM "Clients""#,
+        r#"SELECT "Id","MacAddress","IpAddress","Ipv6Address","LinkLocalIpv6","DisplayName","Hostname","Icon","MacVendor","DhcpVendorClass","IsConnected","LastSeenAt" FROM "Clients""#,
     )
     .fetch_all(db)
     .await?)
@@ -235,6 +248,8 @@ mod tests {
                 display_name: self.display_name.map(str::to_string),
                 hostname: self.name.map(str::to_string),
                 icon: "laptop".into(),
+                mac_vendor: None,
+                dhcp_vendor_class: None,
                 is_connected: self.connected,
                 last_seen_at: now() - Duration::minutes(self.minutes_ago),
             }

@@ -120,6 +120,7 @@ await each([
   '/export/clients/csv', '/export/clients/json', '/export/audit/csv',
 ], path => record(path));
 await recordAll('/audit');
+await each([24, 168], hours => record(`/presence${query({ hours })}`));
 // The demo has no sign-in, and everything in it can be opened
 responses['/auth/status'] = { at: 0, body: bodies.push({ authEnabled: false, authenticated: true, username: null, role: 'admin', authority: null, clientId: null, oidcEnabled: false, localSignIn: false, account: null }) - 1 };
 // The seeded countries and networks would come from this database, which the recorder can't download

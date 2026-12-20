@@ -338,7 +338,8 @@ impl PollingService {
                             ip_address: ip4,
                             ipv6_address: ip6,
                             hostname: Some(device.name.clone()),
-                            icon: "router".into(),
+                            // Automatic: the rules make the router's own row a router (by vendor, or its placeholder MAC)
+                            icon: crate::services::device_types::AUTOMATIC.into(),
                             source: "Mikrotik".into(),
                             is_connected: true,
                             mac_vendor: ctx.mac_vendor.lookup(Some(device.mac_address.as_deref().unwrap_or(""))),
