@@ -27,6 +27,7 @@ pub const ADDRESS_LISTS_SETTING: &str = "ids.addressLists";
 use crate::polling::dto::ActiveConnectionDto;
 use crate::polling::routeros_client::Row;
 use crate::polling::types::PolledArpEntry;
+use crate::services::alerts::AlertEvent;
 use crate::services::router_logs::RouterLogEntry;
 use crate::state::AppCtx;
 
@@ -689,14 +690,17 @@ impl IdsService {
             ));
         }
         lines.push(format!("First seen: {}", i.first_seen_at.format("%Y-%m-%d %H:%M:%SZ")));
-        ctx.alerts.enqueue(
-            "IdsIncident",
-            i.detail.clone(),
-            Some(i.key.clone()),
-            Some(lines.join("\n")),
-            Some(format!("{}{}", if is_new { "" } else { "Escalated: " }, i.title)),
-            Some(i.severity as f64),
-        );
+        ctx.alerts.enqueue_event(AlertEvent {
+            event_type: "IdsIncident",
+            message: i.detail.clone(),
+            target_id: Some(i.key.clone()),
+            timestamp: Utc::now(),
+            details: Some(lines.join("\n")),
+            title: Some(format!("{}{}", if is_new { "" } else { "Escalated: " }, i.title)),
+            level: Some(i.severity as f64),
+            // The incident's panel shows the peer, the client and the flows behind it
+            link: Some(format!("/security?incident={}", i.id)),
+        });
         ctx.hub.send(
             "IdsIncident",
             json!({ "id": i.id, "severity": severity_name(i.severity), "title": i.title, "detail": i.detail, "timestamp": Utc::now() }),

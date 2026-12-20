@@ -404,8 +404,9 @@ pub async fn apply(ctx: &AppCtx, device: &Device, areas: &[&str], findings: Vec<
     tx.commit().await?;
 
     for (event_type, f, level, recovery) in alerts {
-        // Recoveries get their own cooldown key, so a quick recovery is not swallowed by the alert's cooldown
-        let target = format!("{}:{}:{}{}", device.id, f.area, f.item, if recovery { ":recovery" } else { "" });
+        // Recoveries get their own cooldown key, so a quick recovery is not swallowed by the alert's cooldown. The item
+        // is cut like the stored one, so the target stays the problem's key that the alert's link looks up.
+        let target = format!("{}:{}:{}{}", device.id, f.area, trunc(&f.item, 128), if recovery { ":recovery" } else { "" });
         let title = if recovery { format!("Recovered: {}", device.name) } else { format!("{}: {}", alert_title(event_type), device.name) };
         ctx.alerts.enqueue(event_type, format!("{}: {}", device.name, f.message), Some(target), None, Some(title), level.alert_level());
     }

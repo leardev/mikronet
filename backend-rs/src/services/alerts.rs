@@ -15,6 +15,7 @@ use crate::hub::Hub;
 use crate::ids::models::severity_name;
 use crate::models::{ALERT_EVENT_TYPES, AlertRule, Ts};
 use crate::services::dataprotection::CredentialProtection;
+use crate::services::notify::details_url;
 
 #[derive(Debug, Clone)]
 pub struct AlertEvent {
@@ -25,6 +26,8 @@ pub struct AlertEvent {
     pub details: Option<String>,
     pub title: Option<String>,
     pub level: Option<f64>,
+    /// Where MikroNet shows the details, when the target alone does not tell (an IDS incident's id).
+    pub link: Option<String>,
 }
 
 impl AlertEvent {
@@ -32,6 +35,41 @@ impl AlertEvent {
     /// watchdog targets look the same but never equal a device's.
     pub fn device_id(&self) -> Option<uuid::Uuid> {
         self.target_id.as_deref()?.split(':').next()?.parse().ok()
+    }
+
+    /// The page of MikroNet's web interface with this event's details. Problems are found by their key and the
+    /// event's time when the link is opened, because an alert can be sent before its problem is recorded.
+    pub fn path(&self) -> String {
+        if let Some(link) = &self.link {
+            return link.clone();
+        }
+        let target = self.target_id.as_deref().unwrap_or_default();
+        let target = target.strip_suffix(":recovery").unwrap_or(target);
+        let enc = |v: &str| urlencoding::encode(v).into_owned();
+        let problem = |key: &str| format!("/problems?key={}&at={}", enc(key), self.timestamp.timestamp());
+        match self.event_type {
+            "FirmwareAvailable" => "/devices".into(),
+            // Without a target (a test message) there is nothing to look up
+            _ if target.is_empty() => "/problems".into(),
+            "IdsIncident" => "/security".into(),
+            "NewClient" => format!("/clients?q={}", enc(target.trim_start_matches("client:"))),
+            // "<device id>:upload:<MAC>"
+            "UploadAnomaly" => target.splitn(3, ':').nth(2).map_or_else(|| "/clients".into(), |mac| format!("/clients?q={}", enc(mac))),
+            // The device page shows the load and the certificate to review
+            "HighCpu" | "HighMemory" | "TlsCertificateChanged" => self.device_id().map_or_else(|| "/devices".into(), |d| format!("/devices/{d}")),
+            "HighLatency" => "/".into(),
+            "WatchdogDnsChanged" | "WatchdogLatencyChanged" => "/watchdog".into(),
+            "DeviceOffline" | "DeviceOnline" => problem(&format!("device:{target}")),
+            "WatchdogUnreachable" | "WatchdogRecovered" => problem(&format!("watchdog:{target}")),
+            // The target is the problem's key: "latency:<id>", "internet" or "<device id>:<area>:<item>"
+            "LatencyTimeout" | "InternetDown" | "HardwareHealth" | "PoeFault" | "OpticsOutOfRange" | "VpnPeerDown" | "RoutingPeerDown"
+            | "InterfaceErrors" | "LinkFlap" | "DuplicateIp" | "RogueDhcp" | "LinkSpeedDrop"
+                if target == crate::services::problems::INTERNET || target.contains(':') =>
+            {
+                problem(target)
+            }
+            _ => "/problems".into(),
+        }
     }
 
     pub fn display_title(&self) -> String {
@@ -152,6 +190,7 @@ impl PendingNotification {
             details,
             title: text("title"),
             level: self.payload.as_ref().and_then(|p| p["level"].as_f64()),
+            link: text("link"),
         })
     }
 }
@@ -266,7 +305,7 @@ impl AlertService {
         title: Option<String>,
         level: Option<f64>,
     ) {
-        self.queue.lock().push(AlertEvent {
+        self.enqueue_event(AlertEvent {
             event_type,
             message: message.into(),
             target_id,
@@ -274,7 +313,12 @@ impl AlertService {
             details,
             title,
             level,
+            link: None,
         });
+    }
+
+    pub fn enqueue_event(&self, evt: AlertEvent) {
+        self.queue.lock().push(evt);
     }
 
     pub fn enqueue_simple(&self, event_type: &'static str, message: impl Into<String>, target_id: Option<String>) {
@@ -291,6 +335,7 @@ impl AlertService {
             details: None,
             title: Some("Test Alert".into()),
             level: None,
+            link: None,
         };
         self.dispatch(channel, &evt, &settings).await
     }
@@ -361,7 +406,7 @@ impl AlertService {
             .bind(&rule.channel)
             .bind(evt.message.chars().take(500).collect::<String>())
             .bind(evt.timestamp)
-            .bind(json!({ "message": evt.message, "details": evt.details, "title": evt.title, "targetId": evt.target_id, "level": evt.level }))
+            .bind(json!({ "message": evt.message, "details": evt.details, "title": evt.title, "targetId": evt.target_id, "level": evt.level, "link": evt.link }))
             .execute(&mut *tx)
             .await?;
             keys.push(key);
@@ -467,7 +512,11 @@ impl AlertService {
         let host = s.get("alert.smtp.host").ok_or_else(|| permanent("SMTP host not configured"))?;
         let from = s.get("alert.smtp.from").ok_or_else(|| permanent("SMTP from address not configured"))?;
         let to = s.get("alert.email.to").ok_or_else(|| permanent("Email recipient not configured"))?;
-        send_mail(s, host, from, to, &format!("[MikroNet] {}", evt.display_title()), &build_plain_body(evt), false).await
+        let mut body = build_plain_body(evt);
+        if let Some(url) = details_url(evt, s) {
+            body.push_str(&format!("\n\nDetails: {url}"));
+        }
+        send_mail(s, host, from, to, &format!("[MikroNet] {}", evt.display_title()), &body, false).await
     }
 
     async fn send_webhook(&self, evt: &AlertEvent, s: &HashMap<String, String>) -> anyhow::Result<()> {
@@ -479,6 +528,7 @@ impl AlertService {
             "message": evt.message,
             "details": evt.details,
             "source": "MikroNet",
+            "url": details_url(evt, s),
             "timestamp": Utc::now(),
         });
         // Webhook URLs carry their secret, and the error is shown to viewers
@@ -495,6 +545,9 @@ impl AlertService {
         let mut text = format!("{} <b>{}</b>\n{}", emoji_for(evt.event_type), html_escape(&evt.display_title()), html_escape(&evt.message));
         if let Some(d) = evt.details.as_ref().filter(|d| !d.trim().is_empty()) {
             text.push_str(&format!("\n<pre>{}</pre>", html_escape(d)));
+        }
+        if let Some(url) = details_url(evt, s) {
+            text.push_str(&format!("\n<a href=\"{}\">Show details in MikroNet</a>", html_escape(&url)));
         }
         let resp = self
             .http
@@ -662,6 +715,7 @@ mod tests {
                 details: None,
                 title: None,
                 level,
+                link: None,
             }
             .severity()
         };
@@ -683,6 +737,68 @@ mod tests {
         // The level is in MB
         assert_eq!(of("UploadAnomaly", "d:upload:AA", Some(5000.0)), "warning");
         assert_eq!(of("LinkSpeedDrop", "d:link_speed:ether1", Some(1.0)), "warning");
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::AlertEvent;
+
+    fn path(event_type: &'static str, target: Option<&str>) -> String {
+        let evt = AlertEvent {
+            event_type,
+            message: String::new(),
+            target_id: target.map(str::to_string),
+            timestamp: chrono::DateTime::from_timestamp(1_766_224_800, 0).unwrap(),
+            details: None,
+            title: None,
+            level: None,
+            link: None,
+        };
+        evt.path()
+    }
+
+    #[test]
+    fn problems_are_found_by_key_and_time() {
+        let d = "6f1c2d4e-0000-4000-8000-000000000001";
+        let at = "&at=1766224800";
+        assert_eq!(path("DeviceOffline", Some(d)), format!("/problems?key=device%3A{d}{at}"));
+        assert_eq!(path("DeviceOnline", Some(d)), format!("/problems?key=device%3A{d}{at}"));
+        // Recoveries open the problem they end; item names are encoded
+        assert_eq!(path("VpnPeerDown", Some(&format!("{d}:vpn:wg home:recovery"))), format!("/problems?key={d}%3Avpn%3Awg%20home{at}"));
+        assert_eq!(path("DuplicateIp", Some(&format!("{d}:ip_conflict:fe80::1"))), format!("/problems?key={d}%3Aip_conflict%3Afe80%3A%3A1{at}"));
+        assert_eq!(path("InternetDown", Some("internet:recovery")), format!("/problems?key=internet{at}"));
+        assert_eq!(path("WatchdogUnreachable", Some(d)), format!("/problems?key=watchdog%3A{d}{at}"));
+        assert_eq!(path("LatencyTimeout", Some("latency:7")), format!("/problems?key=latency%3A7{at}"));
+        assert_eq!(path("RogueDhcp", Some(&format!("{d}:dhcp:bridge|AA"))), format!("/problems?key={d}%3Adhcp%3Abridge%7CAA{at}"));
+        assert_eq!(path("LinkFlap", Some(&format!("{d}:link_flap:ether1"))), format!("/problems?key={d}%3Alink_flap%3Aether1{at}"));
+    }
+
+    #[test]
+    fn a_target_that_is_no_problem_key_never_becomes_one() {
+        // Problem keys: "device:<id>", "watchdog:<id>", "latency:<id>", "internet" or "<device id>:<area>:<item>"
+        let d = "6f1c2d4e-0000-4000-8000-000000000001";
+        for event_type in crate::models::ALERT_EVENT_TYPES {
+            let p = path(event_type, Some(d));
+            if let Some(key) = p.strip_prefix("/problems?key=") {
+                assert!(!key.starts_with(&format!("{d}&")), "{event_type} links to the bare device id: {p}");
+            }
+        }
+    }
+
+    #[test]
+    fn other_events_open_their_page() {
+        let d = "6f1c2d4e-0000-4000-8000-000000000001";
+        assert_eq!(path("HighCpu", Some(d)), format!("/devices/{d}"));
+        assert_eq!(path("TlsCertificateChanged", Some(d)), format!("/devices/{d}"));
+        assert_eq!(path("NewClient", Some("client:AA:BB:CC:DD:EE:FF")), "/clients?q=AA%3ABB%3ACC%3ADD%3AEE%3AFF");
+        assert_eq!(path("UploadAnomaly", Some(&format!("{d}:upload:AA:BB:CC:DD:EE:FF"))), "/clients?q=AA%3ABB%3ACC%3ADD%3AEE%3AFF");
+        assert_eq!(path("UploadAnomaly", Some(d)), "/clients");
+        assert_eq!(path("WatchdogDnsChanged", Some(d)), "/watchdog");
+        assert_eq!(path("HighLatency", Some("latency:1")), "/");
+        assert_eq!(path("IdsIncident", Some("rule|client")), "/security");
+        assert_eq!(path("FirmwareAvailable", None), "/devices");
+        assert_eq!(path("DeviceOnline", None), "/problems");
     }
 }
 

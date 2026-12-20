@@ -83,7 +83,7 @@ export function PushServiceChannels({ values, set, expanded, toggle, onSave, onT
 
       {section('link', mdiLinkVariant, 'MikroNet address for message links', <>
         {field('alert.publicUrl', 'MikroNet address (optional)', { placeholder: 'https://mikronet.example.com' })}
-        <span className={styles.hint}>Not a channel: ntfy, Gotify and Pushover messages link to the Problems page at this address. Leave empty to send messages without a link.</span>
+        <span className={styles.hint}>Not a channel: messages on every channel link to the alert's details at this address. Leave empty to send messages without a link.</span>
         {actions()}
       </>)}
     </>

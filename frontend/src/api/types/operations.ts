@@ -19,6 +19,9 @@ export interface Problem {
   acknowledgedAt: string | null;
   acknowledgedBy: string | null;
   affectedClients: number;
+  /** The device page tab of the item and the parameter that selects it there, e.g. `vpn` and `peer=wg1` (device issues only) */
+  tab: string | null;
+  itemParam: string | null;
   children: Problem[];
 }
 

@@ -1,5 +1,6 @@
 use axum::http::StatusCode;
 use chrono::{Duration, Utc};
+use mikrotik_network::services::insights::{AREA_VPN, Finding, Level, apply};
 use mikrotik_network::services::problems::{reconcile, refresh_uplinks};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -181,6 +182,64 @@ async fn sustained_high_latency_alerts_by_rule_threshold() {
     pings(&app, h[0], &[Some(180.0); 6]).await;
     reconcile(&app.ctx, Utc::now()).await.unwrap();
     assert_eq!(sent(&app, &hook).await, ["HighLatency"]);
+}
+
+#[tokio::test]
+async fn an_alerts_link_opens_the_problem_it_is_about() {
+    let app = TestApp::new().await;
+    let hook = hook_for(&app, &["VpnPeerDown"]).await;
+    app.sql(r#"INSERT INTO "AppSettings" ("Key","Value") VALUES ('alert.publicUrl','https://mikronet.example.org')"#).await;
+    let d = device(&app, "Router").await;
+    app.sql(&format!(
+        r#"INSERT INTO "DeviceItemStates" ("DeviceId","Area","Item","Label","State","Since","Title","LastSeenAt") VALUES ('{d}','vpn','wg home','wg home','critical',now(),'VPN peer wg home is down',now())"#
+    ))
+    .await;
+    // The detector alerts before the problem is recorded
+    app.ctx.alerts.enqueue_simple("VpnPeerDown", "Router: VPN peer wg home is down", Some(format!("{d}:vpn:wg home")));
+    assert_eq!(sent(&app, &hook).await, ["VpnPeerDown"]);
+    reconcile(&app.ctx, Utc::now()).await.unwrap();
+
+    let url = hook.requests.lock()[0].2["url"].as_str().unwrap().to_string();
+    let query = url.strip_prefix("https://mikronet.example.org/problems?").expect(&url);
+    let found = app.get_as(&format!("/api/v1/incidents/lookup?{query}"), As::Viewer).await.ok();
+    let items = open(&app).await;
+    assert_eq!((&found["id"], &found["resolved"]), (&items[0]["id"], &json!(false)));
+    // The problem leads on to the peer on the device's VPN tab
+    assert_eq!((items[0]["tab"].as_str(), items[0]["itemParam"].as_str()), (Some("vpn"), Some("peer=wg%20home")));
+    let detail = app.get(&format!("/api/v1/incidents/{}", found["id"])).await.ok();
+    assert_eq!(detail["incident"]["itemParam"], "peer=wg%20home");
+
+    // Not a problem that started after the alert, nor an unknown one
+    let earlier = (Utc::now() - Duration::hours(1)).timestamp();
+    let key = urlencoding::encode(&format!("{d}:vpn:wg home")).into_owned();
+    assert_eq!(app.get(&format!("/api/v1/incidents/lookup?key={key}&at={earlier}")).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.get("/api/v1/incidents/lookup?key=internet").await.status, StatusCode::NOT_FOUND);
+    // A time out of range counts as none
+    for at in [i64::MAX, 8_210_298_412_799, i64::MIN, -300_000_000_000] {
+        assert_eq!(app.get(&format!("/api/v1/incidents/lookup?key={key}&at={at}")).await.ok()["id"], found["id"], "{at}");
+    }
+    assert_eq!(app.get_as(&format!("/api/v1/incidents/lookup?{query}"), As::Anonymous).await.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn the_link_of_an_issue_with_a_long_name_finds_its_problem() {
+    let app = TestApp::new().await;
+    let hook = hook_for(&app, &["VpnPeerDown"]).await;
+    app.sql(r#"INSERT INTO "AppSettings" ("Key","Value") VALUES ('alert.publicUrl','https://mikronet.example.org')"#).await;
+    let d = device(&app, "Router").await;
+    let router = mikrotik_network::api::devices::load_device(&app.ctx, d).await.unwrap().unwrap();
+    // Stored items are cut to 128 characters
+    let peer = "p".repeat(200);
+    let down = Finding::new(AREA_VPN, peer.clone(), "Peer", Level::Critical).immediate(true).alert("VpnPeerDown", true);
+    apply(&app.ctx, &router, &[AREA_VPN], vec![down], Utc::now()).await.unwrap();
+    assert_eq!(sent(&app, &hook).await, ["VpnPeerDown"]);
+    reconcile(&app.ctx, Utc::now()).await.unwrap();
+
+    let url = hook.requests.lock()[0].2["url"].as_str().unwrap().to_string();
+    let query = url.strip_prefix("https://mikronet.example.org/problems?").expect(&url);
+    assert!(query.contains(&"p".repeat(128)) && !query.contains(&"p".repeat(129)), "{query}");
+    let found = app.get(&format!("/api/v1/incidents/lookup?{query}")).await.ok();
+    assert_eq!(found["id"], open(&app).await[0]["id"]);
 }
 
 #[tokio::test]
