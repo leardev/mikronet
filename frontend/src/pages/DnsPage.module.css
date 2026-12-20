@@ -199,7 +199,7 @@
   background: none;
   font: inherit;
   text-align: left;
-  color: var(--color-primary);
+  color: var(--text-link);
   cursor: pointer;
   text-decoration: none;
 }
@@ -211,7 +211,7 @@
 }
 
 .clickable:hover {
-  text-decoration: underline;
+  color: var(--text-link-hover);
 }
 
 .mono {

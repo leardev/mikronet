@@ -1222,6 +1222,5 @@
 }
 
 .rowButton:hover {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  color: var(--text-link);
 }

@@ -155,8 +155,7 @@
 
 .nameCell a:hover,
 .nameLink:hover {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  color: var(--text-link);
 }
 
 .rowButton {
@@ -175,8 +174,7 @@
 }
 
 .rowButton:hover {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  color: var(--text-link);
 }
 
 .comment {

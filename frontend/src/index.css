@@ -44,6 +44,7 @@
   --text-secondary: #9aa3b2;
   --text-tertiary: #646d7c;
   --text-link: #60a5fa;
+  --text-link-hover: #93c5fd;
 
   /* Shape & depth */
   --radius-sm: 6px;
@@ -131,6 +132,7 @@
   --text-secondary: #556070;
   --text-tertiary: #8b94a3;
   --text-link: #2563eb;
+  --text-link-hover: #1d4ed8;
 
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.04);
   --shadow-raised: 0 1px 2px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.06);
@@ -227,8 +229,15 @@ a {
   text-decoration: none;
 }
 
+/* Links in text are underlined on hover; links in a table only change colour (the row is the cue) */
 a:hover {
   text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+:is(td, th) a:hover {
+  color: var(--text-link-hover);
+  text-decoration: none;
 }
 
 /* ── Column resize handle ────────────────────────────────────────────────── */
