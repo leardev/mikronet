@@ -7,18 +7,8 @@ use std::time::{Duration, Instant};
 use dashmap::DashMap;
 
 /// User-Agent of every request to an outside service, so their operators can tell what is calling them.
-pub static USER_AGENT: LazyLock<String> = LazyLock::new(|| user_agent(option_env!("APP_VERSION")));
-
-/// "MikroNet/<version> (+<project URL>)": the release tag CI passes as APP_VERSION at build time
-/// ("v2.1.0" → 2.1.0), or "dev" for every other build, as in the frontend. A tag with characters a
-/// version can't hold also becomes "dev", so the header is always valid.
-fn user_agent(app_version: Option<&str>) -> String {
-    let version = app_version
-        .map(|v| v.trim().strip_prefix(['v', 'V']).unwrap_or(v.trim()))
-        .filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || ".-+_".contains(c)))
-        .unwrap_or("dev");
-    format!("MikroNet/{version} (+https://github.com/leardev/mikronet)")
-}
+pub static USER_AGENT: LazyLock<String> =
+    LazyLock::new(|| format!("MikroNet/{} (+https://github.com/leardev/mikronet)", *crate::version::APP_VERSION));
 
 pub fn is_link_local_ip(ip: &str) -> bool {
     match ip.parse::<IpAddr>() {
@@ -349,17 +339,8 @@ mod tests {
     }
 
     #[test]
-    fn user_agent_version() {
-        let ua = |v| user_agent(v).replace(" (+https://github.com/leardev/mikronet)", "");
-        assert!(user_agent(None).ends_with(" (+https://github.com/leardev/mikronet)"));
-        assert_eq!(ua(None), "MikroNet/dev");
-        assert_eq!(ua(Some("")), "MikroNet/dev");
-        assert_eq!(ua(Some(" v2.1.0 ")), "MikroNet/2.1.0");
-        assert_eq!(ua(Some("V2.1.0")), "MikroNet/2.1.0");
-        assert_eq!(ua(Some("2.1.0-rc.1+build_7")), "MikroNet/2.1.0-rc.1+build_7");
-        assert_eq!(ua(Some("v")), "MikroNet/dev");
-        assert_eq!(ua(Some("release/2.1")), "MikroNet/dev");
-        assert_eq!(ua(Some("2.1 beta\n")), "MikroNet/dev");
+    fn user_agent() {
+        assert_eq!(*USER_AGENT, "MikroNet/dev (+https://github.com/leardev/mikronet)");
         assert!(reqwest::header::HeaderValue::from_str(&USER_AGENT).is_ok());
     }
 }

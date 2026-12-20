@@ -168,6 +168,8 @@ async fn metrics_describe_devices_interfaces_latency_and_incidents() {
     has("mikronet_unifi_device_up{name=\"Office AP\",mac=\"f0:9f:c2:00:00:01\",model=\"U6-Lite\"} 1");
     has("mikronet_unifi_device_up{name=\"Garage AP\",mac=\"f0:9f:c2:00:00:02\",model=\"UAP-AC-Lite\"} 0");
     assert!(text.starts_with("# HELP mikronet_build_info "));
+    // Tests are built without APP_VERSION (CI passes it to image builds only)
+    has("mikronet_build_info{version=\"dev\"} 1");
     // No client addresses or names
     assert!(!text.contains("AA:BB:CC"));
 }

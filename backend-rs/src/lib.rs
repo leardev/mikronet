@@ -16,3 +16,4 @@ pub mod server;
 pub mod services;
 pub mod state;
 pub mod state_ext;
+pub mod version;
