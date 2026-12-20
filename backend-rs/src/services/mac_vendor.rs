@@ -475,7 +475,11 @@ impl MacVendorService {
             return;
         }
         tracing::info!("Downloading IEEE OUI database...");
-        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)).build().unwrap_or_default();
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .user_agent(super::net::USER_AGENT.as_str())
+            .build()
+            .unwrap_or_default();
         let resp = match client.get("https://www.wireshark.org/download/automated/data/manuf").send().await {
             Ok(r) => r,
             Err(e) => {

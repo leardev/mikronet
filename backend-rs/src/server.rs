@@ -84,7 +84,7 @@ pub async fn run() -> anyhow::Result<()> {
 pub async fn build_state(config: Config, db: sqlx::PgPool, icons: services::geoip::IconService) -> anyhow::Result<AppCtx> {
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(100))
-        .user_agent("MikroNet/1.0")
+        .user_agent(crate::services::net::USER_AGENT.as_str())
         .build()?;
     let hub = Hub::new();
     let creds = Arc::new(services::dataprotection::CredentialProtection::new(&config.dpapi_keys_path));

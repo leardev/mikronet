@@ -222,7 +222,11 @@ async fn check_database(geo: &GeoIpService, token: Option<&str>, new_token: bool
         format!("https://v6.ipinfo.io/data/ipinfo_lite.mmdb?token={token}"),
         format!("https://ipinfo.io/data/ipinfo_lite.mmdb?token={token}"),
     ];
-    let http = reqwest::Client::builder().timeout(Duration::from_secs(300)).build().unwrap_or_default();
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(300))
+        .user_agent(super::net::USER_AGENT.as_str())
+        .build()
+        .unwrap_or_default();
     for (i, url) in urls.iter().enumerate() {
         let host = if i == 0 { "v6.ipinfo.io" } else { "ipinfo.io" };
         tracing::info!("Downloading IPinfo Lite MMDB from {host}...");

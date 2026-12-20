@@ -34,7 +34,7 @@ fn client() -> anyhow::Result<&'static reqwest::Client> {
             reqwest::Client::builder()
                 .timeout(Duration::from_secs(15))
                 .redirect(reqwest::redirect::Policy::none())
-                .user_agent(concat!("MikroNet/", env!("CARGO_PKG_VERSION")))
+                .user_agent(crate::services::net::USER_AGENT.as_str())
                 .build()
                 .ok()
         })
