@@ -121,7 +121,7 @@ secrets.
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `mikronet_build_info` | gauge | `version` | Always 1 |
+| `mikronet_build_info` | gauge | `version` | The value is always 1; the `version` label is the release (`2.1.0`), or `dev` for builds not made from a release tag |
 | `mikronet_internet_up` | gauge | — | 0 while MikroNet reports the internet connection as down (from the latency checks), else 1. Absent without enabled latency targets |
 | `mikronet_clients_connected` | gauge | — | Clients connected now |
 | `mikronet_clients_known` | gauge | — | Clients MikroNet knows, connected or not |

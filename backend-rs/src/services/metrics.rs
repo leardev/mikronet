@@ -143,7 +143,7 @@ async fn collect(ctx: &AppCtx) -> anyhow::Result<Vec<Family>> {
     let mut out = vec![];
 
     let mut build = Family::new("mikronet_build_info", Kind::Gauge, "MikroNet build; the value is always 1.");
-    build.add(vec![("version", env!("CARGO_PKG_VERSION").to_string())], 1.0);
+    build.add(vec![("version", crate::version::APP_VERSION.to_string())], 1.0);
     out.push(build);
 
     // Devices
