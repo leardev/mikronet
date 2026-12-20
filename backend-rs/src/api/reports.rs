@@ -209,7 +209,7 @@ async fn clients_csv(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Respons
                 csv(c.ipv6_address.as_deref()),
                 csv(c.hostname.as_deref()),
                 csv(c.display_name.as_deref()),
-                csv(Some(&crate::api::clients::effective_icon(&c).0)),
+                csv(Some(&crate::services::device_types::effective_for_client(&c).0)),
                 csv(c.mac_vendor.as_deref()),
                 csv(Some(&c.source)),
                 csv(c.interface.as_deref()),
@@ -236,7 +236,7 @@ async fn clients_json(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Respon
         .map(|c| {
             json!({
                 "macAddress": c.mac_address, "ipAddress": c.ip_address, "ipv6Address": c.ipv6_address, "hostname": c.hostname,
-                "displayName": c.display_name, "icon": crate::api::clients::effective_icon(&c).0, "macVendor": c.mac_vendor, "source": c.source, "interface": c.interface,
+                "displayName": c.display_name, "icon": crate::services::device_types::effective_for_client(&c).0, "macVendor": c.mac_vendor, "source": c.source, "interface": c.interface,
                 "isWired": c.is_wired, "isConnected": c.is_connected, "txRate": c.tx_rate, "rxRate": c.rx_rate, "txBytes": c.tx_bytes,
                 "rxBytes": c.rx_bytes, "firstSeenAt": c.first_seen_at, "lastSeenAt": c.last_seen_at,
             })

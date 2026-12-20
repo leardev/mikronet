@@ -107,16 +107,7 @@ pub fn build(clients: &[Client], sessions: &[ClientSession], from: Ts, now: Ts, 
             intervals.push(Interval { from: c.last_seen_at.clamp(from, now), to: now });
         }
         let intervals = merge(intervals, away).into_iter().filter(|i| i.to > i.from).collect();
-        let (icon, _) = device_types::effective(
-            &c.icon,
-            device_types::Hints {
-                hostname: c.hostname.as_deref(),
-                vendor: c.mac_vendor.as_deref(),
-                dhcp_vendor_class: c.dhcp_vendor_class.as_deref(),
-                mac: Some(&c.mac_address),
-                randomized_mac: crate::api::clients::is_randomized_mac(&c.mac_address),
-            },
-        );
+        let (icon, _) = device_types::effective_for_client(c);
         let name = display_name(c);
         let (key, label) = match c.person.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
             Some(p) => (Group::Person(p.to_lowercase()), p.to_string()),
@@ -129,7 +120,7 @@ pub fn build(clients: &[Client], sessions: &[ClientSession], from: Ts, now: Ts, 
             icon,
             home,
             last_seen_at: c.last_seen_at,
-            is_randomized_mac: crate::api::clients::is_randomized_mac(&c.mac_address),
+            is_randomized_mac: crate::services::net::is_randomized_client_mac(&c.mac_address),
             intervals,
         });
     }

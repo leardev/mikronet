@@ -118,7 +118,9 @@ test('clients: rename, change the icon, clear the name again', async ({ page }) 
   await expect(row).toContainText(renamed);
   await row.click();
   await expect(page.getByRole('button', { name: 'Smart speaker', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'TV or streaming', exact: true }).click();
+  // Back to the rules' guess, as seeded, so the shared database keeps no manual pick
+  await page.getByRole('button', { name: /^Automatic/ }).click();
+  await expect(page.getByRole('button', { name: /^Automatic/ })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
 
   // An empty name falls back to the hostname

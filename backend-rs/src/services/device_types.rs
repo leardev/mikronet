@@ -122,6 +122,42 @@ pub fn effective(stored: &str, h: Hints) -> (String, Source) {
     }
 }
 
+/// The client fields the rules read.
+pub struct ClientFields<'a> {
+    pub hostname: Option<&'a str>,
+    pub vendor: Option<&'a str>,
+    pub dhcp_vendor_class: Option<&'a str>,
+    pub mac: &'a str,
+}
+
+/// The type to show for a client, from its stored icon and its fields. Every place that shows a
+/// client's type goes through here, so they can't disagree.
+pub fn effective_for(stored: &str, c: ClientFields) -> (String, Source) {
+    effective(
+        stored,
+        Hints {
+            hostname: c.hostname,
+            vendor: c.vendor,
+            dhcp_vendor_class: c.dhcp_vendor_class,
+            mac: Some(c.mac),
+            randomized_mac: crate::services::net::is_randomized_client_mac(c.mac),
+        },
+    )
+}
+
+/// `effective_for` for a client row.
+pub fn effective_for_client(c: &crate::models::Client) -> (String, Source) {
+    effective_for(
+        &c.icon,
+        ClientFields {
+            hostname: c.hostname.as_deref(),
+            vendor: c.mac_vendor.as_deref(),
+            dhcp_vendor_class: c.dhcp_vendor_class.as_deref(),
+            mac: &c.mac_address,
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -11,7 +11,7 @@ use crate::api::{Body, Q, audit};
 use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, ok};
 use crate::models::{Client, ClientSession, Ts};
-use crate::services::client_directory::is_placeholder_mac;
+use crate::services::net::is_randomized_client_mac;
 use crate::services::device_types;
 use crate::state::AppCtx;
 
@@ -67,28 +67,10 @@ pub struct ClientDto {
     pub person: Option<String>,
 }
 
-pub fn is_randomized_mac(mac: &str) -> bool {
-    crate::services::net::is_randomized_mac(mac) && !is_placeholder_mac(mac)
-}
-
-/// The type to show for a client and where it comes from.
-pub fn effective_icon(c: &Client) -> (String, device_types::Source) {
-    device_types::effective(
-        &c.icon,
-        device_types::Hints {
-            hostname: c.hostname.as_deref(),
-            vendor: c.mac_vendor.as_deref(),
-            dhcp_vendor_class: c.dhcp_vendor_class.as_deref(),
-            mac: Some(&c.mac_address),
-            randomized_mac: is_randomized_mac(&c.mac_address),
-        },
-    )
-}
-
 pub fn to_dto(c: Client) -> ClientDto {
-    let (icon, source) = effective_icon(&c);
+    let (icon, source) = device_types::effective_for_client(&c);
     ClientDto {
-        is_randomized_mac: is_randomized_mac(&c.mac_address),
+        is_randomized_mac: is_randomized_client_mac(&c.mac_address),
         icon,
         icon_source: source.as_str(),
         track_presence: c.track_presence,

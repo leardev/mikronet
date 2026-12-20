@@ -39,6 +39,17 @@ pub fn is_randomized_mac(mac: &str) -> bool {
     mac_first_octet(mac).is_some_and(|b| b & 0x02 != 0 && b & 0x01 == 0)
 }
 
+/// A MAC MikroNet makes up for a client without one (a router's own row, a lease without a MAC).
+pub fn is_placeholder_mac(mac: &str) -> bool {
+    let u = mac.to_uppercase();
+    u.starts_with("02:00:") || u.starts_with("02:01:") || u.starts_with("02:FF:")
+}
+
+/// A client's private (randomized) MAC; MikroNet's own placeholders don't count.
+pub fn is_randomized_client_mac(mac: &str) -> bool {
+    is_randomized_mac(mac) && !is_placeholder_mac(mac)
+}
+
 /// Canonical text form of an IP address for use as a lookup key: trims, drops a `/prefix`, `[brackets]`
 /// and a `%zone`, and maps IPv4-mapped IPv6 (`::ffff:a.b.c.d`) to plain IPv4. `None` if not an IP.
 pub fn normalize_ip(raw: &str) -> Option<String> {
