@@ -62,6 +62,7 @@ static EMBEDDED_IP_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{1,3}[-
 static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .timeout(StdDuration::from_secs(5))
+        .user_agent(crate::services::net::USER_AGENT.as_str())
         .pool_max_idle_per_host(1)
         .dns_resolver(PublicDns)
         .redirect(reqwest::redirect::Policy::custom(|a| {

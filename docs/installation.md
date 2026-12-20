@@ -281,3 +281,8 @@ Never set `TEST_JWT_KEY` in production. It turns on a test sign-in that issues t
 Every 5 minutes the backend asks `ip.leardev.de`, `ip4.leardev.de` and `ip6.leardev.de` (run by the
 MikroNet maintainer) for your public IPv4 and IPv6 address and your provider's network (AS) name,
 shown on the ISP page. These requests send nothing about your network or devices.
+
+Every request the backend makes to an outside service (this lookup, firmware and threat feeds,
+GeoIP and vendor databases, site icons, push notifications) identifies itself with the User-Agent
+`MikroNet/<version> (+https://github.com/leardev/mikronet)`; `<version>` is the release, or `dev`
+for other builds.

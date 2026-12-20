@@ -490,7 +490,7 @@ fn feed_client(read_timeout: Duration) -> reqwest::Result<reqwest::Client> {
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(read_timeout)
         .timeout(DOWNLOAD_TIMEOUT)
-        .user_agent("MikroNet-IDS/1.0")
+        .user_agent(crate::services::net::USER_AGENT.as_str())
         .build()
 }
 

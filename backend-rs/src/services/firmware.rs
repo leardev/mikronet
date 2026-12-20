@@ -39,7 +39,7 @@ pub async fn run(ctx: AppCtx) {
 }
 
 async fn check(ctx: &AppCtx) -> anyhow::Result<()> {
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?;
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).user_agent(super::net::USER_AGENT.as_str()).build()?;
     let xml = match client.get(FEED).send().await.and_then(|r| r.error_for_status()) {
         Ok(r) => r.text().await?,
         Err(e) => {
