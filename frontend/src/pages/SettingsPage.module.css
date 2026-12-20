@@ -505,18 +505,6 @@
   display: none;
 }
 
-.nameLink {
-  color: inherit;
-  text-decoration: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.nameLink:hover {
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
 .connButton {
   background: none;
   border: none;

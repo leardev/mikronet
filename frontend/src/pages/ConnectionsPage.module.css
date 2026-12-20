@@ -237,8 +237,7 @@
 }
 
 .clientBtn:hover .clientName {
-  color: var(--color-primary);
-  text-decoration: underline;
+  color: var(--text-link-hover);
 }
 
 .clientBtnActive .clientName {
