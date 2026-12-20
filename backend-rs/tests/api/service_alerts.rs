@@ -1,4 +1,4 @@
-use mikrotik_network::services::alerts::AlertService;
+use mikrotik_network::services::alerts::{AlertEvent, AlertService};
 
 use crate::common::{Sink, TestApp, sink};
 
@@ -72,6 +72,40 @@ async fn matching_rule_delivers_webhook_and_records_notification() {
     assert_eq!((requests[0].0.as_str(), requests[0].1.as_str()), ("POST", "/hook"));
     assert_eq!(requests[0].2["eventType"], "DeviceOffline");
     assert_eq!(requests[0].2["message"], "Router went offline");
+    // No link without MikroNet's address
+    assert!(requests[0].2["url"].is_null());
+}
+
+#[tokio::test]
+async fn messages_link_to_the_alerts_details() {
+    let app = TestApp::new().await;
+    let hook = sink(200).await;
+    let telegram = sink(200).await;
+    rule(&app, "Hook", "IdsIncident", "Webhook", 0, true).await;
+    rule(&app, "Chat", "IdsIncident", "Telegram", 0, true).await;
+    webhook_to(&app, &hook).await;
+    setting(&app, "alert.telegram.botToken", "123456:ABC-DEF").await;
+    setting(&app, "alert.telegram.chatId", "1").await;
+    setting(&app, "alert.publicUrl", "https://mikronet.example.org/").await;
+    let alerts = AlertService::with_telegram_api(app.db.clone(), reqwest::Client::new(), app.ctx.hub.clone(), app.ctx.creds.clone(), &telegram.url);
+
+    // The link is saved with the notification and read back for delivery
+    alerts.enqueue_event(AlertEvent {
+        event_type: "IdsIncident",
+        message: "Connection to a known C2 server".into(),
+        target_id: Some("rule|client".into()),
+        timestamp: chrono::Utc::now(),
+        details: Some("Peer: 203.0.113.9:443".into()),
+        title: None,
+        level: Some(3.0),
+        link: Some("/security?incident=42".into()),
+    });
+    alerts.process_queue().await.unwrap();
+
+    let url = "https://mikronet.example.org/security?incident=42";
+    assert_eq!(hook.requests.lock()[0].2["url"], url);
+    let text = telegram.requests.lock()[0].2["text"].as_str().unwrap().to_string();
+    assert!(text.ends_with(&format!(r#"<a href="{url}">Show details in MikroNet</a>"#)), "{text}");
 }
 
 #[tokio::test]

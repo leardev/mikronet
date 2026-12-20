@@ -12,7 +12,7 @@ use super::alerts::{AlertEvent, build_plain_body, http_failure, permanent};
 pub const PUSHOVER_API: &str = "https://api.pushover.net";
 /// The public ntfy server, used when no server is entered.
 pub const NTFY_DEFAULT_URL: &str = "https://ntfy.sh";
-/// The address MikroNet is reached at: messages link to its Problems page.
+/// The address MikroNet is reached at: messages link to the alert's details there.
 pub const PUBLIC_URL: &str = "alert.publicUrl";
 
 /// Server address settings, and the secrets that are only sent to the server they were entered for.
@@ -169,9 +169,9 @@ fn truncate_bytes(s: &str, max_bytes: usize) -> String {
     format!("{}…", &s[..end])
 }
 
-/// Link to the Problems page, when the address MikroNet is reached at is set.
-fn link(s: &HashMap<String, String>) -> Option<String> {
-    get(s, PUBLIC_URL).map(|u| format!("{}/problems", u.trim_end_matches('/')))
+/// Link to the page with the event's details, when the address MikroNet is reached at is set.
+pub(crate) fn details_url(evt: &AlertEvent, s: &HashMap<String, String>) -> Option<String> {
+    get(s, PUBLIC_URL).map(|u| format!("{}{}", u.trim_end_matches('/'), evt.path()))
 }
 
 pub fn ntfy_payload(evt: &AlertEvent, s: &HashMap<String, String>) -> anyhow::Result<Value> {
@@ -184,7 +184,7 @@ pub fn ntfy_payload(evt: &AlertEvent, s: &HashMap<String, String>) -> anyhow::Re
         "priority": ntfy_priority(severity),
         "tags": [ntfy_tag(severity)],
     });
-    if let Some(url) = link(s) {
+    if let Some(url) = details_url(evt, s) {
         body["click"] = json!(url);
     }
     Ok(body)
@@ -196,7 +196,7 @@ pub fn gotify_payload(evt: &AlertEvent, s: &HashMap<String, String>) -> Value {
         "message": truncate(&build_plain_body(evt), 4000),
         "priority": gotify_priority(evt.severity()),
     });
-    if let Some(url) = link(s) {
+    if let Some(url) = details_url(evt, s) {
         body["extras"] = json!({ "client::notification": { "click": { "url": url } } });
     }
     body
@@ -221,9 +221,9 @@ pub fn pushover_payload(evt: &AlertEvent, s: &HashMap<String, String>) -> anyhow
     if let Some(device) = get(s, "alert.pushover.device") {
         body["device"] = json!(device);
     }
-    if let Some(url) = link(s).filter(|u| u.len() <= 512) {
+    if let Some(url) = details_url(evt, s).filter(|u| u.len() <= 512) {
         body["url"] = json!(url);
-        body["url_title"] = json!("Open MikroNet");
+        body["url_title"] = json!("Show details");
     }
     Ok(body)
 }
@@ -285,6 +285,7 @@ mod tests {
             details: details.map(str::to_string),
             title: None,
             level: None,
+            link: None,
         }
     }
 
@@ -300,13 +301,15 @@ mod tests {
     #[test]
     fn ntfy_payload_has_topic_priority_tag_and_link() {
         let s = settings(&[("alert.ntfy.topic", "mikronet-alerts"), (PUBLIC_URL, "https://mikronet.example.org/")]);
-        let p = ntfy_payload(&event("DeviceOffline", "d", Some("Last seen 10:00")), &s).unwrap();
+        let e = event("DeviceOffline", "d", Some("Last seen 10:00"));
+        let p = ntfy_payload(&e, &s).unwrap();
         assert_eq!(p["topic"], "mikronet-alerts");
         assert_eq!(p["title"], "Device Offline");
         assert_eq!(p["message"], "Core Router stopped responding\n\nLast seen 10:00");
         assert_eq!(p["priority"], 5);
         assert_eq!(p["tags"], json!(["rotating_light"]));
-        assert_eq!(p["click"], "https://mikronet.example.org/problems");
+        // The link opens the problem the alert is about
+        assert_eq!(p["click"], format!("https://mikronet.example.org/problems?key=device%3Ad&at={}", e.timestamp.timestamp()));
         // A recovery is low priority, and without the address there is no link
         let p = ntfy_payload(&event("InternetDown", "internet:recovery", None), &settings(&[("alert.ntfy.topic", "t")])).unwrap();
         assert_eq!((p["priority"].as_u64(), p.get("click")), (Some(2), None));
@@ -315,9 +318,9 @@ mod tests {
 
     #[test]
     fn gotify_payload_links_through_extras() {
-        let p = gotify_payload(&event("NewClient", "c", None), &settings(&[(PUBLIC_URL, "http://10.0.0.5:8080")]));
+        let p = gotify_payload(&event("NewClient", "client:AA:BB", None), &settings(&[(PUBLIC_URL, "http://10.0.0.5:8080")]));
         assert_eq!(p["priority"], 3);
-        assert_eq!(p["extras"]["client::notification"]["click"]["url"], "http://10.0.0.5:8080/problems");
+        assert_eq!(p["extras"]["client::notification"]["click"]["url"], "http://10.0.0.5:8080/clients?q=AA%3ABB");
         assert!(gotify_payload(&event("NewClient", "c", None), &settings(&[])).get("extras").is_none());
     }
 
@@ -329,9 +332,11 @@ mod tests {
         assert!(p.get("retry").is_none() && p.get("device").is_none() && p.get("url").is_none());
 
         let s = settings(&[base[0], base[1], ("alert.pushover.emergency", "true"), ("alert.pushover.device", "phone"), (PUBLIC_URL, "https://m.example.org")]);
-        let p = pushover_payload(&event("DeviceOffline", "d", None), &s).unwrap();
+        let mut e = event("DeviceOffline", "d", None);
+        e.link = Some("/security?incident=7".into());
+        let p = pushover_payload(&e, &s).unwrap();
         assert_eq!((p["priority"].as_i64(), p["retry"].as_i64(), p["expire"].as_i64()), (Some(2), Some(300), Some(3600)));
-        assert_eq!((p["device"].as_str(), p["url"].as_str()), (Some("phone"), Some("https://m.example.org/problems")));
+        assert_eq!((p["device"].as_str(), p["url"].as_str()), (Some("phone"), Some("https://m.example.org/security?incident=7")));
         // Warnings never become emergencies
         assert_eq!(pushover_payload(&event("HighCpu", "d", None), &s).unwrap()["priority"], 0);
 

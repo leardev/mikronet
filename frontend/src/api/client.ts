@@ -350,6 +350,8 @@ export const api = {
   getProblems: (status: ProblemStatus, hours: number) => fetchJson<ProblemList>(`/incidents${qs({ status, hours })}`),
   getProblemSummary: () => fetchJson<ProblemSummary>('/incidents/summary'),
   getProblem: (id: number) => fetchJson<ProblemDetail>(`/incidents/${id}`),
+  /** The problem an alert message links to, by the problem's key and the alert's Unix time */
+  findProblem: (key: string, at: string | null) => fetchJson<{ id: number; resolved: boolean }>(`/incidents/lookup${qs({ key, at: at ?? undefined })}`),
   acknowledgeProblem: (id: number) => request('POST', `/incidents/${id}/acknowledge`).then(() => undefined),
   unacknowledgeProblem: (id: number) => deleteReq(`/incidents/${id}/acknowledge`),
 

@@ -1,12 +1,12 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { mdiAccountOffOutline, mdiAlert, mdiAlertOctagon, mdiBellAlertOutline, mdiCheck, mdiCheckCircleOutline, mdiShieldAlertOutline, mdiWrenchClock } from '@mdi/js';
-import { api, errorMessage, type Problem, type ProblemStatus } from '../api';
+import { api, ApiError, errorMessage, type Problem, type ProblemStatus } from '../api';
 import { LIVE_FALLBACK_MS } from '../liveEvents';
 import { ConfigChangeList } from '../components/ConfigChanges';
 import { DetailPanel } from '../components/DetailPanel';
-import { TAB_OF_AREA, formatDateTime } from '../components/device/deviceInsights';
+import { formatDateTime, issueLink } from '../components/device/deviceInsights';
 import { useIsAdmin, useTick } from '../components/device/shared';
 import { MdiIcon } from '../components/MdiIcon';
 import { PageHeader } from '../components/PageHeader';
@@ -15,7 +15,7 @@ import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector
 import { Button, Card, EmptyState, LoadError, Notice, SegmentedControl, SkeletonTable, StatusBadge } from '../components/ui';
 import { useModules } from '../hooks/useModules';
 import { useToast } from '../hooks/useToast';
-import { useDetailSelection, useUrlNumberState, useUrlState } from '../hooks/useUrlState';
+import { useDetailSelection, useSetUrlState, useUrlNumberState, useUrlState } from '../hooks/useUrlState';
 import { formatDurationBetween } from '../utils';
 import styles from './ProblemsPage.module.css';
 
@@ -37,7 +37,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Where to look at what the problem is about. */
 function subjectLink(i: Problem): { to: string; label: string } | null {
-  if (i.deviceId) return { to: `/devices/${i.deviceId}${i.area ? `?tab=${TAB_OF_AREA[i.area]}` : ''}`, label: `Open ${i.deviceName ?? 'device'}` };
+  if (i.deviceId) return { to: i.tab ? issueLink(i.deviceId, i.tab, i.itemParam) : `/devices/${i.deviceId}`, label: `Open ${i.deviceName ?? 'device'}` };
   if (i.type === 'watchdog') return { to: '/watchdog', label: 'Open Watchdog' };
   return { to: '/', label: 'Show latency' };
 }
@@ -59,6 +59,7 @@ export function ProblemsPage() {
   const status = statusParam ?? 'open';
   const [selectedId] = useUrlNumberState('problem');
   const detail = useDetailSelection();
+  const alertLink = useAlertLink();
   const [expanded, setExpanded] = useState(false);
   const now = useTick(30_000);
 
@@ -78,6 +79,18 @@ export function ProblemsPage() {
 
       <SegmentedControl aria-label="Status" options={STATUSES} value={status} onChange={setStatus} />
       <SecurityNotice />
+      {alertLink.pending && <Notice>Opening the problem from this alert…</Notice>}
+      {alertLink.error && (
+        <Notice
+          tone="warning"
+          title="The problem from this alert can't be shown"
+          actions={<Button size="small" variant="secondary" onClick={alertLink.dismiss}>Dismiss</Button>}
+        >
+          {alertLink.error instanceof ApiError && alertLink.error.status === 404
+            ? 'It isn\'t recorded yet, or it was deleted. Problems are recorded a few seconds after their alert and kept as long as Device Events in Settings.'
+            : errorMessage(alertLink.error)}
+        </Notice>
+      )}
 
       <div className={`${styles.split} ${selectedId !== null ? (expanded ? styles.splitExpanded : styles.splitOpen) : ''}`}>
         <Card>
@@ -97,7 +110,7 @@ export function ProblemsPage() {
                     problem={i}
                     now={now}
                     selected={i.id === selectedId}
-                    onOpen={id => detail.open({ problem: String(id) })}
+                    onOpen={id => detail.open({ problem: String(id), key: null, at: null })}
                   />
                 </li>
               ))}
@@ -113,13 +126,35 @@ export function ProblemsPage() {
             now={now}
             expanded={expanded}
             onToggleExpand={() => setExpanded(e => !e)}
-            onOpen={id => detail.open({ problem: String(id) })}
+            onOpen={id => detail.open({ problem: String(id), key: null, at: null })}
             onClose={() => detail.close({ problem: null })}
           />
         )}
       </div>
     </div>
   );
+}
+
+/**
+ * Alert messages link here with the problem's key and the alert's time, because an alert can go out before its
+ * problem is recorded. Opens the problem once it is found, listing resolved ones too when it is resolved. The
+ * lookup is refreshed with the other problem queries, so a problem recorded after the link was opened still opens.
+ */
+function useAlertLink(): { pending: boolean; error: Error | null; dismiss: () => void } {
+  const [key] = useUrlState('key');
+  const [at] = useUrlState('at');
+  const setUrlState = useSetUrlState();
+  const { data, error, isPending } = useQuery({
+    queryKey: ['problems', 'lookup', key, at],
+    queryFn: () => api.findProblem(key!, at),
+    enabled: key !== null,
+    retry: (count, e) => !(e instanceof ApiError && e.status === 404) && count < 2,
+  });
+  useEffect(() => {
+    if (data) setUrlState({ problem: String(data.id), key: null, at: null, ...(data.resolved && { status: 'all' }) });
+  }, [data, setUrlState]);
+  const dismiss = useCallback(() => setUrlState({ key: null, at: null }), [setUrlState]);
+  return { pending: key !== null && isPending, error: key === null ? null : error, dismiss };
 }
 
 /** Security findings have their own page; this only says whether any are waiting there. */

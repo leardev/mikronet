@@ -195,3 +195,16 @@ test.describe('map country detail', () => {
     await expectNoHorizontalOverflow(page);
   });
 });
+
+test.describe('problem from an alert link', () => {
+  test('opens as a full-screen sheet', async ({ page }) => {
+    await navigateTo(page, '/problems');
+    const id = await deviceId(page, 'Office Switch');
+    // As alert messages link: the problem's key and the alert's Unix time
+    await navigateTo(page, `/problems?key=${encodeURIComponent(`device:${id}`)}&at=${Math.floor(Date.now() / 1000)}`);
+    // The first comparison runs 15 s after the backend starts
+    await expect(sheet(page)).toContainText('Office Switch cannot be read', { timeout: 30_000 });
+    await expectFitsViewport(page, sheet(page), 'Sheet');
+    await expect(page).toHaveURL(/\/problems\?problem=\d+$/);
+  });
+});

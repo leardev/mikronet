@@ -1,4 +1,4 @@
-import { expect, expectNoHorizontalOverflow, navigateTo, openDevice, openSettingsTab, selectTab, test, unique } from './fixtures';
+import { deviceId, expect, expectNoHorizontalOverflow, navigateTo, openDevice, openSettingsTab, selectTab, test, unique } from './fixtures';
 
 test('lists open problems and opens their details', async ({ page }) => {
   await navigateTo(page, '/problems');
@@ -41,6 +41,40 @@ test('points to Security when findings are waiting there', async ({ page }) => {
   const notice = page.getByRole('alert').filter({ hasText: '2 open security incidents not acknowledged' });
   await notice.getByRole('link', { name: 'Open Security' }).click();
   await expect(page).toHaveURL(/\/security$/);
+});
+
+test('an alert message link opens the problem it is about', async ({ page }) => {
+  await navigateTo(page, '/problems');
+  // The first comparison runs 15 s after the backend starts
+  await expect(page.getByRole('list', { name: 'Problems' }).getByRole('button', { name: /Office Switch cannot be read/ })).toBeVisible({ timeout: 30_000 });
+  const id = await deviceId(page, 'Office Switch');
+
+  // As alert messages link: the problem's key and the alert's Unix time
+  await navigateTo(page, `/problems?key=${encodeURIComponent(`device:${id}`)}&at=${Math.floor(Date.now() / 1000)}`);
+  await expect(page).toHaveURL(/\/problems\?problem=\d+$/);
+  await expect(page.getByTestId('detail-panel')).toContainText('Office Switch cannot be read');
+});
+
+test('an alert link to a resolved problem lists resolved problems too', async ({ page }) => {
+  await navigateTo(page, '/problems');
+  const unreadable = page.getByRole('list', { name: 'Problems' }).getByRole('button', { name: /Office Switch cannot be read/ });
+  await unreadable.click({ timeout: 30_000 });
+  const id = new URL(page.url()).searchParams.get('problem');
+  // The seeded problems stay open: the lookup answers as for one that ended since the alert
+  await page.route('**/api/v1/incidents/lookup*', route => route.fulfill({ json: { id: Number(id), resolved: true } }));
+  await navigateTo(page, '/problems?key=device%3Aany&at=1');
+  await expect(page).toHaveURL(new RegExp(`/problems\\?(?=.*problem=${id})(?=.*status=all)`));
+  await expect(page.getByRole('radio', { name: 'All' })).toBeChecked();
+  await expect(page.getByTestId('detail-panel')).toContainText('Office Switch cannot be read');
+});
+
+test('an alert link to a problem that is gone says so', async ({ page }) => {
+  await navigateTo(page, '/problems?key=device%3A00000000-0000-4000-8000-000000000000');
+  const notice = page.getByRole('status').filter({ hasText: "The problem from this alert can't be shown" });
+  await expect(notice).toContainText("It isn't recorded yet, or it was deleted.");
+  await notice.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(notice).toBeHidden();
+  await expect(page).toHaveURL(/\/problems$/);
 });
 
 test('the old Incidents address leads to Problems', async ({ page }) => {

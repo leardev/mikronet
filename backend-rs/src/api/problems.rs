@@ -24,6 +24,7 @@ pub fn routes() -> Router<AppCtx> {
     Router::new()
         .route("/api/v1/incidents", get(list))
         .route("/api/v1/incidents/summary", get(summary))
+        .route("/api/v1/incidents/lookup", get(lookup))
         .route("/api/v1/incidents/{id}", get(detail))
         .route("/api/v1/incidents/{id}/acknowledge", post(acknowledge).delete(unacknowledge))
 }
@@ -31,6 +32,8 @@ pub fn routes() -> Router<AppCtx> {
 const MAX_ITEMS: i64 = 500;
 /// Configuration changes this long before a problem are shown with it.
 const CHANGES_BEFORE_MINUTES: i64 = 60;
+/// A problem recorded this long after an alert's time can still be the one it is about.
+const LOOKUP_SLACK_MINUTES: i64 = 5;
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -56,11 +59,29 @@ struct ProblemDto {
     acknowledged_by: Option<String>,
     /// Clients last seen behind this device that disconnected during the outage (device-down only).
     affected_clients: i64,
+    #[serde(skip)]
+    key: String,
+    /// The device page tab and the parameter that selects the item there, e.g. "vpn" and "peer=wg1" (device issues only).
+    #[sqlx(skip)]
+    tab: Option<&'static str>,
+    #[sqlx(skip)]
+    item_param: Option<String>,
     #[sqlx(skip)]
     children: Vec<ProblemDto>,
 }
 
-const OPERATIONS: &str = r#"SELECT i."Id", i."Type", i."Area", i."Severity", i."Title", i."Detail", i."DeviceId",
+impl ProblemDto {
+    fn with_item_link(mut self) -> Self {
+        // Device issue keys are "<device id>:<area>:<item>"
+        if let (Some(area), Some(item)) = (self.area.as_deref(), self.key.splitn(3, ':').nth(2)) {
+            let (tab, item_param) = crate::services::insights::tab_for(area, item);
+            (self.tab, self.item_param) = (Some(tab), item_param);
+        }
+        self
+    }
+}
+
+const OPERATIONS: &str = r#"SELECT i."Id", i."Key", i."Type", i."Area", i."Severity", i."Title", i."Detail", i."DeviceId",
     d."Name" AS "DeviceName", i."ParentId", i."StartedAt", i."ResolvedAt", i."Occurrences", i."InMaintenance", i."AcknowledgedAt", i."AcknowledgedBy",
     CASE WHEN i."Type" = 'device-down' THEN (
         SELECT COUNT(DISTINCT c."Id") FROM "BridgeHostEntries" b
@@ -94,6 +115,7 @@ async fn list(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<ListQuery>) -> ApiR
         .await?;
     let truncated = rows.len() as i64 > MAX_ITEMS;
     rows.truncate(MAX_ITEMS as usize);
+    let rows = rows.into_iter().map(ProblemDto::with_item_link).collect();
     ok(json!({ "items": group(rows), "truncated": truncated }))
 }
 
@@ -129,12 +151,39 @@ async fn load(ctx: &AppCtx, id: i64) -> ApiResult<ProblemDto> {
         .bind(id)
         .fetch_optional(&ctx.db)
         .await?
+        .map(ProblemDto::with_item_link)
         .ok_or(ApiError::NotFound)
+}
+
+#[derive(Deserialize)]
+struct LookupQuery {
+    key: String,
+    /// Unix time of the alert; without it, the newest problem with the key is returned
+    at: Option<i64>,
+}
+
+/// The problem an alert is about: the newest with the alert's key that started by the alert's time. An alert can
+/// be sent a little before its problem is recorded, hence the slack.
+async fn lookup(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<LookupQuery>) -> ApiResult<Response> {
+    // Out of range (for chrono or for PostgreSQL, which stops at 4713 BC) is the same as no time
+    let before = q.at.filter(|t| *t >= 0).and_then(|t| chrono::DateTime::from_timestamp(t, 0)?.checked_add_signed(Duration::minutes(LOOKUP_SLACK_MINUTES)));
+    let (id, resolved): (i64, bool) = sqlx::query_as(
+        r#"SELECT "Id", "ResolvedAt" IS NOT NULL FROM "Incidents" WHERE "Key" = $1 AND ($2::timestamptz IS NULL OR "StartedAt" <= $2)
+           ORDER BY "StartedAt" DESC LIMIT 1"#,
+    )
+    .bind(&q.key)
+    .bind(before)
+    .fetch_optional(&ctx.db)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    ok(json!({ "id": id, "resolved": resolved }))
 }
 
 async fn detail(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i64>) -> ApiResult<Response> {
     let mut problem = load(&ctx, id).await?;
-    problem.children = sqlx::query_as(sqlx::AssertSqlSafe(format!(r#"{OPERATIONS} WHERE i."ParentId" = $1 ORDER BY i."StartedAt""#))).bind(id).fetch_all(&ctx.db).await?;
+    let children: Vec<ProblemDto> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(r#"{OPERATIONS} WHERE i."ParentId" = $1 ORDER BY i."StartedAt""#))).bind(id).fetch_all(&ctx.db).await?;
+    problem.children = children.into_iter().map(ProblemDto::with_item_link).collect();
     let cause = match problem.parent_id {
         Some(p) => Some(load(&ctx, p).await?),
         None => None,

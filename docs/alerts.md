@@ -55,9 +55,13 @@ MikroNet sends a `POST` with a JSON body to the **Webhook URL**:
   "message": "Core Router stopped responding",
   "details": "Optional extra lines",
   "source": "MikroNet",
+  "url": "https://mikronet.example.com/problems?key=device%3A…&at=1765445400",
   "timestamp": "2026-12-11T09:30:00Z"
 }
 ```
+
+`url` links to the alert's details (see **MikroNet address for message links** below); it is `null` when no
+address is set.
 
 Any 2xx response counts as delivered. The `text` field means services that read only `text`
 (Slack and Mattermost incoming webhooks, for example) work without adaptation. Put a secret into the
@@ -99,8 +103,12 @@ Each service gets a priority from the alert's severity:
 | Recovered | Device online, a problem that is gone | 2 (low) | 2 | -1 (quiet) |
 
 **MikroNet address for message links**: enter the address you open MikroNet at (for example
-`https://mikronet.example.com`) under **MikroNet address**. ntfy, Gotify and Pushover messages then link to its
-Problems page.
+`https://mikronet.example.com`) under **MikroNet address**. Messages on every channel then link to the alert's
+details there: an IDS alert to its incident on the Security page (with the peer, the client and the flows), a
+problem such as a device or VPN peer that is down to that problem on the Problems page, a new client or unusual
+upload to the client, and high CPU or memory or a changed TLS certificate to the device. Email adds a
+**Details** line, Telegram a link, the webhook the `url` field, and ntfy, Gotify and Pushover open the link when
+the notification is tapped. Without an address, messages are sent without a link.
 
 The server addresses must start with `http://` or `https://`. Use `http://` only on a trusted network:
 messages and the token or password travel unencrypted. MikroNet doesn't follow redirects to these
