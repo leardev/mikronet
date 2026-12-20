@@ -1383,6 +1383,97 @@
         }
       }
     },
+    "/api/v1/presence": {
+      "get": {
+        "tags": [
+          "Presence"
+        ],
+        "summary": "Who's home: clients marked for presence, grouped by person, with their time at home",
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "description": "Range: 1 to 168 hours (default 24)",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceDto"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceDto"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/presence/settings": {
+      "put": {
+        "tags": [
+          "Presence"
+        ],
+        "summary": "Minutes a device may be unseen before it counts as away (admin)",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresenceSettingsDto"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresenceSettingsDto"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresenceSettingsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceSettingsDto"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceSettingsDto"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceSettingsDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/connections/active": {
       "get": {
         "tags": [
@@ -8657,7 +8748,10 @@
           "rxBytes",
           "uptimeSeconds",
           "firstSeenAt",
-          "lastSeenAt"
+          "lastSeenAt",
+          "iconSource",
+          "trackPresence",
+          "person"
         ],
         "type": "object",
         "properties": {
@@ -8698,6 +8792,15 @@
           },
           "icon": {
             "type": "string"
+          },
+          "iconSource": {
+            "enum": [
+              "manual",
+              "auto",
+              "none"
+            ],
+            "type": "string",
+            "description": "manual: picked by an admin; auto: guessed by data/device-types.json; none: nothing known"
           },
           "macVendor": {
             "type": [
@@ -8822,6 +8925,15 @@
           "lastSeenAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "trackPresence": {
+            "type": "boolean"
+          },
+          "person": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -9035,7 +9147,22 @@
             "type": [
               "null",
               "string"
+            ],
+            "description": "A device type from /api/v1/clients/icons; \"unknown\" returns to the automatic guess"
+          },
+          "trackPresence": {
+            "type": [
+              "null",
+              "boolean"
             ]
+          },
+          "person": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Who the device belongs to on the Who's home view; empty clears it",
+            "maxLength": 100
           }
         }
       },
@@ -14326,6 +14453,149 @@
             "description": "Letters and digits; empty removes the saved token"
           }
         }
+      },
+      "PresenceIntervalDto": {
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PresenceDeviceDto": {
+        "required": [
+          "clientId",
+          "name",
+          "icon",
+          "home",
+          "lastSeenAt",
+          "isRandomizedMac",
+          "intervals"
+        ],
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "home": {
+            "type": "boolean"
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "isRandomizedMac": {
+            "type": "boolean"
+          },
+          "intervals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PresenceIntervalDto"
+            }
+          }
+        }
+      },
+      "PresencePersonDto": {
+        "required": [
+          "key",
+          "name",
+          "home",
+          "since",
+          "intervals",
+          "devices"
+        ],
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Unique per group: \"person:<name>\" or \"client:<id>\" for a device without a person"
+          },
+          "name": {
+            "type": "string"
+          },
+          "home": {
+            "type": "boolean"
+          },
+          "since": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time",
+            "description": "When home: when the current stay began (no earlier than the range). When away: when a device was last seen."
+          },
+          "intervals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PresenceIntervalDto"
+            }
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PresenceDeviceDto"
+            }
+          }
+        }
+      },
+      "PresenceDto": {
+        "required": [
+          "awayAfterMinutes",
+          "from",
+          "to",
+          "people"
+        ],
+        "type": "object",
+        "properties": {
+          "awayAfterMinutes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PresencePersonDto"
+            }
+          }
+        }
+      },
+      "PresenceSettingsDto": {
+        "required": [
+          "awayAfterMinutes"
+        ],
+        "type": "object",
+        "properties": {
+          "awayAfterMinutes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 240
+          }
+        }
       }
     }
   },
@@ -14341,6 +14611,9 @@
     },
     {
       "name": "Clients"
+    },
+    {
+      "name": "Presence"
     },
     {
       "name": "Connections"

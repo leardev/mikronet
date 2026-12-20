@@ -1198,8 +1198,57 @@
   color: var(--color-primary);
 }
 
+/* "Automatic" device type: the server's guess */
+.autoTypeOption {
+  align-self: flex-start;
+  height: 32px;
+  padding: 0 12px;
+  background: var(--bg-base);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.autoTypeOption:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.presenceToggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.editHint {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
 /* ── Mobile ── */
 @media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  /* Touch target: the whole Who's home row toggles */
+  .presenceToggle {
+    min-height: 44px;
+  }
+
+  /* Touch targets in the device type picker */
+  .autoTypeOption {
+    height: 44px;
+  }
+
+  .iconOption {
+    width: 44px;
+    height: 44px;
+  }
+
   .page {
     gap: 16px;
   }

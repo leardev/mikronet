@@ -15,6 +15,7 @@ pub mod audit;
 pub mod auth;
 pub mod backup;
 pub mod clients;
+pub mod presence;
 pub mod config_changes;
 pub mod problems;
 pub mod events;
@@ -128,6 +129,7 @@ pub fn router(ctx: AppCtx) -> axum::Router<AppCtx> {
         .merge(devices::routes())
         .merge(insights::routes())
         .merge(clients::routes())
+        .merge(presence::routes())
         .merge(config_changes::routes())
         .merge(problems::routes())
         .merge(events::routes())

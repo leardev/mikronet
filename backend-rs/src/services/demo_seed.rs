@@ -268,19 +268,19 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
 
     // ── Clients ──
     #[rustfmt::skip]
-    let defs: [(&str, &str, &str, &str, bool, &str, Option<&str>, Option<i32>); 12] = [
-        ("Gaming PC", "DE:AD:BE:EF:00:01", "192.168.1.100", "desktop", true, "Intel Corporate", None, None),
-        ("iPhone 15 Pro", "DE:AD:BE:EF:00:02", "192.168.1.101", "phone", false, "Apple, Inc.", Some("wifi6"), Some(36)),
-        ("MacBook Pro", "DE:AD:BE:EF:00:03", "192.168.1.102", "laptop", false, "Apple, Inc.", Some("wifi6e"), Some(149)),
-        ("Samsung TV", "DE:AD:BE:EF:00:04", "192.168.1.103", "tv", true, "Samsung Electronics", None, None),
-        ("iPad Air", "DE:AD:BE:EF:00:05", "192.168.1.104", "tablet", false, "Apple, Inc.", Some("wifi6"), Some(6)),
-        ("Work Laptop", "DE:AD:BE:EF:00:06", "192.168.1.105", "laptop", true, "Dell Inc.", None, None),
-        ("Ring Doorbell", "DE:AD:BE:EF:00:07", "192.168.1.106", "camera", false, "Amazon Technologies", Some("wifi4"), Some(1)),
-        ("Sonos Speaker", "DE:AD:BE:EF:00:08", "192.168.1.107", "speaker", false, "Sonos, Inc.", Some("wifi5"), Some(44)),
-        ("HP Printer", "DE:AD:BE:EF:00:09", "192.168.1.108", "printer", true, "HP Inc.", None, None),
-        ("PS5", "DE:AD:BE:EF:00:0A", "192.168.1.109", "console", true, "Sony Interactive Entertainment", None, None),
-        ("NAS Server", "DE:AD:BE:EF:00:0B", "192.168.1.110", "server", true, "Synology Incorporated", None, None),
-        ("Pixel 8", "DE:AD:BE:EF:00:0C", "192.168.1.111", "phone", false, "Google, Inc.", Some("wifi6e"), Some(6)),
+    let defs: [(&str, &str, &str, bool, &str, Option<&str>, Option<i32>); 12] = [
+        ("Gaming PC", "DE:AD:BE:EF:00:01", "192.168.1.100", true, "Intel Corporate", None, None),
+        ("iPhone 15 Pro", "DE:AD:BE:EF:00:02", "192.168.1.101", false, "Apple, Inc.", Some("wifi6"), Some(36)),
+        ("MacBook Pro", "DE:AD:BE:EF:00:03", "192.168.1.102", false, "Apple, Inc.", Some("wifi6e"), Some(149)),
+        ("Samsung TV", "DE:AD:BE:EF:00:04", "192.168.1.103", true, "Samsung Electronics", None, None),
+        ("iPad Air", "DE:AD:BE:EF:00:05", "192.168.1.104", false, "Apple, Inc.", Some("wifi6"), Some(6)),
+        ("Work Laptop", "DE:AD:BE:EF:00:06", "192.168.1.105", true, "Dell Inc.", None, None),
+        ("Ring Doorbell", "DE:AD:BE:EF:00:07", "192.168.1.106", false, "Amazon Technologies", Some("wifi4"), Some(1)),
+        ("Sonos Speaker", "DE:AD:BE:EF:00:08", "192.168.1.107", false, "Sonos, Inc.", Some("wifi5"), Some(44)),
+        ("HP Printer", "DE:AD:BE:EF:00:09", "192.168.1.108", true, "HP Inc.", None, None),
+        ("PS5", "DE:AD:BE:EF:00:0A", "192.168.1.109", true, "Sony Interactive Entertainment", None, None),
+        ("NAS Server", "DE:AD:BE:EF:00:0B", "192.168.1.110", true, "Synology Incorporated", None, None),
+        ("Pixel 8", "DE:AD:BE:EF:00:0C", "192.168.1.111", false, "Google, Inc.", Some("wifi6e"), Some(6)),
     ];
     struct C {
         id: i64,
@@ -293,7 +293,7 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
         channel: Option<i32>,
     }
     let mut clients: Vec<C> = vec![];
-    for (name, mac, ip, icon, wired, vendor, wifi, channel) in defs {
+    for (name, mac, ip, wired, vendor, wifi, channel) in defs {
         let ipv6 = wired.then(|| format!("fd00::1:{}", ip.rsplit('.').next().unwrap_or("")));
         let hostname = name.to_lowercase().replace(' ', "-");
         let iface = if wired { "ether2" } else { "wlan1" };
@@ -320,7 +320,8 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
         .bind(&ipv6)
         .bind(&hostname)
         .bind(name)
-        .bind(icon)
+        // Automatic: the demo shows the types data/device-types.json gives
+        .bind(crate::services::device_types::AUTOMATIC)
         .bind(vendor)
         .bind(iface)
         .bind(wired)
@@ -338,6 +339,15 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
         .fetch_one(&mut *tx)
         .await?;
         clients.push(C { id, mac, ip, ipv6, hostname, iface, wired, channel });
+    }
+
+    // ── Who's home: two devices opted in (Pixel 8 stays off, the e2e tests turn it on themselves) ──
+    for (mac, person) in [("DE:AD:BE:EF:00:02", "Alex"), ("DE:AD:BE:EF:00:05", "Sam")] {
+        sqlx::query(r#"UPDATE "Clients" SET "TrackPresence" = true, "Person" = $2 WHERE "MacAddress" = $1"#)
+            .bind(mac)
+            .bind(person)
+            .execute(&mut *tx)
+            .await?;
     }
 
     // ── ARP entries (wired clients on their physical switch) ──

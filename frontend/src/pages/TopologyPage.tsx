@@ -86,7 +86,7 @@ function portVlansText(meta: LinkMeta | undefined, names: Map<number, string>): 
 
 function deviceIcon(n: TopologyNodeDto, clients: ClientDirectory) {
   if (n.deviceType === 'Client') {
-    return getIconPath(clientIconFor({ ip: n.host, hostname: n.name, vendor: n.macVendor, icon: n.icon }, clients));
+    return getIconPath(clientIconFor({ ip: n.host, hostname: n.name, icon: n.icon }, clients));
   }
   return deviceTypeIconPath(n.deviceType);
 }

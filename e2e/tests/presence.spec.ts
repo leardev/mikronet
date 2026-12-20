@@ -1,0 +1,121 @@
+import { test, expect, navigateTo, tableRows, type Page } from './fixtures';
+
+// The presence view and the client edits are answered in the browser, so the shared e2e database
+// (and other specs' counts) stay as they are.
+
+const now = Date.now();
+const iso = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+
+const PRESENCE = {
+  awayAfterMinutes: 10,
+  from: iso(24 * 60),
+  to: iso(0),
+  people: [
+    {
+      key: 'person:alex', name: 'Alex', home: true, since: iso(120),
+      intervals: [{ from: iso(600), to: iso(300) }, { from: iso(120), to: iso(0) }],
+      devices: [
+        { clientId: 2, name: 'iPhone 15 Pro', icon: 'phone', home: true, lastSeenAt: iso(0), isRandomizedMac: false, intervals: [{ from: iso(120), to: iso(0) }] },
+        { clientId: 3, name: "Alex's Watch", icon: 'watch', home: false, lastSeenAt: iso(300), isRandomizedMac: false, intervals: [{ from: iso(600), to: iso(300) }] },
+      ],
+    },
+    {
+      key: 'person:bea', name: 'Bea', home: false, since: iso(90),
+      intervals: [{ from: iso(400), to: iso(90) }],
+      devices: [{ clientId: 4, name: 'Pixel 8', icon: 'phone', home: false, lastSeenAt: iso(90), isRandomizedMac: false, intervals: [{ from: iso(400), to: iso(90) }] }],
+    },
+  ],
+};
+
+async function stubPresence(page: Page, body: unknown = PRESENCE) {
+  const settings: unknown[] = [];
+  await page.route('**/api/v1/presence?**', route => route.fulfill({ json: body }));
+  await page.route('**/api/v1/presence/settings', route => {
+    settings.push(route.request().postDataJSON());
+    return route.fulfill({ json: route.request().postDataJSON() });
+  });
+  return settings;
+}
+
+test("who's home lists people at home first, with their devices and a timeline", async ({ page }) => {
+  await stubPresence(page);
+  await navigateTo(page, '/presence');
+  await expect(page.getByRole('heading', { name: "Who's home" })).toBeVisible();
+  const people = page.locator('main ul').first().locator(':scope > li');
+  await expect(people).toHaveCount(2);
+  await expect(people.nth(0)).toContainText('Alex');
+  await expect(people.nth(0)).toContainText(/Home since/);
+  await expect(people.nth(1)).toContainText(/Away since/);
+  // Device icons name their type for screen readers; devices link to the client
+  await expect(people.nth(0).getByRole('img', { name: 'Watch' })).toBeVisible();
+  await expect(people.nth(0).getByRole('link', { name: /iPhone 15 Pro/ })).toHaveAttribute('href', '/clients?client=2');
+  // The timeline describes each person's time at home in words
+  await expect(page.getByRole('img', { name: /^Alex: At home .* to now$/ })).toBeVisible();
+  await expect(page.getByRole('img', { name: /^Bea: At home / })).toBeVisible();
+});
+
+test('two devices with the same name and no person are listed separately', async ({ page }) => {
+  const lone = (clientId: number, home: boolean) => ({
+    key: `client:${clientId}`, name: 'iPhone', home, since: iso(home ? 30 : 200), intervals: [{ from: iso(300), to: iso(home ? 0 : 200) }],
+    devices: [{ clientId, name: 'iPhone', icon: 'phone', home, lastSeenAt: iso(home ? 0 : 200), isRandomizedMac: false, intervals: [] }],
+  });
+  await stubPresence(page, { ...PRESENCE, people: [lone(5, true), lone(6, false)] });
+  await navigateTo(page, '/presence');
+  const people = page.locator('main ul').first().locator(':scope > li');
+  await expect(people).toHaveCount(2);
+  await expect(people.nth(0).getByRole('link', { name: /iPhone/ })).toHaveAttribute('href', '/clients?client=5');
+  await expect(people.nth(1).getByRole('link', { name: /iPhone/ })).toHaveAttribute('href', '/clients?client=6');
+  await expect(page.getByRole('img', { name: /^iPhone: At home/ })).toHaveCount(2);
+});
+
+test('the range is kept in the URL and admins set the away grace period', async ({ page }) => {
+  const settings = await stubPresence(page);
+  await navigateTo(page, '/presence');
+  await page.getByRole('radio', { name: '7 days' }).click();
+  await expect(page).toHaveURL(/range=7d/);
+  await expect(page.getByText('Last 7 days')).toBeVisible();
+  await page.getByRole('combobox', { name: 'Count a device as away after' }).selectOption('30');
+  await expect.poll(() => settings).toEqual([{ awayAfterMinutes: 30 }]);
+});
+
+test('with nobody chosen, admins learn how to add a device', async ({ page }) => {
+  await stubPresence(page, { ...PRESENCE, people: [] });
+  await navigateTo(page, '/presence');
+  await expect(page.getByText("No devices on Who's home yet")).toBeVisible();
+  await expect(page.getByText(/turn on .Show this device on Who's home./)).toBeVisible();
+});
+
+test("viewers see who's home but can't change who is on it", async ({ page, loginAsViewer }) => {
+  await loginAsViewer();
+  await stubPresence(page, { ...PRESENCE, people: [] });
+  await navigateTo(page, '/presence');
+  await expect(page.getByText('An administrator chooses the devices shown here.')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Count a device as away after' })).toHaveCount(0);
+});
+
+test('client icons name their type and the editor offers the automatic type and presence', async ({ page }) => {
+  const puts: Record<string, unknown>[] = [];
+  await page.route(/\/api\/v1\/clients\/\d+$/, route => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    puts.push(route.request().postDataJSON());
+    return route.fulfill({ status: 500, json: { error: 'not saved in this test' } });
+  });
+  await navigateTo(page, '/clients');
+  const iphone = tableRows(page).filter({ hasText: 'iPhone 15 Pro' });
+  await expect(iphone.getByRole('img', { name: 'Phone' })).toBeVisible();
+  await iphone.getByRole('button', { name: 'iPhone 15 Pro' }).click();
+
+  // The demo's types come from the rules, so "Automatic" (with the guess) is chosen, not "Phone" itself
+  const types = page.getByRole('group', { name: 'Device type' });
+  await expect(types.getByRole('button', { name: 'Automatic: Phone' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(types.getByRole('button', { name: 'Phone', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await types.getByRole('button', { name: 'Tablet' }).click();
+  // The demo iPhone is on Who's home already, as Alex's
+  await expect(page.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByText(/owner.s consent/)).toBeVisible();
+  const person = page.getByRole('textbox', { name: 'Person' });
+  await expect(person).toHaveValue('Alex');
+  await person.fill('Alex M');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => puts.at(-1)).toMatchObject({ icon: 'tablet', trackPresence: true, person: 'Alex M' });
+});

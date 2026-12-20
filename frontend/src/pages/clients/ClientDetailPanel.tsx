@@ -1,9 +1,9 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, keepPreviousData } from '@tanstack/react-query';
 import { api, errorMessage, type ClientDto, type ClientUpdateDto } from '../../api';
-import { Button, SourceBadge, Skeleton, Tabs, LiveNumber, LoadError } from '../../components/ui';
+import { Button, SourceBadge, Skeleton, Tabs, LiveNumber, LoadError, Toggle } from '../../components/ui';
 import { PortProtocolBadge } from '../../components/PortProtocolBadge';
-import { DeviceIcon, ALL_ICONS, effectiveIcon } from '../../components/DeviceIcon';
+import { DeviceIcon, ALL_ICONS, deviceTypeLabel } from '../../components/DeviceIcon';
 import { ClientIcon } from '../../components/ClientIcon';
 import { formatBytes, formatBitsPerSec, formatDurationBetween, formatRelative, formatUptime, formatShare, formatWindow } from '../../utils';
 import { MdiIcon } from '../../components/MdiIcon';
@@ -99,7 +99,10 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
   const macTailValue = macTail(client.macAddress);
   const isAdmin = useAuth().role === 'admin';
   const [editName, setEditName] = useState(client.displayName ?? '');
-  const [editIcon, setEditIcon] = useState(effectiveIcon(client));
+  // "unknown" is the automatic guess; only an admin's own pick is preselected
+  const [editIcon, setEditIcon] = useState(client.iconSource === 'manual' ? client.icon : 'unknown');
+  const [editPresence, setEditPresence] = useState(client.trackPresence);
+  const [editPerson, setEditPerson] = useState(client.person ?? '');
   const [activeTab, setActiveTab] = useUrlState<DetailTab>('tab', 'overview');
 
   const toast = useToast();
@@ -368,16 +371,25 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
                 placeholder={client.hostname ?? client.macAddress}
               />
             </div>
-            <div className={styles.editField}>
-              <label className={styles.editLabel}>Icon</label>
+            <div className={styles.editField} role="group" aria-labelledby="client-type-label">
+              <span id="client-type-label" className={styles.editLabel}>Device type</span>
+              <button
+                type="button"
+                className={`${styles.autoTypeOption} ${editIcon === 'unknown' ? styles.iconSelected : ''}`}
+                onClick={() => setEditIcon('unknown')}
+                aria-pressed={editIcon === 'unknown'}
+              >
+                {client.iconSource === 'manual' ? 'Automatic' : `Automatic: ${deviceTypeLabel(client.icon)}`}
+              </button>
               <div className={styles.iconGrid}>
-                {ALL_ICONS.map((ic) => (
+                {ALL_ICONS.filter(ic => ic !== 'unknown').map((ic) => (
                   <button
                     key={ic}
                     type="button"
                     className={`${styles.iconOption} ${editIcon === ic ? styles.iconSelected : ''}`}
                     onClick={() => setEditIcon(ic)}
-                    title={ic}
+                    title={deviceTypeLabel(ic)}
+                    aria-label={deviceTypeLabel(ic)}
                     aria-pressed={editIcon === ic}
                   >
                     <DeviceIcon icon={ic} size={18} />
@@ -385,8 +397,29 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
                 ))}
               </div>
             </div>
+            <div className={styles.editField}>
+              <span className={styles.editLabel}>Who&apos;s home</span>
+              <label className={styles.presenceToggle}>
+                <Toggle checked={editPresence} onChange={setEditPresence} aria-describedby="client-presence-hint" />
+                Show this device on Who&apos;s home
+              </label>
+              <span id="client-presence-hint" className={styles.editHint}>
+                Shows when it was at home, to everyone who can see clients. Turn it on only with the owner&apos;s consent.
+                {client.isRandomizedMac && ' This device uses a private Wi-Fi address: turn that off for your home network, or it may show up as a new device.'}
+              </span>
+              {editPresence && (
+                <input
+                  className={styles.editInput}
+                  aria-label="Person"
+                  maxLength={100}
+                  value={editPerson}
+                  onChange={(e) => setEditPerson(e.target.value)}
+                  placeholder="Person, e.g. Alex (optional)"
+                />
+              )}
+            </div>
             <Button
-              onClick={() => updateMut.mutate({ displayName: editName.trim(), icon: editIcon })}
+              onClick={() => updateMut.mutate({ displayName: editName.trim(), icon: editIcon, trackPresence: editPresence, person: editPresence ? editPerson.trim() : '' })}
               disabled={updateMut.isPending}
             >
               {updateMut.isPending ? 'Saving...' : 'Save'}

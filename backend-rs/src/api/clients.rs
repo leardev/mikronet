@@ -12,12 +12,16 @@ use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, ok};
 use crate::models::{Client, ClientSession, Ts};
 use crate::services::client_directory::is_placeholder_mac;
+use crate::services::device_types;
 use crate::state::AppCtx;
 
 pub const AVAILABLE_ICONS: &[&str] = &[
     "laptop", "desktop", "phone", "tablet", "tv", "speaker", "camera", "printer", "console", "server", "router", "switch", "ap", "iot",
-    "thermostat", "doorbell", "light", "plug", "watch", "headphones", "nas", "unknown",
+    "thermostat", "doorbell", "light", "plug", "watch", "headphones", "nas", "vacuum", "unknown",
 ];
+
+/// Longest person name on the "Who's home" view.
+const MAX_PERSON_LEN: usize = 100;
 
 pub fn routes() -> Router<AppCtx> {
     Router::new()
@@ -36,7 +40,10 @@ pub struct ClientDto {
     pub ipv6_address: Option<String>,
     pub hostname: Option<String>,
     pub display_name: Option<String>,
+    /// The type shown: the one an admin picked, else the rules' guess, else "unknown"
     pub icon: String,
+    /// "manual" (an admin picked it), "auto" (data/device-types.json) or "none"
+    pub icon_source: &'static str,
     pub mac_vendor: Option<String>,
     pub dhcp_vendor_class: Option<String>,
     pub is_randomized_mac: bool,
@@ -56,22 +63,42 @@ pub struct ClientDto {
     pub uptime_seconds: Option<i64>,
     pub first_seen_at: Ts,
     pub last_seen_at: Ts,
+    pub track_presence: bool,
+    pub person: Option<String>,
 }
 
 pub fn is_randomized_mac(mac: &str) -> bool {
     crate::services::net::is_randomized_mac(mac) && !is_placeholder_mac(mac)
 }
 
+/// The type to show for a client and where it comes from.
+pub fn effective_icon(c: &Client) -> (String, device_types::Source) {
+    device_types::effective(
+        &c.icon,
+        device_types::Hints {
+            hostname: c.hostname.as_deref(),
+            vendor: c.mac_vendor.as_deref(),
+            dhcp_vendor_class: c.dhcp_vendor_class.as_deref(),
+            mac: Some(&c.mac_address),
+            randomized_mac: is_randomized_mac(&c.mac_address),
+        },
+    )
+}
+
 pub fn to_dto(c: Client) -> ClientDto {
+    let (icon, source) = effective_icon(&c);
     ClientDto {
         is_randomized_mac: is_randomized_mac(&c.mac_address),
+        icon,
+        icon_source: source.as_str(),
+        track_presence: c.track_presence,
+        person: c.person,
         id: c.id,
         mac_address: c.mac_address,
         ip_address: c.ip_address,
         ipv6_address: c.ipv6_address,
         hostname: c.hostname,
         display_name: c.display_name,
-        icon: c.icon,
         mac_vendor: c.mac_vendor,
         dhcp_vendor_class: c.dhcp_vendor_class,
         source: c.source,
@@ -134,10 +161,14 @@ async fn get_by_id(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i64>) -
 #[serde(rename_all = "camelCase")]
 struct ClientUpdateDto {
     display_name: Option<String>,
+    /// A type from AVAILABLE_ICONS; "unknown" returns to the automatic guess
     icon: Option<String>,
+    track_presence: Option<bool>,
+    /// Empty clears it
+    person: Option<String>,
 }
 
-async fn update(State(ctx): State<AppCtx>, _a: Admin, Path(id): Path<i64>, Body(d): Body<ClientUpdateDto>) -> ApiResult<Response> {
+async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<i64>, Body(d): Body<ClientUpdateDto>) -> ApiResult<Response> {
     let Some(mut c) = load(&ctx, id).await? else { return Err(ApiError::NotFound) };
     // Absent leaves the name alone; an empty name clears it, so the hostname shows again
     if let Some(n) = d.display_name {
@@ -152,13 +183,43 @@ async fn update(State(ctx): State<AppCtx>, _a: Admin, Path(id): Path<i64>, Body(
         }
         c.icon = i;
     }
-    sqlx::query(r#"UPDATE "Clients" SET "DisplayName" = $2, "Icon" = $3 WHERE "Id" = $1"#)
+    let presence_before = (c.track_presence, c.person.clone());
+    if let Some(t) = d.track_presence {
+        c.track_presence = t;
+    }
+    if let Some(p) = d.person {
+        let p = p.trim();
+        if p.chars().count() > MAX_PERSON_LEN {
+            return Err(ApiError::bad_request_json(json!({ "error": format!("Use up to {MAX_PERSON_LEN} characters for the person.") })));
+        }
+        if p.chars().any(char::is_control) {
+            return Err(ApiError::bad_request_json(json!({ "error": "Use letters, digits, spaces and punctuation for the person." })));
+        }
+        c.person = (!p.is_empty()).then(|| p.to_string());
+    }
+    // Off means off: the person goes too
+    if !c.track_presence {
+        c.person = None;
+    }
+    sqlx::query(r#"UPDATE "Clients" SET "DisplayName" = $2, "Icon" = $3, "TrackPresence" = $4, "Person" = $5 WHERE "Id" = $1"#)
         .bind(id)
         .bind(&c.display_name)
         .bind(&c.icon)
+        .bind(c.track_presence)
+        .bind(&c.person)
         .execute(&ctx.db)
         .await?;
     ctx.clients.invalidate();
+    // Tracking a person's presence is sensitive: who turned it on or off is audited
+    if presence_before != (c.track_presence, c.person.clone()) {
+        // The person's name stays out of the audit log
+        let detail = match (presence_before.0, c.track_presence) {
+            (false, true) => "Presence tracking on",
+            (true, false) => "Presence tracking off",
+            _ => "Presence person changed",
+        };
+        audit(&ctx, &user, "Update", "Client", Some(c.mac_address.clone()), Some(detail.into())).await?;
+    }
     ok(to_dto(c))
 }
 

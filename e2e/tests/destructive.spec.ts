@@ -112,13 +112,13 @@ test('clients: rename, change the icon, clear the name again', async ({ page }) 
   const original = await nameInput.inputValue();
   const renamed = unique('E2E TV');
   await nameInput.fill(renamed);
-  await page.getByRole('button', { name: 'speaker', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'speaker', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Smart speaker', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Smart speaker', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(row).toContainText(renamed);
   await row.click();
-  await expect(page.getByRole('button', { name: 'speaker', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'tv', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Smart speaker', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'TV or streaming', exact: true }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
 
   // An empty name falls back to the hostname
@@ -128,6 +128,39 @@ test('clients: rename, change the icon, clear the name again', async ({ page }) 
 
   await save(original);
   await expect(row).toContainText(original);
+});
+
+test("clients: a device turned on for Who's home shows up there under its person, and off again", async ({ page }) => {
+  await navigateTo(page, '/clients');
+  const row = tableRows(page).filter({ hasText: '192.168.1.111' });
+  const person = unique('E2E Person');
+  const toggle = page.getByRole('switch');
+  const saveClient = async () => {
+    const put = apiRequest(page, '/api/v1/clients/', 'PUT');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await put;
+    await expect(toggle).toHaveCount(0);
+  };
+
+  await row.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await toggle.click();
+  await page.getByRole('textbox', { name: 'Person' }).fill(person);
+  await saveClient();
+
+  await navigateTo(page, '/presence');
+  const entry = page.locator('main li').filter({ hasText: person }).first();
+  await expect(entry).toBeVisible();
+  await expect(entry.getByRole('link', { name: /Pixel 8/ })).toBeVisible();
+
+  // Turned off again: gone from the page
+  await navigateTo(page, '/clients');
+  await row.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await toggle.click();
+  await saveClient();
+  await navigateTo(page, '/presence');
+  await expect(page.getByText(person)).toHaveCount(0);
 });
 
 test('authentication: the OIDC configuration saves while disabled', async ({ page }) => {

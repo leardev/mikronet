@@ -29,6 +29,7 @@ const pageLoaders = definePages({
   devices: () => import('./pages/DevicesPage').then(m => ({ default: m.DevicesPage })),
   device: () => import('./pages/DevicePage').then(m => ({ default: m.DevicePage })),
   clients: () => import('./pages/ClientsPage').then(m => ({ default: m.ClientsPage })),
+  presence: () => import('./pages/PresencePage').then(m => ({ default: m.PresencePage })),
   traffic: () => import('./pages/TrafficPage').then(m => ({ default: m.TrafficPage })),
   connections: () => import('./pages/ConnectionsPage').then(m => ({ default: m.ConnectionsPage })),
   security: () => import('./pages/SecurityPage').then(m => ({ default: m.SecurityPage })),
@@ -48,6 +49,7 @@ const DashboardPage = lazy(pageLoaders.dashboard);
 const DevicesPage = lazy(pageLoaders.devices);
 const DevicePage = lazy(pageLoaders.device);
 const ClientsPage = lazy(pageLoaders.clients);
+const PresencePage = lazy(pageLoaders.presence);
 const TrafficPage = lazy(pageLoaders.traffic);
 const ConnectionsPage = lazy(pageLoaders.connections);
 const SecurityPage = lazy(pageLoaders.security);
@@ -134,6 +136,7 @@ export default function App() {
                   <Route path="devices" element={<Page><DevicesPage /></Page>} />
                   <Route path="devices/:id" element={<Page><DevicePage /></Page>} />
                   <Route path="clients" element={<ModulePage module="clients"><ClientsPage /></ModulePage>} />
+                  <Route path="presence" element={<ModulePage module="clients"><PresencePage /></ModulePage>} />
                   <Route element={<TrafficArea />}>
                     <Route path="traffic" element={<ModulePage module="traffic"><TrafficPage /></ModulePage>} />
                     <Route path="connections" element={<ModulePage module="connections"><ConnectionsPage /></ModulePage>} />
