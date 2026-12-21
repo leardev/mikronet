@@ -61,7 +61,7 @@ The DNS page sorts lookups into categories (social media, streaming, gaming …)
 outside service: first by a built-in list of well-known domains, then by the application the
 [traffic signatures](traffic-classification.md) recognise in the name (each application has a
 category). Malware, phishing and similar domains are detected by the IDS with its blocklists
-(**Security → Feeds**).
+(**Security → Threat intel & sources**).
 
 ## Data retention
 

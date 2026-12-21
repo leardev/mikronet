@@ -11,8 +11,11 @@ restore an installation, or to move it to another server.
 | Device passwords (only while sign-in is on, see below) | The UniFi integration |
 | Sign-in (OIDC) settings | Modules, local domains and other settings |
 | Data retention periods | IDS rule overrides (`rules.json`) |
-| Alert rules | |
+| Alert rules | MikroNet users, their passkeys and API keys |
 | Alert channels: SMTP, webhook, Telegram, ntfy, Gotify and Pushover, with their secrets (only while sign-in is on) | |
+
+If you sign in with MikroNet users, add one right after restoring on a new server: until then sign-in is off
+there, and everyone who can open MikroNet is an administrator.
 
 To keep the collected data as well, back up the database and the `dpkeys` volume, as described
 under [Upgrading](installation.md#upgrading).

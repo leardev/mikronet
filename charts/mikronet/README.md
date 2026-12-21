@@ -15,7 +15,7 @@ helm install mikronet oci://ghcr.io/leardev/mikronet/charts/mikronet \
 ```
 
 Replace `<version>` with a [release](https://github.com/leardev/mikronet/releases), without the
-leading `v`: release `v1.0.8` is chart version `1.0.8`. Each release also has the chart attached as
+leading `v`: release `v1.1.0` is chart version `1.1.0`. Each release also has the chart attached as
 a `.tgz` file.
 
 Keep your settings in a values file (`-f values.yaml`) rather than `--set`: you need the same file
