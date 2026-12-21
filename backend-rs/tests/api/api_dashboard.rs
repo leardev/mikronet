@@ -2,7 +2,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::common::{As, TestApp, device_with_status};
+use crate::common::{As, TestApp, app_with_geoip, device_with_status};
 
 async fn device(app: &TestApp, name: &str, status: &str) -> Uuid {
     device_with_status(app, name, status).await
@@ -69,6 +69,27 @@ async fn wan_info_of_the_router_is_included() {
     let d = dashboard(&app).await;
     assert_eq!(d["wanInfo"]["ipAddress"], "1.2.3.4");
     assert_eq!(d["wanInfo"]["interface"], "ether1");
+    assert_eq!(d["wanInfo"]["countryCode"], Value::Null, "no GeoIP database");
+}
+
+#[tokio::test]
+async fn wan_country_comes_from_any_public_address() {
+    let app = app_with_geoip().await;
+    let router = device(&app, "Router", "Online").await;
+    app.sql(&format!(r#"INSERT INTO "WanInfos" ("Id","DeviceId","UpdatedAt") VALUES (gen_random_uuid(),'{router}',now())"#)).await;
+    // (public IPv4, WAN IPv4, public IPv6, WAN IPv6)
+    let cases = [
+        ("NULL,'9.9.9.9',NULL,NULL", json!("US")),
+        ("'9.9.9.9','100.64.0.2',NULL,NULL", json!("US")),
+        ("NULL,'192.168.1.2','2620:fe::fe',NULL", json!("US")),
+        ("NULL,NULL,NULL,'2620:fe::fe'", json!("US")),
+        ("NULL,'192.168.1.2',NULL,'fd00::1'", Value::Null),
+        ("NULL,NULL,NULL,NULL", Value::Null),
+    ];
+    for (addresses, expected) in cases {
+        app.sql(&format!(r#"UPDATE "WanInfos" SET ("PublicIpv4","IpAddress","PublicIpv6","Ipv6Address") = ({addresses})"#)).await;
+        assert_eq!(dashboard(&app).await["wanInfo"]["countryCode"], expected, "{addresses}");
+    }
 }
 
 #[tokio::test]

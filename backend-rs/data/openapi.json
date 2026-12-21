@@ -13462,7 +13462,8 @@
           "publicIpv4",
           "publicIpv6",
           "ipv6Address",
-          "ipv6Gateway"
+          "ipv6Gateway",
+          "countryCode"
         ],
         "type": "object",
         "properties": {
@@ -13542,6 +13543,12 @@
             ]
           },
           "ipv6Gateway": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "countryCode": {
             "type": [
               "null",
               "string"

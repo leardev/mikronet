@@ -14,6 +14,8 @@ export interface WanInfoDto {
   publicIpv6: string | null;
   ipv6Address: string | null;
   ipv6Gateway: string | null;
+  /** ISO 3166-1 alpha-2 country of the internet connection; null when GeoIP does not know it */
+  countryCode: string | null;
 }
 
 export interface DashboardDto {

@@ -15,6 +15,7 @@ use crate::models::DeviceType;
 use crate::auth::{Principal, Viewer};
 use crate::error::{ApiResult, no_content, ok};
 use crate::models::{DEVICE_COLUMNS, Device, UnifiDevice, WanInfo, map_unifi_state};
+use crate::services::geoip::GeoIpService;
 use crate::state::AppCtx;
 
 pub fn routes() -> Router<AppCtx> {
@@ -81,6 +82,16 @@ pub fn unifi_device_dto(d: &UnifiDevice) -> DeviceDto {
     }
 }
 
+/// Country of the first WAN address GeoIP knows: IPv4 before IPv6, and in each family the public address
+/// before the interface's own, which is private behind another router or CGNAT (the lookup skips those).
+fn wan_country(geo: &GeoIpService, w: &WanInfoDto) -> Option<String> {
+    [&w.public_ipv4, &w.ip_address, &w.public_ipv6, &w.ipv6_address]
+        .into_iter()
+        .flatten()
+        .find_map(|ip| geo.lookup(ip))
+        .map(|g| g.country_code.clone())
+}
+
 async fn get_dashboard(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Response> {
     let devices = sqlx::query_as::<_, Device>(sqlx::AssertSqlSafe(format!(r#"SELECT {DEVICE_COLUMNS} FROM "Devices""#))).fetch_all(&ctx.db).await?;
     let (total_tx, total_rx, client_count): (i64, i64, i64) = sqlx::query_as(
@@ -95,7 +106,11 @@ async fn get_dashboard(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Respo
             .bind(router.id)
             .fetch_optional(&ctx.db)
             .await?
-            .map(WanInfoDto::from);
+            .map(|w| {
+                let mut dto = WanInfoDto::from(w);
+                dto.country_code = wan_country(&ctx.geo, &dto);
+                dto
+            });
     }
     let mut sorted: Vec<&Device> = devices.iter().collect();
     sorted.sort_by(|a, b| a.device_type.sort_rank().cmp(&b.device_type.sort_rank()).then(a.name.cmp(&b.name)));
