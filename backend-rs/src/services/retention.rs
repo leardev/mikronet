@@ -51,7 +51,8 @@ pub const TRAFFIC: Retention =
     Retention { long_term_rollup: Some("TrafficEntries1Min"), ..retention("retention.traffic.days", 14, "TrafficEntries", "Timestamp") };
 pub const GEO_TRAFFIC: Retention = retention("retention.geoTraffic.days", 30, "GeoTrafficSummaries", "BucketTime");
 pub const ARP_ENTRIES: Retention = retention("retention.arpEntries.days", 7, "ArpEntries", "LastSeenAt");
-pub const CLIENT_SESSIONS: Retention = retention("retention.clientSessions.days", 30, "ClientSessions", "ConnectedAt");
+/// By their end: an open session (NULL) never expires, or a device that is always on would seem to arrive anew.
+pub const CLIENT_SESSIONS: Retention = retention("retention.clientSessions.days", 30, "ClientSessions", "DisconnectedAt");
 pub const DNS_QUERIES: Retention = Retention { rollup: Some("DnsQueries5Min"), ..retention("retention.dnsQueries.days", 30, "DnsQueries", "Timestamp") };
 pub const WATCHDOG_CHECKS: Retention = retention("retention.watchdogChecks.days", 30, "WatchdogChecks", "Timestamp");
 pub const WATCHDOG_EVENTS: Retention = retention("retention.watchdogEvents.days", 365, "WatchdogEvents", "Timestamp");

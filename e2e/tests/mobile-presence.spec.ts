@@ -21,3 +21,24 @@ test("who's home fits the phone screen", async ({ page }) => {
   await expect(page.getByRole('link', { name: /Apple Watch Ultra/ })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
+
+test('the presence history fits the phone screen and opens the device', async ({ page }) => {
+  await page.route('**/api/v1/presence/stays?**', route => route.fulfill({
+    json: {
+      total: 60, page: 1, pageSize: 25,
+      items: [
+        { clientId: 2, name: 'iPhone 15 Pro of a guest with a long name', icon: 'phone', macAddress: 'AA:BB:CC:00:00:02', person: 'Alexandra with a long name', from: iso(125), to: null },
+        { clientId: 2, name: 'iPhone 15 Pro of a guest with a long name', icon: 'phone', macAddress: 'AA:BB:CC:00:00:02', person: null, from: iso(9000), to: iso(3000) },
+      ],
+    },
+  }));
+  await navigateTo(page, '/presence?tab=history');
+  const rows = page.getByRole('list', { name: 'Presence history' }).getByRole('listitem');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText('Still home');
+  await expect(rows.first()).toContainText('2h 5m');
+  await expect(page.getByRole('searchbox', { name: 'Search the history' })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await rows.first().getByRole('button').click();
+  await expect(page).toHaveURL(/\/clients\?client=2&tab=sessions/);
+});

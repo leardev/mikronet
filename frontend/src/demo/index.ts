@@ -11,7 +11,7 @@
  */
 import { BASE } from '../api/http';
 import type {
-  ActiveConnectionDto, ClientDto, DnsDomainCategoryDto, DnsQueryDto, DnsTopDomainDto, IdsIncidentDto, Page,
+  ActiveConnectionDto, ClientDto, DnsDomainCategoryDto, DnsQueryDto, DnsTopDomainDto, IdsIncidentDto, Page, PresenceStayDto,
   TrafficByClientDto, TrafficDestinationDto, TrafficSearchResultDto, TrafficSummaryDto,
 } from '../api/types';
 import recordingUrl from './recording.json?url';
@@ -126,6 +126,8 @@ const REFINE: Record<string, (body: never, params: URLSearchParams) => unknown> 
       (!client || q.clientIp === client) && (!domain || contains(domain, q.domain)) && (!type || q.queryType === type)), p);
   },
   '/dns/top-domains': ({ items }: Page<DnsTopDomainDto>, p) => paged(items.filter(d => contains(p.get('search') ?? '', d.domain)), p),
+  '/presence/stays': ({ items }: Page<PresenceStayDto>, p) =>
+    paged(items.filter(s => contains(p.get('search') ?? '', s.name, s.person, s.macAddress)), p),
   '/audit': ({ items }: Page<unknown>, p) => paged(items, p),
 };
 

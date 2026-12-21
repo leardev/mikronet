@@ -114,3 +114,130 @@ async fn the_range_is_clamped_to_between_an_hour_and_seven_days() {
     assert_eq!(span(presence(&app, "?hours=99999").await), 168);
     assert_eq!(span(presence(&app, "").await), 24);
 }
+
+async fn stays(app: &TestApp, query: &str) -> Value {
+    app.get_as(&format!("/api/v1/presence/stays{query}"), As::Viewer).await.ok()
+}
+
+/// Inserts a session by how many minutes ago it started and ended (`None`: still open).
+async fn session(app: &TestApp, client: i64, from: i64, to: Option<i64>) {
+    let to = to.map_or("NULL".into(), |m| format!("now() - interval '{m} minutes'"));
+    app.sql(&format!(
+        r#"INSERT INTO "ClientSessions" ("ClientId","ConnectedAt","DisconnectedAt","TxBytes","RxBytes")
+           VALUES ({client}, now() - interval '{from} minutes', {to}, 0, 0)"#
+    ))
+    .await;
+}
+
+async fn last_seen(app: &TestApp, client: i64, minutes_ago: i64) {
+    app.sql(&format!(r#"UPDATE "Clients" SET "LastSeenAt" = now() - interval '{minutes_ago} minutes' WHERE "Id" = {client}"#)).await;
+}
+
+fn minutes_ago(ts: &Value) -> i64 {
+    let t = chrono::DateTime::parse_from_rfc3339(ts.as_str().unwrap()).unwrap();
+    ((chrono::Utc::now() - t.to_utc()).num_seconds() as f64 / 60.0).round() as i64
+}
+
+#[tokio::test]
+async fn the_history_lists_tracked_devices_or_every_known_one() {
+    let app = TestApp::new().await;
+    let alex = phone(&app, "AA:BB:CC:00:00:01", "alexs-iphone", true).await;
+    let printer = phone(&app, "AA:BB:CC:00:00:02", "office-printer", false).await;
+    app.put(&format!("/api/v1/clients/{alex}"), json!({ "trackPresence": true, "person": "Alex" })).await.ok();
+    last_seen(&app, printer, 200).await;
+    session(&app, alex, 60, None).await;
+    session(&app, alex, 600, Some(300)).await;
+    session(&app, printer, 400, Some(200)).await;
+
+    let tracked = stays(&app, "").await;
+    assert_eq!(tracked["total"], 2);
+    let first = &tracked["items"][0];
+    assert_eq!((first["clientId"].as_i64(), first["person"].as_str(), first["icon"].as_str()), (Some(alex), Some("Alex"), Some("phone")));
+    assert_eq!((minutes_ago(&first["from"]), &first["to"]), (60, &Value::Null), "still home, latest arrival first");
+    let earlier = &tracked["items"][1];
+    assert_eq!((minutes_ago(&earlier["from"]), minutes_ago(&earlier["to"])), (600, 300));
+
+    let all = stays(&app, "?scope=all").await;
+    let names: Vec<_> = all["items"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["alexs-iphone", "office-printer", "alexs-iphone"]);
+    assert_eq!(all["items"][1]["person"], Value::Null);
+
+    for (search, total) in [("ALEX", 2), ("printer", 1), ("cc:00:00:02", 1), ("%25", 0), ("nobody", 0)] {
+        assert_eq!(stays(&app, &format!("?scope=all&search={search}")).await["total"], total, "search {search}");
+    }
+    assert_eq!(stays(&app, "?search=printer").await["total"], 0, "a search stays within the tracked devices");
+    assert_eq!(app.get("/api/v1/presence/stays?scope=other").await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(app.get_as("/api/v1/presence/stays", As::Anonymous).await.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn the_history_joins_short_gaps_like_the_timeline() {
+    let app = TestApp::new().await;
+    let id = phone(&app, "AA:BB:CC:00:00:01", "alexs-iphone", false).await;
+    app.put(&format!("/api/v1/clients/{id}"), json!({ "trackPresence": true })).await.ok();
+    // 5 minutes apart: joined. 30 minutes apart: left in between. An overlapping short one changes nothing
+    session(&app, id, 300, Some(200)).await;
+    session(&app, id, 280, Some(270)).await;
+    session(&app, id, 195, Some(100)).await;
+    session(&app, id, 70, Some(5)).await;
+    last_seen(&app, id, 5).await;
+
+    let h = stays(&app, "").await;
+    assert_eq!(h["total"], 2);
+    assert_eq!((minutes_ago(&h["items"][0]["from"]), &h["items"][0]["to"]), (70, &Value::Null), "last seen within the away time is still home");
+    assert_eq!((minutes_ago(&h["items"][1]["from"]), minutes_ago(&h["items"][1]["to"])), (300, 100));
+    let timeline = presence(&app, "").await;
+    let intervals = timeline["people"][0]["intervals"].as_array().unwrap();
+    assert_eq!(intervals.len(), 2, "the timeline shows the same stays");
+    assert_eq!(intervals[0]["from"], h["items"][1]["from"]);
+    assert_eq!(intervals[0]["to"], h["items"][1]["to"]);
+
+    // The away setting applies to the history too
+    app.put("/api/v1/presence/settings", json!({ "awayAfterMinutes": 35 })).await.ok();
+    let h = stays(&app, "").await;
+    assert_eq!((h["total"].as_i64(), minutes_ago(&h["items"][0]["from"])), (Some(1), 300));
+
+    // Away: the open stay ends when the device was last seen
+    app.sql(r#"UPDATE "ClientSessions" SET "DisconnectedAt" = NULL WHERE "DisconnectedAt" > now() - interval '10 minutes'"#).await;
+    last_seen(&app, id, 40).await;
+    assert_eq!(minutes_ago(&stays(&app, "").await["items"][0]["to"]), 40);
+}
+
+#[tokio::test]
+async fn a_device_that_is_always_on_keeps_its_arrival_when_old_sessions_are_purged() {
+    let app = TestApp::new().await;
+    let nas = phone(&app, "AA:BB:CC:00:00:01", "nas", true).await;
+    let day = 24 * 60;
+    session(&app, nas, 100 * day, Some(50 * day)).await;
+    session(&app, nas, 45 * day, None).await;
+    assert_eq!(app.post_empty("/api/v1/settings/purge").await.ok()["clientSessionsDeleted"], 1, "only the ended session expires");
+    let h = stays(&app, "?scope=all").await;
+    assert_eq!((h["total"].as_i64(), minutes_ago(&h["items"][0]["from"])), (Some(1), 45 * day));
+}
+
+#[tokio::test]
+async fn the_history_is_limited_to_the_range_and_paged() {
+    let app = TestApp::new().await;
+    let id = phone(&app, "AA:BB:CC:00:00:01", "alexs-iphone", false).await;
+    app.put(&format!("/api/v1/clients/{id}"), json!({ "trackPresence": true })).await.ok();
+    last_seen(&app, id, 100).await;
+    session(&app, id, 200, Some(100)).await;
+    // Reconnected during a stay that began before the range: the arrival stays the real one
+    session(&app, id, 2000, Some(1450)).await;
+    session(&app, id, 1445, Some(1300)).await;
+    session(&app, id, 5000, Some(4000)).await;
+
+    let day = stays(&app, "?hours=24").await;
+    assert_eq!(day["total"], 2);
+    assert_eq!(minutes_ago(&day["items"][1]["from"]), 2000);
+    assert_eq!(stays(&app, "").await["total"], 3, "seven days by default");
+
+    let page = stays(&app, "?page=2&pageSize=2").await;
+    assert_eq!((page["total"].as_i64(), page["page"].as_i64(), page["items"].as_array().unwrap().len()), (Some(3), Some(2), 1));
+    let past_the_end = stays(&app, "?page=9&pageSize=2").await;
+    assert_eq!((past_the_end["total"].as_i64(), past_the_end["items"].as_array().unwrap().len()), (Some(3), 0));
+
+    let at = |minutes: i64| (chrono::Utc::now() - chrono::Duration::minutes(minutes)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let window = stays(&app, &format!("?from={}&to={}", at(4500), at(3000))).await;
+    assert_eq!((window["total"].as_i64(), minutes_ago(&window["items"][0]["from"])), (Some(1), 5000));
+}

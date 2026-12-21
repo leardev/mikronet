@@ -30,6 +30,8 @@ import type {
   ClientTrafficSummaryDto,
   ClientUpdateDto,
   PresenceDto,
+  PresenceStayDto,
+  StayScope,
   ConfigChangeSet,
   DashboardDto,
   DashboardLayoutDto,
@@ -269,6 +271,8 @@ export const api = {
   updateClient: (id: number, dto: ClientUpdateDto) => putJson<ClientDto>(`/clients/${id}`, dto),
   getClientIcons: () => fetchJson<string[]>('/clients/icons'),
   getPresence: (hours: number) => fetchJson<PresenceDto>(`/presence?hours=${hours}`),
+  getPresenceStays: (params: { scope: StayScope; hours: number; search?: string; page: number; pageSize: number }) =>
+    fetchJson<Page<PresenceStayDto>>(`/presence/stays${qs(params)}`),
   setPresenceAwayMinutes: (awayAfterMinutes: number) => putJson<{ awayAfterMinutes: number }>('/presence/settings', { awayAfterMinutes }),
   getClientSessions: (id: number, limit?: number) =>
     fetchJson<ClientSessionDto[]>(`/clients/${id}/sessions${qs({ limit })}`),
