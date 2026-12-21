@@ -17,6 +17,20 @@ test('a country row expands into its detail and collapses again', async ({ page 
   await expect(us).not.toHaveClass(/rowSelected/);
 });
 
+test('home is the country of the internet connection, or central Europe when unknown', async ({ page }) => {
+  const home = page.getByText('Your Network').locator('..');
+  // The demo WAN addresses are documentation addresses, which are in no country
+  await expect(home).toHaveAttribute('data-home', '50,10');
+
+  await page.route('**/api/v1/dashboard', async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, wanInfo: { ...body.wanInfo, countryCode: 'US' } } });
+  });
+  await page.reload();
+  await expect(home).toHaveAttribute('data-home', '39,-98');
+});
+
 test('external-only toggles', async ({ page }) => {
   const external = page.getByRole('button', { name: 'External Only' });
   await external.click();

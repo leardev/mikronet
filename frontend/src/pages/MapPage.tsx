@@ -65,9 +65,8 @@ const COUNTRY_CENTROIDS: Record<string, [number, number]> = {
   ZW: [-20, 30],
 };
 
-// Home location — default to central Europe; could be made configurable
-const HOME_LAT = 50;
-const HOME_LNG = 10;
+/** Central Europe, while the country of the internet connection is unknown. */
+const DEFAULT_HOME: [number, number] = [50, 10];
 
 interface ArcDatum {
   startLat: number;
@@ -134,6 +133,17 @@ export function MapPage() {
     refetchInterval: 5_000,
   });
 
+  // Where the internet connection is: the globe opens there and the arcs start there. A query of its
+  // own, as ['dashboard'] refetches with every device poll.
+  const { data: homeCountry } = useQuery({
+    queryKey: ['home-country'],
+    queryFn: async () => (await api.getDashboard()).wanInfo?.countryCode ?? null,
+    // An unknown country is asked for again: the first WAN poll or the GeoIP download may still be running
+    staleTime: q => (q.state.data ? 60 * 60_000 : 0),
+    refetchInterval: q => (q.state.data ? false : 60_000),
+  });
+  const home = COUNTRY_CENTROIDS[homeCountry ?? ''] ?? DEFAULT_HOME;
+
   // Historical geo summaries can lag behind live traffic by one poll cycle.
   // Fall back to active geo so traffic appears immediately on first load.
   const effectiveGeoData = useMemo<GeoTrafficCountryDto[]>(() => {
@@ -163,14 +173,17 @@ export function MapPage() {
       });
   }, []);
 
-  // Center on Europe once polygons are ready
+  // Center on the home country once the globe is mounted, unless the user has already moved it
+  const isGlobeMovedRef = useRef(false);
+  const markGlobeMoved = () => { isGlobeMovedRef.current = true; };
+  const isGlobeMounted = globeWidth > 0;
   useEffect(() => {
-    if (globeRef.current && countries.length > 0) {
-      globeRef.current.pointOfView({ lat: 50, lng: 10, altitude: 2.0 }, 0);
+    if (globeRef.current && isGlobeMounted && !isGlobeMovedRef.current) {
+      globeRef.current.pointOfView({ lat: home[0], lng: home[1], altitude: 2.0 }, 0);
       const ctrl = globeRef.current.controls?.();
       if (ctrl) ctrl.autoRotate = false;
     }
-  }, [countries]);
+  }, [isGlobeMounted, home]);
 
   // Track container width — use callback ref so it works even when the container mounts late (after loading)
   const containerObsRef = useRef<ResizeObserver | null>(null);
@@ -178,7 +191,12 @@ export function MapPage() {
     // Cleanup previous observer
     if (containerObsRef.current) { containerObsRef.current.disconnect(); containerObsRef.current = null; }
     containerRef.current = el;
-    if (!el) return;
+    if (!el) {
+      // The next globe starts over: centered again once it is mounted
+      setGlobeWidth(0);
+      isGlobeMovedRef.current = false;
+      return;
+    }
     setGlobeWidth(el.clientWidth);
     const obs = new ResizeObserver(([entry]) => setGlobeWidth(entry.contentRect.width));
     obs.observe(el);
@@ -213,13 +231,14 @@ export function MapPage() {
     if (!activeGeo) return [];
     const maxB = Math.max(...activeGeo.map(g => g.txBytes + g.rxBytes), 1);
     return activeGeo
-      .filter(g => COUNTRY_CENTROIDS[g.countryCode])
+      // Traffic within the home country has no arc to draw
+      .filter(g => COUNTRY_CENTROIDS[g.countryCode] && g.countryCode !== homeCountry)
       .map(g => {
         const [lat, lng] = COUNTRY_CENTROIDS[g.countryCode];
         const t = Math.log(1 + g.txBytes + g.rxBytes) / Math.log(1 + maxB);
         return {
-          startLat: HOME_LAT,
-          startLng: HOME_LNG,
+          startLat: home[0],
+          startLng: home[1],
           endLat: lat,
           endLng: lng,
           color: ['rgba(0,111,255,0.35)', 'rgba(77,166,255,0.15)'] as [string, string],
@@ -230,7 +249,7 @@ export function MapPage() {
           rxBytes: g.rxBytes,
         };
       });
-  }, [activeGeo]);
+  }, [activeGeo, home, homeCountry]);
 
   // THREE.js sphere meshes following each arc — exact replica of three-globe's CubicBezierCurve3.
   // Source confirmed: three-globe builds arcs as cubic Bézier with control points at t=0.25/0.75
@@ -395,7 +414,7 @@ export function MapPage() {
 
   // New polygons, arcs or colours have to be drawn (and transitioned) even while paused. So does a new
   // size: resizing clears the WebGL canvas, which stayed blank while paused.
-  useEffect(() => { wakeGlobeRef.current(); }, [countries, arcsData, effectiveGeoData, theme, globeWidth, globeHeight]);
+  useEffect(() => { wakeGlobeRef.current(); }, [countries, home, arcsData, effectiveGeoData, theme, globeWidth, globeHeight]);
 
   // Polygon color — blue intensity by connection count
   const capColor = useCallback((feat: GlobeFeature) => {
@@ -512,7 +531,7 @@ export function MapPage() {
           )}
 
           <div className={styles.globeWrapper}>
-            <div ref={containerRefCb} className={styles.globeContainer}>
+            <div ref={containerRefCb} className={styles.globeContainer} onPointerDown={markGlobeMoved} onWheel={markGlobeMoved}>
               {globeWidth > 0 && <Globe
                 ref={globeRef}
                 onGlobeReady={() => setIsGlobeReady(true)}
@@ -548,7 +567,7 @@ export function MapPage() {
               />}
             </div>
             {/* Home marker indicator */}
-            <div className={styles.homeIndicator}>
+            <div className={styles.homeIndicator} data-home={home.join()}>
               <span className={styles.homeDot} />
               <span>Your Network</span>
             </div>

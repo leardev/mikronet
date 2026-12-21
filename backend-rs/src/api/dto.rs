@@ -149,6 +149,8 @@ pub struct WanInfoDto {
     pub public_ipv6: Option<String>,
     pub ipv6_address: Option<String>,
     pub ipv6_gateway: Option<String>,
+    /// Where the internet connection is, by GeoIP; filled in by the handler
+    pub country_code: Option<String>,
 }
 
 impl From<WanInfo> for WanInfoDto {
@@ -167,6 +169,7 @@ impl From<WanInfo> for WanInfoDto {
             public_ipv6: w.public_ipv6,
             ipv6_address: w.ipv6_address,
             ipv6_gateway: w.ipv6_gateway,
+            country_code: None,
         }
     }
 }
