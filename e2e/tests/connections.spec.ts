@@ -66,6 +66,15 @@ test('a filter dropdown searches its options', async ({ page }) => {
   await expect(panel.getByRole('checkbox', { name: /^Netflix/ })).toHaveCount(0);
 });
 
+test('the line between checked and unchecked filter options is a thin rule without a list bullet', async ({ page }) => {
+  const panel = await openDropdown(page, 'Clients');
+  await panel.locator('label').filter({ hasText: /Gaming PC/ }).first().click();
+  const divider = panel.locator('[class*="_divider_"]');
+  await expect(divider).toHaveCSS('list-style-type', 'none');
+  // A bullet would give the empty item the height of a text line
+  expect(await divider.evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(2);
+});
+
 test('destination and port filters, then Clear filters', async ({ page }) => {
   const total = await rowCount(page);
   await page.getByRole('searchbox', { name: 'Destination IP or host' }).fill('1.1.1.1');
