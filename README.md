@@ -62,7 +62,7 @@ your devices is enough for monitoring.
 - **Network alerts** — duplicate IPv4/IPv6 addresses, unknown DHCP servers, rising port errors, unstable links, slower link speeds and clients uploading far more than usual ([details](docs/alerts.md#network-alerts)).
 - **Configuration history** — RouterOS configuration is compared every 15 minutes and every change is shown as a diff.
 - **Clients** — ARP, DHCP and bridge data merged into one client list with MAC vendor lookup, IPv4 and IPv6 addresses and per-client traffic.
-- **Device types and Who's home** — clients get a device icon from editable rules (admins can override it); opt-in presence of chosen devices such as phones, grouped by person, with a 24-hour and 7-day timeline ([details](docs/presence.md)).
+- **Device types and Who's home** — clients get a device icon from editable rules (admins can override it); opt-in presence of chosen devices such as phones, grouped by person, with a 24-hour and 7-day timeline and an arrival/departure history of these or all known devices ([details](docs/presence.md)).
 - **Traffic analysis** — connection tracking classified into applications by a scored, data-driven rule set (ports, domains, ASNs).
 - **World map** — traffic per country using a local IPinfo MMDB database (no per-request API calls).
 - **DNS insights** — the router's DNS queries (via syslog), grouped by domain, category and client.

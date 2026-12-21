@@ -2,13 +2,14 @@ import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tansta
 import { Link } from 'react-router';
 import { mdiHomeAccount } from '@mdi/js';
 import { api, errorMessage, type PresenceInterval, type PresencePersonDto } from '../api';
-import { Card, EmptyState, LoadError, SegmentedControl, Select, SkeletonChart, SkeletonTable } from '../components/ui';
+import { Card, EmptyState, LoadError, SegmentedControl, Select, SkeletonChart, SkeletonTable, Tabs } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { PageHeader } from '../components/PageHeader';
 import { DeviceIcon } from '../components/DeviceIcon';
 import { useUrlState } from '../hooks/useUrlState';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
+import { PresenceHistory } from './presence/PresenceHistory';
 import styles from './PresencePage.module.css';
 
 type Range = '24h' | '7d';
@@ -16,6 +17,9 @@ const RANGE_HOURS: Record<Range, number> = { '24h': 24, '7d': 168 };
 const RANGE_OPTIONS = [{ value: '24h' as Range, label: '24 hours' }, { value: '7d' as Range, label: '7 days' }] as const;
 const AWAY_OPTIONS = [5, 10, 15, 30, 60, 120];
 const PRESENCE_KEY = 'presence';
+
+type View = 'now' | 'history';
+const VIEWS = [{ id: 'now' as View, label: 'Now' }, { id: 'history' as View, label: 'History' }] as const;
 
 /** "14:32" today, "Mon 14:32" within a week, else the date. */
 function formatWhen(iso: string, now = Date.now()): string {
@@ -81,6 +85,8 @@ export function PresencePage() {
   const queryClient = useQueryClient();
   const [rangeParam, setRange] = useUrlState<Range>('range', '24h');
   const range: Range = rangeParam === '7d' ? '7d' : '24h';
+  const [viewParam, setView] = useUrlState<View>('tab', 'now');
+  const view: View = viewParam === 'history' ? 'history' : 'now';
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: [PRESENCE_KEY, range],
     queryFn: () => api.getPresence(RANGE_HOURS[range]),
@@ -100,8 +106,8 @@ export function PresencePage() {
 
   return (
     <div className={styles.page}>
-      <PageHeader title="Who's home" icon={mdiHomeAccount} subtitle="Presence of the devices chosen for it">
-        <SegmentedControl options={RANGE_OPTIONS} value={range} onChange={setRange} aria-label="Time range" />
+      <PageHeader title="Who's home" icon={mdiHomeAccount} subtitle="Presence at home, based on devices">
+        {view === 'now' && <SegmentedControl options={RANGE_OPTIONS} value={range} onChange={setRange} aria-label="Time range" />}
         {isAdmin && away !== undefined && (
           <Select
             size="small"
@@ -115,47 +121,51 @@ export function PresencePage() {
         )}
       </PageHeader>
 
-      <Card title="People">
-        {isLoading ? (
-          <SkeletonTable cols={3} rows={3} />
-        ) : error && !data ? (
-          <LoadError what="who's home" error={error} onRetry={() => void refetch()} />
-        ) : empty ? (
-          <EmptyState
-            icon={<MdiIcon path={mdiHomeAccount} size={24} />}
-            title="No devices on Who's home yet"
-            description={isAdmin
-              ? "Open a phone under Clients and turn on \u201cShow this device on Who's home\u201d. Only do this with the owner's consent."
-              : 'An administrator chooses the devices shown here.'}
-          />
-        ) : data && (
-          <>
-            <p className={styles.intro}>
-              A device counts as home while it&apos;s connected and for {data.awayAfterMinutes} minutes after it was last seen.
-              Phones must use a fixed Wi-Fi address on this network; a private (rotating) address shows up as a new device.
-            </p>
-            <ul className={styles.people}>
-              {data.people.map(p => <PersonRow key={p.key} person={p} />)}
-            </ul>
-          </>
-        )}
-      </Card>
+      <Tabs items={VIEWS} value={view} onChange={setView} />
 
-      {showTimeline && (
-        <Card title={range === '7d' ? 'Last 7 days' : 'Last 24 hours'}>
+      {view === 'history' ? <PresenceHistory awayAfterMinutes={away} /> : <>
+        <Card title="People">
           {isLoading ? (
-            <SkeletonChart height={120} />
+            <SkeletonTable cols={3} rows={3} />
+          ) : error && !data ? (
+            <LoadError what="who's home" error={error} onRetry={() => void refetch()} />
+          ) : empty ? (
+            <EmptyState
+              icon={<MdiIcon path={mdiHomeAccount} size={24} />}
+              title="No devices on Who's home yet"
+              description={isAdmin
+                ? "Open a phone under Clients and turn on \u201cShow this device on Who's home\u201d. Only do this with the owner's consent."
+                : 'An administrator chooses the devices shown here.'}
+            />
           ) : data && (
-            <div className={styles.timeline}>
-              {data.people.map(p => <Timeline key={p.key} person={p} from={data.from} to={data.to} />)}
-              <div className={styles.timelineAxis} aria-hidden="true">
-                <span>{formatWhen(data.from)}</span>
-                <span>now</span>
-              </div>
-            </div>
+            <>
+              <p className={styles.intro}>
+                A device counts as home while it&apos;s connected and for {data.awayAfterMinutes} minutes after it was last seen.
+                Phones must use a fixed Wi-Fi address on this network; a private (rotating) address shows up as a new device.
+              </p>
+              <ul className={styles.people}>
+                {data.people.map(p => <PersonRow key={p.key} person={p} />)}
+              </ul>
+            </>
           )}
         </Card>
-      )}
+
+        {showTimeline && (
+          <Card title={range === '7d' ? 'Last 7 days' : 'Last 24 hours'}>
+            {isLoading ? (
+              <SkeletonChart height={120} />
+            ) : data && (
+              <div className={styles.timeline}>
+                {data.people.map(p => <Timeline key={p.key} person={p} from={data.from} to={data.to} />)}
+                <div className={styles.timelineAxis} aria-hidden="true">
+                  <span>{formatWhen(data.from)}</span>
+                  <span>now</span>
+                </div>
+              </div>
+            )}
+          </Card>
+        )}
+      </>}
     </div>
   );
 }

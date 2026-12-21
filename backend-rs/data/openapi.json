@@ -1424,6 +1424,107 @@
         }
       }
     },
+    "/api/v1/presence/stays": {
+      "get": {
+        "tags": [
+          "Presence"
+        ],
+        "summary": "Presence history: when devices were home, latest arrival first; sessions closer together than the away time are joined",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "tracked: the devices on Who's home (default); all: every known client",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "tracked",
+                "all"
+              ],
+              "default": "tracked"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Part of a device name, hostname, person or MAC address",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hours",
+            "in": "query",
+            "description": "Look-back range in hours (default 168)",
+            "schema": {
+              "type": "number",
+              "format": "double",
+              "default": 168
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Start of the range, instead of hours",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "End of the range (default now)",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "1-based",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "description": "At most 200",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 25
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceStayPageDto"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceStayPageDto"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresenceStayPageDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/presence/settings": {
       "put": {
         "tags": [
@@ -14629,6 +14730,81 @@
             "items": {
               "$ref": "#/components/schemas/PresencePersonDto"
             }
+          }
+        }
+      },
+      "PresenceStayDto": {
+        "required": [
+          "clientId",
+          "name",
+          "icon",
+          "macAddress",
+          "person",
+          "from",
+          "to"
+        ],
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "macAddress": {
+            "type": "string"
+          },
+          "person": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the device connected, also when that was before the range"
+          },
+          "to": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time",
+            "description": "null while the device is still home"
+          }
+        }
+      },
+      "PresenceStayPageDto": {
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PresenceStayDto"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "page": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

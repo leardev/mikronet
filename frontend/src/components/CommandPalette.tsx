@@ -8,6 +8,7 @@ import {
   mdiSwapHorizontal, mdiSwapVertical, mdiWeatherNight, mdiWeatherSunny, mdiWrenchClock,
 } from '@mdi/js';
 import { api, type ClientDto } from '../api';
+import { useDebounced } from '../hooks/useDebounced';
 import { useTheme } from '../hooks/useTheme';
 import { SETTINGS_TABS } from '../settingsTabs';
 import { formatBytes } from '../utils';
@@ -87,15 +88,6 @@ function best<T>(items: T[], q: string, values: (item: T) => (string | null | un
     .sort((a, b) => a.rank - b.rank)
     .slice(0, PER_GROUP)
     .map(r => r.item);
-}
-
-function useDebounced(value: string, ms: number): string {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const id = setTimeout(() => setDebounced(value), ms);
-    return () => clearTimeout(id);
-  }, [value, ms]);
-  return debounced;
 }
 
 /**

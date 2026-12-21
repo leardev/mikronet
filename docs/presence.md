@@ -22,7 +22,8 @@ listed by `GET /api/v1/clients/icons`.
 ## Who's home
 
 **Who's home** (under Clients in the navigation) shows whether the people in your household are at home,
-based on their devices, usually phones, and when they were home in the last 24 hours or 7 days.
+based on their devices, usually phones, and when they were home in the last 24 hours or 7 days. The **History**
+tab lists every arrival and departure.
 
 ### Choosing devices
 
@@ -42,7 +43,7 @@ recorded in the audit log.
 ### Who can see it
 
 Admins choose the devices and the grace period. Viewers can open the page: it shows only what they can
-already see on the Clients page (each client's connection history), grouped by person.
+already see on the Clients page (each client's connection history), grouped by person or listed by arrival.
 
 ### How "home" is decided
 
@@ -56,6 +57,21 @@ already see on the Clients page (each client's connection history), grouped by p
   period are joined). Nothing extra is stored, so the history follows the **client sessions** retention under
   Settings.
 - IPv4 and IPv6 clients are both covered: presence follows the client (its MAC), not an address.
+
+### History
+
+The **History** tab lists when each device arrived, when it left and how long it stayed, latest arrival first,
+for the last 24 hours, 7 days or 30 days.
+
+- **Chosen devices** shows the devices on Who's home. **All devices** shows every client MikroNet knows, also
+  those nobody chose; viewers can already see each client's sessions on the Clients page.
+- Search by device name, hostname, person or MAC address. A device opens its sessions under Clients.
+- It uses the same grace period as the timeline: sessions closer together than that are one stay. An arrival
+  before the chosen range is shown with its real time.
+- It reaches back as far as the **client sessions** retention (30 days by default, counted from the end of a
+  session, so a device that is always on keeps its real arrival).
+
+The API is `GET /api/v1/presence/stays`.
 
 ### Phones and private Wi-Fi addresses
 

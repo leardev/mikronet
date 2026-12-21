@@ -86,6 +86,22 @@ export interface PresenceDto {
   people: PresencePersonDto[];
 }
 
+/** Whose history: the devices on "Who's home", or every known client. */
+export type StayScope = 'tracked' | 'all';
+
+/** One row of the presence history: a device's sessions with the short gaps between them joined. */
+export interface PresenceStayDto {
+  clientId: number;
+  name: string;
+  icon: string;
+  macAddress: string;
+  person: string | null;
+  /** May be before the requested range. */
+  from: string;
+  /** null while the device is still home. */
+  to: string | null;
+}
+
 export interface ClientSessionDto {
   id: number;
   clientId: number;

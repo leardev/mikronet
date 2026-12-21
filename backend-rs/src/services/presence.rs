@@ -2,7 +2,7 @@
 //! with when each was home in a time range, built from the existing ClientSessions. Keeps no
 //! history of its own, so it follows the client session retention.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::Duration;
 use serde::Serialize;
@@ -161,6 +161,118 @@ pub async fn load(db: &PgPool, hours: i64, now: Ts) -> anyhow::Result<Presence> 
     .fetch_all(db)
     .await?;
     Ok(Presence { away_after_minutes, from, to: now, people: build(&clients, &sessions, from, now, Duration::minutes(away_after_minutes)) })
+}
+
+/// One row of the presence history: a device's sessions with the short gaps between them joined.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Stay {
+    pub client_id: i64,
+    pub name: String,
+    pub icon: String,
+    pub mac_address: String,
+    pub person: Option<String>,
+    /// When the device connected, also when that was before the range
+    pub from: Ts,
+    /// `None` while the device is still home
+    pub to: Option<Ts>,
+}
+
+pub struct StayFilter {
+    /// Only the devices on "Who's home", instead of every known client
+    pub tracked_only: bool,
+    pub search: Option<String>,
+    pub since: Ts,
+    pub until: Ts,
+}
+
+#[derive(sqlx::FromRow)]
+struct StayRow {
+    client_id: i64,
+    started: Ts,
+    ended: Option<Ts>,
+    total: i64,
+}
+
+/// Stays overlapping the filter's range, the latest arrival first, and how many there are in all.
+/// Joins sessions by the same rule as [`build`], in SQL because the whole network's history is paged.
+pub async fn stays(db: &PgPool, f: &StayFilter, limit: i64, offset: i64, now: Ts) -> anyhow::Result<(Vec<Stay>, i64)> {
+    let away = away_minutes(db).await?;
+    let page = async |limit: i64, offset: i64| {
+        // For devices seen in the range, sessions before it are read too: a stay that began earlier keeps its real start
+        sqlx::query_as::<_, StayRow>(
+            r#"WITH sessions AS (
+                 SELECT s."Id" AS id, c."Id" AS client_id, s."ConnectedAt" AS started,
+                        LEAST(GREATEST(COALESCE(s."DisconnectedAt", CASE WHEN c."IsConnected" THEN $1 ELSE c."LastSeenAt" END), s."ConnectedAt"), $1) AS ended,
+                        c."LastSeenAt" AS last_seen,
+                        c."IsConnected" OR c."LastSeenAt" >= $1 - make_interval(mins => $2) AS home
+                 FROM "ClientSessions" s JOIN "Clients" c ON c."Id" = s."ClientId"
+                 WHERE s."ConnectedAt" < $1
+                   AND EXISTS (SELECT 1 FROM "ClientSessions" r WHERE r."ClientId" = c."Id" AND r."ConnectedAt" < $6
+                               AND (r."DisconnectedAt" IS NULL OR r."DisconnectedAt" > $5 - make_interval(mins => $2)))
+                   AND (NOT $3 OR c."TrackPresence")
+                   AND ($4::text IS NULL OR strpos(lower(c."DisplayName"), $4) > 0 OR strpos(lower(c."Hostname"), $4) > 0
+                        OR strpos(lower(c."Person"), $4) > 0 OR strpos(lower(c."MacAddress"), $4) > 0)
+               ), marked AS (
+                 SELECT *, COALESCE(started > max(ended) OVER (PARTITION BY client_id ORDER BY started, id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+                                              + make_interval(mins => $2), true) AS arrives
+                 FROM sessions
+               ), numbered AS (
+                 SELECT *, count(*) FILTER (WHERE arrives) OVER (PARTITION BY client_id ORDER BY started, id) AS stay FROM marked
+               ), joined AS (
+                 SELECT client_id, stay, min(started) AS started, max(ended) AS ended,
+                        bool_and(home) AND max(ended) >= max(last_seen) - make_interval(mins => $2)
+                          AND stay = max(stay) OVER (PARTITION BY client_id) AS ongoing
+                 FROM numbered GROUP BY client_id, stay
+               )
+               SELECT client_id, started, CASE WHEN ongoing THEN NULL ELSE ended END AS ended, count(*) OVER () AS total
+               FROM joined
+               WHERE started < $6 AND (ongoing OR ended > $5)
+               ORDER BY started DESC, client_id
+               LIMIT $7 OFFSET $8"#,
+        )
+        .bind(now)
+        .bind(away as i32)
+        .bind(f.tracked_only)
+        .bind(&f.search)
+        .bind(f.since)
+        .bind(f.until)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(db)
+        .await
+    };
+    let rows = page(limit, offset).await?;
+    let total = match rows.first() {
+        Some(r) => r.total,
+        // Past the last page no row carries the total
+        None if offset > 0 => page(1, 0).await?.first().map_or(0, |r| r.total),
+        None => 0,
+    };
+    let ids: Vec<i64> = rows.iter().map(|r| r.client_id).collect();
+    let clients: HashMap<i64, Client> = sqlx::query_as::<_, Client>(r#"SELECT * FROM "Clients" WHERE "Id" = ANY($1)"#)
+        .bind(&ids)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .map(|c| (c.id, c))
+        .collect();
+    let items = rows
+        .into_iter()
+        .filter_map(|r| {
+            let c = clients.get(&r.client_id)?;
+            Some(Stay {
+                client_id: c.id,
+                name: display_name(c),
+                icon: device_types::effective_for_client(c).0,
+                mac_address: c.mac_address.clone(),
+                person: c.person.clone(),
+                from: r.started,
+                to: r.ended,
+            })
+        })
+        .collect();
+    Ok((items, total))
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-import { test, expect, navigateTo, tableRows, type Page } from './fixtures';
+import { test, expect, navigateTo, selectTab, tableRows, type Page } from './fixtures';
 
 // The presence view and the client edits are answered in the browser, so the shared e2e database
 // (and other specs' counts) stay as they are.
@@ -118,4 +118,86 @@ test('client icons name their type and the editor offers the automatic type and 
   await person.fill('Alex M');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(() => puts.at(-1)).toMatchObject({ icon: 'tablet', trackPresence: true, person: 'Alex M' });
+});
+
+const stay = (clientId: number, name: string, from: number, to: number | null, person: string | null = null) => ({
+  clientId, name, icon: 'phone', macAddress: `AA:BB:CC:00:00:0${clientId}`, person, from: iso(from), to: to === null ? null : iso(to),
+});
+
+/** Answers the history from `items` per scope and collects the requests' parameters. */
+async function stubStays(page: Page, items: { tracked: unknown[]; all: unknown[] }, total?: number) {
+  const requests: Record<string, string>[] = [];
+  await page.route('**/api/v1/presence/stays?**', route => {
+    const params = Object.fromEntries(new URL(route.request().url()).searchParams);
+    requests.push(params);
+    const found = params.search ? [] : items[params.scope as 'tracked' | 'all'];
+    return route.fulfill({ json: { items: found, total: params.search ? 0 : total ?? found.length, page: Number(params.page), pageSize: 25 } });
+  });
+  return requests;
+}
+
+test('the history lists arrivals and departures of the chosen devices, or of every known one', async ({ page }) => {
+  await stubPresence(page);
+  const alex = [stay(2, 'iPhone 15 Pro', 125, null, 'Alex'), stay(2, 'iPhone 15 Pro', 600, 300, 'Alex')];
+  const requests = await stubStays(page, { tracked: alex, all: [...alex, stay(7, 'Office printer', 900, 840)] });
+  await navigateTo(page, '/presence');
+  await selectTab(page, 'History');
+  await expect(page).toHaveURL(/tab=history/);
+  await expect(page.getByText('Last 24 hours')).toHaveCount(0);
+
+  const rows = tableRows(page);
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('Alex');
+  await expect(rows.nth(0)).toContainText('Still home');
+  await expect(rows.nth(0)).toContainText('2h 5m');
+  await expect(page.getByText("Gaps of up to 10 minutes don't count as leaving.")).toBeVisible();
+  await expect(rows.nth(1)).toContainText('5h 0m');
+  await expect(rows.nth(1)).not.toContainText('Still home');
+  await expect(rows.nth(0).getByRole('link', { name: /iPhone 15 Pro/ })).toHaveAttribute('href', '/clients?client=2&tab=sessions');
+
+  await page.getByRole('radio', { name: 'All devices' }).click();
+  await expect(rows).toHaveCount(3);
+  // A printer isn't "home"
+  await expect(rows.nth(0)).toContainText('Connected');
+  await page.getByRole('radio', { name: '30 days' }).click();
+  await expect(page).toHaveURL(/scope=all/);
+  await expect(page).toHaveURL(/days=30/);
+  await expect.poll(() => requests.at(-1)).toMatchObject({ scope: 'all', hours: '720', page: '1' });
+});
+
+test('the history is paged and searched on the server', async ({ page }) => {
+  await stubPresence(page);
+  const requests = await stubStays(page, { tracked: [stay(2, 'iPhone 15 Pro', 120, null, 'Alex')], all: [] }, 60);
+  await navigateTo(page, '/presence?tab=history');
+  await expect(page.getByText('Page 1 of 3 · 60 stays')).toBeVisible();
+  await page.getByRole('button', { name: 'Next page' }).click();
+  await expect.poll(() => requests.at(-1)?.page).toBe('2');
+  await expect(page.getByText('Page 2 of 3')).toBeVisible();
+
+  await page.getByRole('searchbox', { name: 'Search the history' }).fill('nobody');
+  await expect(page.getByText('Nothing matches "nobody"')).toBeVisible();
+  expect(requests.at(-1)).toMatchObject({ search: 'nobody', page: '1' });
+});
+
+test('the history says when nothing was recorded, and when it could not be loaded', async ({ page }) => {
+  await stubPresence(page);
+  await stubStays(page, { tracked: [], all: [] });
+  await navigateTo(page, '/presence?tab=history');
+  await expect(page.getByText('Nothing recorded in the last 7 days')).toBeVisible();
+  await expect(page.getByText(/Switch to All devices/)).toBeVisible();
+
+  await page.route('**/api/v1/presence/stays?**', route => route.fulfill({ status: 500, json: { error: 'database is down' } }));
+  await page.reload();
+  await expect(page.getByText("Couldn't load the presence history")).toBeVisible({ timeout: 15_000 });
+});
+
+test('viewers read the recorded history of every known device', async ({ page, loginAsViewer }) => {
+  await loginAsViewer();
+  await navigateTo(page, '/presence?tab=history&days=30');
+  // The demo has Alex's and Sam's devices on Who's home, and sessions of all its clients
+  await expect(tableRows(page).filter({ hasText: 'Alex' }).first()).toBeVisible();
+  await page.getByRole('radio', { name: 'All devices' }).click();
+  await page.getByRole('searchbox', { name: 'Search the history' }).fill('DE:AD:BE:EF:00:01');
+  await expect(tableRows(page).filter({ hasNotText: 'DE:AD:BE:EF:00:01' })).toHaveCount(0);
+  await expect(tableRows(page).first()).toBeVisible();
 });

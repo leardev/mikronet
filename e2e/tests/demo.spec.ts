@@ -120,6 +120,15 @@ test('search and paging work on the recording', async ({ page }) => {
   expect(result.byClient.applications[0].clients.map((c: { hostname: string }) => c.hostname)).toEqual(['Sonos Speaker']);
 });
 
+test('the presence history is searched and filtered in the recording', async ({ page }) => {
+  await open(page, '/presence?tab=history');
+  await expect(tableRows(page).filter({ hasText: 'Alex' }).first()).toBeVisible();
+  await page.getByRole('radio', { name: 'All devices' }).click();
+  await page.getByRole('searchbox', { name: 'Search the history' }).fill('sam');
+  await expect(tableRows(page).filter({ hasNotText: 'Sam' })).toHaveCount(0);
+  await expect(tableRows(page).first()).toBeVisible();
+});
+
 test('the log receives live lines', async ({ page }) => {
   await open(page, '/logs');
   const newest = page.locator('[class*="logRow"]').last();
