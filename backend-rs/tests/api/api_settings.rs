@@ -58,13 +58,12 @@ async fn purge_all_deletes_the_time_series() {
     let id = device(&app, "Test").await;
     app.sql(&format!(r#"INSERT INTO "DeviceMetrics" ("DeviceId","Timestamp") VALUES ('{id}', now())"#)).await;
     app.sql(&format!(
-        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","TxBytes","RxBytes") VALUES ('{id}', now(), 'HTTPS', 'TCP', 0, 0)"#
+        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","TxBytes","RxBytes") VALUES ('{id}', now() - INTERVAL '2 hours', 'HTTPS', 'TCP', 0, 0)"#
     ))
     .await;
     app.sql(r#"INSERT INTO "DnsQueries" ("Timestamp","ClientIp","Domain","QueryType") VALUES (now() - INTERVAL '2 hours', '10.0.0.1', 'a.example.com', 'A')"#).await;
     app.sql(r#"CALL refresh_continuous_aggregate('"DnsQueries5Min"', NULL, NULL)"#).await;
     assert_eq!(app.count("DnsQueries5Min").await, 1);
-    app.sql(r#"UPDATE "TrafficEntries" SET "Timestamp" = now() - INTERVAL '2 hours'"#).await;
     app.sql(r#"CALL refresh_continuous_aggregate('"TrafficEntries1Min"', NULL, NULL)"#).await;
     assert_eq!(app.count("TrafficEntries1Min").await, 1);
     let r = app.post_empty("/api/v1/settings/purge/all").await.ok();
