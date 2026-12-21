@@ -20,7 +20,7 @@ turn on what you need.
 | [DNS insights (syslog)](dns-syslog.md) | Sending the router's DNS queries to MikroNet |
 | [GeoIP and ASN data](geoip.md) | The free IPinfo token behind the world map and traffic classification |
 | [UniFi integration](unifi.md) | Showing UniFi devices, clients and networks next to MikroTik |
-| [Device types and Who's home](presence.md) | Client icons, the rules behind them, and presence of chosen devices |
+| [Device types and Who's home](presence.md) | Client icons, the rules behind them, presence of chosen devices, and when devices arrived and left |
 | [Alerts and maintenance](alerts.md) | Email, Telegram, ntfy, Gotify, Pushover and webhook alerts, problems, maintenance windows |
 | [Backup and restore](backup-and-export.md) | The encrypted settings backup, and when it includes passwords |
 | [Settings reference](settings.md) | Modules, retention, DNS enrichment, local domains, domain categories |

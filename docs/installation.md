@@ -115,7 +115,7 @@ helm install mikronet oci://ghcr.io/leardev/mikronet/charts/mikronet \
 kubectl port-forward --namespace mikronet service/mikronet-frontend 8080:80
 ```
 
-Replace `<version>` with a [release](https://github.com/leardev/mikronet/releases), such as `1.0.8`.
+Replace `<version>` with a [release](https://github.com/leardev/mikronet/releases), such as `1.1.0`.
 The chart runs the web UI, the backend and a TimescaleDB with volumes for the database and the key
 ring. Ingress, your own PostgreSQL, the DNS syslog listener, upgrades and moving over from Docker
 Compose are described in the [chart's README](../charts/mikronet/README.md). The rest of this page
@@ -158,7 +158,7 @@ Set at least `POSTGRES_PASSWORD` in `.env`. Everything else has a default.
 | `BACKEND_BIND` | `127.0.0.1` | Address the backend's port 5130 is published on. The UI reaches the backend inside Docker, so you only need this for direct API access. Publish it only on a trusted network |
 | `TRUSTED_PROXIES` | `172.16.0.0/12` (empty without Compose) | Networks whose `X-Real-IP` header the backend believes. The default covers the UI container on Docker's bridge network. If your LAN also uses 172.16.0.0/12 and the backend port is published, narrow it to the Docker network |
 | `IPINFO_TOKEN` | empty | Free IPinfo token for the world map and ASN-based classification. You can also save it in **Settings → Traffic**; set here, it wins and the web UI can't change it. See [GeoIP](geoip.md) |
-| `ABUSECH_AUTH_KEY` | empty | Free abuse.ch Auth-Key for the URLhaus and ThreatFox threat feeds. You can also save it on **Security → Feeds**; set here, it wins and the web UI can't change it |
+| `ABUSECH_AUTH_KEY` | empty | Free abuse.ch Auth-Key for the URLhaus and ThreatFox threat feeds. You can also save it on **Security → Threat intel & sources**; set here, it wins and the web UI can't change it |
 | `EXPORT_SECRETS_WITHOUT_SIGN_IN` | `false` | Lets settings backups include passwords while sign-in is off. See [Backup](backup-and-export.md#passwords-while-sign-in-is-off) |
 | `METRICS_ENABLED` | `false` | Serves Prometheus metrics at `/metrics`, to requests with an API key only. See [Prometheus metrics](metrics.md) |
 

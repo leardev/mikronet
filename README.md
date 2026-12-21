@@ -30,9 +30,10 @@ only works with UniFi gear.
 
 MikroNet brings that experience to MikroTik. It connects to your RouterOS routers and switches and
 your SwitchOS switches over their APIs, keeps the history in TimescaleDB, and shows everything in one
-fast, dark-themed web UI that also works on a phone. It answers the questions you actually have:
+fast web UI, dark or light, that also works on a phone. It answers the questions you actually have:
 
-- **What is on my network?** Clients from ARP, DHCP and bridge tables, with vendor, connection, IPv4/IPv6 addresses and live throughput.
+- **What is on my network?** Clients from ARP, DHCP and bridge tables, with device type, vendor, connection, IPv4/IPv6 addresses and live throughput.
+- **Who is home?** Presence of the phones you choose, and when any device came and went.
 - **Where does my bandwidth go?** Every connection is classified into an application (Netflix, Steam, Discord, …) and placed on a world map.
 - **Is something wrong?** Device health, port errors, VPN and BGP state, latency and internet outages become *problems*, grouped by cause, with alerts by email, Telegram, ntfy, Gotify, Pushover or webhook.
 - **Is something suspicious?** A built-in intrusion detection engine flags port scans, DNS bypass, DNS-over-HTTPS, tunnels, lateral movement and more.
@@ -47,35 +48,66 @@ your devices is enough for monitoring.
 
 | | |
 |---|---|
-| ![Devices](docs/screenshots/devices.png) **Devices** — status, issues, TLS and firmware at a glance | ![Device detail](docs/screenshots/device.png) **Device detail** — health, ports, VPN, routing, queues, firewall and config changes |
-| ![Clients](docs/screenshots/clients.png) **Clients** — everything seen on the network, wired and wireless | ![Traffic](docs/screenshots/traffic.png) **Traffic** — usage per application over time |
+| ![Devices](docs/screenshots/devices.png) **Devices** — status, issues, connection security and firmware at a glance, UniFi included | ![Device detail](docs/screenshots/device.png) **Device detail** — health, ports, VPN, routing, queues, firewall and config changes |
+| ![Clients](docs/screenshots/clients.png) **Clients** — everything seen on the network, with device type, vendor, traffic and sessions | ![Who's home](docs/screenshots/presence.png) **Who's home** — the history of when each device arrived and left |
+| ![Traffic](docs/screenshots/traffic.png) **Traffic** — usage per application over time | ![Connections](docs/screenshots/connections.png) **Connections** — live flows with destination, application and network |
 | ![Map](docs/screenshots/map.png) **Map** — traffic by country on an interactive globe | ![Topology](docs/screenshots/topology.png) **Topology** — physical links, access points and attached clients |
 | ![Security](docs/screenshots/security.png) **Security** — intrusion detection incidents, top rules and clients | ![Problems](docs/screenshots/problems.png) **Problems** — outages and device issues, grouped by cause |
-| ![DNS](docs/screenshots/dns.png) **DNS** — lookups by domain, category and client | <img src="docs/screenshots/mobile-dashboard.png" alt="Mobile dashboard" width="260"><br>**Mobile** — every page works on small screens |
+| ![DNS](docs/screenshots/dns.png) **DNS** — lookups by domain, category and client | ![Light theme](docs/screenshots/dashboard-light.png) **Light theme** — every page in dark or light |
+
+**On a phone** — every page works on small screens, and MikroNet can be installed as an app:
+
+<p>
+<img src="docs/screenshots/mobile-dashboard.png" alt="Dashboard on a phone" width="260">
+<img src="docs/screenshots/mobile-presence.png" alt="Who's home on a phone" width="260">
+<img src="docs/screenshots/mobile-traffic.png" alt="Traffic on a phone" width="260">
+</p>
 
 <sub>Screenshots show the built-in demo data.</sub>
 
 ## Features
 
+### Network and devices
+
 - **Dashboard** — devices, clients, live throughput, device issues, ISP/WAN details and latency at a glance.
-- **Device monitoring** — CPU, memory, temperature, PSUs, PoE, SFP levels, port errors and flaps, VPN peers (WireGuard, IPsec), BGP sessions, queues, firewall counters and firmware updates.
-- **Network alerts** — duplicate IPv4/IPv6 addresses, unknown DHCP servers, rising port errors, unstable links, slower link speeds and clients uploading far more than usual ([details](docs/alerts.md#network-alerts)).
+- **Device monitoring** — CPU, memory, temperature, PSUs, PoE, SFP levels, port errors and flaps, VPN peers (WireGuard, IPsec, PPP), BGP and OSPF, queues, firewall counters and firmware updates.
 - **Configuration history** — RouterOS configuration is compared every 15 minutes and every change is shown as a diff.
-- **Clients** — ARP, DHCP and bridge data merged into one client list with MAC vendor lookup, IPv4 and IPv6 addresses and per-client traffic.
-- **Device types and Who's home** — clients get a device icon from editable rules (admins can override it); opt-in presence of chosen devices such as phones, grouped by person, with a 24-hour and 7-day timeline and an arrival/departure history of these or all known devices ([details](docs/presence.md)).
-- **Traffic analysis** — connection tracking classified into applications by a scored, data-driven rule set (ports, domains, ASNs).
+- **Topology** — physical links, VLANs, access points and attached clients.
+- **Integrations** — UniFi Network Application (devices, clients, networks, Wi-Fi) and TP-Link Easy Smart switches ([UniFi](docs/unifi.md)).
+
+### Clients and presence
+
+- **Clients** — ARP, DHCP, bridge and UniFi data merged into one list with MAC vendor lookup, IPv4 and IPv6 addresses, per-client traffic and session history.
+- **Device types** — every client gets an icon for what it is, guessed from its hostname, vendor, DHCP data and MAC address; admins can pick another ([details](docs/presence.md#device-types)).
+- **Who's home** — opt-in presence of chosen devices such as phones, grouped by person, with a timeline. Its history lists every arrival and departure, of these or all known devices ([details](docs/presence.md#whos-home)).
+
+### Traffic
+
+- **Applications** — connection tracking classified into applications by a scored, data-driven rule set (ports, domains, ASNs).
+- **Live connections** — every flow with its client, destination, application and network, with filters and insights.
 - **World map** — traffic per country using a local IPinfo MMDB database (no per-request API calls).
 - **DNS insights** — the router's DNS queries (via syslog), grouped by domain, category and client.
-- **Topology** — physical links, VLANs, access points and attached clients.
-- **Latency & watchdog** — continuous pings to Google, Cloudflare, Facebook or your own hosts, plus service checks with history.
-- **Problems & alerts** — one list of everything that is wrong, root causes first; alerts by email (SMTP), Telegram, ntfy, Gotify, Pushover and webhooks, with retries and maintenance windows.
-- **Intrusion detection** — JSON-defined rules over connections, DNS, router logs and ARP, overridable at runtime.
-- **Reports, logs and audit** — exportable reports, router logs and an audit trail of who changed what.
-- **Integrations** — UniFi Network Application (devices, clients, networks) and TP-Link Easy Smart switches.
+
+### Monitoring and alerts
+
+- **Problems** — one list of everything that is wrong, root causes first.
+- **Alerts** — by email (SMTP), Telegram, ntfy, Gotify, Pushover and webhooks, with retries, links straight to the details, and maintenance windows for planned work ([details](docs/alerts.md)).
+- **Network alerts** — duplicate IPv4/IPv6 addresses, unknown DHCP servers, rising port errors, unstable links, slower link speeds and clients uploading far more than usual ([details](docs/alerts.md#network-alerts)).
+- **Latency & watchdog** — continuous pings to Google, Cloudflare, Facebook or your own hosts with median and p95, plus scheduled DNS and ping checks that record every change.
+- **Intrusion detection** — JSON-defined rules over connections, DNS, router logs and ARP, with threat-intelligence feeds, overridable at runtime ([details](docs/intrusion-detection.md)).
+- **Reports, logs and audit** — weekly reports, a live router log, CSV and JSON exports, and an audit trail of who changed what.
 - **Prometheus metrics** — devices, interfaces, sensors, latency and incidents at `/metrics`, for Grafana and Alertmanager (off by default, API key required).
-- **Security** — OIDC single sign-on with admin and viewer roles, credentials encrypted at rest, TLS certificate pinning for the RouterOS API.
-- **Dual stack** — IPv4 and IPv6 throughout.
+
+### Running it
+
+- **Guided setup** — the first start walks you through adding a device, GeoIP and alerts.
+- **Sign-in and roles** — local users with passwords and passkeys, OIDC single sign-on, API keys, and admin and viewer roles ([details](docs/authentication.md)).
+- **Security** — credentials encrypted at rest and TLS certificate pinning for the RouterOS API and UniFi.
+- **Backup** — devices, alerts, retention and single sign-on settings in one encrypted file, to restore or move an installation; not users or collected data ([details](docs/backup-and-export.md)).
+- **Modules** — turn off what you don't need to save router and server resources, and set how long each kind of data is kept ([details](docs/settings.md)).
+- **Command palette** — `Ctrl K` finds pages, devices, clients, problems and domains, and investigates any IP.
 - **Live updates** — the UI updates in real time over Server-Sent Events; light and dark themes; installable as a PWA.
+- **Dual stack** — IPv4 and IPv6 throughout.
 
 ## Supported devices
 
@@ -95,7 +127,7 @@ The fastest way runs the prebuilt images: copy the compose file or the `docker r
 [docs/installation.md](docs/installation.md#quick-start).
 
 On Kubernetes, install the [Helm chart](charts/mikronet/README.md) (`<version>` is a release
-without the `v`, such as `1.0.8`):
+without the `v`, such as `1.1.0`):
 
 ```bash
 helm install mikronet oci://ghcr.io/leardev/mikronet/charts/mikronet --version <version> \
@@ -124,7 +156,7 @@ Edit `.env` and set your values ([all settings](docs/installation.md)):
 | `BACKEND_BIND`      | No       | Address the API port 5130 is published on (default: `127.0.0.1`) |
 | `TRUSTED_PROXIES`   | No       | Networks whose `X-Real-IP` the backend believes (default: `172.16.0.0/12`, Docker's bridge range) |
 | `IPINFO_TOKEN`      | No       | Free token from [ipinfo.io](https://ipinfo.io/signup) for GeoIP lookups; can be saved in Settings → Traffic instead |
-| `ABUSECH_AUTH_KEY`  | No       | Free [abuse.ch](https://auth.abuse.ch/) Auth-Key for the URLhaus and ThreatFox feeds; can be saved in Security → Feeds instead |
+| `ABUSECH_AUTH_KEY`  | No       | Free [abuse.ch](https://auth.abuse.ch/) Auth-Key for the URLhaus and ThreatFox feeds; can be saved in Security → Threat intel & sources instead |
 | `EXPORT_SECRETS_WITHOUT_SIGN_IN` | No | `true` lets a settings backup include device passwords and alert secrets while sign-in is off (default: `false`, because without sign-in anyone on your network can export) |
 | `METRICS_ENABLED` | No | `true` serves [Prometheus metrics](#prometheus-metrics) at `/metrics` (default: `false`) |
 
@@ -144,9 +176,9 @@ This starts three containers:
 
 Open **http://localhost:8080** in your browser. The database schema is migrated automatically on startup.
 
-> **Security:** until OIDC is enabled (Settings → Authentication), everyone who can reach the app is an
-> administrator. Keep it on a trusted network until then, and serve it over HTTPS. See
-> [Authentication](docs/authentication.md).
+> **Security:** until sign-in is on (add a user or turn on single sign-on under **Settings → Authentication**),
+> everyone who can reach the app is an administrator. Keep it on a trusted network until then, and serve it
+> over HTTPS. See [Authentication](docs/authentication.md).
 
 ### 3. First run: the guided setup
 
@@ -197,9 +229,11 @@ The [documentation](docs/README.md) explains setup and every feature that needs 
 - [Authentication](docs/authentication.md): users with passwords and passkeys, OIDC sign-in, API keys, admin and viewer roles
 - [DNS insights](docs/dns-syslog.md): sending the router's DNS queries over syslog
 - [GeoIP](docs/geoip.md): the free IPinfo token for the map and classification
+- [Device types and Who's home](docs/presence.md): client icons, choosing devices for presence, the arrival and departure history
 - [UniFi](docs/unifi.md), [Alerts and maintenance](docs/alerts.md), [Backup and restore](docs/backup-and-export.md), [Settings](docs/settings.md)
 - [Traffic classification](docs/traffic-classification.md) and [intrusion detection rules](docs/intrusion-detection.md)
 - [Prometheus metrics](docs/metrics.md): turning on `/metrics`, the API key for Prometheus, every metric
+- [Demo](docs/demo.md): hosting the demo with sample data yourself
 
 ## Architecture
 
@@ -219,7 +253,7 @@ The [documentation](docs/README.md) explains setup and every feature that needs 
 ```
 
 - **Backend:** Rust (axum + sqlx), REST API under `/api/v1`, live updates as a Server-Sent Events stream (`/api/v1/events`); the OpenAPI spec is served at `/openapi/v1.json`.
-- **Frontend:** React 19 + TypeScript + Vite, with a UniFi-inspired dark design system.
+- **Frontend:** React 19 + TypeScript + Vite, with a UniFi-inspired design system in dark and light.
 - **Database:** TimescaleDB / PostgreSQL 18 with compression and retention policies for time-series data.
 
 ## Development
