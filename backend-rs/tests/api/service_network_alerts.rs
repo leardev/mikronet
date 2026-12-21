@@ -51,6 +51,18 @@ fn with_ports(ports: Vec<Port>) -> Insights {
     Insights { ports: Some(Area::Ok(ports)), ..Default::default() }
 }
 
+/// Makes the device's port samples two hours older. Not with an UPDATE: a hypertable can't move a row to
+/// another day's chunk, which failed in the first hours after midnight UTC.
+async fn age_port_samples(app: &TestApp, d: &Device) {
+    app.sql(&format!(
+        r#"WITH aged AS (DELETE FROM "DevicePortSamples" WHERE "DeviceId" = '{}' RETURNING *)
+           INSERT INTO "DevicePortSamples" ("DeviceId","Port","Timestamp","FcsErrors","LinkDowns","LinkMbps")
+           SELECT "DeviceId", "Port", "Timestamp" - interval '2 hours', "FcsErrors", "LinkDowns", "LinkMbps" FROM aged"#,
+        d.id
+    ))
+    .await;
+}
+
 #[tokio::test]
 async fn rising_fcs_errors_raise_interface_errors_and_recover() {
     let app = TestApp::new().await;
@@ -70,7 +82,7 @@ async fn rising_fcs_errors_raise_interface_errors_and_recover() {
     assert!(issues(&app, d.id).await.iter().any(|i| i["area"] == "port_errors" && i["severity"] == "critical"));
 
     // A counter reset (the device rebooted) is not counted as new errors, and the old ones age out
-    app.sql(&format!(r#"UPDATE "DevicePortSamples" SET "Timestamp" = "Timestamp" - interval '2 hours' WHERE "DeviceId" = '{}'"#, d.id)).await;
+    age_port_samples(&app, &d).await;
     for _ in 0..3 {
         persist(&app.ctx, &d, None, &with_ports(vec![ether("ether1", "1Gbps", 0)])).await;
     }
@@ -98,7 +110,7 @@ async fn a_port_going_down_often_raises_link_flap_and_recovers() {
     assert!(issues(&app, d.id).await.iter().any(|i| i["area"] == "link_flap" && i["severity"] == "warning"));
 
     // An hour later without new flaps: stable again (two readings)
-    app.sql(&format!(r#"UPDATE "DevicePortSamples" SET "Timestamp" = "Timestamp" - interval '2 hours' WHERE "DeviceId" = '{}'"#, d.id)).await;
+    age_port_samples(&app, &d).await;
     for _ in 0..3 {
         persist(&app.ctx, &d, None, &flapped()).await;
     }
