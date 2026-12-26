@@ -44,24 +44,24 @@
             "datasourceTemplate": "docker"
         },
         {
-            "description": "Rust toolchain image used by backend-rs/build.sh",
+            "description": "Rust toolchain and database images used by backend-rs/build.sh",
             "customType": "regex",
             "managerFilePatterns": [
                 "/^backend-rs/build\\.sh$/"
             ],
             "matchStrings": [
-                "(?m)^IMAGE=(?<depName>rust):(?<currentValue>[^\\s@]+)$"
+                "(?m)^(?:DB_)?IMAGE=(?<depName>[^:\\s]+):(?<currentValue>[^\\s@]+)$"
             ],
             "datasourceTemplate": "docker"
         },
         {
-            "description": "Rust toolchain image used by the backend tests in .github/workflows/ci.yml",
+            "description": "Rust toolchain and database images used by the backend tests in .github/workflows/ci.yml",
             "customType": "regex",
             "managerFilePatterns": [
                 "/^\\.github/workflows/ci\\.yml$/"
             ],
             "matchStrings": [
-                "RUST_IMAGE: (?<depName>rust):(?<currentValue>[^\\s@]+)"
+                "(?:RUST|DB)_IMAGE: (?<depName>[^:\\s]+):(?<currentValue>[^\\s@]+)"
             ],
             "datasourceTemplate": "docker"
         }
@@ -182,6 +182,26 @@
                 "!mcr.microsoft.com/playwright"
             ],
             "groupName": "container images (non-major)"
+        },
+        {
+            "description": "The database, in one PR for Compose, the Helm chart and the tests. Never a new PostgreSQL major: docker versioning only offers tags with the same suffix (-pg18). That upgrade needs a dump and restore, so change the suffix by hand",
+            "matchPackageNames": [
+                "timescale/timescaledb",
+                "docker.io/timescale/timescaledb"
+            ],
+            "versioning": "docker",
+            "groupName": "timescaledb"
+        },
+        {
+            "description": "A new TimescaleDB major is not automerged either",
+            "matchPackageNames": [
+                "timescale/timescaledb",
+                "docker.io/timescale/timescaledb"
+            ],
+            "matchUpdateTypes": [
+                "major"
+            ],
+            "automerge": false
         },
         {
             "description": "GitHub Actions (pinned by commit SHA): non-major updates in one PR",

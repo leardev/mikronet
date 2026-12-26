@@ -386,7 +386,7 @@ The bundled database image stays on the version in the chart's values. Keep its 
 | `frontend.topologySpreadConstraints` | `[]` | Spread replicas over nodes |
 | `timescaledb.enabled` | `true` | Run the bundled TimescaleDB |
 | `timescaledb.image.repository` | `docker.io/timescale/timescaledb` | Database image |
-| `timescaledb.image.tag` | `2.32.3-pg18` | Keep the `-pg18` suffix |
+| `timescaledb.image.tag` | see `values.yaml` | Keep the `-pg18` suffix |
 | `timescaledb.auth.database` | `mikronet` | Database name |
 | `timescaledb.auth.username` | `mikronet` | Database user (the server's superuser) |
 | `timescaledb.auth.password` | `""` | Password; empty: generated |

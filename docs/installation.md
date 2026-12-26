@@ -246,7 +246,8 @@ are encrypted at rest (AES-256-CBC with an HMAC) with the key ring in `dpkeys`.
 
    Migrations run automatically when the backend starts.
 
-3. When the TimescaleDB image got a new version, update the extension in the database too:
+3. When the TimescaleDB image got a new version (from source: the `postgres` image tag in
+   `docker-compose.yml` changed), update the extension in the database too:
 
    ```bash
    docker compose exec -T postgres psql -U postgres -d mikrotik_network -X -c "ALTER EXTENSION timescaledb UPDATE;"

@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 . ../scripts/checkout-id.sh
 TARGET_VOLUME=mnrs-target-$(checkout_id)
 IMAGE=rust:1.100.1-slim-trixie
-DB_IMAGE=timescale/timescaledb:latest-pg18
+DB_IMAGE=timescale/timescaledb:2.32.3-pg18
 cmd=${1:-build}; shift || true
 
 run() {
