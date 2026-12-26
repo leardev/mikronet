@@ -51,6 +51,39 @@ The runtime image:
 docker build -t mikrotik-network-rs:dev .
 ```
 
+## Performance
+
+Optional, for working on performance: no review, commit or CI check runs or needs it.
+
+```bash
+perf/run.sh baseline            # measure this checkout (about 4 minutes after the first build)
+# …change something…
+perf/run.sh faster-talkers      # measure again
+perf/run.sh compare baseline faster-talkers
+```
+
+A run starts the backend and TimescaleDB on the e2e suite's isolated network, adds a week of made-up
+history (`perf/seed.sql`, sized like a busy home network) and calls 42 read endpoints one after another.
+It writes to the git-ignored `perf/results/<label>/`:
+
+- `summary.md`: latency, throughput and CPU time per request for each endpoint, split into backend and
+  database, and the most expensive SQL statements (in full in `statements.sql`).
+- `flamegraph.svg`: where the backend spends its CPU time. Open it in a browser; click to zoom, Ctrl+F to
+  search. It doesn't show time spent waiting for the database: when "DB CPU ms" is the larger number,
+  look at the statements in `summary.md` instead.
+
+Every endpoint is called for the same time, so the width in a flame graph is not the cost per request, and
+a faster endpoint doesn't get narrower, it answers more requests. Compare endpoints and runs by "Backend
+CPU ms"; use the graphs to see which functions are behind it.
+
+The same code measured twice differs by up to about 6% in p50, 12% in CPU and 20% in p95, so treat smaller
+changes as noise (or run again). `/connections/active` can differ more: its demo connections change every
+few seconds.
+
+`compare` prints the differences and draws a differential flame graph (red: more CPU, blue: less). The
+settings (`PERF_ONLY='^/dns'` for a quick look at some endpoints, amount of history, durations) are
+described at the top of `perf/run.sh`; one run at a time per checkout. Polling devices and other background jobs are not measured.
+
 ## Run
 
 `docker-compose.yml` in the repo root builds and runs it as the `backend` service. The environment
