@@ -46,7 +46,7 @@ pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 md-5 = "0.11.0"
 rand = "0.10.5"
 hex = "0.4.3"
-maxminddb = "0.33.0"
+maxminddb = "0.34.1"
 hickory-resolver = { version = "0.26.4", features = ["tokio", "system-config"] }
 hickory-proto = "0.26.4"
 surge-ping = "0.9.1"
