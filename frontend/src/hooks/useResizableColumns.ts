@@ -57,6 +57,10 @@ export function useResizableColumns(storageKey: string, defaults: number[]) {
       document.body.classList.remove('col-resizing');
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
+      // The browser follows this with a click, on the handle or the header it was released on: don't sort
+      const swallowClick = (ev: MouseEvent) => ev.stopPropagation();
+      window.addEventListener('click', swallowClick, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', swallowClick, { capture: true }));
     }
 
     window.addEventListener('mousemove', onMouseMove);

@@ -177,6 +177,8 @@ test('dragging a header edge resizes that column only', async ({ page }) => {
   const width = (name: string) => page.locator('main table').getByRole('columnheader', { name, exact: true })
     .evaluate(th => Math.round(th.getBoundingClientRect().width));
   const [application, proto] = [await width('Application'), await width('Proto')];
+  const sorted = page.locator('main table th[aria-sort]');
+  const before = await sorted.textContent();
   const handle = (await page.locator('main table').getByRole('columnheader', { name: 'Application', exact: true })
     .locator('.col-resizer').boundingBox())!;
   const x = handle.x + handle.width / 2;
@@ -187,6 +189,29 @@ test('dragging a header edge resizes that column only', async ({ page }) => {
   await page.mouse.up();
   await expect.poll(() => width('Application')).toBe(application + 60);
   expect(await width('Proto')).toBe(proto);
+  // Released on the handle itself: not a click on the header
+  await expect(sorted).toHaveText(before!);
+});
+
+test('ending a resize on the header does not sort the table', async ({ page }) => {
+  // Wide enough that columns share spare width: a column's edge then moves less than the pointer
+  await page.setViewportSize({ width: 2400, height: 900 });
+  const header = (name: string) => page.locator('main table').getByRole('columnheader', { name, exact: true });
+  const sorted = page.locator('main table th[aria-sort]');
+  const before = await sorted.textContent();
+  const width = (await header('Client').boundingBox())!.width;
+  const handle = (await header('Client').locator('.col-resizer').boundingBox())!;
+  const x = handle.x + handle.width / 2;
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 60, y, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(async () => (await header('Client').boundingBox())!.width).toBeLessThan(width);
+  await expect(sorted).toHaveText(before!);
+  // The next click on a header still sorts
+  await header('Client').click();
+  await expect(sorted).toHaveText('Client');
 });
 
 test('the sticky table header blends into the card', async ({ page }) => {
