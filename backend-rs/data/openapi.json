@@ -2746,6 +2746,52 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "Dns"
+        ],
+        "summary": "Country and network of the servers of several domains, looked up by MikroNet",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "domains"
+                ],
+                "properties": {
+                  "domains": {
+                    "type": "array",
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Keyed by the name as given; domains nothing is known about are left out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/DnsDomainInfoDto"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "More than 100 domains"
+          }
+        }
       }
     },
     "/api/v1/dns/categories": {

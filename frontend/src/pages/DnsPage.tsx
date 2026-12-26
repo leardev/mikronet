@@ -4,6 +4,7 @@ import {
   api,
   type DnsDomainClientDto,
   type DnsClientDomainDto,
+  type DnsDomainInfoDto,
   type DnsScope,
 } from '../api';
 import { Card, StatCard, SkeletonStatRow, SkeletonTable, SearchInput, Pagination, Button, FilterChip, SegmentedControl, LoadError } from '../components/ui';
@@ -68,13 +69,7 @@ function revealCard(el: HTMLElement | null, smooth: boolean) {
   if (top < 0 || top > window.innerHeight - 120) el.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' });
 }
 
-function DomainInfoBadge({ domain }: { domain: string }) {
-  const { data } = useQuery({
-    queryKey: ['dns-domain-info', domain],
-    queryFn: () => api.getDnsDomainInfo(domain),
-    staleTime: 60 * 60 * 1000, // 1 h
-    retry: false,
-  });
+function DomainInfoBadge({ info: data }: { info: DnsDomainInfoDto | undefined }) {
   if (!data) return null;
   return (
     <span className={styles.domainInfoBadge}>
@@ -265,6 +260,16 @@ export function DnsPage() {
   const domainRows = activeCategory
     ? categoryMatches.slice((domainPage - 1) * DOMAINS_PAGE_SIZE, domainPage * DOMAINS_PAGE_SIZE)
     : topDomains?.items ?? [];
+  // Country and network of the listed domains: one request for the whole list
+  const infoDomains = (selectedClient ? clientDomains ?? [] : domainRows).map(d => d.domain).sort();
+  const { data: domainInfo } = useQuery({
+    queryKey: ['dns-domain-info', infoDomains],
+    queryFn: () => api.getDnsDomainInfo(infoDomains),
+    enabled: infoDomains.length > 0,
+    staleTime: 5 * 60_000, // the server keeps the answers for longer
+    retry: false,
+    placeholderData: keepPreviousData,
+  });
   const domainsLoading = activeCategory ? sampleLoading : topDomainsLoading;
   const domainsError = activeCategory ? !sampleDomains && sampleError : !topDomains && topDomainsError;
   const maxDomainCount = domainRows[0]?.queryCount ?? 1;
@@ -384,7 +389,7 @@ export function DnsPage() {
                         <span className={styles.rankInfo}>
                           <span className={styles.rankName}>{d.domain}</span>
                           <span className={styles.rankMeta}>
-                            <QueryTypeBadge type={d.topQueryType} /> · {formatRelative(d.lastSeen)} <DomainInfoBadge domain={d.domain} />
+                            <QueryTypeBadge type={d.topQueryType} /> · {formatRelative(d.lastSeen)} <DomainInfoBadge info={domainInfo?.[d.domain]} />
                           </span>
                         </span>
                         <span className={styles.rankBar}>
@@ -433,7 +438,7 @@ export function DnsPage() {
                               )}
                             </span>
                             <span className={styles.rankMeta}>
-                              {d.clientCount} client{d.clientCount !== 1 ? 's' : ''} · {formatRelative(d.lastSeen)} <DomainInfoBadge domain={d.domain} />
+                              {d.clientCount} client{d.clientCount !== 1 ? 's' : ''} · {formatRelative(d.lastSeen)} <DomainInfoBadge info={domainInfo?.[d.domain]} />
                             </span>
                           </span>
                           <span className={styles.rankBar}>

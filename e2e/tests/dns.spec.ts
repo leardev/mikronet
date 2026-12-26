@@ -113,3 +113,27 @@ test('category chips show their domain counts and are keyboard operable', async 
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/domain=steamcommunity\.com/);
 });
+
+test('country and network of all listed domains come from one request', async ({ page }) => {
+  const info = { countryCode: 'US', countryName: 'United States', asName: 'Example Networks', asDomain: 'example.net' };
+  const asked: string[][] = [];
+  await page.route('**/api/v1/dns/domain-info*', route => {
+    const { domains } = route.request().postDataJSON() as { domains: string[] };
+    asked.push(domains);
+    // Nothing is known about Netflix the first time
+    return route.fulfill({ json: Object.fromEntries(domains.filter(d => asked.length > 1 || d !== 'www.netflix.com').map(d => [d, info])) });
+  });
+  await navigateTo(page, '/dns');
+  await expect(rankItem(page, 'github.com')).toContainText('Example Networks');
+  await expect(rankItem(page, 'www.netflix.com')).not.toContainText('Example Networks');
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toEqual(expect.arrayContaining(['github.com', 'www.netflix.com']));
+
+  // The domains of a selected client are asked for the same way
+  await rankItem(page, '192.168.1.100').click();
+  await expect(page.locator('main')).toContainText('Domains queried by');
+  const domains = page.locator('[class*="_columns_"] > *').first().locator('[class*="_rankItem_"]');
+  await expect(domains.first()).toBeVisible();
+  await expect(domains.filter({ hasNotText: 'Example Networks' })).toHaveCount(0);
+  expect(asked).toHaveLength(2);
+});

@@ -1,14 +1,18 @@
 //! /api/v1/dns
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration as StdDuration;
+use std::sync::Arc;
+use std::time::{Duration as StdDuration, Instant};
 
 use axum::Router;
 use axum::extract::State;
 use axum::response::Response;
 use axum::routing::{get, post};
+use futures::StreamExt;
+use regex::RegexBuilder;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::sync::{OnceCell, Semaphore, SemaphorePermit};
 
 use crate::api::{Body, Q};
 use crate::api::query::{Paging, Window};
@@ -30,12 +34,12 @@ pub fn routes() -> Router<AppCtx> {
         .route("/api/v1/dns/client-domains", get(client_domains))
         .route("/api/v1/dns/query-types", get(query_types))
         .route("/api/v1/dns/client-names", get(client_names))
-        .route("/api/v1/dns/domain-info", get(domain_info))
+        .route("/api/v1/dns/domain-info", get(domain_info).post(domain_infos))
         .route("/api/v1/dns/categories", post(categories))
 }
 
 #[derive(Deserialize)]
-struct CategoriesDto {
+struct DomainsDto {
     domains: Vec<String>,
 }
 
@@ -44,7 +48,7 @@ const MAX_CATEGORY_DOMAINS: usize = 500;
 
 /// The application and content category of each domain the traffic signatures know, by the name as given.
 /// Works offline: nothing is looked up outside MikroNet.
-async fn categories(_v: Viewer, Body(d): Body<CategoriesDto>) -> ApiResult<Response> {
+async fn categories(_v: Viewer, Body(d): Body<DomainsDto>) -> ApiResult<Response> {
     if d.domains.len() > MAX_CATEGORY_DOMAINS {
         return Err(ApiError::bad_request(format!("Ask for at most {MAX_CATEGORY_DOMAINS} domains at a time.")));
     }
@@ -126,48 +130,130 @@ async fn local_name_pattern(ctx: &AppCtx) -> anyhow::Result<String> {
     Ok(local_pattern(&list))
 }
 
-#[derive(Serialize, Clone)]
+/// The lookups of one name by one client in a window.
+pub struct Pair {
+    pub domain: String,
+    pub client: String,
+    pub count: i64,
+    pub last_seen: Ts,
+}
+
+/// How long the grouped lookups of a window are shared. Shorter than the DNS page's polling (15 s), so every
+/// refresh of the page shows new numbers.
+const PAIRS_TTL: StdDuration = StdDuration::from_secs(10);
+/// Most name/client pairs read for a window, the busiest first. Names come from the network, so a flood of
+/// made-up ones must not fill the memory; a home network has some 5,000 pairs a day.
+const MAX_PAIRS: i64 = 200_000;
+/// Most windows kept at once, for the same reason.
+const MAX_WINDOWS: usize = 3;
+/// Most windows loaded at once.
+static PAIR_LOADS: Semaphore = Semaphore::const_new(2);
+/// Longest wait for another window to finish loading, as long as for a database connection.
+const PAIR_LOAD_WAIT: StdDuration = StdDuration::from_secs(30);
+
+type SharedPairs = Arc<OnceCell<Arc<Vec<Pair>>>>;
+
+/// The grouped lookups of the windows asked for last.
+#[derive(Default)]
+pub struct RecentPairs(std::sync::Mutex<Vec<(String, Instant, SharedPairs)>>);
+
+impl RecentPairs {
+    /// The place for a window's pairs, the same one for everybody who asks within [`PAIRS_TTL`] or while they load.
+    fn window(&self, key: String, now: Instant) -> SharedPairs {
+        let mut windows = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        windows.retain(|(_, since, pairs)| now.duration_since(*since) < PAIRS_TTL || !pairs.initialized());
+        if let Some((_, _, pairs)) = windows.iter().find(|(k, ..)| *k == key) {
+            return pairs.clone();
+        }
+        if windows.len() == MAX_WINDOWS {
+            windows.remove(0);
+        }
+        let pairs = SharedPairs::default();
+        windows.push((key, now, pairs.clone()));
+        pairs
+    }
+}
+
+/// Every name and client of the window. The page asks for its totals, lists and category sample at once and
+/// all of them are made from this, so requests for the same window share one query. It runs in a task of its
+/// own: a request that goes away doesn't take it from the others.
+async fn pairs<const D: u32>(ctx: &AppCtx, w: &Window<D>) -> anyhow::Result<Arc<Vec<Pair>>> {
+    let (key, since) = if w.pinned {
+        (w.since.to_rfc3339(), w.since)
+    } else {
+        // In whole minutes, so windows that are nearly the same count as one
+        let minutes = (w.hours * 60.0).round() as i64;
+        (format!("{minutes} min"), chrono::Utc::now() - chrono::Duration::minutes(minutes))
+    };
+    let shared = ctx.ext.dns_pairs.window(key, Instant::now());
+    let db = ctx.db.clone();
+    let load = async move || {
+        let _permit = tokio::time::timeout(PAIR_LOAD_WAIT, PAIR_LOADS.acquire()).await??;
+        let pairs = load_pairs(&db, since, MAX_PAIRS).await?;
+        if pairs.len() as i64 == MAX_PAIRS {
+            tracing::warn!("At least {MAX_PAIRS} DNS name and client pairs since {since}: the DNS page counts only the busiest");
+        }
+        anyhow::Ok(Arc::new(pairs))
+    };
+    tokio::spawn(async move { shared.get_or_try_init(load).await.cloned() }).await?
+}
+
+/// The `limit` busiest name/client pairs since `since`.
+pub async fn load_pairs(db: &sqlx::PgPool, since: Ts, limit: i64) -> anyhow::Result<Vec<Pair>> {
+    let rows: Vec<(String, String, i64, Ts)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        r#"WITH {LOOKUPS} SELECT "Domain", "ClientIp", SUM(cnt)::bigint, MAX(last_seen) FROM lookups
+           GROUP BY "Domain", "ClientIp" ORDER BY SUM(cnt) DESC LIMIT $2"#
+    )))
+    .bind(since)
+    .bind(limit)
+    .fetch_all(&mut *crate::db::begin_without_jit(db).await?)
+    .await?;
+    Ok(rows.into_iter().map(|(domain, client, count, last_seen)| Pair { domain, client, count, last_seen }).collect())
+}
+
+/// The pairs whose name is in `scope`; `local` is the pattern from `local_pattern`, matched like `scope_sql` does.
+fn in_scope<'a>(pairs: &'a [Pair], scope: Scope, local: &str) -> anyhow::Result<Vec<&'a Pair>> {
+    if scope == Scope::All {
+        return Ok(pairs.iter().collect());
+    }
+    let local = RegexBuilder::new(local).case_insensitive(true).build()?;
+    Ok(pairs.iter().filter(|p| local.is_match(&p.domain) == (scope == Scope::Local)).collect())
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DnsStatsDto {
     total_queries: i64,
-    unique_clients: i32,
-    unique_domains: i32,
+    unique_clients: usize,
+    unique_domains: usize,
     queries_per_minute: f64,
 }
 
-/// The pattern is part of the key, so saving new local domains shows at once.
-fn stats_key(hours: f64, scope: Scope, local: &str) -> String {
-    format!("dns:stats:{hours}h:{scope:?}:{local}")
-}
-
 async fn stats(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(sq): Q<ScopeQ>) -> ApiResult<Response> {
-    let scope = sq.scope.unwrap_or_default();
-    let local = local_name_pattern(&ctx).await?;
-    let key = stats_key(w.hours, scope, &local);
-    if let Some(c) = ctx.ext.cache.get::<DnsStatsDto>(&key) {
-        return ok(c);
-    }
-    let f = scope_sql(scope, 2);
-    let (total, clients, domains): (i64, i32, i32) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        r#"WITH {LOOKUPS},
-            pairs AS MATERIALIZED (SELECT "Domain", "ClientIp", SUM(cnt) AS cnt FROM lookups GROUP BY "Domain", "ClientIp"),
-            q AS (SELECT * FROM pairs WHERE {f})
-           SELECT COALESCE(SUM(cnt), 0)::bigint, COUNT(DISTINCT "ClientIp")::int, COUNT(DISTINCT "Domain")::int FROM q"#
-    )))
-    .bind(w.since)
-    .bind(&local)
-    .fetch_one(&mut *crate::db::begin_without_jit(&ctx.db).await?)
-    .await?;
-    let minutes = (w.hours * 60.0).max(1.0);
-    let r = DnsStatsDto { total_queries: total, unique_clients: clients, unique_domains: domains, queries_per_minute: total as f64 / minutes };
-    ctx.ext.cache.set(key, r.clone(), StdDuration::from_secs(30));
-    ok(r)
+    let all = pairs(&ctx, &w).await?;
+    let found = in_scope(&all, sq.scope.unwrap_or_default(), &local_name_pattern(&ctx).await?)?;
+    let total: i64 = found.iter().map(|p| p.count).sum();
+    ok(DnsStatsDto {
+        total_queries: total,
+        unique_clients: found.iter().map(|p| &p.client).collect::<HashSet<_>>().len(),
+        unique_domains: found.iter().map(|p| &p.domain).collect::<HashSet<_>>().len(),
+        queries_per_minute: total as f64 / (w.hours * 60.0).max(1.0),
+    })
 }
 
 #[derive(Deserialize)]
 struct TopDomainsQ {
     /// Part of the domain name
     search: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TopDomainDto<'a> {
+    domain: &'a str,
+    query_count: i64,
+    client_count: i32,
+    last_seen: Ts,
 }
 
 async fn top_domains(
@@ -178,50 +264,35 @@ async fn top_domains(
     Q(q): Q<TopDomainsQ>,
     Q(sq): Q<ScopeQ>,
 ) -> ApiResult<Response> {
-    let search = q.search.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty());
-    let f = scope_sql(sq.scope.unwrap_or_default(), 5);
-    let rows: Vec<(String, i64, i32, Ts, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        r#"WITH {LOOKUPS},
-            pairs AS MATERIALIZED (
-                SELECT "Domain", "ClientIp", SUM(cnt) AS cnt, MAX(last_seen) AS last_seen
-                FROM lookups WHERE ($4::text IS NULL OR strpos(lower("Domain"), $4) > 0)
-                GROUP BY "Domain", "ClientIp"
-            ),
-            per_domain AS (
-                SELECT "Domain", CAST(SUM(cnt) AS BIGINT) AS "QueryCount", CAST(COUNT(*) AS INTEGER) AS "ClientCount", MAX(last_seen) AS "LastSeen"
-                FROM pairs WHERE {f} GROUP BY "Domain"
-            )
-            SELECT "Domain", "QueryCount", "ClientCount", "LastSeen", CAST(COUNT(*) OVER () AS BIGINT) AS "TotalCount"
-            FROM per_domain ORDER BY "QueryCount" DESC, "Domain" LIMIT $2 OFFSET $3"#
-    )))
-    .bind(w.since)
-    .bind(p.size)
-    .bind(p.offset())
-    .bind(search)
-    .bind(local_name_pattern(&ctx).await?)
-    .fetch_all(&mut *crate::db::begin_without_jit(&ctx.db).await?)
-    .await?;
-    let total = rows.first().map(|r| r.4).unwrap_or(0);
-    let items: Vec<_> = rows
-        .into_iter()
-        .map(|(d, c, cc, l, _)| json!({ "domain": d, "queryCount": c, "clientCount": cc, "lastSeen": l }))
-        .collect();
-    ok(p.wrap(items, total))
+    let search = q.search.map(|s| s.trim().to_lowercase()).unwrap_or_default();
+    let all = pairs(&ctx, &w).await?;
+    let mut domains: HashMap<&str, TopDomainDto> = HashMap::new();
+    for r in in_scope(&all, sq.scope.unwrap_or_default(), &local_name_pattern(&ctx).await?)? {
+        if !search.is_empty() && !r.domain.to_lowercase().contains(&search) {
+            continue;
+        }
+        let d = domains.entry(&r.domain).or_insert(TopDomainDto { domain: &r.domain, query_count: 0, client_count: 0, last_seen: r.last_seen });
+        d.query_count += r.count;
+        d.client_count += 1;
+        d.last_seen = d.last_seen.max(r.last_seen);
+    }
+    let mut rows: Vec<_> = domains.into_values().collect();
+    rows.sort_unstable_by(|a, b| b.query_count.cmp(&a.query_count).then(a.domain.cmp(b.domain)));
+    ok(p.slice(rows))
 }
-
 
 struct DeviceAddresses {
     key: String,
     ipv4: Option<String>,
 }
 
-async fn ip_to_device(ctx: &AppCtx) -> anyhow::Result<HashMap<String, std::sync::Arc<DeviceAddresses>>> {
+async fn ip_to_device(ctx: &AppCtx) -> anyhow::Result<HashMap<String, Arc<DeviceAddresses>>> {
     let rows: Vec<(String, Option<String>, Option<String>, Option<String>)> =
         sqlx::query_as(r#"SELECT "MacAddress","IpAddress","Ipv6Address","LinkLocalIpv6" FROM "Clients""#).fetch_all(&ctx.db).await?;
     let mut map = HashMap::new();
     for (mac, ip4, ip6, ll) in rows {
         let ipv4 = ip4.as_deref().and_then(normalize_ip);
-        let d = std::sync::Arc::new(DeviceAddresses { key: mac.to_uppercase(), ipv4: ipv4.clone() });
+        let d = Arc::new(DeviceAddresses { key: mac.to_uppercase(), ipv4: ipv4.clone() });
         if let Some(v) = ipv4 {
             map.entry(v).or_insert_with(|| d.clone());
         }
@@ -239,75 +310,44 @@ async fn ip_to_device(ctx: &AppCtx) -> anyhow::Result<HashMap<String, std::sync:
     Ok(map)
 }
 
+/// A row of the top clients: a device with all its addresses, or an address of no known device.
+struct ClientLookups<'a> {
+    ipv4: Option<&'a str>,
+    /// Lookups per address
+    addresses: HashMap<&'a str, i64>,
+    domains: HashSet<&'a str>,
+    last_seen: Ts,
+}
+
 async fn top_clients(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<20>, Q(sq): Q<ScopeQ>) -> ApiResult<Response> {
-    let s = w.since;
-    let scope = sq.scope.unwrap_or_default();
-    let local = local_name_pattern(&ctx).await?;
-    let per_ip: Vec<(String, i64, i32, Ts)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        r#"WITH {LOOKUPS},
-            pairs AS MATERIALIZED (
-                SELECT "ClientIp", "Domain", SUM(cnt) AS cnt, MAX(last_seen) AS last_seen
-                FROM lookups GROUP BY "ClientIp", "Domain"
-            )
-            SELECT "ClientIp", CAST(SUM(cnt) AS BIGINT) AS "QueryCount", CAST(COUNT(*) AS INTEGER) AS "DomainCount", MAX(last_seen) AS "LastSeen"
-            FROM pairs WHERE {} GROUP BY "ClientIp""#,
-        scope_sql(scope, 2)
-    )))
-    .bind(s)
-    .bind(&local)
-    .fetch_all(&mut *crate::db::begin_without_jit(&ctx.db).await?)
-    .await?;
+    let all = pairs(&ctx, &w).await?;
     let device_of = ip_to_device(&ctx).await?;
-    let mut groups: Vec<(String, Vec<&(String, i64, i32, Ts)>)> = vec![];
-    for r in &per_ip {
-        let key = normalize_ip(&r.0).and_then(|ip| device_of.get(&ip).map(|d| d.key.clone())).unwrap_or_else(|| r.0.clone());
-        match groups.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, v)) => v.push(r),
-            None => groups.push((key, vec![r])),
-        }
+    let mut clients: HashMap<&str, ClientLookups> = HashMap::new();
+    for r in in_scope(&all, sq.scope.unwrap_or_default(), &local_name_pattern(&ctx).await?)? {
+        let device = normalize_ip(&r.client).and_then(|ip| device_of.get(&ip));
+        let c = clients.entry(device.map_or(&r.client, |d| &d.key)).or_insert_with(|| ClientLookups {
+            ipv4: device.and_then(|d| d.ipv4.as_deref()),
+            addresses: HashMap::new(),
+            domains: HashSet::new(),
+            last_seen: r.last_seen,
+        });
+        *c.addresses.entry(&r.client).or_default() += r.count;
+        c.domains.insert(&r.domain);
+        c.last_seen = c.last_seen.max(r.last_seen);
     }
-    let merged_ips: Vec<String> = groups.iter().filter(|(_, g)| g.len() > 1).flat_map(|(_, g)| g.iter().map(|r| r.0.clone())).collect();
-    let mut domains_by_ip: HashMap<String, Vec<String>> = HashMap::new();
-    if !merged_ips.is_empty() {
-        let rows: Vec<(String, String)> =
-            sqlx::query_as(sqlx::AssertSqlSafe(format!(
-                r#"WITH {LOOKUPS},
-                    pairs AS MATERIALIZED (SELECT DISTINCT "ClientIp", "Domain" FROM lookups WHERE "ClientIp" = ANY($2))
-                   SELECT * FROM pairs WHERE {}"#,
-                scope_sql(scope, 3)
-            )))
-                .bind(s)
-                .bind(&merged_ips)
-                .bind(&local)
-                .fetch_all(&mut *crate::db::begin_without_jit(&ctx.db).await?)
-                .await?;
-        for (ip, d) in rows {
-            domains_by_ip.entry(ip).or_default().push(d);
-        }
-    }
-    let mut merged: Vec<(String, i64, i64, Ts, Vec<String>)> = groups
-        .iter()
-        .map(|(_, rows)| {
-            let device = normalize_ip(&rows[0].0).and_then(|ip| device_of.get(&ip).cloned());
-            let mut sorted = rows.clone();
-            sorted.sort_by(|a, b| {
-                let ia = device.as_ref().is_some_and(|d| normalize_ip(&a.0).is_some_and(|ip| Some(ip) == d.ipv4));
-                let ib = device.as_ref().is_some_and(|d| normalize_ip(&b.0).is_some_and(|ip| Some(ip) == d.ipv4));
-                ib.cmp(&ia).then(b.1.cmp(&a.1))
-            });
-            let addresses: Vec<String> = sorted.iter().map(|r| r.0.clone()).collect();
-            let domain_count = if rows.len() == 1 {
-                rows[0].2 as i64
-            } else {
-                rows.iter().flat_map(|r| domains_by_ip.get(&r.0).cloned().unwrap_or_default()).collect::<HashSet<_>>().len() as i64
-            };
-            (addresses[0].clone(), rows.iter().map(|r| r.1).sum(), domain_count, rows.iter().map(|r| r.3).max().unwrap(), addresses)
+    let mut rows: Vec<(Vec<&str>, i64, ClientLookups)> = clients
+        .into_values()
+        .map(|c| {
+            // The device's IPv4 address names it, then its busiest address
+            let mut addresses: Vec<(&str, i64)> = c.addresses.iter().map(|(a, n)| (*a, *n)).collect();
+            addresses.sort_by_key(|(a, n)| (c.ipv4.is_none() || normalize_ip(a).as_deref() != c.ipv4, -n, *a));
+            (addresses.iter().map(|(a, _)| *a).collect(), addresses.iter().map(|(_, n)| n).sum(), c)
         })
         .collect();
-    merged.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let rows: Vec<_> = merged
+    rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0[0].cmp(b.0[0])));
+    let rows: Vec<_> = rows
         .into_iter()
-        .map(|(ip, c, d, l, a)| json!({ "clientIp": ip, "queryCount": c, "domainCount": d, "lastSeen": l, "addresses": a }))
+        .map(|(a, n, c)| json!({ "clientIp": a[0], "queryCount": n, "domainCount": c.domains.len(), "lastSeen": c.last_seen, "addresses": a }))
         .collect();
     ok(p.slice(rows))
 }
@@ -353,22 +393,22 @@ async fn queries(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>
     let columns = r#"($2::text[] IS NULL OR "ClientIp" = ANY($2)) AND ($3::text IS NULL OR "Domain" ILIKE $3)
         AND ($4::text IS NULL OR "QueryType" = $4)"#;
     let filter = format!(r#""Timestamp" >= $1 AND {columns}"#);
-    // Counting covers the whole window, so it comes from the rollup and is cached while the page
-    // polls; the scope regex runs once per name, not per lookup. Unfiltered, it is the stats total.
-    let stats_key = stats_key(w.hours, scope, &local);
-    // Keyed by the window start in 30-second steps, so a pinned `from` gets its own entry
-    let key = format!("dns:queries:count:{}:{scope:?}:{clients:?}:{domain:?}:{qtype:?}:{local}", w.since.timestamp() / 30);
-    let unfiltered = clients.is_none() && domain.is_none() && qtype.is_none();
-    let cached = ctx.ext.cache.get::<i64>(&key).or_else(|| unfiltered.then(|| ctx.ext.cache.get::<DnsStatsDto>(&stats_key).map(|s| s.total_queries)).flatten());
-    let total = match cached {
-        Some(t) => t,
-        None => {
-            let t: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                r#"WITH {LOOKUPS},
-                    names AS MATERIALIZED (SELECT "Domain", SUM(cnt) AS n FROM lookups WHERE {columns} GROUP BY "Domain")
-                   SELECT COALESCE(SUM(n), 0)::bigint FROM names WHERE {}"#,
-                scope_sql(scope, 5)
-            )))
+    // Counting covers the whole window. Unfiltered, it is the total of the shared lookups; filtered, it comes
+    // from the rollup, with the scope regex run once per name, and is cached while the page polls
+    let total = if clients.is_none() && domain.is_none() && qtype.is_none() {
+        in_scope(&pairs(&ctx, &w).await?, scope, &local)?.iter().map(|p| p.count).sum()
+    } else {
+        // Keyed by the window start in 30-second steps, so a pinned `from` gets its own entry
+        let key = format!("dns:queries:count:{}:{scope:?}:{clients:?}:{domain:?}:{qtype:?}:{local}", w.since.timestamp() / 30);
+        match ctx.ext.cache.get::<i64>(&key) {
+            Some(t) => t,
+            None => {
+                let t: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                    r#"WITH {LOOKUPS},
+                        names AS MATERIALIZED (SELECT "Domain", SUM(cnt) AS n FROM lookups WHERE {columns} GROUP BY "Domain")
+                       SELECT COALESCE(SUM(n), 0)::bigint FROM names WHERE {}"#,
+                    scope_sql(scope, 5)
+                )))
                 .bind(w.since)
                 .bind(&clients)
                 .bind(&domain)
@@ -376,8 +416,9 @@ async fn queries(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>
                 .bind(&local)
                 .fetch_one(&mut *crate::db::begin_without_jit(&ctx.db).await?)
                 .await?;
-            ctx.ext.cache.set(key, t, StdDuration::from_secs(30));
-            t
+                ctx.ext.cache.set(key, t, StdDuration::from_secs(30));
+                t
+            }
         }
     };
     // The page walks the timestamp index from the newest lookup and stops after one page,
@@ -396,6 +437,8 @@ async fn queries(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>
     .bind(p.size)
     .fetch_all(&ctx.db)
     .await?;
+    // The total may be a few seconds older than the page
+    let total = if items.is_empty() { total } else { total.max(p.offset() + items.len() as i64) };
     ok(p.wrap(items, total))
 }
 
@@ -637,36 +680,134 @@ async fn domain_info(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<DomainQ>) ->
     let Some(domain) = q.domain.filter(|d| !d.trim().is_empty()) else {
         return Err(ApiError::BadRequest(serde_json::Value::Null));
     };
-    let key = format!("dns-domain-info:{}", domain.to_lowercase());
-    if let Some(c) = ctx.ext.cache.get::<Option<DomainInfoDto>>(&key) {
-        return match c {
-            Some(v) => ok(v),
-            None => no_content(),
-        };
-    }
-    let mut result = None;
-    if let Ok(addrs) = tokio::net::lookup_host((domain.as_str(), 0)).await {
-        for a in addrs {
-            if let Some(g) = ctx.geo.lookup(&a.ip().to_string()) {
-                result = Some(DomainInfoDto {
-                    country_code: g.country_code.clone(),
-                    country_name: g.country_name.clone().unwrap_or_default(),
-                    as_name: g.as_name.clone().unwrap_or_default(),
-                    as_domain: g.as_domain.clone().unwrap_or_default(),
-                });
-                break;
-            }
-        }
-    }
-    ctx.ext.cache.set(key, result.clone(), StdDuration::from_secs(3600));
-    match result {
+    match find_domain_info(&ctx, &domain).await {
         Some(v) => ok(v),
         None => no_content(),
     }
 }
 
+/// Most domains one domain-info request may name: each unknown one is a DNS lookup.
+const MAX_INFO_DOMAINS: usize = 100;
+
+/// Where the servers of each domain are, by the name as given; domains nothing is known about are left out.
+async fn domain_infos(State(ctx): State<AppCtx>, _v: Viewer, Body(d): Body<DomainsDto>) -> ApiResult<Response> {
+    if d.domains.len() > MAX_INFO_DOMAINS {
+        return Err(ApiError::bad_request(format!("Ask for at most {MAX_INFO_DOMAINS} domains at a time.")));
+    }
+    let names = d.domains.into_iter().filter(|n| !n.trim().is_empty() && n.len() <= 253);
+    let found: HashMap<String, DomainInfoDto> = futures::stream::iter(names)
+        .map(|name| {
+            let ctx = &ctx;
+            async move { find_domain_info(ctx, &name).await.map(|info| (name, info)) }
+        })
+        .buffer_unordered(16)
+        .filter_map(std::future::ready)
+        .collect()
+        .await;
+    ok(found)
+}
+
+/// Longest wait for one name, so a name server that doesn't answer can't hold up the rest of the list.
+const INFO_LOOKUP_TIMEOUT: StdDuration = StdDuration::from_secs(2);
+/// Most lookups at once, for all requests together: each one takes a thread.
+const MAX_INFO_LOOKUPS: usize = 32;
+static INFO_LOOKUPS: Semaphore = Semaphore::const_new(MAX_INFO_LOOKUPS);
+
+/// A place among the [`MAX_INFO_LOOKUPS`], or `None` when none gets free in time.
+async fn lookup_place() -> Option<SemaphorePermit<'static>> {
+    tokio::time::timeout(INFO_LOOKUP_TIMEOUT, INFO_LOOKUPS.acquire()).await.ok()?.ok()
+}
+
+/// The result of `lookup`, or `None` when it takes longer than [`INFO_LOOKUP_TIMEOUT`]. The system's resolver can't
+/// be stopped: a lookup nobody waits for any more goes on, and keeps its `place` until it ends.
+async fn answer_in_time<T: Send + 'static>(place: SemaphorePermit<'static>, lookup: impl Future<Output = T> + Send + 'static) -> Option<T> {
+    let answer = tokio::spawn(async move {
+        let _place = place;
+        lookup.await
+    });
+    tokio::time::timeout(INFO_LOOKUP_TIMEOUT, answer).await.ok()?.ok()
+}
+
+/// Logged names are complete: the final dot keeps the resolver from trying them with every search domain first.
+fn complete_name(domain: &str) -> String {
+    let dot = if domain.ends_with('.') || domain.parse::<std::net::IpAddr>().is_ok() { "" } else { "." };
+    format!("{domain}{dot}")
+}
+
+async fn find_domain_info(ctx: &AppCtx, domain: &str) -> Option<DomainInfoDto> {
+    let key = format!("dns-domain-info:{}", domain.to_lowercase());
+    if let Some(c) = ctx.ext.cache.get::<Option<DomainInfoDto>>(&key) {
+        return c;
+    }
+    // Not looked up at all: nothing to remember
+    let place = lookup_place().await?;
+    let host = complete_name(domain);
+    let addrs = answer_in_time(place, async move { tokio::net::lookup_host((host, 0)).await.map_or(vec![], Iterator::collect::<Vec<_>>) }).await;
+    let result = addrs.iter().flatten().find_map(|a| ctx.geo.lookup(&a.ip().to_string())).map(|g| DomainInfoDto {
+        country_code: g.country_code.clone(),
+        country_name: g.country_name.clone().unwrap_or_default(),
+        as_name: g.as_name.clone().unwrap_or_default(),
+        as_domain: g.as_domain.clone().unwrap_or_default(),
+    });
+    // A name that timed out may answer next time
+    let ttl = if addrs.is_some() { 3600 } else { 300 };
+    ctx.ext.cache.set(key, result.clone(), StdDuration::from_secs(ttl));
+    result
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{INFO_LOOKUPS, MAX_INFO_LOOKUPS, MAX_WINDOWS, PAIRS_TTL, RecentPairs, answer_in_time, complete_name, lookup_place};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn requests_for_a_window_share_its_pairs_and_only_a_few_windows_are_kept() {
+        let recent = RecentPairs::default();
+        let now = Instant::now();
+        let first = recent.window("0".into(), now);
+        assert!(Arc::ptr_eq(&first, &recent.window("0".into(), now)));
+        for i in 1..=MAX_WINDOWS {
+            recent.window(i.to_string(), now);
+        }
+        assert_eq!(recent.0.lock().unwrap().len(), MAX_WINDOWS);
+        assert!(!Arc::ptr_eq(&first, &recent.window("0".into(), now)), "the oldest made room");
+    }
+
+    #[test]
+    fn pairs_are_read_again_after_a_while_but_not_while_they_load() {
+        let recent = RecentPairs::default();
+        let start = Instant::now();
+        let first = recent.window("a".into(), start);
+        let later = start + PAIRS_TTL + Duration::from_millis(1);
+        assert!(Arc::ptr_eq(&first, &recent.window("a".into(), later)), "still loading");
+        assert!(first.set(Arc::new(vec![])).is_ok());
+        assert!(Arc::ptr_eq(&first, &recent.window("a".into(), start + PAIRS_TTL / 2)));
+        assert!(!Arc::ptr_eq(&first, &recent.window("a".into(), later)));
+    }
+
+    #[tokio::test]
+    async fn a_lookup_without_an_answer_is_given_up_but_keeps_its_place_until_it_ends() {
+        let (end, ended) = tokio::sync::oneshot::channel::<()>();
+        let slow = lookup_place().await.unwrap();
+        // One slow name doesn't cost the others their answer
+        let other = async { answer_in_time(lookup_place().await?, async { 1 }).await };
+        assert_eq!(tokio::join!(answer_in_time(slow, ended), other), (None, Some(1)));
+
+        let rest = INFO_LOOKUPS.acquire_many(MAX_INFO_LOOKUPS as u32 - 1).await.unwrap();
+        assert!(lookup_place().await.is_none(), "the slow one still has its place");
+        end.send(()).unwrap();
+        assert!(lookup_place().await.is_some());
+        drop(rest);
+    }
+
+    #[test]
+    fn names_are_looked_up_as_complete_ones() {
+        for (name, expected) in [("example.com", "example.com."), ("example.com.", "example.com."), ("9.9.9.9", "9.9.9.9"), ("2620:fe::fe", "2620:fe::fe")] {
+            assert_eq!(complete_name(name), expected);
+        }
+    }
+
     #[test]
     fn local_pattern_escapes_dots_and_skips_invalid_entries() {
         assert_eq!(super::local_pattern(&[]), super::LOCAL_NAME_RE);

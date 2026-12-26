@@ -5,7 +5,7 @@ import { authHeaders } from './api';
  * listener. Read with fetch() rather than EventSource so the token goes in the Authorization header,
  * never in a URL. Reconnects with backoff (the server also ends streams when the token expires); until
  * then, the queries' own polling keeps data fresh. Events sent while disconnected are lost, so every
- * reconnect is followed by a `Resync` event.
+ * reconnect is followed by a `Resync` event (once the new stream lasts, if the one before ended at once).
  *
  * The tabs of a browser share one stream: over plain HTTP/1.1 a browser opens at most 6 connections to
  * the server, and a stream per tab would use them up. The tab holding the lease in localStorage opens
@@ -82,6 +82,7 @@ function openStream(emit: (block: string) => void, alive: () => void, resyncFirs
   void (async () => {
     let failures = 0;
     let connectedBefore = resyncFirst;
+    let cutShort = false;
     while (!signal.aborted) {
       // Ends this attempt when the stream stalls; a frozen connection (e.g. a backgrounded phone) never errors
       const attempt = new AbortController();
@@ -89,12 +90,16 @@ function openStream(emit: (block: string) => void, alive: () => void, resyncFirs
       signal.addEventListener('abort', stop, { once: true });
       let stall = setTimeout(stop, STALL_MS);
       const onData = () => { clearTimeout(stall); stall = setTimeout(stop, STALL_MS); alive(); };
+      let settled: ReturnType<typeof setTimeout> | undefined;
       let opened = 0;
       try {
         // The token is read again on every attempt, so a renewed one is picked up
         const res = await fetch('/api/v1/events', { headers: { ...authHeaders(), Accept: 'text/event-stream' }, cache: 'no-store', signal: attempt.signal });
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-        if (connectedBefore) emit('event: Resync\ndata: {}');
+        const resync = () => emit('event: Resync\ndata: {}');
+        // After a stream that ended at once, wait until this one lasts: where something between here and
+        // the server cuts every stream, each retry would reload the whole page
+        if (connectedBefore) { if (cutShort) settled = setTimeout(resync, HEALTHY_MS); else resync(); }
         connectedBefore = true;
         opened = Date.now();
         await readStream(res.body, emit, onData);
@@ -102,10 +107,14 @@ function openStream(emit: (block: string) => void, alive: () => void, resyncFirs
         // Unreachable, signed out, stalled or aborted: retry below unless aborted
       } finally {
         clearTimeout(stall);
+        clearTimeout(settled);
         signal.removeEventListener('abort', stop);
       }
       if (signal.aborted) return;
-      if (opened && Date.now() - opened >= HEALTHY_MS) failures = 0;
+      if (opened) {
+        cutShort = Date.now() - opened < HEALTHY_MS;
+        if (!cutShort) failures = 0;
+      }
       await sleep(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)], signal);
     }
   })();

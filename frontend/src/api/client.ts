@@ -415,9 +415,8 @@ export const api = {
     fetchJson<{ type: string; count: number }[]>(`/dns/query-types${qs({ hours })}`),
   getDnsCategories: (domains: string[]) =>
     postJson<Record<string, DnsDomainCategoryDto>>('/dns/categories', { domains }),
-  getDnsDomainInfo: (domain: string) =>
-    // 204 (no location known) parses as undefined, which React Query rejects as a result
-    fetchJson<DnsDomainInfoDto | undefined>(`/dns/domain-info${qs({ domain })}`).then(r => r ?? null),
+  getDnsDomainInfo: (domains: string[]) =>
+    postJson<Record<string, DnsDomainInfoDto>>('/dns/domain-info', { domains }),
   getDnsClientNames: () =>
     fetchJson<Record<string, string>>('/dns/client-names'),
 

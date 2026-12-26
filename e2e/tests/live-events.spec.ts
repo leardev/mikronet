@@ -106,3 +106,53 @@ test('a stream the server ends at once is retried with a growing delay, not ever
   expect(gaps.length).toBeGreaterThanOrEqual(2);
   expect(gaps[gaps.length - 1]).toBeGreaterThan(gaps[0] + 500);
 });
+
+test('streams that are cut at once do not reload the page; the first one that lasts does', async ({ page }) => {
+  // Every stream ends right after its opening comment until `lasting`; then the real one stays open
+  let lasting = false;
+  let lasts!: () => void;
+  const opened = new Promise<void>(resolve => { lasts = resolve; });
+  let cut = 0;
+  await page.route('**/api/v1/events', (route: Route) => {
+    if (lasting) { lasts(); return route.continue(); }
+    cut++;
+    return route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: ': connected\n\n' });
+  });
+  await navigateTo(page, '/');
+  await expect(page.locator('main').getByText('ISP Information', { exact: true })).toBeVisible();
+
+  // No event and no polling refreshes the branding: only a resync loads it again
+  let reloads = 0;
+  page.on('request', r => { if (new URL(r.url()).pathname === '/api/v1/settings/branding') reloads++; });
+  const before = cut;
+  await expect.poll(() => cut, { timeout: 10_000 }).toBeGreaterThanOrEqual(before + 2);
+  await page.waitForTimeout(500);
+  expect(reloads).toBe(0);
+
+  lasting = true;
+  await opened;
+  await expect.poll(() => reloads, { timeout: 15_000 }).toBe(1);
+});
+
+test('a resync does not start requests over that are still running', async ({ page }) => {
+  // The second resync arrives while everything is being loaded again for the first
+  const release = await scriptStream(page, 'event: Resync\ndata: {}\n\n'.repeat(2));
+  await navigateTo(page, '/');
+  await expect(page.locator('main').getByText('ISP Information', { exact: true })).toBeVisible();
+
+  let answer!: () => void;
+  const answered = new Promise<void>(resolve => { answer = resolve; });
+  let asked = 0;
+  await page.route('**/api/v1/settings/branding', async (route: Route) => {
+    asked++;
+    await answered;
+    await route.fulfill({ json: { instanceName: 'Slowly loaded' } });
+  });
+  const reloaded = page.waitForResponse('**/api/v1/dashboard');
+  release();
+  await reloaded;
+  expect(asked).toBe(1);
+  answer();
+  await expect(page.getByTitle('Slowly loaded')).toBeVisible();
+  expect(asked).toBe(1);
+});

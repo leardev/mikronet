@@ -21,6 +21,8 @@ pub struct Window<const DEFAULT_HOURS: u32 = 24> {
     pub hours: f64,
     /// `from` when given, otherwise now − `hours`.
     pub since: Ts,
+    /// Whether `from` was given: the window then starts at a fixed time instead of moving along.
+    pub pinned: bool,
     /// `to` when given.
     pub until: Option<Ts>,
 }
@@ -48,7 +50,7 @@ impl<const D: u32> Window<D> {
         }
         let hours = hours.filter(|h| h.is_finite()).unwrap_or(D as f64).clamp(Self::MIN_HOURS, Self::MAX_HOURS);
         let since = from.unwrap_or_else(|| now - Duration::milliseconds((hours * 3_600_000.0) as i64));
-        Ok(Window { hours, since, until: to })
+        Ok(Window { hours, since, pinned: from.is_some(), until: to })
     }
 
     /// The last `hours` before now, clamped like a query value.
