@@ -232,7 +232,7 @@ function AlertRulesSection() {
                 <th>Threshold</th>
                 <th>Cooldown</th>
                 <th>Enabled</th>
-                <th style={{ width: 72 }} />
+                <th style={{ width: 72 }} aria-label="Actions" />
               </tr>
             </thead>
             <tbody>

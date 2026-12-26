@@ -479,7 +479,7 @@ export function MapPage() {
           <SkeletonStatRow count={5} className={`${styles.statsRow} stat-strip`} />
           {/* globeHeight less .globeLoading's padding (2 × 18px): as high as the loaded globe */}
           <div className={`${styles.globeWrapper} ${styles.globeLoading}`}><SkeletonChart height={globeHeight - 36} /></div>
-          <Card title="Country Breakdown"><SkeletonTable cols={7} rows={6} /></Card>
+          <Card title="Country Breakdown"><SkeletonTable cols={6} rows={6} /></Card>
         </>
       ) : error && effectiveGeoData.length === 0 && !geoData ? (
         <Card><LoadError what="traffic by country" error={error} onRetry={() => void refetch()} /></Card>
@@ -605,7 +605,6 @@ export function MapPage() {
             <div className={styles.tableWrap}>
               <table className={styles.table}>
                 <colgroup>
-                  <col style={{ width: '28px' }} />
                   <col />
                   <col style={{ width: '14%' }} />
                   <col style={{ width: '14%' }} />
@@ -615,7 +614,6 @@ export function MapPage() {
                 </colgroup>
                 <thead>
                   <tr>
-                    <th />
                     <SortableHeader label="Country" sortId="country" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
                     <SortableHeader label="Download" sortId="rxBytes" align="right" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
                     <SortableHeader label="Upload" sortId="txBytes" align="right" sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} />
@@ -733,21 +731,21 @@ function CountryRow({
         className={isExpanded ? styles.rowSelected : undefined}
         onClick={onToggle}
       >
-        <td className={styles.expandCell}>
-          <MdiIcon path={mdiChevronRight} size={14} className={`${styles.expandIcon} ${isExpanded ? styles.expandIconOpen : ''}`} />
-        </td>
-        <td className={styles.country}>
-          <span className={styles.flag}>
-            <img
-              src={`https://flagcdn.com/w20/${g.countryCode.toLowerCase()}.png`}
-              alt={g.countryCode}
-              width={20}
-              height={14}
-            />
-          </span>
-          <span className={styles.countryCode}>{g.countryCode}</span>
-          <RowButton className={styles.countryName} title={g.countryName ?? g.countryCode} aria-expanded={isExpanded} onClick={onToggle}>{g.countryName ?? g.countryCode}</RowButton>
-          <span className={styles.pctBadge}>{pctOfTotal}%</span>
+        <td>
+          <div className={styles.country}>
+            <MdiIcon path={mdiChevronRight} size={12} className={`${styles.expandIcon} ${isExpanded ? styles.expandIconOpen : ''}`} />
+            <span className={styles.flag}>
+              <img
+                src={`https://flagcdn.com/w20/${g.countryCode.toLowerCase()}.png`}
+                alt={g.countryCode}
+                width={20}
+                height={14}
+              />
+            </span>
+            <span className={styles.countryCode}>{g.countryCode}</span>
+            <RowButton className={styles.countryName} title={g.countryName ?? g.countryCode} aria-expanded={isExpanded} onClick={onToggle}>{g.countryName ?? g.countryCode}</RowButton>
+            <span className={styles.pctBadge}>{pctOfTotal}%</span>
+          </div>
         </td>
         <td className={styles.thRight}>
           <span className={styles.dlValue}>{formatBytes(g.rxBytes)}</span>
@@ -768,7 +766,7 @@ function CountryRow({
       </tr>
       {isExpanded && (
         <tr className={styles.detailRow}>
-          <td colSpan={7} className={styles.detailCell}>
+          <td colSpan={6} className={styles.detailCell}>
             {detailLoading ? (
               <div className={styles.detailLoading}><MdiIcon path={mdiLoading} size={16} className={styles.spinner} /> Loading details…</div>
             ) : detail ? (

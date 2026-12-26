@@ -45,7 +45,7 @@ const CLOSED_LIMITS = [
 
 const DEFAULT_CLOSED_LIMIT = '30';
 
-/** Every data column, in display order. Index 0 of the width array is the fixed status dot. */
+/** Every column, in display order. */
 const COLUMNS: readonly { id: SortKey; label: string; align?: 'right' }[] = [
   { id: 'client', label: 'Client' },
   { id: 'destination', label: 'Destination' },
@@ -62,12 +62,12 @@ const COLUMNS: readonly { id: SortKey; label: string; align?: 'right' }[] = [
   { id: 'idle', label: 'Idle', align: 'right' },
 ];
 
-const COLUMN_WIDTH_INDEX: Record<SortKey, number> = Object.fromEntries(COLUMNS.map((c, i) => [c.id, i + 1])) as Record<SortKey, number>;
+const COLUMN_WIDTH_INDEX: Record<SortKey, number> = Object.fromEntries(COLUMNS.map((c, i) => [c.id, i])) as Record<SortKey, number>;
 
 const COLUMNS_STORAGE_KEY = 'connections-visible-cols-v1';
 
 // Client, destination and ASN share any width left over on wide screens
-const FLEX_COLUMNS = [1, 2, 7];
+const FLEX_COLUMNS = [0, 1, 6];
 
 function loadVisibleColumns(): Set<SortKey> {
   try {
@@ -434,13 +434,13 @@ export function ConnectionsPage() {
   }
 
   const { widths: colWidths, startResize, activeCol } = useResizableColumns(
-    'connections-cols-v5',
-    [34, 280, 300, 170, 70, 80, 80, 240, 70, 110, 110, 110, 110, 100],
+    'connections-cols-v6',
+    [300, 300, 170, 70, 80, 80, 240, 70, 110, 110, 110, 110, 100],
   );
 
   // Widths stay indexed by the full column list so hiding a column keeps its resized width.
   const visibleWidthIndexes = useMemo(
-    () => [0, ...columns.map(c => COLUMN_WIDTH_INDEX[c.id])],
+    () => columns.map(c => COLUMN_WIDTH_INDEX[c.id]),
     [columns],
   );
 
@@ -641,7 +641,7 @@ export function ConnectionsPage() {
       <div ref={tableRef} className={styles.tableAnchor}>
       <Card className={focused ? styles.focusedCard : undefined}>
         {isLoading ? (
-          <SkeletonTable cols={columns.length + 1} rows={12} />
+          <SkeletonTable cols={columns.length} rows={12} />
         ) : error && !data ? (
           <LoadError what="connections" error={error} onRetry={() => void refetch()} />
         ) : sorted.length === 0 ? (
@@ -681,7 +681,6 @@ export function ConnectionsPage() {
               </colgroup>
               <thead>
                 <tr>
-                  <th title="Filled green: transferring · Hollow green: open, idle · Grey: closed" />
                   {columns.map(col => (
                     <SortableHeader
                       key={col.id}

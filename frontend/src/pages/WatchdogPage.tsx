@@ -128,7 +128,6 @@ export function WatchdogPage() {
                         <table className={styles.table}>
                             <thead>
                                 <tr>
-                                    <th style={{ width: 28 }} />
                                     <th>Label</th>
                                     <th>Hostname</th>
                                     <th>Check</th>
@@ -136,7 +135,7 @@ export function WatchdogPage() {
                                     <th>Current value</th>
                                     <th>Last checked</th>
                                     <th>Enabled</th>
-                                    <th style={{ width: 110 }} />
+                                    <th style={{ width: 110 }} aria-label="Actions" />
                                 </tr>
                             </thead>
                             <tbody>
@@ -148,11 +147,13 @@ export function WatchdogPage() {
                                     >
                                         <td>
                                             <span
+                                                role="img"
                                                 className={`${styles.statusDot} ${t.lastCheckedAt === null ? styles.dotPending : t.lastSuccess ? styles.dotOk : styles.dotFail}`}
                                                 title={t.lastError ?? (t.lastCheckedAt === null ? 'Not checked yet' : 'OK')}
+                                                aria-label={t.lastCheckedAt === null ? 'Not checked yet' : t.lastSuccess ? 'OK' : 'Failed'}
                                             />
+                                            {t.label}
                                         </td>
-                                        <td>{t.label}</td>
                                         <td className="mono">{t.hostname}</td>
                                         <td>
                                             <span className={styles.typeBadge}>

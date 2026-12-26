@@ -240,7 +240,7 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
 
       <div className={`${styles.split} ${selectedId !== null ? (expanded ? styles.splitExpanded : styles.splitOpen) : ''}`}>
         <Card>
-          {isLoading ? <SkeletonTable cols={7} rows={8} /> : error && !incidents ? (
+          {isLoading ? <SkeletonTable cols={6} rows={8} /> : error && !incidents ? (
             <LoadError what="incidents" error={error} onRetry={() => void refetch()} />
           ) : (incidents?.items.length ?? 0) === 0 ? (
             <EmptyState
@@ -270,7 +270,6 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
                 <table className={styles.table}>
                   <thead>
                     <tr>
-                      <th style={{ width: 32 }} />
                       <th>Incident</th>
                       <th>Client</th>
                       <th>Peer</th>
@@ -286,9 +285,9 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
                         className={`${selectedId === i.id ? styles.selectedRow : ''} ${i.acknowledgedAt ? styles.ackRow : ''}`}
                         onClick={() => setSelectedId(selectedId === i.id ? null : i.id)}
                       >
-                        <td><SeverityIcon severity={i.severity} /></td>
                         <td className={styles.titleCell}>
                           <div className={styles.incTitle}>
+                            <SeverityIcon severity={i.severity} />
                             <RowButton aria-expanded={selectedId === i.id} onClick={() => setSelectedId(selectedId === i.id ? null : i.id)}>{i.title}</RowButton>
                             {i.isOpen && <span className={styles.liveBadge}>Active</span>}
                           </div>

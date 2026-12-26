@@ -33,3 +33,15 @@ test('tapping a domain brings its clients into view; going back restores the top
   await expect(page.getByText('Top Clients', { exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
+
+test('the query log shows the domain without scrolling sideways', async ({ page }) => {
+  const row = page.locator('main table tbody tr').first();
+  await row.scrollIntoViewIfNeeded();
+  const client = row.locator('td').nth(1).getByRole('button');
+  const ip = await client.getAttribute('title');
+  await expect(client).not.toHaveText('');
+  await expect(client.getByText(ip!, { exact: true })).toBeHidden();
+  const domain = (await row.locator('td').nth(2).getByRole('button').boundingBox())!;
+  // At least 100px of the name are inside the 412px wide screen
+  expect(page.viewportSize()!.width - domain.x).toBeGreaterThan(100);
+});

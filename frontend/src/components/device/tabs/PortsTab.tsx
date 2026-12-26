@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ResponsiveContainer } from 'recharts';
 import { mdiArrowUpBold } from '@mdi/js';
 import { api, type DeviceDto, type DevicePort, type DevicePorts } from '../../../api';
-import { FilterChip, StatCard, SearchInput, SkeletonStatRow, SkeletonTable, EmptyState, formatDeviceType } from '../../ui';
+import { Card, FilterChip, StatCard, SearchInput, SkeletonStatRow, SkeletonTable, EmptyState, formatDeviceType } from '../../ui';
 import { MdiIcon } from '../../MdiIcon';
 import { DetailPanel } from '../../DetailPanel';
 import { TimeRangeSelector, useTimeRange, pollIntervalFor } from '../../TimeRangeSelector';
@@ -100,7 +100,7 @@ export function PortsTab({ device }: { device: DeviceDto }) {
       loading={isLoading}
       error={error}
       onRetry={() => refetch()}
-      skeleton={<><SkeletonStatRow count={4} className={`${styles.portStats} stat-strip`} /><SkeletonTable cols={8} rows={8} /></>}
+      skeleton={<><SkeletonStatRow count={4} className={`${styles.portStats} stat-strip`} /><Card><SkeletonTable cols={8} rows={8} /></Card></>}
     >
       <div className={styles.stack}>
         <div className={styles.toolbar}>
@@ -121,71 +121,73 @@ export function PortsTab({ device }: { device: DeviceDto }) {
 
         <div className={`${styles.splitLayout} ${expanded && selected ? styles.splitExpanded : ''}`}>
           <div className={styles.splitMain}>
-            {rows.length === 0 ? (
-              <EmptyState compact icon={<MdiIcon path={areaCopy('ports', '').icon} size={24} />} title="No ports match" />
-            ) : (
-              <div className={styles.tableWrap}>
-                <table className={styles.table} aria-label="Ports">
-                  <thead>
-                    <tr>
-                      <th style={{ width: 90 }}>State</th>
-                      <th>Port</th>
-                      <th className={styles.hideMobile}>Link</th>
-                      {showPoe && <th className={styles.hideMobile}>PoE</th>}
-                      {showOptics && <th className={styles.hideMobile}>Optics (RX)</th>}
-                      <th className={`${styles.hideMobile} ${styles.right}`}>Errors (1 h)</th>
-                      <th className={`${styles.hideMobile} ${styles.right}`}>Flaps (1 h)</th>
-                      <th className={styles.hideMobile} title="RX: received on the port · TX: sent from it (the router's view, so RX on a client port is that client's upload)">Rate RX · TX (avg 60 s)</th>
-                      <th className={styles.phoneOnly}>Detail</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map(p => {
-                      const st = PORT_STATE[p.state];
-                      const link = linkText(p);
-                      const os = opticsState(p);
-                      const open = () => (selected === p.name ? detail.close({ port: null }) : detail.open({ port: p.name }));
-                      return (
-                        <tr key={p.name} data-item={p.name} className={`${styles.clickRow} ${selected === p.name ? styles.activeRow : ''} ${p.disabled ? styles.mutedRow : ''}`} onClick={open}>
-                          <td>
-                            <span className={styles.hideMobile}><StateBadge state={st.state} text={st.text} /></span>
-                            <span className={styles.phoneOnly}><StateBadge state={st.state} text={st.text} iconOnly /></span>
-                          </td>
-                          <td>
-                            <button type="button" className={styles.rowButton} onClick={e => { e.stopPropagation(); open(); }} aria-expanded={selected === p.name} title={p.comment ? `${p.name} · ${p.comment}` : p.name}>
-                              {p.name}{p.comment && <span className={styles.comment}> · {p.comment}</span>}
-                            </button>
-                          </td>
-                          <td className={`${styles.hideMobile} ${link.warn ? styles.warnText : ''}`}>{link.text}</td>
-                          {showPoe && (
-                            <td className={styles.hideMobile}>
-                              {p.poe ? <span className={styles.nameCell} style={{ fontWeight: 400 }}>
-                                {p.poe.state !== 'info' && <StateBadge state={p.poe.state as UiState} text={poeText(p)} />}
-                                {p.poe.state === 'info' && <span className={styles.muted}>{poeText(p)}</span>}
-                              </span> : <span className={styles.muted}>—</span>}
+            <Card>
+              {rows.length === 0 ? (
+                <EmptyState compact icon={<MdiIcon path={areaCopy('ports', '').icon} size={24} />} title="No ports match" />
+              ) : (
+                <div className={styles.tableWrap}>
+                  <table className={styles.table} aria-label="Ports">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 90 }}>State</th>
+                        <th>Port</th>
+                        <th className={styles.hideMobile}>Link</th>
+                        {showPoe && <th className={styles.hideMobile}>PoE</th>}
+                        {showOptics && <th className={styles.hideMobile}>Optics (RX)</th>}
+                        <th className={`${styles.hideMobile} ${styles.right}`}>Errors (1 h)</th>
+                        <th className={`${styles.hideMobile} ${styles.right}`}>Flaps (1 h)</th>
+                        <th className={styles.hideMobile} title="RX: received on the port · TX: sent from it (the router's view, so RX on a client port is that client's upload)">Rate RX · TX (avg 60 s)</th>
+                        <th className={styles.phoneOnly}>Detail</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map(p => {
+                        const st = PORT_STATE[p.state];
+                        const link = linkText(p);
+                        const os = opticsState(p);
+                        const open = () => (selected === p.name ? detail.close({ port: null }) : detail.open({ port: p.name }));
+                        return (
+                          <tr key={p.name} data-item={p.name} className={`${styles.clickRow} ${selected === p.name ? styles.activeRow : ''} ${p.disabled ? styles.mutedRow : ''}`} onClick={open}>
+                            <td>
+                              <span className={styles.hideMobile}><StateBadge state={st.state} text={st.text} /></span>
+                              <span className={styles.phoneOnly}><StateBadge state={st.state} text={st.text} iconOnly /></span>
                             </td>
-                          )}
-                          {showOptics && (
-                            <td className={styles.hideMobile}>
-                              {os && os !== 'normal' ? <StateBadge state={os} text={opticsText(p)} /> : <span className={p.optics?.present ? undefined : styles.muted}>{opticsText(p)}</span>}
+                            <td>
+                              <button type="button" className={styles.rowButton} onClick={e => { e.stopPropagation(); open(); }} aria-expanded={selected === p.name} title={p.comment ? `${p.name} · ${p.comment}` : p.name}>
+                                {p.name}{p.comment && <span className={styles.comment}> · {p.comment}</span>}
+                              </button>
                             </td>
-                          )}
-                          <td className={`${styles.hideMobile} ${styles.right}`}>
-                            {p.physical ? <>
-                              {formatCount(p.errorsLastHour)}
-                              {p.errorsRising && p.errorsLastHour > 0 && <span className={styles.warnText}> <MdiIcon path={mdiArrowUpBold} size={11} /> rising</span>}
-                            </> : '—'}
-                          </td>
-                          <td className={`${styles.hideMobile} ${styles.right}`}>{p.physical ? formatCount(p.errors.linkDowns.lastHour) : '—'}</td>
-                          <td className={styles.hideMobile}>{p.running && p.rxBps != null ? `${formatBps(p.rxBps)} · ${formatBps(p.txBps)}` : '—'}</td>
-                          <td className={styles.phoneOnly}>{phoneDetail(p, activeFilter)}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                            <td className={`${styles.hideMobile} ${link.warn ? styles.warnText : ''}`}>{link.text}</td>
+                            {showPoe && (
+                              <td className={styles.hideMobile}>
+                                {p.poe ? <span className={styles.nameCell} style={{ fontWeight: 400 }}>
+                                  {p.poe.state !== 'info' && <StateBadge state={p.poe.state as UiState} text={poeText(p)} />}
+                                  {p.poe.state === 'info' && <span className={styles.muted}>{poeText(p)}</span>}
+                                </span> : <span className={styles.muted}>—</span>}
+                              </td>
+                            )}
+                            {showOptics && (
+                              <td className={styles.hideMobile}>
+                                {os && os !== 'normal' ? <StateBadge state={os} text={opticsText(p)} /> : <span className={p.optics?.present ? undefined : styles.muted}>{opticsText(p)}</span>}
+                              </td>
+                            )}
+                            <td className={`${styles.hideMobile} ${styles.right}`}>
+                              {p.physical ? <>
+                                {formatCount(p.errorsLastHour)}
+                                {p.errorsRising && p.errorsLastHour > 0 && <span className={styles.warnText}> <MdiIcon path={mdiArrowUpBold} size={11} /> rising</span>}
+                              </> : '—'}
+                            </td>
+                            <td className={`${styles.hideMobile} ${styles.right}`}>{p.physical ? formatCount(p.errors.linkDowns.lastHour) : '—'}</td>
+                            <td className={styles.hideMobile}>{p.running && p.rxBps != null ? `${formatBps(p.rxBps)} · ${formatBps(p.txBps)}` : '—'}</td>
+                            <td className={styles.phoneOnly}>{phoneDetail(p, activeFilter)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
           </div>
           {selected && (
             <div className={styles.splitSide}>

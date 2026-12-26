@@ -68,52 +68,21 @@
 }
 
 .table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.table thead th {
-  height: 36px;
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-tertiary);
-  text-align: left;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--border-default);
-  white-space: nowrap;
-  position: relative;
+  composes: data-table from global;
 }
 
 .table tbody td {
-  height: 40px;
-  padding: 4px 14px;
-  font-size: 13px;
-  color: var(--text-primary);
-  border-bottom: 1px solid var(--border-subtle);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 320px;
-}
-
-.table tbody tr:last-child td {
-  border-bottom: none;
-}
-
-.table tbody tr:hover {
-  background: var(--bg-hover);
 }
 
 .clickRow {
   cursor: pointer;
 }
 
-.activeRow,
-.activeRow:hover {
-  background: var(--bg-active) !important;
+.activeRow {
+  composes: row-selected from global;
 }
 
 .right {
@@ -127,7 +96,7 @@
 .detailRow td {
   height: auto !important;
   white-space: normal !important;
-  padding: 8px 14px 12px !important;
+  padding: 8px 10px 12px !important;
   background: var(--bg-surface);
 }
 
@@ -136,7 +105,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .nameCell a,
@@ -164,7 +133,7 @@
   padding: 4px 0;
   min-height: 28px;
   font: inherit;
-  font-weight: 600;
+  font-weight: 500;
   color: inherit;
   cursor: pointer;
   text-align: left;
@@ -560,31 +529,11 @@
 }
 
 .miniTable {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
+  composes: data-table from global;
 }
 
-.miniTable th {
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-tertiary);
+.miniTable :is(th, td):not(:first-child) {
   text-align: right;
-  padding: 4px 6px;
-}
-
-.miniTable th:first-child,
-.miniTable td:first-child {
-  text-align: left;
-}
-
-.miniTable td {
-  text-align: right;
-  padding: 4px 6px;
-  border-top: 1px solid var(--border-subtle);
 }
 
 /* ---- Charts ---- */
@@ -704,12 +653,6 @@ a.listRow:hover {
 
   .table {
     table-layout: fixed;
-  }
-
-  .table thead th,
-  .table tbody td {
-    padding-left: 8px;
-    padding-right: 8px;
   }
 
   .stats {

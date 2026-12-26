@@ -157,7 +157,7 @@ function ReportsTable({ reports, selectedId, onSelect, onDelete }: {
             <th>Period</th>
             <th>Data</th>
             <th>Uptime</th>
-            <th>Emailed</th>
+            <th className={styles.emailedCell}>Emailed</th>
             {onDelete && <th aria-label="Actions" />}
           </tr>
         </thead>
@@ -165,7 +165,7 @@ function ReportsTable({ reports, selectedId, onSelect, onDelete }: {
           {reports.map((r) => (
             <tr
               key={r.id}
-              className={r.id === selectedId ? styles.rowSelected : ''}
+              className={`${styles.clickRow} ${r.id === selectedId ? styles.rowSelected : ''}`}
               onClick={() => onSelect(r.id)}
             >
               <td>
@@ -174,7 +174,7 @@ function ReportsTable({ reports, selectedId, onSelect, onDelete }: {
               </td>
               <td>{formatBytes(r.totalTxBytes + r.totalRxBytes)}</td>
               <td>{r.uptimePercent != null ? `${r.uptimePercent.toFixed(1)}%` : '\u2014'}</td>
-              <td>
+              <td className={styles.emailedCell}>
                 {r.emailed ? (
                   <MdiIcon path={mdiEmailCheckOutline} size={16} className={styles.emailedIcon} />
                 ) : '\u2014'}
@@ -351,7 +351,7 @@ function ReportDetail({ detail }: { detail: NetworkReportDetailDto }) {
                           {nd.displayName ?? nd.macAddress}
                         </span>
                       </td>
-                      <td>{nd.ipAddress ?? '\u2014'}</td>
+                      <td className="mono">{nd.ipAddress ?? '\u2014'}</td>
                       <td>{new Date(nd.firstSeenAt).toLocaleString()}</td>
                     </tr>
                   );

@@ -124,49 +124,17 @@
 }
 
 .table {
-  width: 100%;
-  border-collapse: collapse;
+  composes: data-table from global;
   table-layout: fixed;
 }
 
-.table thead th {
-  height: 36px;
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-tertiary);
-  text-align: left;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--border-default);
-  position: relative;
-}
-
 .table tbody td {
-  height: 40px;
-  padding: 0 16px;
-  font-size: 14px;
-  color: var(--text-primary);
-  border-bottom: 1px solid var(--border-subtle);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.table tbody tr:last-child td {
-  border-bottom: none;
-}
-
-.table tbody tr:hover {
-  background: var(--bg-hover);
-}
-
 .name {
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  font-weight: 500;
 }
 
 .thRight {
@@ -471,32 +439,6 @@
 
   .table {
     table-layout: auto;
-  }
-
-  .table thead th,
-  .table tbody td {
-    padding: 0 8px;
-    font-size: 12px;
-  }
-
-  /* Devices tab: phones keep Status(1), Name(2), Connection(6) and the actions(12) */
-  .devicesTable thead th:nth-child(3),
-  .devicesTable tbody td:nth-child(3),
-  .devicesTable thead th:nth-child(4),
-  .devicesTable tbody td:nth-child(4),
-  .devicesTable thead th:nth-child(5),
-  .devicesTable tbody td:nth-child(5),
-  .devicesTable thead th:nth-child(7),
-  .devicesTable tbody td:nth-child(7),
-  .devicesTable thead th:nth-child(8),
-  .devicesTable tbody td:nth-child(8),
-  .devicesTable thead th:nth-child(9),
-  .devicesTable tbody td:nth-child(9),
-  .devicesTable thead th:nth-child(10),
-  .devicesTable tbody td:nth-child(10),
-  .devicesTable thead th:nth-child(11),
-  .devicesTable tbody td:nth-child(11) {
-    display: none;
   }
 
   .hideOnPhone {
