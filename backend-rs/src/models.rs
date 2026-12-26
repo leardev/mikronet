@@ -382,6 +382,7 @@ pub const ALERT_EVENT_TYPES: &[&str] = &[
     "RogueDhcp",
     "UploadAnomaly",
     "LinkSpeedDrop",
+    "AppUpdateAvailable",
 ];
 pub const ALERT_CHANNELS: &[&str] = &["Email", "Webhook", "Telegram", "Ntfy", "Gotify", "Pushover"];
 

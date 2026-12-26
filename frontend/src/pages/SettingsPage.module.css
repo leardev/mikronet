@@ -436,6 +436,13 @@
     gap: 12px;
   }
 
+  .updateNotice a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-right: 16px;
+  }
+
   .siteRow {
     flex-direction: column;
     align-items: stretch;
@@ -779,4 +786,20 @@
 /* Introductory text at the top of a card */
 .cardIntro {
   padding: 0 0 12px;
+}
+
+.updateNotice {
+  margin-bottom: 12px;
+}
+
+.updateNotice a {
+  white-space: nowrap;
+}
+
+.updateActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding-top: 16px;
 }

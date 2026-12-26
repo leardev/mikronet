@@ -26,6 +26,7 @@ mod api_settings;
 mod api_topology;
 mod api_traffic;
 mod api_unifi;
+mod api_updates;
 mod api_watchdog;
 
 mod db_migrate;

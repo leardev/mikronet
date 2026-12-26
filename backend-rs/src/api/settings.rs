@@ -18,6 +18,7 @@ use crate::services::modules::{self, ModuleState};
 use crate::services::retention::{self as ret, Retention};
 use crate::services::geoip::TOKEN_SETTING as GEOIP_TOKEN_SETTING;
 use crate::services::settings::{self, TokenSource};
+use crate::services::updates;
 use crate::state::AppCtx;
 
 pub fn routes() -> Router<AppCtx> {
@@ -25,6 +26,8 @@ pub fn routes() -> Router<AppCtx> {
         .route("/api/v1/settings", get(get_settings).put(update_settings))
         .route("/api/v1/settings/branding", get(get_branding).put(update_branding))
         .route("/api/v1/settings/geoip", get(get_geoip).put(update_geoip_token))
+        .route("/api/v1/settings/updates", get(get_updates).put(update_updates))
+        .route("/api/v1/settings/updates/check", post(check_updates))
         .route("/api/v1/settings/setup", get(get_setup).put(update_setup))
         .route("/api/v1/settings/purge", post(purge_now))
         .route("/api/v1/settings/purge/all", post(purge_all))
@@ -221,6 +224,31 @@ async fn geoip_status(ctx: &AppCtx) -> ApiResult<Response> {
 
 async fn get_geoip(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
     geoip_status(&ctx).await
+}
+
+async fn get_updates(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
+    ok(updates::status(&ctx).await?)
+}
+
+#[derive(Deserialize)]
+struct UpdateChecksDto {
+    enabled: bool,
+}
+
+async fn update_updates(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<UpdateChecksDto>) -> ApiResult<Response> {
+    updates::set_enabled(&ctx, d.enabled).await?;
+    let details = format!("Turned update checks {}", if d.enabled { "on" } else { "off" });
+    audit(&ctx, &user, "Update", "Settings", None, Some(details)).await?;
+    ok(updates::status(&ctx).await?)
+}
+
+/// Asks GitHub now. A failure is part of the returned status, next to the last known release.
+async fn check_updates(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Response> {
+    if !updates::enabled(&ctx).await? {
+        return Err(ApiError::conflict("Update checks are off. Turn them on first."));
+    }
+    updates::check(&ctx).await?;
+    ok(updates::status(&ctx).await?)
 }
 
 #[derive(Deserialize)]

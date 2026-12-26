@@ -163,7 +163,7 @@ Edit `.env` and set your values ([all settings](docs/installation.md)):
 ### 2. Start it
 
 ```bash
-docker compose up -d --build
+scripts/compose.sh up -d --build   # docker compose, with the commit for the update check
 ```
 
 This starts three containers:
@@ -265,6 +265,9 @@ For frontend hot-reload development (Vite on http://localhost:5173, proxying to 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 ```
+
+Use `scripts/compose.sh` in place of `docker compose` to tell the build its git commit, which the
+[update check](docs/settings.md#updates) needs in builds that aren't a release.
 
 Backend (see [`backend-rs/README.md`](backend-rs/README.md)):
 

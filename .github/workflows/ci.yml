@@ -49,7 +49,7 @@ jobs:
         with:
           context: ${{ matrix.context }}
           tags: mikrotik-network-${{ matrix.component }}:ci
-          # The backend Dockerfile uses APP_VERSION only
+          # The backend Dockerfile has no DEMO
           build-args: |
             GIT_HASH=${{ steps.sha.outputs.short }}
             APP_VERSION=${{ github.ref_type == 'tag' && github.ref_name || '' }}

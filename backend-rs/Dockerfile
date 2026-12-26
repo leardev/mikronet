@@ -25,6 +25,10 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tini curl \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/mikrotik-network /usr/local/bin/mikrotik-network
-ENV LISTEN_ADDR=0.0.0.0:8080
+# The commit and the newest release below it, for the update check (scripts/compose.sh sets them).
+# Not compiled in, so a new commit alone doesn't rebuild the binary
+ARG GIT_HASH=
+ARG BASE_VERSION=
+ENV LISTEN_ADDR=0.0.0.0:8080 GIT_HASH=${GIT_HASH} BASE_VERSION=${BASE_VERSION}
 EXPOSE 8080 5353/udp
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/mikrotik-network"]

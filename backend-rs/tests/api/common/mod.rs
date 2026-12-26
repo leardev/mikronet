@@ -290,6 +290,9 @@ pub fn test_config(db_name: &str) -> Config {
         disable_background: true,
         export_secrets_without_sign_in: false,
         metrics_enabled: false,
+        build: Default::default(),
+        // Never the real one
+        github_api: "http://127.0.0.1:1".into(),
     }
 }
 

@@ -116,6 +116,7 @@ import type {
   UnifiSitesDto,
   UnifiSitesRequestDto,
   UnifiWifiBroadcastDto,
+  UpdateStatusDto,
   WatchdogCheckPointDto,
   WatchdogEventDto,
   WatchdogOverviewDto,
@@ -286,6 +287,9 @@ export const api = {
   getGeoIpStatus: () => fetchJson<GeoIpStatusDto>('/settings/geoip'),
   /** Empty token removes the saved one */
   setGeoIpToken: (token: string) => putJson<GeoIpStatusDto>('/settings/geoip', { token }),
+  getUpdateStatus: () => fetchJson<UpdateStatusDto>('/settings/updates'),
+  setUpdateChecks: (enabled: boolean) => putJson<UpdateStatusDto>('/settings/updates', { enabled }),
+  checkForUpdates: () => postJson<UpdateStatusDto>('/settings/updates/check', {}),
   getSetupState: () => fetchJson<SetupStateDto>('/settings/setup'),
   setSetupState: (state: SetupState) => putJson<SetupStateDto>('/settings/setup', { state }),
   updateAppSettings: (dto: AppSettingsUpdateDto) => putJson<AppSettingsDto>('/settings', dto),

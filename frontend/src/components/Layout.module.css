@@ -290,6 +290,25 @@ button.navItem {
   user-select: all;
 }
 
+.releaseLink {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: var(--text-link);
+  text-decoration: none;
+}
+
+.releaseLink:hover {
+  color: var(--text-link-hover);
+  text-decoration: underline;
+}
+
+.sidebarCollapsed .releaseLink {
+  justify-content: center;
+}
+
 /* Auth section */
 .authSection {
   display: flex;
