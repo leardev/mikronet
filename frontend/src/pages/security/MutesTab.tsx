@@ -116,7 +116,7 @@ export function MutesTab({ isAdmin }: { isAdmin: boolean }) {
                 <th>Traffic</th>
                 <th>Severity</th>
                 <th>Expires</th>
-                {isAdmin && <th style={{ width: 72 }} />}
+                {isAdmin && <th style={{ width: 72 }} aria-label="Actions" />}
               </tr>
             </thead>
             <tbody>

@@ -45,61 +45,11 @@
 }
 
 .table {
-  width: 100%;
-  border-collapse: collapse;
+  composes: data-table from global;
   table-layout: fixed;
 }
 
-.table thead th {
-  height: 30px;
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-tertiary);
-  text-align: left;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--border-default);
-  white-space: nowrap;
-  position: relative;
-}
-
-.table tbody td {
-  height: 34px;
-  padding: 0 10px;
-  font-size: 13px;
-  color: var(--text-primary);
-  border-bottom: 1px solid var(--border-subtle);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.table tbody tr:last-child td {
-  border-bottom: none;
-}
-
-.table tbody tr:hover {
-  background: var(--bg-hover);
-}
-
-.thIcon {
-  width: 52px;
-}
-
-.thAction {
-  width: 40px;
-}
-
 /* Cells */
-.iconCell {
-  text-align: center;
-  width: 52px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-left: 16px !important;
-}
-
 .statusDot {
   width: 8px;
   height: 8px;
@@ -167,6 +117,7 @@
 .vendorInner {
   display: inline-flex;
   align-items: center;
+  vertical-align: middle;
   gap: 6px;
 }
 
@@ -246,6 +197,7 @@
 .download {
   display: inline-flex;
   align-items: center;
+  vertical-align: middle;
   gap: 2px;
   color: var(--color-download);
 }
@@ -253,6 +205,7 @@
 .upload {
   display: inline-flex;
   align-items: center;
+  vertical-align: middle;
   gap: 2px;
   color: var(--color-upload);
 }
@@ -292,7 +245,7 @@
 }
 
 .activeRow {
-  background: var(--bg-hover);
+  composes: row-selected from global;
 }
 
 /* Split layout: table + side panel */

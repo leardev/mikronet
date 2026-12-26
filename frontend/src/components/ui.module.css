@@ -1031,17 +1031,17 @@
 .skeletonTableRow {
   display: flex;
   align-items: center;
-  gap: 24px;
-  padding: 0 16px;
+  gap: 20px;
+  padding: 0 10px;
 }
 
 .skeletonTableHeader {
-  height: 36px;
+  height: 30px;
   border-bottom: 1px solid var(--border-default);
 }
 
 .skeletonTableRow {
-  height: 40px;
+  height: 34px;
   border-bottom: 1px solid var(--border-subtle);
 }
 

@@ -458,10 +458,12 @@ export function TrafficPage() {
                           className={`${styles.clickableRow} ${selectedApp === a.application ? styles.activeRow : ''}`}
                           onClick={() => selectApp(selectedApp === a.application ? null : a.application)}
                         >
-                          <td className={styles.appName} title={a.application}>
-                            <MdiIcon path={mdiChevronRight} size={12} className={`${styles.rowChevron} ${selectedApp === a.application ? styles.rowChevronActive : ''}`} />
-                            <AppIcon name={a.application} />
-                            <RowButton aria-expanded={selectedApp === a.application} onClick={() => selectApp(selectedApp === a.application ? null : a.application)}>{a.application}</RowButton>
+                          <td title={a.application}>
+                            <div className={styles.appName}>
+                              <MdiIcon path={mdiChevronRight} size={12} className={`${styles.rowChevron} ${selectedApp === a.application ? styles.rowChevronActive : ''}`} />
+                              <AppIcon name={a.application} />
+                              <RowButton aria-expanded={selectedApp === a.application} onClick={() => selectApp(selectedApp === a.application ? null : a.application)}>{a.application}</RowButton>
+                            </div>
                           </td>
                           <td className={styles.thRight}>
                             <span className={styles.download}><MdiIcon path={mdiArrowDown} size={11} />{formatBytes(a.rxBytes)}</span>

@@ -29,43 +29,22 @@
 }
 
 .table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.table thead th {
-  height: 36px;
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-tertiary);
-  text-align: left;
-  padding: 0 16px;
-  border-bottom: 1px solid var(--border-default);
-}
-
-.table tbody td {
-  height: 40px;
-  padding: 0 16px;
-  font-size: 14px;
-  color: var(--text-primary);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.table tbody tr:hover {
-  background: var(--bg-hover);
-  cursor: pointer;
+  composes: data-table from global;
 }
 
 .cellWithIcon {
   display: inline-flex;
   align-items: center;
+  vertical-align: middle;
   gap: 8px;
 }
 
+.clickRow {
+  cursor: pointer;
+}
+
 .rowSelected {
-  background: color-mix(in srgb, var(--color-primary) 15%, transparent);
+  composes: row-selected from global;
 }
 
 .emailedIcon {
@@ -129,5 +108,16 @@
 @media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .page {
     gap: 16px;
+  }
+
+  /* Leaves room for the delete button */
+  .emailedCell {
+    display: none;
+  }
+
+  .manualTag {
+    display: block;
+    width: fit-content;
+    margin: 0 0 6px;
   }
 }

@@ -203,31 +203,7 @@
 }
 
 .table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.table thead th {
-  height: 36px;
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-tertiary);
-  text-align: left;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--border-default);
-  white-space: nowrap;
-}
-
-.table tbody td {
-  padding: 8px 12px;
-  font-size: 13px;
-  color: var(--text-primary);
-  border-bottom: 1px solid var(--border-subtle);
-  white-space: nowrap;
-  vertical-align: top;
-  font-variant-numeric: tabular-nums;
+  composes: data-table from global;
 }
 
 .table tbody tr {
@@ -238,16 +214,12 @@
   cursor: default;
 }
 
-.table tbody tr:hover {
-  background: var(--bg-hover);
-}
-
 .right {
   text-align: right !important;
 }
 
 .selectedRow {
-  background: var(--color-primary-subtle);
+  composes: row-selected from global;
 }
 
 .ackRow td {
@@ -257,6 +229,11 @@
 .titleCell {
   white-space: normal !important;
   min-width: 260px;
+}
+
+/* Cells that can hold more than one line */
+.table tbody td:is(.titleCell, .wrapCell, .noteCell) {
+  padding-block: 6px;
 }
 
 .incTitle {
@@ -387,11 +364,6 @@
   cursor: default;
 }
 
-.evidenceTable tbody td {
-  font-size: 12px;
-  padding: 6px 10px;
-}
-
 .noteCell {
   max-width: 360px;
   overflow: hidden;
@@ -484,7 +456,7 @@
 }
 
 .rowActions {
-  white-space: nowrap;
+  text-align: right;
 }
 
 .table tbody td.wrapCell {

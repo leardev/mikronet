@@ -155,44 +155,13 @@
 }
 
 .table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.table thead th {
-  height: 30px;
-  text-align: left;
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-tertiary);
-  padding: 0 10px;
-  border-bottom: 1px solid var(--border-default);
-  white-space: nowrap;
-}
-
-.table tbody td {
-  height: 34px;
-  padding: 0 10px;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  border-bottom: 1px solid var(--border-subtle);
-  color: var(--text-primary);
-  vertical-align: middle;
-}
-
-.table tbody tr:last-child td {
-  border-bottom: none;
-}
-
-.table tbody tr:hover {
-  background: var(--bg-hover);
+  composes: data-table from global;
 }
 
 .clickable {
   display: inline-flex;
   align-items: center;
+  vertical-align: middle;
   min-height: 24px;
   padding: 0;
   border: 0;
@@ -287,6 +256,7 @@
 .domainCell {
   display: inline-flex;
   align-items: center;
+  vertical-align: middle;
   gap: 6px;
 }
 
@@ -398,6 +368,11 @@
 @media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .page {
     gap: 16px;
+  }
+
+  /* The query log: the client's name is enough, so the domain fits beside it */
+  .namedIp {
+    display: none;
   }
 
   /* The count says it; the bar only takes room from the domain name */

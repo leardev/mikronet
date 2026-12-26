@@ -29,7 +29,7 @@ export function ConnectionListRow({ conn, isNew, flag, sortKey }: { conn: Active
   return (
     <MobileListRow
       leading={<>
-        <span className={`${styles.statusDot} ${status.className}`} aria-label={status.label} title={status.label} />
+        <span role="img" className={`${styles.statusDot} ${status.className}`} aria-label={status.label} title={status.label} />
         <AppIcon name={conn.application} size={18} />
       </>}
       title={<span className={styles.mobileDest}>
@@ -99,32 +99,36 @@ export function ConnectionRow({ conn, columns, isClientFiltered, isNew, flag, on
       ? { className: styles.statusActive, label: `Transferring${expiry ? ` · ${expiry}` : ''}` }
       : { className: styles.statusIdle, label: `Open · no traffic for ${formatDuration(conn.idleSeconds)}${expiry ? ` · ${expiry}` : ''}` };
 
+  const statusDot = <span role="img" className={`${styles.statusDot} ${status.className}`} aria-label={status.label} title={status.label} />;
+  const clientVisible = columns.some(col => col.id === 'client');
+
   return (
     <tr>
-      <td className={styles.statusCell} title={status.label}>
-        <span className={`${styles.statusDot} ${status.className}`} aria-label={status.label} />
-      </td>
       {columns.map(col => {
         switch (col.id) {
           case 'client': return (
             <td key={col.id}>
-              <button
-                type="button"
-                className={`${styles.clientBtn} ${isClientFiltered ? styles.clientBtnActive : ''}`}
-                onClick={() => onSelectClient(clientKey(conn))}
-                title={isClientFiltered
-                  ? 'Clear client filter'
-                  : `Show only ${clientLabel(conn)}${conn.clientMac ? ` · ${conn.clientMac}` : ''}`}
-              >
-                <ClientIcon {...clientRef(conn)} router={conn.isRouterOriginated} size={14} className={styles.rowIcon} />
-                <span className={styles.clientName}>{conn.clientName ?? conn.clientIp}</span>
-                {conn.clientName && <span className={styles.subtle}>{conn.clientIp}</span>}
-              </button>
+              <div className={styles.cellInner}>
+                {statusDot}
+                <button
+                  type="button"
+                  className={`${styles.clientBtn} ${isClientFiltered ? styles.clientBtnActive : ''}`}
+                  onClick={() => onSelectClient(clientKey(conn))}
+                  title={isClientFiltered
+                    ? 'Clear client filter'
+                    : `Show only ${clientLabel(conn)}${conn.clientMac ? ` · ${conn.clientMac}` : ''}`}
+                >
+                  <ClientIcon {...clientRef(conn)} router={conn.isRouterOriginated} size={14} className={styles.rowIcon} />
+                  <span className={styles.clientName}>{conn.clientName ?? conn.clientIp}</span>
+                  {conn.clientName && <span className={styles.subtle}>{conn.clientIp}</span>}
+                </button>
+              </div>
             </td>
           );
           case 'destination': return (
             <td key={col.id} title={`${conn.peerIp} · ${conn.countryName ?? 'Unknown country'}`}>
               <div className={styles.cellInner}>
+                {!clientVisible && statusDot}
                 {conn.countryCode ? (
                   <img
                     className={styles.flag}

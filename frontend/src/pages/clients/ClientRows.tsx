@@ -75,22 +75,22 @@ export function ClientRow({ client: c, active, onClick, hiddenCols }: { client: 
         </div>
       </td>
       {!hiddenCols.has(4) && (
-        <td className={`${styles.bandwidthCell} mono`}>
+        <td className={styles.bandwidthCell}>
           <LiveNumber value={c.txRate + c.rxRate} format={formatBitsPerSec} />
         </td>
       )}
       {!hiddenCols.has(5) && (
-        <td className={`${styles.bandwidthCell} mono`}>
+        <td className={styles.bandwidthCell}>
           {(c.txBytes + c.rxBytes) > 0 ? <LiveNumber value={c.txBytes + c.rxBytes} format={formatBytes} /> : '—'}
         </td>
       )}
-      <td className={`${styles.bandwidthCell} mono`}>
+      <td className={styles.bandwidthCell}>
         <span className={styles.download}>
           <MdiIcon path={mdiArrowDown} size={11} />
           <LiveNumber value={c.rxRate} format={formatBitsPerSec} />
         </span>
       </td>
-      <td className={`${styles.bandwidthCell} mono`}>
+      <td className={styles.bandwidthCell}>
         <span className={styles.upload}>
           <MdiIcon path={mdiArrowUp} size={11} />
           <LiveNumber value={c.txRate} format={formatBitsPerSec} />

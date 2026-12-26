@@ -577,16 +577,17 @@ export function DnsPage() {
                       const qCat = resolveCategory(q.domain);
                       return (
                         <tr key={q.id}>
-                          <td className={styles.mono}>{formatRelative(q.timestamp)}</td>
+                          <td>{formatRelative(q.timestamp)}</td>
                           <td>
                             <button
                               type="button"
                               className={`${styles.mono} ${styles.clickable}`}
+                              title={q.clientIp}
                               onClick={() => selectClient(q.clientIp)}
                             >
                               <ClientIcon ip={q.clientIp} hostname={clientNames[q.clientIp]} size={14} className={styles.inlineClientIcon} />
-                              {q.clientIp}
-                              {clientNames[q.clientIp] && <><span className={styles.clientNameSep}>·</span><span className={styles.clientName}>{clientNames[q.clientIp]}</span></>}
+                              <span className={clientNames[q.clientIp] ? styles.namedIp : undefined}>{q.clientIp}</span>
+                              {clientNames[q.clientIp] && <><span className={`${styles.clientNameSep} ${styles.namedIp}`}>·</span><span className={styles.clientName}>{clientNames[q.clientIp]}</span></>}
                             </button>
                           </td>
                           <td>

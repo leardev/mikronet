@@ -68,8 +68,11 @@ their CSS modules are the specification.
 - **Shell:** `--sidebar-width`, `--topbar-height`; on mobile a bottom bar (`--bottom-nav-height`).
 - **Cards, stat tiles, modals:** `--radius-lg`, `--border-default`, cards with `--card-sheen` and `--shadow-card`.
 - **Buttons and inputs:** `Button`, `IconButton`, `Input`, `Select`; visible focus ring.
-- **Tables:** dense rows, uppercase column headers, monospace IPs/MACs, `SortableHeader`; copy the
-  columns of the existing page.
+- **Tables:** all look the same, from `.data-table` in `index.css`: 30px uppercase headers without a
+  background, 34px rows, 13px text. A page's `.table` starts with `composes: data-table from global` and adds
+  only its own layout (never header, padding, font or hover styles); the selected row composes `row-selected`.
+  A status dot, severity or expand icon leads the first cell instead of taking a column without a header.
+  Monospace IPs/MACs, `SortableHeader`, an `Actions` label on the header of row buttons.
 
 ### Toasts
 

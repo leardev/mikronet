@@ -154,6 +154,70 @@ test('column picker hides and shows columns', async ({ page }) => {
   await expect(table.getByRole('columnheader', { name: 'ASN', exact: true })).toBeVisible();
 });
 
+test('the status dot leads the client cell and moves to the destination when clients are hidden', async ({ page }) => {
+  const table = page.locator('main table');
+  const dot = /^(Transferring|Open|Closed)/;
+  const firstCell = tableRows(page).first().locator('td').first();
+  await expect(table.getByRole('columnheader').first()).toHaveText('Client');
+  await expect(firstCell.getByRole('img', { name: dot })).toBeVisible();
+  // The tooltip also shows beside the small dot, at the cell's edge
+  const title = await firstCell.evaluate(td => {
+    const box = td.getBoundingClientRect();
+    return document.elementFromPoint(box.left + 3, box.top + 5)?.getAttribute('title');
+  });
+  expect(title).toMatch(dot);
+
+  const panel = await openDropdown(page, 'Columns');
+  await panel.locator('label').filter({ hasText: /^Client$/ }).click();
+  await expect(table.getByRole('columnheader').first()).toHaveText('Destination');
+  await expect(firstCell.getByRole('img', { name: dot })).toBeVisible();
+});
+
+test('dragging a header edge resizes that column only', async ({ page }) => {
+  const width = (name: string) => page.locator('main table').getByRole('columnheader', { name, exact: true })
+    .evaluate(th => Math.round(th.getBoundingClientRect().width));
+  const [application, proto] = [await width('Application'), await width('Proto')];
+  const handle = (await page.locator('main table').getByRole('columnheader', { name: 'Application', exact: true })
+    .locator('.col-resizer').boundingBox())!;
+  const x = handle.x + handle.width / 2;
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(() => width('Application')).toBe(application + 60);
+  expect(await width('Proto')).toBe(proto);
+});
+
+test('the sticky table header blends into the card', async ({ page }) => {
+  // Its opaque background repeats the card's gradient, so both have to start at the card's top edge
+  const offsets = () => page.locator('main table th').first().evaluate(th => {
+    const card = th.closest('[class*="_card_"]')!;
+    const own = getComputedStyle(th);
+    const behind = getComputedStyle(card);
+    return {
+      sameFill: own.backgroundImage === behind.backgroundImage && own.backgroundColor === behind.backgroundColor,
+      misalignment: Math.round(th.getBoundingClientRect().top - card.getBoundingClientRect().top - card.clientTop
+        + parseFloat(own.backgroundPositionY)),
+    };
+  });
+  await expect.poll(offsets).toEqual({ sameFill: true, misalignment: 0 });
+  await page.getByRole('button', { name: 'Focus list' }).click();
+  await expect(page).toHaveURL(/[?&]focus=1/);
+  await expect.poll(offsets).toEqual({ sameFill: true, misalignment: 0 });
+});
+
+test('the table header stays in place while the rows scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 500 });
+  const header = page.locator('main table th').first();
+  const list = page.locator('main table').locator('..');
+  const offset = () => list.evaluate(l => Math.round(l.querySelector('th')!.getBoundingClientRect().top - l.getBoundingClientRect().top));
+  await list.evaluate(l => l.scrollTo(0, 200));
+  await expect.poll(() => list.evaluate(l => l.scrollTop)).toBeGreaterThan(100);
+  await expect(header).toHaveCSS('position', 'sticky');
+  expect(await offset()).toBe(0);
+});
+
 test('table sorts by every column', async ({ page }) => {
   await expectSortableColumns(page.locator('main table'), [
     'Client', 'Destination', 'Application', 'Proto', 'Src Port', 'Dst Port', 'ASN', 'Conns', 'Download', 'Upload', 'Total', 'Rate', 'Idle',

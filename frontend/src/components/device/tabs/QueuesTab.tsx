@@ -103,7 +103,7 @@ export function QueuesTab({ device }: { device: DeviceDto }) {
                     return (
                       <Fragment key={x.id}>
                         <tr className={x.disabled ? styles.mutedRow : undefined}>
-                          <td style={depth ? { paddingLeft: 14 + Math.min(depth, 4) * 16 } : undefined}>
+                          <td style={depth ? { paddingLeft: 10 + Math.min(depth, 4) * 16 } : undefined}>
                             <span className={styles.hideMobile}>{name}</span>
                             <span className={styles.phoneOnly}><ExpandButton expanded={open.has(x.id)} onToggle={() => toggle(x.id)} label={x.name}>{name}</ExpandButton></span>
                           </td>
