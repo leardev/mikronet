@@ -5,7 +5,9 @@
 # repository only:
 #   Contents: read & write · Pull requests: read & write · Issues: read & write (dependency dashboard)
 #   Workflows: read & write (to update the action pins in .github/workflows)
-#   Checks: read · Commit statuses: read (automerge) · Dependabot alerts: read (vulnerability PRs)
+#   Commit statuses: read & write (Renovate marks each branch with the release age check; without write
+#   access it stops with "Repository has changed during renovation" before opening a PR)
+#   Checks: read (automerge) · Dependabot alerts: read (vulnerability PRs)
 # Then store its client ID as the repository variable RENOVATE_APP_CLIENT_ID and a private key as the
 # secret RENOVATE_APP_PRIVATE_KEY. Each run mints a one-hour installation token that is revoked when
 # the job ends.
@@ -44,7 +46,7 @@ jobs:
           permission-issues: write
           permission-workflows: write
           permission-checks: read
-          permission-statuses: read
+          permission-statuses: write
           permission-vulnerability-alerts: read
 
       # Commits are attributed to the app's bot account (<slug>[bot]), which needs its user ID
