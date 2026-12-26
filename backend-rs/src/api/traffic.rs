@@ -1,6 +1,7 @@
 //! /api/v1/traffic
 
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 
 use axum::Router;
 use axum::extract::{Path, State};
@@ -177,16 +178,15 @@ fn dest(domain: Option<String>, ip: Option<String>, asn: Option<String>, port: O
 }
 
 /// Groups rows by (domain, ip, asn, port) in first-seen order.
-fn group_dests<T, K: PartialEq + Clone>(rows: &[T], key: impl Fn(&T) -> K) -> Vec<(K, Vec<&T>)> {
+fn group_dests<T, K: Eq + Hash + Clone>(rows: &[T], key: impl Fn(&T) -> K) -> Vec<(K, Vec<&T>)> {
     let mut out: Vec<(K, Vec<&T>)> = vec![];
-    let mut idx: HashMap<usize, usize> = HashMap::new();
-    let _ = &mut idx;
+    let mut idx: HashMap<K, usize> = HashMap::new();
     for r in rows {
-        let k = key(r);
-        match out.iter_mut().find(|(ek, _)| *ek == k) {
-            Some((_, v)) => v.push(r),
-            None => out.push((k, vec![r])),
-        }
+        let i = *idx.entry(key(r)).or_insert_with_key(|k| {
+            out.push((k.clone(), vec![]));
+            out.len() - 1
+        });
+        out[i].1.push(r);
     }
     out
 }
@@ -373,10 +373,33 @@ struct SearchQ {
     external_only: bool,
 }
 
+/// Rows whose application, destination or client address contains `$2` (a `LIKE` pattern).
 const SEARCH_FILTER: &str = r#""Timestamp" >= $1 AND NOT "IsRouterOriginated" AND (
-    strpos(lower("Application"), $2) > 0 OR strpos(lower("DestinationDomain"), $2) > 0 OR strpos(lower("DestinationIp"), $2) > 0 OR
-    strpos(lower("DestinationAsn"), $2) > 0 OR strpos(lower("SourceIp"), $2) > 0)
+    lower("Application") LIKE $2 OR lower("DestinationDomain") LIKE $2 OR lower("DestinationIp") LIKE $2 OR
+    lower("DestinationAsn") LIKE $2 OR lower("SourceIp") LIKE $2)
     AND ($3 = false OR "DestinationCountry" IS NOT NULL)"#;
+
+/// `LIKE` pattern for values that contain `term`, taken literally.
+fn contains_pattern(term: &str) -> String {
+    format!("%{}%", term.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_"))
+}
+
+/// Totals of the search's rows per application (`kind` 3), per client (1) or per destination (2).
+#[derive(sqlx::FromRow)]
+#[sqlx(rename_all = "PascalCase")]
+struct SearchRow {
+    kind: i32,
+    application: String,
+    source_ip: Option<String>,
+    destination_domain: Option<String>,
+    destination_ip: Option<String>,
+    destination_asn: Option<String>,
+    port: Option<i32>,
+    protocol: Option<String>,
+    destination_country: Option<String>,
+    tx: i64,
+    rx: i64,
+}
 
 async fn search(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<SearchQ>) -> ApiResult<Response> {
     let Some(term) = q.q else { return Err(ApiError::required("q")) };
@@ -384,48 +407,60 @@ async fn search(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Search
         return ok(json!({ "applications": [] }));
     };
     let term = term.trim().to_lowercase();
-    let since = w.since;
-    let by_app: Vec<(String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        r#"SELECT "Application", COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
-           WHERE {SEARCH_FILTER} GROUP BY "Application" ORDER BY COALESCE(SUM("TxBytes"),0) + COALESCE(SUM("RxBytes"),0) DESC LIMIT 20"#
-    )))
-    .bind(since)
-    .bind(&term)
-    .bind(q.external_only)
-    .fetch_all(&ctx.db)
-    .await?;
-    let grand: i64 = by_app.iter().map(|a| a.1 + a.2).sum();
-    let client_data: Vec<(String, String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        r#"SELECT "Application", "SourceIp", COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
-           WHERE {SEARCH_FILTER} AND "SourceIp" IS NOT NULL GROUP BY "Application", "SourceIp""#
-    )))
-    .bind(since)
-    .bind(&term)
-    .bind(q.external_only)
-    .fetch_all(&ctx.db)
-    .await?;
+    // Before the transaction: it may need a connection itself, and waiting for one while holding one can
+    // stall the whole pool
     let dir = ctx.clients.get().await;
+    let mut tx = ctx.db.begin().await?;
+    // TimescaleDB ignores how few rows the search leaves of a compressed chunk. Expecting millions, the planner
+    // compiles the query and reads everything in one process, to save passing the rows on from parallel workers.
+    sqlx::raw_sql("SET LOCAL jit = off; SET LOCAL parallel_tuple_cost = 0.01").execute(&mut *tx).await?;
+    let rows: Vec<SearchRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        r#"WITH hits AS MATERIALIZED (
+                SELECT "Application", "SourceIp", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry",
+                       SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
+                FROM "TrafficEntries" WHERE {SEARCH_FILTER}
+                GROUP BY "Application", "SourceIp", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry"
+            ),
+            top AS (SELECT "Application" FROM hits GROUP BY "Application" ORDER BY SUM("TxBytes" + "RxBytes") DESC, "Application" LIMIT 20)
+            SELECT GROUPING("SourceIp", "Protocol") AS "Kind", "Application", "SourceIp",
+                   "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry",
+                   SUM("TxBytes")::bigint AS "Tx", SUM("RxBytes")::bigint AS "Rx"
+            FROM hits WHERE "Application" IN (SELECT "Application" FROM top)
+            GROUP BY GROUPING SETS (
+                ("Application"),
+                ("Application", "SourceIp"),
+                ("Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry")
+            )"#
+    )))
+    .bind(w.since)
+    .bind(contains_pattern(&term))
+    .bind(q.external_only)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
     let name_of = |ip: &str| dir.find_ip(Some(ip)).filter(|c| c.has_name).map(|c| c.name.clone());
+    let mut by_app: Vec<(String, i64, i64)> = vec![];
     let mut clients_by_app: HashMap<String, Vec<(String, i64, i64)>> = HashMap::new();
-    for (app, ip, tx, rx) in client_data {
-        clients_by_app.entry(app).or_default().push((ip, tx, rx));
-    }
-    let dest_data: Vec<(String, Option<String>, Option<String>, Option<String>, Option<i32>, String, Option<String>, i64, i64)> =
-        sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            r#"SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry",
-                  COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
-               WHERE {SEARCH_FILTER}
-               GROUP BY "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry""#
-        )))
-        .bind(since)
-        .bind(&term)
-        .bind(q.external_only)
-        .fetch_all(&ctx.db)
-        .await?;
     let mut dests_by_app: HashMap<String, Vec<DestRow>> = HashMap::new();
-    for (app, domain, ip, asn, port, protocol, country, tx, rx) in dest_data {
-        dests_by_app.entry(app).or_default().push(DestRow { domain, ip, asn, port, protocol: Some(protocol), country, tx, rx });
+    for r in rows {
+        match (r.kind, r.source_ip) {
+            (3, _) => by_app.push((r.application, r.tx, r.rx)),
+            (1, Some(ip)) => clients_by_app.entry(r.application).or_default().push((ip, r.tx, r.rx)),
+            (1, None) => {}
+            _ => dests_by_app.entry(r.application).or_default().push(DestRow {
+                domain: r.destination_domain,
+                ip: r.destination_ip,
+                asn: r.destination_asn,
+                port: r.port,
+                protocol: r.protocol,
+                country: r.destination_country,
+                tx: r.tx,
+                rx: r.rx,
+            }),
+        }
     }
+    by_app.sort_by_key(|a| std::cmp::Reverse(a.1 + a.2));
+    let grand: i64 = by_app.iter().map(|a| a.1 + a.2).sum();
     let results: Vec<serde_json::Value> = by_app
         .iter()
         .map(|(app, tx, rx)| {

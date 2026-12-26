@@ -129,6 +129,49 @@ async fn search_ignores_short_queries_and_matches_app_names() {
     assert_eq!(apps(&s), ["Steam"]);
 }
 
+#[tokio::test]
+async fn search_totals_cover_only_matching_rows() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Router").await;
+    client(&app, NewClient { ip: Some("10.0.0.7"), display_name: Some("Laptop"), ..NewClient::new("AA:BB:CC:00:00:07") }).await;
+    app.sql(&format!(
+        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","SourceIp","DestinationDomain","DestinationIp","DestinationAsn","DestinationCountry","IsRouterOriginated")
+           SELECT '{router}', now() - INTERVAL '2 hours', v.* FROM (VALUES
+               ('HTTPS', 'TCP', 443, 100, 5, '10.0.0.7', 'cdn.Example_1.net', '2001:db8::1', 'AS64500 Example', 'US', false),
+               ('HTTPS', 'UDP', 443, 20, 0, NULL, 'cdn.Example_1.net', '2001:db8::1', 'AS64500 Example', 'US', false),
+               ('HTTPS', 'TCP', 443, 3000, 0, '10.0.0.7', 'other.net', '198.18.0.1', 'AS64501 Other', NULL, false),
+               ('100% Orange', 'TCP', 80, 7, 0, '10.0.0.8', NULL, '198.18.0.2', NULL, NULL, false),
+               ('HTTPS', 'TCP', 443, 9000, 0, '10.0.0.7', 'cdn.Example_1.net', '2001:db8::1', NULL, 'US', true)) v"#
+    ))
+    .await;
+    let search = async |q: &str| app.get(&format!("/api/v1/traffic/search?hours=24&q={q}")).await.ok()["applications"].clone();
+    let total = |r: &Value| r.as_array().unwrap().iter().map(|a| a["totalBytes"].as_i64().unwrap()).collect::<Vec<_>>();
+
+    // By domain: both protocols are one destination, rows without a client still count for the application
+    let r = search("EXAMPLE_1").await;
+    assert_eq!(total(&r), [125]);
+    assert_eq!((r[0]["application"].as_str(), r[0]["percentage"].as_f64()), (Some("HTTPS"), Some(100.0)));
+    let d = &r[0]["destinations"];
+    assert_eq!(d.as_array().unwrap().len(), 1);
+    assert_eq!((d[0]["protocol"].as_str(), d[0]["totalBytes"].as_i64(), d[0]["countryCode"].as_str()), (Some("tcp/udp"), Some(125), Some("US")));
+    let c = &r[0]["clients"];
+    assert_eq!(c.as_array().unwrap().len(), 1);
+    assert_eq!((c[0]["sourceIp"].as_str(), c[0]["hostname"].as_str(), c[0]["txBytes"].as_i64()), (Some("10.0.0.7"), Some("Laptop"), Some(100)));
+
+    // By network, addresses of either family and client
+    assert_eq!(total(&search("as64501").await), [3000]);
+    assert_eq!(total(&search("2001:db8").await), [125]);
+    assert_eq!(total(&search("198.18.0").await), [3000, 7]);
+    assert_eq!(total(&search("10.0.0.7").await), [3105]);
+    assert_eq!(total(&search("198.18.0&externalOnly=true").await), [0; 0]);
+
+    // LIKE's wildcards are ordinary characters
+    assert_eq!(total(&search("0%25").await), [7]);
+    assert_eq!(total(&search("%25%25").await), [0; 0]);
+    assert_eq!(total(&search("__").await), [0; 0]);
+    assert_eq!(total(&search("e%5C").await), [0; 0]);
+}
+
 /// A client with Steam 3 h ago, HTTPS 90 min ago and DNS 5 min ago.
 async fn client_window(app: &TestApp) -> i64 {
     let r1 = device(app, "R1").await;
