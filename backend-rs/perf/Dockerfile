@@ -20,7 +20,7 @@ RUN --mount=type=cache,id=mikronet-cargo-registry,target=/usr/local/cargo/regist
 
 # Fedora builds its libraries with frame pointers. With Debian's libc (the released image) the stacks end
 # at malloc and memcpy, without the function that called them.
-FROM fedora:45
+FROM fedora:46
 RUN dnf install -y --setopt=install_weak_deps=False perf procps-ng tini && dnf clean all
 COPY --from=build /opt/tools/bin/ /usr/local/bin/
 COPY --from=build /usr/local/bin/mikrotik-network /usr/local/bin/mikrotik-network
