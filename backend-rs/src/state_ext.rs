@@ -22,6 +22,7 @@ pub struct Ext {
     pub unifi: UnifiApi,
     pub resolver: TokioResolver,
     pub cache: MemCache,
+    pub dns_pairs: crate::api::dns::RecentPairs,
     pub router_logs: RouterLogStream,
     pub updates: crate::services::updates::UpdateChecks,
 }
@@ -44,6 +45,7 @@ impl Ext {
             unifi: UnifiApi::new(),
             resolver,
             cache: MemCache::default(),
+            dns_pairs: Default::default(),
             router_logs: RouterLogStream::default(),
             updates: Default::default(),
         }

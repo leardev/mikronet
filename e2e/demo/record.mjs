@@ -184,7 +184,7 @@ await eachHours(async hours => {
   });
   await each(domains, domain => record(`/dns/domain-clients${query({ hours, domain })}`));
 });
-await each(domains, domain => record(`/dns/domain-info${query({ domain })}`));
+await record('/dns/domain-info', { method: 'POST', body: { domains: [...domains].slice(0, 100) } });
 await record('/dns/categories', { method: 'POST', body: { domains: [...domains] } });
 await each([24, 168], async hours => {
   await each(['traffic/csv', 'traffic/json', 'latency/csv'], f => record(`/export/${f}${query({ hours })}`));

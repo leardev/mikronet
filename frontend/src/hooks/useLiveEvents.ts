@@ -29,6 +29,8 @@ export function useLiveEvents(enabled: boolean) {
         void queryClient.invalidateQueries({ queryKey });
       }, COALESCE_MS));
     };
+    // Everything on screen; a request already running is not started over
+    const invalidateAll = () => void queryClient.invalidateQueries(undefined, { cancelRefetch: false });
     const invalidate = (...keys: string[]) => keys.forEach(k => invalidateKey([k]));
     const unsubscribe = [
       onLiveEvent<{ name: string; status: string }>('DeviceStatusChanged', data => {
@@ -56,13 +58,13 @@ export function useLiveEvents(enabled: boolean) {
       // Only mounted queries refetch, so this costs nothing when the Security page is closed
       onLiveEvent('IdsIncident', () => invalidate('ids', 'problems')),
       // Events were dropped on the way (or the stream reconnected): everything on screen may be stale
-      onLiveEvent('Resync', () => { if (isLivePaused()) missed = true; else void queryClient.invalidateQueries(); }),
+      onLiveEvent('Resync', () => { if (isLivePaused()) missed = true; else invalidateAll(); }),
     ];
     // What was held back while paused is fetched on resume
     const stopWatchingPause = onLivePauseChange(() => {
       if (isLivePaused() || !missed) return;
       missed = false;
-      void queryClient.invalidateQueries();
+      invalidateAll();
     });
     const disconnect = connectLiveEvents();
     return () => {

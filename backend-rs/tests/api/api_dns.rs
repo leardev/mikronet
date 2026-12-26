@@ -242,6 +242,41 @@ async fn scope_ignores_letter_case_and_includes_subdomains_of_local_domains() {
     assert_eq!(app.get("/api/v1/dns/stats?hours=1&scope=local").await.ok()["totalQueries"], 2);
 }
 
+/// The page asks for its totals and lists at the same time: they are worked out once and agree with each other.
+#[tokio::test]
+async fn totals_and_lists_of_a_window_share_one_result() {
+    let app = TestApp::new().await;
+    query(&app, "10.0.0.1", "a.example.com", "A", 5).await;
+    assert_eq!(app.get("/api/v1/dns/stats?hours=1").await.ok()["totalQueries"], 1);
+    query(&app, "10.0.0.2", "b.example.com", "A", 5).await;
+    for path in ["top-domains?hours=1", "top-domains?hours=1&pageSize=200&scope=internet", "top-clients?hours=1"] {
+        assert_eq!(app.get(&format!("/api/v1/dns/{path}")).await.ok()["total"], 1, "{path}");
+    }
+    // Another window and a pinned start are results of their own
+    assert_eq!(app.get("/api/v1/dns/stats?hours=2").await.ok()["totalQueries"], 2);
+    let from = (chrono::Utc::now() - chrono::Duration::minutes(6)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    assert_eq!(app.get(&format!("/api/v1/dns/stats?hours=1&from={from}")).await.ok()["totalQueries"], 2);
+    let from = (chrono::Utc::now() - chrono::Duration::minutes(4)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    assert_eq!(app.get(&format!("/api/v1/dns/stats?hours=1&from={from}")).await.ok()["totalQueries"], 0);
+
+    // The log's rows are always current; its total never says less than they do
+    let log = app.get("/api/v1/dns/queries?hours=1").await.ok();
+    assert_eq!((log["total"].as_i64(), log["items"].as_array().map(Vec::len)), (Some(2), Some(2)));
+}
+
+#[tokio::test]
+async fn a_flood_of_names_is_cut_to_the_busiest_ones() {
+    let app = TestApp::new().await;
+    for (domain, times) in [("rare.example.com", 1), ("busy.example.com", 3), ("some.example.com", 2)] {
+        for _ in 0..times {
+            query(&app, "10.0.0.1", domain, "A", 5).await;
+        }
+    }
+    let since = chrono::Utc::now() - chrono::Duration::hours(1);
+    let pairs = mikrotik_network::api::dns::load_pairs(&app.db, since, 2).await.unwrap();
+    assert_eq!(pairs.iter().map(|p| (p.domain.as_str(), p.count)).collect::<Vec<_>>(), [("busy.example.com", 3), ("some.example.com", 2)]);
+}
+
 async fn refresh_rollup(app: &TestApp) {
     app.sql(r#"CALL refresh_continuous_aggregate('"DnsQueries5Min"', NULL, NULL)"#).await;
 }
@@ -325,4 +360,22 @@ async fn categories_take_at_most_500_domains_and_need_a_viewer() {
     let body = Some(serde_json::json!({ "domains": ["github.com"] }));
     assert_eq!(app.request(Method::POST, "/api/v1/dns/categories", body.clone(), As::Anonymous).await.status, StatusCode::UNAUTHORIZED);
     assert_eq!(app.request(Method::POST, "/api/v1/dns/categories", body, As::Viewer).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn domain_info_answers_many_domains_at_once_and_leaves_unknown_ones_out() {
+    use crate::common::As;
+    use axum::http::{Method, StatusCode};
+    let app = crate::common::app_with_geoip().await;
+    // An address needs no DNS server
+    let names = serde_json::json!({ "domains": ["9.9.9.9", "2620:fe::fe", "10.0.0.1", "", "a".repeat(254)] });
+    let quad9 = app.get("/api/v1/dns/domain-info?domain=9.9.9.9").await.ok();
+    assert_eq!((quad9["countryCode"].as_str(), quad9["asName"].as_str()), (Some("US"), Some("Quad9")));
+    assert_eq!(app.post("/api/v1/dns/domain-info", names.clone()).await.ok(), serde_json::json!({ "9.9.9.9": quad9, "2620:fe::fe": quad9 }));
+    assert_eq!(app.get("/api/v1/dns/domain-info?domain=10.0.0.1").await.status, StatusCode::NO_CONTENT);
+
+    let many: Vec<String> = (0..101).map(|i| format!("d{i}.example")).collect();
+    assert_eq!(app.post("/api/v1/dns/domain-info", serde_json::json!({ "domains": many })).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(app.request(Method::POST, "/api/v1/dns/domain-info", Some(names.clone()), As::Anonymous).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(app.request(Method::POST, "/api/v1/dns/domain-info", Some(names), As::Viewer).await.status, StatusCode::OK);
 }

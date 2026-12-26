@@ -11,7 +11,7 @@
  */
 import { BASE } from '../api/http';
 import type {
-  ActiveConnectionDto, ClientDto, DnsDomainCategoryDto, DnsQueryDto, DnsTopDomainDto, IdsIncidentDto, Page, PresenceStayDto,
+  ActiveConnectionDto, ClientDto, DnsDomainCategoryDto, DnsDomainInfoDto, DnsQueryDto, DnsTopDomainDto, IdsIncidentDto, Page, PresenceStayDto,
   TrafficByClientDto, TrafficDestinationDto, TrafficSearchResultDto, TrafficSummaryDto, UpdateStatusDto,
 } from '../api/types';
 import recordingUrl from './recording.json?url';
@@ -201,9 +201,9 @@ function respond(demo: Demo, method: string, url: URL, init?: RequestInit): Resp
   const path = decodeURIComponent(url.pathname.slice(BASE.length));
   const params = url.searchParams;
 
-  if (path === '/dns/categories') {
+  if (path === '/dns/categories' || path === '/dns/domain-info') {
     const { domains } = JSON.parse(init?.body as string) as { domains: string[] };
-    const known = recording.bodies[recording.responses[path].body!] as Record<string, DnsDomainCategoryDto>;
+    const known = recording.bodies[recording.responses[path].body!] as Record<string, DnsDomainCategoryDto | DnsDomainInfoDto>;
     return Response.json(Object.fromEntries(domains.filter(d => d in known).map(d => [d, known[d]])));
   }
   if (method !== 'GET') return refuse(403, READ_ONLY);
