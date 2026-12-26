@@ -7,7 +7,7 @@ updates are a Server-Sent Events stream at `/api/v1/events`.
 
 ## Build (Docker only)
 
-No local Rust toolchain is needed. Everything runs in `rust:1.100.1-slim-trixie`:
+No local Rust toolchain is needed. Everything runs in the Rust image pinned in `build.sh`:
 
 ```bash
 ./build.sh check        # cargo check

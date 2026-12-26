@@ -21,6 +21,8 @@ concurrency:
 env:
   # Same toolchain as backend-rs/Dockerfile and build.sh (Renovate keeps them in one group)
   RUST_IMAGE: rust:1.100.1-slim-trixie
+  # Same database as docker-compose.yml and the Helm chart (one Renovate group too)
+  DB_IMAGE: timescale/timescaledb:2.32.3-pg18
 
 jobs:
   # ─── Build ──────────────────────────────────────────────────────────────────
@@ -93,7 +95,7 @@ jobs:
         run: |
           docker run -d --name testdb -p 127.0.0.1:5432:5432 --tmpfs /var/lib/postgresql \
             -e POSTGRES_PASSWORD=postgres -e POSTGRES_HOST_AUTH_METHOD=trust -e NO_TS_TUNE=true \
-            timescale/timescaledb:latest-pg18 \
+            "$DB_IMAGE" \
             -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500
       - name: cargo test
         run: |

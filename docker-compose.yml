@@ -1,7 +1,8 @@
 services:
   # --- TimescaleDB (PostgreSQL with time-series extensions) ---
   postgres:
-    image: timescale/timescaledb:latest-pg18
+    # Keep the PostgreSQL major (-pg18): a new one needs a dump and restore, not just a new image
+    image: timescale/timescaledb:2.32.3-pg18
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-mikrotik_network}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}

@@ -17,7 +17,7 @@ services:
       service: backend
 
   icons-db:
-    image: timescale/timescaledb:latest-pg18
+    image: timescale/timescaledb:2.32.3-pg18
     environment:
       POSTGRES_DB: mikrotik_network
       POSTGRES_USER: postgres
