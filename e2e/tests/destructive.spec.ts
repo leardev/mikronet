@@ -32,6 +32,24 @@ test('modules: switching one off hides its page, switching it on brings it back'
   await expect(link).toBeVisible();
 });
 
+// The real backend, which can't reach GitHub here
+test('update checks can be turned off and on; a failed check says why', async ({ page }) => {
+  await openSettingsTab(page, 'General');
+  const toggle = page.getByRole('switch', { name: 'Check for updates' });
+  const checkNow = page.getByRole('button', { name: 'Check now' });
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(checkNow).toHaveCount(0);
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  // Turning it on checks right away
+  await toggle.click();
+  await expect(page.getByRole('alert')).toContainText("Couldn't reach GitHub", { timeout: 30_000 });
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(checkNow).toBeEnabled();
+});
+
 test('traffic: DNS enrichment switches off and on', async ({ page }) => {
   await openSettingsTab(page, 'Traffic');
   const toggle = page.getByRole('switch', { name: 'DNS enrichment' });

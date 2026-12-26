@@ -16,6 +16,7 @@ import { AuditLogTab } from '../components/AuditLogTab';
 import { SettingsBackup } from '../components/SettingsBackup';
 import { RunSetupCard } from '../components/setup/RunSetupCard';
 import { GeoIpSection } from '../components/GeoIpSection';
+import { UpdatesCard } from '../components/UpdatesCard';
 import { ApiKeysCard, UsersCard } from '../components/AccessSettings';
 import { Navigate, useSearchParams } from 'react-router';
 import { SETTINGS_TABS, type SettingsTab } from '../settingsTabs';
@@ -90,6 +91,7 @@ function GeneralTab() {
           </Button>
         </div>
       </Card>
+      <UpdatesCard />
       <RunSetupCard />
       <SettingsBackup />
     </>

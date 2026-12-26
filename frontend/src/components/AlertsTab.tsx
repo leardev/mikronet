@@ -23,6 +23,7 @@ const EVENT_GROUPS: { label: string; types: [string, string][] }[] = [
   { label: 'Clients', types: [['NewClient', 'New client'], ['UploadAnomaly', 'Unusual upload']] },
   { label: 'Watchdog', types: [['WatchdogDnsChanged', 'Watchdog DNS changed'], ['WatchdogLatencyChanged', 'Watchdog latency changed'], ['WatchdogUnreachable', 'Watchdog unreachable'], ['WatchdogRecovered', 'Watchdog recovered']] },
   { label: 'Security', types: [['IdsIncident', 'IDS incident']] },
+  { label: 'MikroNet', types: [['AppUpdateAvailable', 'MikroNet update available']] },
 ];
 
 /** Device insight alerts use the threshold as a minimum severity (warning = 1, critical = 2). */
@@ -31,8 +32,10 @@ const INSIGHT_SEVERITY_LEVELS = [
   { value: 2, label: 'Critical only' },
 ];
 const SEVERITY_EVENTS = ['HardwareHealth', 'OpticsOutOfRange', 'InterfaceErrors', 'LinkFlap'];
-const NO_THRESHOLD_EVENTS = ['PoeFault', 'VpnPeerDown', 'RoutingPeerDown', 'TlsCertificateChanged', 'LatencyTimeout', 'InternetDown', 'NewClient', 'DuplicateIp', 'RogueDhcp', 'LinkSpeedDrop'];
+const NO_THRESHOLD_EVENTS = ['PoeFault', 'VpnPeerDown', 'RoutingPeerDown', 'TlsCertificateChanged', 'LatencyTimeout', 'InternetDown', 'NewClient', 'DuplicateIp', 'RogueDhcp', 'LinkSpeedDrop', 'AppUpdateAvailable'];
 const RECOVERY_EVENTS = ['HardwareHealth', 'PoeFault', 'OpticsOutOfRange', 'VpnPeerDown', 'RoutingPeerDown', 'InternetDown', 'InterfaceErrors', 'LinkFlap', 'DuplicateIp', 'RogueDhcp', 'LinkSpeedDrop'];
+/** Sent once by themselves, so a cooldown means nothing. */
+const ONCE_EVENTS = ['AppUpdateAvailable'];
 /** What each network alert reacts to, shown under the event type when adding a rule. */
 const EVENT_HINTS: Record<string, string> = {
   InterfaceErrors: 'Errors per port in the last hour, judged by the Monitoring Thresholds above.',
@@ -41,6 +44,7 @@ const EVENT_HINTS: Record<string, string> = {
   DuplicateIp: 'Two devices answer for the same IP address. Checked on routers.',
   RogueDhcp: "A DHCP server the router doesn't know. Needs DHCP alerts set up on the router.",
   UploadAnomaly: 'A client uploads at least 10× its usual amount per hour. Uploads under 100 MB an hour are never checked.',
+  AppUpdateAvailable: 'Sent once for each new MikroNet release. Needs update checks, under Settings → General.',
 };
 const CHANNELS = ['Email', 'Webhook', 'Telegram', ...PUSH_CHANNELS] as const;
 
@@ -238,7 +242,7 @@ function AlertRulesSection() {
                   <td>{EVENT_LABELS[r.eventType] ?? r.eventType}</td>
                   <td>{channelLabel(r.channel)}</td>
                   <td>{formatThreshold(r.eventType, r.threshold)}</td>
-                  <td>{r.cooldownMinutes}m</td>
+                  <td>{ONCE_EVENTS.includes(r.eventType) ? '—' : `${r.cooldownMinutes}m`}</td>
                   <td>
                     <Toggle
                       checked={r.enabled}
@@ -342,7 +346,9 @@ function RuleModal({ rule, onClose }: { rule?: AlertRuleDto; onClose: () => void
         ) : NO_THRESHOLD_EVENTS.includes(form.eventType) ? null : (
           <Input label={THRESHOLD_LABELS[form.eventType]?.[0] ?? 'Threshold (optional)'} type="number" min={form.eventType === 'UploadAnomaly' ? UPLOAD_FLOOR_MB : undefined} error={thresholdError} value={form.threshold ?? ''} onChange={(e) => setForm(f => ({ ...f, threshold: e.target.value ? Number(e.target.value) : undefined }))} placeholder={THRESHOLD_LABELS[form.eventType]?.[1] ?? 'e.g. 90'} />
         )}
-        <Input label="Cooldown (minutes)" type="number" value={form.cooldownMinutes ?? 15} onChange={(e) => setForm(f => ({ ...f, cooldownMinutes: Number(e.target.value) || 15 }))} />
+        {!ONCE_EVENTS.includes(form.eventType) && (
+          <Input label="Cooldown (minutes)" type="number" value={form.cooldownMinutes ?? 15} onChange={(e) => setForm(f => ({ ...f, cooldownMinutes: Number(e.target.value) || 15 }))} />
+        )}
       </div>
     </Modal>
   );

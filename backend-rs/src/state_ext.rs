@@ -23,6 +23,7 @@ pub struct Ext {
     pub resolver: TokioResolver,
     pub cache: MemCache,
     pub router_logs: RouterLogStream,
+    pub updates: crate::services::updates::UpdateChecks,
 }
 
 impl Ext {
@@ -44,6 +45,7 @@ impl Ext {
             resolver,
             cache: MemCache::default(),
             router_logs: RouterLogStream::default(),
+            updates: Default::default(),
         }
     }
 }
@@ -116,6 +118,7 @@ pub fn spawn_background(ctx: &AppCtx) {
     tokio::spawn(PollingService::run(ctx.clone()));
     tokio::spawn(crate::services::retention::run(ctx.clone()));
     tokio::spawn(crate::services::firmware::run(ctx.clone()));
+    tokio::spawn(crate::services::updates::run(ctx.clone()));
     tokio::spawn(crate::services::dns_syslog::run(ctx.clone()));
     tokio::spawn(crate::services::watchdog::run(ctx.clone()));
     tokio::spawn(RouterLogStream::run(ctx.clone()));

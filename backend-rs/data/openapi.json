@@ -7674,6 +7674,77 @@
         }
       }
     },
+    "/api/v1/settings/updates": {
+      "get": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Whether a newer MikroNet release exists, from the last check (admin)",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateStatusDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Turn the update check against GitHub on or off (admin). Turning it on doesn't check at once: call /settings/updates/check for that",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateChecksDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateStatusDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/updates/check": {
+      "post": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Ask GitHub for the latest release now (admin); a failure is reported in `error`",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateStatusDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Update checks are off"
+          }
+        }
+      }
+    },
     "/api/v1/settings/setup": {
       "get": {
         "tags": [
@@ -14596,6 +14667,95 @@
               "string"
             ],
             "description": "Why the last download failed"
+          }
+        }
+      },
+      "UpdateStatusDto": {
+        "required": [
+          "enabled",
+          "status",
+          "currentVersion",
+          "commit",
+          "latestVersion",
+          "releasedAt",
+          "releaseUrl",
+          "checkedAt",
+          "error"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "off",
+              "pending",
+              "current",
+              "available",
+              "unknown"
+            ],
+            "type": "string",
+            "description": "pending: not checked yet; unknown: this build's commit isn't known, so it can't be compared"
+          },
+          "currentVersion": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "null for a build that isn't a release"
+          },
+          "commit": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The commit this build was made from, if known"
+          },
+          "latestVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "releasedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "releaseUrl": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "checkedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time",
+            "description": "Last successful check"
+          },
+          "error": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Why the last check failed"
+          }
+        }
+      },
+      "UpdateChecksDto": {
+        "required": [
+          "enabled"
+        ],
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
           }
         }
       },

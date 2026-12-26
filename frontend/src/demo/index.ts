@@ -12,7 +12,7 @@
 import { BASE } from '../api/http';
 import type {
   ActiveConnectionDto, ClientDto, DnsDomainCategoryDto, DnsQueryDto, DnsTopDomainDto, IdsIncidentDto, Page, PresenceStayDto,
-  TrafficByClientDto, TrafficDestinationDto, TrafficSearchResultDto, TrafficSummaryDto,
+  TrafficByClientDto, TrafficDestinationDto, TrafficSearchResultDto, TrafficSummaryDto, UpdateStatusDto,
 } from '../api/types';
 import recordingUrl from './recording.json?url';
 
@@ -209,6 +209,15 @@ function respond(demo: Demo, method: string, url: URL, init?: RequestInit): Resp
   if (method !== 'GET') return refuse(403, READ_ONLY);
   if (path === '/events') return eventStream(demo, init?.signal);
   if (path === '/traffic/search') return Response.json(searchTraffic(demo, params));
+  if (path === '/settings/updates') {
+    // The demo is redeployed with every release
+    const currentVersion = __APP_VERSION__ === 'dev' ? null : __APP_VERSION__;
+    const now = new Date().toISOString();
+    return Response.json({
+      enabled: true, status: 'current', currentVersion, commit: __GIT_HASH__, latestVersion: currentVersion,
+      releasedAt: null, releaseUrl: null, checkedAt: now, error: null,
+    } satisfies UpdateStatusDto);
+  }
   if (path === '/logs') {
     const tick = currentTick();
     return Response.json({ entries: Array.from({ length: LOG_LINES }, (_, i) => logEntry(recording, tick - LOG_LINES + 1 + i)), connected: true });

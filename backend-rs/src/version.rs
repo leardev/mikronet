@@ -14,6 +14,30 @@ fn parse(tag: Option<&str>) -> &str {
         .unwrap_or("dev")
 }
 
+/// Where this build comes from, for the update check.
+#[derive(Debug, Clone, Default)]
+pub struct BuildInfo {
+    /// The release; `None` for every other build.
+    pub version: Option<String>,
+    /// The git commit, when the build was told (GIT_HASH).
+    pub commit: Option<String>,
+    /// The newest release that commit builds on (BASE_VERSION).
+    pub base_version: Option<String>,
+}
+
+impl BuildInfo {
+    /// `commit` and `base` are set in the image, not compiled in, so a new commit alone needs no compile.
+    pub fn new(commit: Option<&str>, base: Option<&str>) -> Self {
+        let release = |v: &str| Some(v.to_string()).filter(|v| v != "dev");
+        BuildInfo {
+            version: release(*APP_VERSION),
+            // Goes into a URL. "dev" is the default for builds that aren't told
+            commit: commit.map(str::trim).filter(|c| (7..=40).contains(&c.len()) && c.chars().all(|c| c.is_ascii_hexdigit())).map(str::to_string),
+            base_version: release(parse(base)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -27,5 +51,15 @@ mod tests {
         assert_eq!(parse(Some("v")), "dev");
         assert_eq!(parse(Some("release/2.1")), "dev");
         assert_eq!(parse(Some("2.1 beta\n")), "dev");
+    }
+
+    #[test]
+    fn build_info_ignores_what_is_no_commit_or_version() {
+        let b = BuildInfo::new(Some("abc12345"), Some("v2.1.0"));
+        assert_eq!((b.commit.as_deref(), b.base_version.as_deref()), (Some("abc12345"), Some("2.1.0")));
+        for bad in ["", "dev", "abc123", "abc1234/../..", &"a".repeat(41)] {
+            assert_eq!(BuildInfo::new(Some(bad), None).commit, None, "{bad}");
+        }
+        assert_eq!(BuildInfo::new(None, Some("")).base_version, None);
     }
 }

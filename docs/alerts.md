@@ -99,7 +99,7 @@ Each service gets a priority from the alert's severity:
 |---|---|---|---|---|
 | Critical | Device offline, internet down, critical hardware health or IDS incident | 5 (urgent) | 8 | 1 (high), or 2 (emergency) if chosen |
 | Warning | High CPU, high latency, VPN peer down | 4 (high) | 5 | 0 (normal) |
-| Info | New client, firmware available | 3 (default) | 3 | -1 (quiet) |
+| Info | New client, firmware available, MikroNet update available | 3 (default) | 3 | -1 (quiet) |
 | Recovered | Device online, a problem that is gone | 2 (low) | 2 | -1 (quiet) |
 
 **MikroNet address for message links**: enter the address you open MikroNet at (for example
@@ -133,6 +133,7 @@ which the same rule doesn't fire again.
 | Clients | New client, unusual upload |
 | Watchdog | DNS changed, latency changed, unreachable, recovered |
 | Security | IDS incident (with a minimum severity) |
+| MikroNet | MikroNet update available: once per release, while [update checks](settings.md#updates) are on |
 
 Events that recover (hardware health, PoE, optics, interface errors, unstable and slower links, duplicate IP
 addresses, unknown DHCP servers, VPN and routing peers, internet down) send a second message when

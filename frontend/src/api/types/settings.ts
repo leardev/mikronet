@@ -10,6 +10,22 @@ export interface GeoIpStatusDto {
   downloadError: string | null;
 }
 
+/** The installed MikroNet compared with the latest release on GitHub, as of the last check. */
+export interface UpdateStatusDto {
+  enabled: boolean;
+  /** pending: not checked yet; unknown: this build's commit isn't known, so it can't be compared */
+  status: 'off' | 'pending' | 'current' | 'available' | 'unknown';
+  /** null for a build that isn't a release */
+  currentVersion: string | null;
+  commit: string | null;
+  latestVersion: string | null;
+  releasedAt: string | null;
+  releaseUrl: string | null;
+  checkedAt: string | null;
+  /** Why the last check failed */
+  error: string | null;
+}
+
 /** The guided first-run setup: pending until an admin finishes it or puts it off. */
 export type SetupState = 'pending' | 'completed' | 'dismissed';
 

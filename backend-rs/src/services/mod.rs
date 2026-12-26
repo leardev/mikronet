@@ -32,4 +32,5 @@ pub mod session_tracker;
 pub mod settings;
 pub mod settings_backup;
 pub mod unifi_api;
+pub mod updates;
 pub mod watchdog;

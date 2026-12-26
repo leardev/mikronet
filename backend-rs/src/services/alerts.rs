@@ -49,6 +49,7 @@ impl AlertEvent {
         let problem = |key: &str| format!("/problems?key={}&at={}", enc(key), self.timestamp.timestamp());
         match self.event_type {
             "FirmwareAvailable" => "/devices".into(),
+            "AppUpdateAvailable" => "/settings".into(),
             // Without a target (a test message) there is nothing to look up
             _ if target.is_empty() => "/problems".into(),
             "IdsIncident" => "/security".into(),
@@ -84,7 +85,7 @@ impl AlertEvent {
         }
         match self.event_type {
             "DeviceOnline" | "WatchdogRecovered" => "success",
-            "NewClient" | "FirmwareAvailable" => "info",
+            "NewClient" | "FirmwareAvailable" | "AppUpdateAvailable" => "info",
             "DeviceOffline" | "InternetDown" => "critical",
             "IdsIncident" => severity_name(self.level.unwrap_or_default() as i32),
             // Device insights: warning = 1, critical = 2. Other events' levels are measurements (ms, %).
@@ -397,6 +398,17 @@ impl AlertService {
             {
                 continue;
             }
+            // Found again by every check until the update is installed, also after a restart: once per release
+            if evt.event_type == "AppUpdateAvailable"
+                && sqlx::query_scalar(r#"SELECT EXISTS (SELECT 1 FROM "AlertNotifications" WHERE "AlertRuleId" = $1 AND "EventType" = $2 AND "Message" = $3)"#)
+                    .bind(rule.id)
+                    .bind(evt.event_type)
+                    .bind(&evt.message)
+                    .fetch_one(&mut *tx)
+                    .await?
+            {
+                continue;
+            }
             sqlx::query(
                 r#"INSERT INTO "AlertNotifications" ("AlertRuleId","EventType","Channel","Message","Delivered","CreatedAt","Payload","NextAttemptAt")
                    VALUES ($1,$2,$3,$4,FALSE,$5,$6,$5)"#,
@@ -671,7 +683,7 @@ fn emoji_for(t: &str) -> &'static str {
         "HighLatency" => "🐢",
         "LatencyTimeout" => "⏱",
         "NewClient" => "📱",
-        "FirmwareAvailable" => "⬆️",
+        "FirmwareAvailable" | "AppUpdateAvailable" => "⬆️",
         "WatchdogDnsChanged" => "🌐",
         "WatchdogLatencyChanged" => "📈",
         "WatchdogUnreachable" => "🚫",
@@ -798,6 +810,7 @@ mod path_tests {
         assert_eq!(path("HighLatency", Some("latency:1")), "/");
         assert_eq!(path("IdsIncident", Some("rule|client")), "/security");
         assert_eq!(path("FirmwareAvailable", None), "/devices");
+        assert_eq!(path("AppUpdateAvailable", Some("1.2.0")), "/settings");
         assert_eq!(path("DeviceOnline", None), "/problems");
     }
 }

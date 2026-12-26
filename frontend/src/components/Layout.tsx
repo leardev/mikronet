@@ -3,7 +3,7 @@ import { Outlet, Link, useLocation } from 'react-router';
 import { mdiServerNetwork,
   mdiViewDashboard, mdiAccountMultiple, mdiHomeAccount, mdiSwapVertical, mdiEarth,
   mdiCog, mdiBackburger, mdiDotsHorizontal,
-  mdiRefresh, mdiMagnify, mdiLogin, mdiLogout, mdiAccountCircleOutline,
+  mdiRefresh, mdiArrowUpCircleOutline, mdiMagnify, mdiLogin, mdiLogout, mdiAccountCircleOutline,
   mdiWeatherNight, mdiWeatherSunny,
   mdiLan, mdiDns, mdiTextBoxMultiple,
   mdiSwapHorizontal, mdiChartBoxOutline, mdiRadar, mdiShieldAlertOutline, mdiBellAlertOutline,
@@ -21,6 +21,7 @@ import { useTheme, type Theme } from '../hooks/useTheme';
 import { useLiveEvents } from '../hooks/useLiveEvents';
 import { useModules } from '../hooks/useModules';
 import { useNewVersionAvailable } from '../hooks/useNewVersionAvailable';
+import { useUpdateStatus } from '../hooks/useUpdateStatus';
 import { useInstanceName } from '../hooks/useBranding';
 import { AppLogo } from './AppLogo';
 import { LoginScreen } from './LoginScreen';
@@ -130,6 +131,10 @@ export function Layout() {
   const pages = canBrowse ? ALL_NAV_ITEMS.filter((item) =>
     (!item.adminOnly || isAdmin) && (!item.module || isEnabled(item.module) === true)) : [];
   const NAV_ITEMS = groupTraffic(pages);
+  // A release to install on the server. Not while this page itself is outdated: the server was just
+  // updated then, and "reload" next to "update" would be confusing
+  const { data: updateStatus } = useUpdateStatus(canBrowse && isAdmin);
+  const newRelease = canBrowse && isAdmin && !newVersionAvailable && updateStatus?.status === 'available' ? updateStatus.latestVersion : null;
 
   // Mobile bottom bar: the preferred sections that are enabled, topped up from the rest in menu order
   const preferredTabs = NAV_ITEMS.filter((item) => BOTTOM_TAB_PATHS.includes(item.to));
@@ -293,6 +298,17 @@ export function Layout() {
         <div className={styles.version} title={VERSION_TITLE}>
           {!collapsed && <span>{VERSION_LABEL}</span>}
         </div>
+        {newRelease && (
+          <Link
+            to="/settings"
+            className={styles.releaseLink}
+            title={`MikroNet v${newRelease} can be installed on the server. Open Settings for details.`}
+            aria-label={collapsed ? `Update available: v${newRelease}` : undefined}
+          >
+            <MdiIcon path={mdiArrowUpCircleOutline} size={collapsed ? 16 : 14} />
+            {!collapsed && <span>Update available: v{newRelease}</span>}
+          </Link>
+        )}
         {authEnabled && (
           <div className={styles.authSection}>
             {authenticated ? (
@@ -350,10 +366,10 @@ export function Layout() {
             <button
               className={styles.updateBtn}
               onClick={() => window.location.reload()}
-              title="A new version has been deployed — reload to update"
+              title="The server runs a newer version than this page. Reload the page to use it."
             >
               <MdiIcon path={mdiRefresh} size={16} />
-              <span>{isMobile ? 'Update' : 'New version available — Reload'}</span>
+              <span>{isMobile ? 'Reload' : 'This page is outdated — Reload'}</span>
             </button>
           )}
           {isMobile && (
@@ -463,6 +479,12 @@ export function Layout() {
               <span className={styles.moreRowText}>Theme</span>
               <ThemeSwitch theme={theme} setTheme={setTheme} />
             </div>
+            {newRelease && (
+              <Link to="/settings" className={styles.moreRow} onClick={() => setMobileOpen(false)}>
+                <MdiIcon path={mdiArrowUpCircleOutline} size={18} />
+                <span className={styles.moreRowText}>Update available: v{newRelease}</span>
+              </Link>
+            )}
             {authEnabled && authenticated && hasAccount && (
               <Link to="/account" className={styles.moreRow} onClick={() => setMobileOpen(false)}>
                 <MdiIcon path={mdiAccountCircleOutline} size={18} />

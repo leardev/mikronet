@@ -6,10 +6,39 @@ Everything here is under **Settings** and needs the admin role.
 
 - **Instance name**: shown in the sidebar, the browser tab and on the sign-in screen. Useful when
   you run more than one MikroNet.
+- **Updates**: see [below](#updates).
 - **Guided setup**: **Run setup again** opens the first-run setup (first device, GeoIP token, alerts).
   It changes nothing by itself. It opens on its own only while there are no devices and nobody has
   finished it or chosen **Set up later**.
 - **Backup**: see [Backup and restore](backup-and-export.md).
+
+### Updates
+
+MikroNet asks GitHub every 6 hours whether there is a newer release. When there is one, admins see
+**Update available** under the version in the sidebar (on phones under **More**), and this card links to
+the release notes and to [how to update](installation.md#upgrading). For a message, add an
+[alert rule](alerts.md#2-rules) for **MikroNet update available**. MikroNet never installs anything by itself.
+
+**This page is outdated — Reload** in the top bar is something else: the server has been updated already,
+and only the open browser tab still shows the old version.
+
+**Privacy**: the check is on by default; turn off **Check for updates** and MikroNet makes no update
+checks. GitHub sees the server's public IP address, the MikroNet version and, for a build
+that isn't a release, possibly the commit it was made from. Nothing about your network, devices or
+settings is sent. The first check runs a minute after the server starts, and a failed one is tried again
+after 30 minutes. The choice isn't part of a [settings backup](backup-and-export.md): set it again on a new
+installation.
+
+**Builds from source** compare their git commit with the release: GitHub tells whether the commit
+contains it. The images have no git history, so the build has to be told the commit;
+`scripts/compose.sh` does that:
+
+```bash
+scripts/compose.sh up -d --build
+```
+
+A commit GitHub doesn't know (not pushed yet) goes by the newest release tag below it. Built with plain
+`docker compose`, MikroNet can't tell whether it is up to date, and says so.
 
 ## Modules
 

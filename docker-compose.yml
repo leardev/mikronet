@@ -26,6 +26,9 @@ services:
       context: ./backend-rs
       dockerfile: Dockerfile
       args:
+        # Set by scripts/compose.sh, for the update check
+        GIT_HASH: ${GIT_HASH:-}
+        BASE_VERSION: ${BASE_VERSION:-}
         APP_VERSION: ${APP_VERSION:-}
     ports:
       # This host only: the frontend proxies the API. Set BACKEND_BIND=0.0.0.0 to publish it directly.

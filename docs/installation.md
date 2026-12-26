@@ -165,7 +165,7 @@ Set at least `POSTGRES_PASSWORD` in `.env`. Everything else has a default.
 ### 2. Start it
 
 ```bash
-docker compose up -d --build
+scripts/compose.sh up -d --build   # docker compose, with the commit for the update check
 ```
 
 | Service | Host port | Purpose |
@@ -237,8 +237,8 @@ are encrypted at rest (AES-256-CBC with an HMAC) with the key ring in `dpkeys`.
    From source:
 
    ```bash
-   git pull
-   docker compose up -d --build
+   git pull --tags
+   scripts/compose.sh up -d --build   # docker compose, with the commit for the update check
    ```
 
    With `docker run`: `docker pull` both images, then remove and start the backend and frontend
@@ -282,7 +282,7 @@ Every 5 minutes the backend asks `ip.leardev.de`, `ip4.leardev.de` and `ip6.lear
 MikroNet maintainer) for your public IPv4 and IPv6 address and your provider's network (AS) name,
 shown on the ISP page. These requests send nothing about your network or devices.
 
-Every request the backend makes to an outside service (this lookup, firmware and threat feeds,
+Every request the backend makes to an outside service (this lookup, firmware, [update checks](settings.md#updates) and threat feeds,
 GeoIP and vendor databases, site icons, push notifications) identifies itself with the User-Agent
 `MikroNet/<version> (+https://github.com/leardev/mikronet)`; `<version>` is the release, or `dev`
 for other builds.

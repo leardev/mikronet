@@ -22,6 +22,9 @@ pub struct Config {
     pub export_secrets_without_sign_in: bool,
     /// Serve Prometheus metrics at /metrics (to a signed-in viewer, e.g. with an API key). Off by default.
     pub metrics_enabled: bool,
+    pub build: crate::version::BuildInfo,
+    /// Base URL of the GitHub API; tests use a local one.
+    pub github_api: String,
 }
 
 /// Comma-separated networks or single addresses; entries that are neither are reported and skipped.
@@ -87,6 +90,8 @@ impl Config {
             disable_background: env("DISABLE_BACKGROUND_SERVICES").is_some_and(|v| v.eq_ignore_ascii_case("true")),
             export_secrets_without_sign_in: env("EXPORT_SECRETS_WITHOUT_SIGN_IN").is_some_and(|v| v.eq_ignore_ascii_case("true")),
             metrics_enabled: env("METRICS_ENABLED").is_some_and(|v| v.eq_ignore_ascii_case("true")),
+            build: crate::version::BuildInfo::new(env("GIT_HASH").as_deref(), env("BASE_VERSION").as_deref()),
+            github_api: crate::services::updates::GITHUB_API.into(),
         }
     }
 
