@@ -121,14 +121,6 @@ const LOOKUPS: &str = r#"lookups AS (
                 WHERE "Timestamp" >= GREATEST($1, time_bucket(INTERVAL '5 minutes', now() - INTERVAL '1 hour'))
             )"#;
 
-/// A transaction for one query over `LOOKUPS`, with JIT off: the planner overestimates the raw rows of
-/// the newest hour by orders of magnitude, and compiling the query then takes longer than running it.
-async fn lookups_tx(ctx: &AppCtx) -> sqlx::Result<sqlx::Transaction<'static, sqlx::Postgres>> {
-    let mut tx = ctx.db.begin().await?;
-    sqlx::query("SET LOCAL jit = off").execute(&mut *tx).await?;
-    Ok(tx)
-}
-
 async fn local_name_pattern(ctx: &AppCtx) -> anyhow::Result<String> {
     let list = crate::services::settings::get_list(&ctx.db, crate::api::settings::DNS_LOCAL_DOMAINS_KEY).await?.unwrap_or_default();
     Ok(local_pattern(&list))
@@ -164,7 +156,7 @@ async fn stats(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(sq): Q<ScopeQ
     )))
     .bind(w.since)
     .bind(&local)
-    .fetch_one(&mut *lookups_tx(&ctx).await?)
+    .fetch_one(&mut *crate::db::begin_without_jit(&ctx.db).await?)
     .await?;
     let minutes = (w.hours * 60.0).max(1.0);
     let r = DnsStatsDto { total_queries: total, unique_clients: clients, unique_domains: domains, queries_per_minute: total as f64 / minutes };
@@ -207,7 +199,7 @@ async fn top_domains(
     .bind(p.offset())
     .bind(search)
     .bind(local_name_pattern(&ctx).await?)
-    .fetch_all(&mut *lookups_tx(&ctx).await?)
+    .fetch_all(&mut *crate::db::begin_without_jit(&ctx.db).await?)
     .await?;
     let total = rows.first().map(|r| r.4).unwrap_or(0);
     let items: Vec<_> = rows
@@ -263,7 +255,7 @@ async fn top_clients(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging
     )))
     .bind(s)
     .bind(&local)
-    .fetch_all(&mut *lookups_tx(&ctx).await?)
+    .fetch_all(&mut *crate::db::begin_without_jit(&ctx.db).await?)
     .await?;
     let device_of = ip_to_device(&ctx).await?;
     let mut groups: Vec<(String, Vec<&(String, i64, i32, Ts)>)> = vec![];
@@ -287,7 +279,7 @@ async fn top_clients(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging
                 .bind(s)
                 .bind(&merged_ips)
                 .bind(&local)
-                .fetch_all(&mut *lookups_tx(&ctx).await?)
+                .fetch_all(&mut *crate::db::begin_without_jit(&ctx.db).await?)
                 .await?;
         for (ip, d) in rows {
             domains_by_ip.entry(ip).or_default().push(d);
@@ -382,7 +374,7 @@ async fn queries(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<50>
                 .bind(&domain)
                 .bind(&qtype)
                 .bind(&local)
-                .fetch_one(&mut *lookups_tx(&ctx).await?)
+                .fetch_one(&mut *crate::db::begin_without_jit(&ctx.db).await?)
                 .await?;
             ctx.ext.cache.set(key, t, StdDuration::from_secs(30));
             t
@@ -422,7 +414,7 @@ async fn domain_clients(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): 
     )))
     .bind(w.since)
     .bind(q.domain.unwrap_or_default())
-    .fetch_all(&mut *lookups_tx(&ctx).await?)
+    .fetch_all(&mut *crate::db::begin_without_jit(&ctx.db).await?)
     .await?;
     ok(rows.into_iter().map(|(ip, c, l)| json!({ "clientIp": ip, "queryCount": c, "lastSeen": l })).collect::<Vec<_>>())
 }
@@ -458,7 +450,7 @@ async fn client_domains(
     .bind(p.size)
     .bind(&ips)
     .bind(local_name_pattern(&ctx).await?)
-    .fetch_all(&mut *lookups_tx(&ctx).await?)
+    .fetch_all(&mut *crate::db::begin_without_jit(&ctx.db).await?)
     .await?;
     ok(rows
         .into_iter()
@@ -471,7 +463,7 @@ async fn query_types(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiRes
         r#"WITH {LOOKUPS} SELECT "QueryType", SUM(cnt)::bigint FROM lookups GROUP BY "QueryType" ORDER BY SUM(cnt) DESC"#
     )))
     .bind(w.since)
-    .fetch_all(&mut *lookups_tx(&ctx).await?)
+    .fetch_all(&mut *crate::db::begin_without_jit(&ctx.db).await?)
     .await?;
     ok(rows.into_iter().map(|(t, c)| json!({ "type": t, "count": c })).collect::<Vec<_>>())
 }

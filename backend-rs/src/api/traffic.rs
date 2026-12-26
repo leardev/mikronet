@@ -197,18 +197,39 @@ fn sort_take(mut v: Vec<TrafficDestinationDto>, n: usize) -> Vec<TrafficDestinat
     v
 }
 
+/// CTE `traffic`: traffic to every destination from `$1`, with the raw table's columns. Whole hours come from
+/// the "TrafficDestinations1Hour" rollup, raw rows cover the partial first hour and everything from the start
+/// of the previous hour, which the rollup's policy may not have reached yet. Totals match the raw table;
+/// deleting a device deletes its raw rows but not its buckets, so those are left out here.
+/// Filters on these columns in the outer query reach every branch (the CTE is used once, so inlined).
+const DESTINATION_TRAFFIC: &str = r#"traffic AS (
+                SELECT "DeviceId", "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "DestinationCountry", "Port", "Protocol", "TxBytes", "RxBytes"
+                FROM "TrafficDestinations1Hour"
+                WHERE "Bucket" >= time_bucket(INTERVAL '1 hour', $1 + INTERVAL '1 hour' - INTERVAL '1 microsecond')
+                  AND "Bucket" < time_bucket(INTERVAL '1 hour', now() - INTERVAL '1 hour')
+                  AND "DeviceId" IN (SELECT "Id" FROM "Devices")
+                UNION ALL
+                SELECT "DeviceId", "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "DestinationCountry", "Port", "Protocol", "TxBytes", "RxBytes"
+                FROM "TrafficEntries"
+                WHERE NOT "IsRouterOriginated" AND "Timestamp" >= $1
+                  AND "Timestamp" < LEAST(time_bucket(INTERVAL '1 hour', $1 + INTERVAL '1 hour' - INTERVAL '1 microsecond'),
+                                          time_bucket(INTERVAL '1 hour', now() - INTERVAL '1 hour'))
+                UNION ALL
+                SELECT "DeviceId", "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "DestinationCountry", "Port", "Protocol", "TxBytes", "RxBytes"
+                FROM "TrafficEntries"
+                WHERE NOT "IsRouterOriginated" AND "Timestamp" >= GREATEST($1, time_bucket(INTERVAL '1 hour', now() - INTERVAL '1 hour'))
+            )"#;
+
 async fn by_application(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<AppQ>) -> ApiResult<Response> {
     let since = w.since;
-    let mut tx = ctx.db.begin().await?;
-    sqlx::query("SET LOCAL jit = off").execute(&mut *tx).await?;
-    let rows = sqlx::query_as::<_, CombinedRow>(
-        r#"WITH agg AS (
+    let mut tx = crate::db::begin_without_jit(&ctx.db).await?;
+    let rows = sqlx::query_as::<_, CombinedRow>(sqlx::AssertSqlSafe(format!(
+        r#"WITH {DESTINATION_TRAFFIC},
+            agg AS (
                 SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol",
                        SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
-                FROM "TrafficEntries"
-                WHERE "Timestamp" >= $1
-                  AND "IsRouterOriginated" = false
-                  AND (CAST($2 AS TEXT) IS NULL OR CAST("DeviceId" AS TEXT) = CAST($2 AS TEXT))
+                FROM traffic
+                WHERE ($2::uuid IS NULL OR "DeviceId" = $2)
                   AND ($3 = false OR "DestinationCountry" IS NOT NULL)
                 GROUP BY "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol"
             ),
@@ -240,8 +261,8 @@ async fn by_application(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): 
              AND (a."DestinationIp" = r."DestinationIp" OR (a."DestinationIp" IS NULL AND r."DestinationIp" IS NULL))
              AND (a."DestinationAsn" = r."DestinationAsn" OR (a."DestinationAsn" IS NULL AND r."DestinationAsn" IS NULL))
              AND (a."Port" = r."Port" OR (a."Port" IS NULL AND r."Port" IS NULL))
-            WHERE r."Rank" <= 5"#,
-    )
+            WHERE r."Rank" <= 5"#
+    )))
     .bind(since)
     .bind(q.device_id)
     .bind(q.external_only)
@@ -1006,23 +1027,58 @@ async fn timeline(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Time
     }))
 }
 
+/// CTE `talk` (at, mac, ip, tx, rx, seen): traffic of every client from `$1`, optionally of one device
+/// (`$2`) or to the internet only (`$3`). Chart buckets of whole 5 minutes read the "TrafficTalkers5Min"
+/// rollup, with raw rows for the partial first bucket and for the newest hour, which the rollup's policy
+/// may not have reached yet. Totals match the raw table; deleting a device deletes its raw rows but not its
+/// buckets, so those are left out here.
+fn talk_source(bucket: i64) -> String {
+    let raw = |range: &str| {
+        format!(
+            r#"SELECT "Timestamp" AS at, "SourceMac" AS mac, "SourceIp" AS ip, "TxBytes" AS tx, "RxBytes" AS rx, "Timestamp" AS seen
+               FROM "TrafficEntries" WHERE {range} AND NOT "IsRouterOriginated" AND ("SourceMac" IS NOT NULL OR "SourceIp" IS NOT NULL)
+                 AND ($2::uuid IS NULL OR "DeviceId" = $2) AND ($3 = false OR "DestinationCountry" IS NOT NULL)"#
+        )
+    };
+    if bucket % 300 != 0 {
+        return format!("talk AS ({})", raw(r#""Timestamp" >= $1"#));
+    }
+    let first = "time_bucket(INTERVAL '5 minutes', $1 + INTERVAL '5 minutes' - INTERVAL '1 microsecond')";
+    let newest = "time_bucket(INTERVAL '5 minutes', now() - INTERVAL '1 hour')";
+    format!(
+        r#"talk AS (
+               SELECT "Bucket" AS at, "SourceMac" AS mac, "SourceIp" AS ip, "TxBytes" AS tx, "RxBytes" AS rx, "LastSeen" AS seen
+               FROM "TrafficTalkers5Min" WHERE "Bucket" >= {first} AND "Bucket" < {newest} AND "DeviceId" IN (SELECT "Id" FROM "Devices")
+                 AND ($2::uuid IS NULL OR "DeviceId" = $2) AND ($3 = false OR "IsExternal")
+               UNION ALL {}
+               UNION ALL {})"#,
+        raw(&format!(r#""Timestamp" >= $1 AND "Timestamp" < LEAST({first}, {newest})"#)),
+        raw(&format!(r#""Timestamp" >= GREATEST($1, {newest})"#)),
+    )
+}
+
 async fn talkers(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<TimelineQ>) -> ApiResult<Response> {
     let since = w.since;
     let top_n = q.top_n.unwrap_or(10).clamp(1, 50);
     let bucket = timeline_bucket(w.hours);
-    let filter = r#""Timestamp" >= $1 AND NOT "IsRouterOriginated" AND ("SourceMac" IS NOT NULL OR "SourceIp" IS NOT NULL)
-        AND ($2::uuid IS NULL OR "DeviceId" = $2) AND ($3 = false OR "DestinationCountry" IS NOT NULL)"#;
+    let source = talk_source(bucket);
+    // Before the transaction: it may need a connection itself, and waiting for one while holding one can
+    // stall the whole pool
+    let dir = ctx.clients.get().await;
+    let mut tx = crate::db::begin_without_jit(&ctx.db).await?;
+    // Totals per address first, so only those few rows are sorted for each client's latest address
     let candidates: Vec<(String, Option<String>, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        r#"SELECT COALESCE("SourceMac","SourceIp"), (array_agg("SourceIp" ORDER BY "Timestamp" DESC, "Id" DESC))[1], COALESCE(SUM("TxBytes" + "RxBytes"),0)::bigint
-           FROM "TrafficEntries" WHERE {filter} GROUP BY COALESCE("SourceMac","SourceIp") ORDER BY 3 DESC LIMIT $4"#
+        r#"WITH {source},
+           per_ip AS (SELECT mac, ip, MAX(seen) AS seen, SUM(tx + rx) AS total FROM talk GROUP BY mac, ip)
+           SELECT COALESCE(mac, ip), (array_agg(ip ORDER BY seen DESC, strpos(ip, ':') > 0, ip))[1], COALESCE(SUM(total),0)::bigint
+           FROM per_ip GROUP BY COALESCE(mac, ip) ORDER BY 3 DESC LIMIT $4"#
     )))
     .bind(since)
     .bind(q.device_id)
     .bind(q.external_only)
     .bind(top_n * 3)
-    .fetch_all(&ctx.db)
+    .fetch_all(&mut *tx)
     .await?;
-    let dir = ctx.clients.get().await;
     let mut key_to_name: HashMap<String, String> = HashMap::new();
     let mut key_to_icon: HashMap<String, String> = HashMap::new();
     let lc = |s: &str| s.to_lowercase();
@@ -1066,18 +1122,20 @@ async fn talkers(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Timel
 
     // Everybody else in one row per bucket (no key), so the result stays small however much was stored
     let raw: Vec<(i64, Option<String>, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        r#"SELECT floor(EXTRACT(EPOCH FROM "Timestamp"))::bigint / $4 * $4,
-                  CASE WHEN lower(COALESCE("SourceMac","SourceIp")) = ANY($5) THEN lower(COALESCE("SourceMac","SourceIp")) END,
-                  SUM("TxBytes")::bigint, SUM("RxBytes")::bigint
-           FROM "TrafficEntries" WHERE {filter} GROUP BY 1, 2 ORDER BY 1, 2"#
+        r#"WITH {source}
+           SELECT floor(EXTRACT(EPOCH FROM at))::bigint / $4 * $4,
+                  CASE WHEN lower(COALESCE(mac, ip)) = ANY($5) THEN lower(COALESCE(mac, ip)) END,
+                  SUM(tx)::bigint, SUM(rx)::bigint
+           FROM talk GROUP BY 1, 2 ORDER BY 1, 2"#
     )))
     .bind(since)
     .bind(q.device_id)
     .bind(q.external_only)
     .bind(bucket)
     .bind(all_keys.iter().cloned().collect::<Vec<_>>())
-    .fetch_all(&ctx.db)
+    .fetch_all(&mut *tx)
     .await?;
+    tx.commit().await?;
     let mut groups: Vec<((i64, String), i64, i64)> = vec![];
     let mut gidx: HashMap<(i64, String), usize> = HashMap::new();
     for (b, k, tx, rx) in raw {

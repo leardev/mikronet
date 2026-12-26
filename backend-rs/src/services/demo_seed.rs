@@ -1,5 +1,6 @@
 //! Demo data for E2E tests (SEED_DEMO_DATA=true). Port of DemoSeedService.
 
+use anyhow::Context;
 use chrono::{DateTime, Duration, Timelike, Utc};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
@@ -609,7 +610,7 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
     tracing::info!("[DemoSeed] Inserted {d} devices, {c} clients, {t} traffic entries, {g} geo summaries");
     // The policies only cover recent buckets and run on their own schedule, so the backdated demo
     // rows would otherwise be missing from the charts and the DNS page
-    for rollup in ["TrafficEntries1Min", "DnsQueries5Min"] {
+    for rollup in ["TrafficEntries1Min", "TrafficTalkers5Min", "TrafficDestinations1Hour", "DnsQueries5Min"] {
         if let Err(e) = sqlx::query(sqlx::AssertSqlSafe(format!(r#"CALL refresh_continuous_aggregate('"{rollup}"', NULL, NULL)"#))).execute(db).await {
             tracing::warn!("[DemoSeed] Refreshing {rollup} failed: {e}");
         }
@@ -766,6 +767,18 @@ fn demo_log_lines(clients: &[(String, String, String)], tick: u64, now: DateTime
 
 /// Background reclassification of traffic rows still labelled "PROTO/port" (Program.cs startup task).
 pub async fn reclassify_traffic(db: &PgPool) -> anyhow::Result<u64> {
+    let updated = relabel_traffic(db).await;
+    // Its policy only covers the last day. Also without updated rows, to catch up after a run that failed
+    // halfway: only changed buckets are rebuilt. Not "TrafficEntries1Min": it outlives the raw rows, so
+    // rebuilding it would delete its history.
+    let refresh = r#"CALL refresh_continuous_aggregate('"TrafficDestinations1Hour"', NULL, NULL)"#;
+    let refreshed = crate::db::execute_when_unlocked(&mut *db.acquire().await?, refresh, false).await;
+    let updated = updated?;
+    refreshed.with_context(|| format!("relabelled {updated} rows, but refreshing TrafficDestinations1Hour failed"))?;
+    Ok(updated)
+}
+
+async fn relabel_traffic(db: &PgPool) -> anyhow::Result<u64> {
     let combos: Vec<(String, i32)> = sqlx::query_as(
         r#"SELECT DISTINCT "Protocol", "Port" FROM "TrafficEntries" WHERE "Port" IS NOT NULL AND "Application" = "Protocol" || '/' || "Port"::text"#,
     )
