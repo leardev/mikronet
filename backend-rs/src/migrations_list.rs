@@ -11,4 +11,6 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("20261215090000_ApiKeysWithoutExpiry", include_str!("../migrations/20261215090000_ApiKeysWithoutExpiry.sql")),
     ("20261218100000_NetworkAlerts", include_str!("../migrations/20261218100000_NetworkAlerts.sql")),
     ("20261220090000_Presence", include_str!("../migrations/20261220090000_Presence.sql")),
+    ("20261226120000_TrafficTalkersRollup", include_str!("../migrations/20261226120000_TrafficTalkersRollup.sql")),
+    ("20261226120001_FillTrafficTalkersRollup", include_str!("../migrations/20261226120001_FillTrafficTalkersRollup.sql")),
 ];

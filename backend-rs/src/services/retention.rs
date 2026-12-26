@@ -47,8 +47,11 @@ pub const PORT_STATS: Retention = retention("retention.portStats.days", 14, "Dev
 pub const COUNTERS: Retention = retention("retention.counters.days", 14, "DeviceCounterSamples", "Timestamp");
 pub const DEVICE_EVENTS: Retention = retention("retention.deviceEvents.days", 90, "DeviceEvents", "At");
 pub const LATENCY: Retention = retention("retention.latency.days", 30, "LatencyMeasurements", "Timestamp");
-pub const TRAFFIC: Retention =
-    Retention { long_term_rollup: Some("TrafficEntries1Min"), ..retention("retention.traffic.days", 14, "TrafficEntries", "Timestamp") };
+pub const TRAFFIC: Retention = Retention {
+    rollup: Some("TrafficTalkers5Min"),
+    long_term_rollup: Some("TrafficEntries1Min"),
+    ..retention("retention.traffic.days", 14, "TrafficEntries", "Timestamp")
+};
 pub const GEO_TRAFFIC: Retention = retention("retention.geoTraffic.days", 30, "GeoTrafficSummaries", "BucketTime");
 pub const ARP_ENTRIES: Retention = retention("retention.arpEntries.days", 7, "ArpEntries", "LastSeenAt");
 /// By their end: an open session (NULL) never expires, or a device that is always on would seem to arrive anew.

@@ -609,7 +609,7 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
     tracing::info!("[DemoSeed] Inserted {d} devices, {c} clients, {t} traffic entries, {g} geo summaries");
     // The policies only cover recent buckets and run on their own schedule, so the backdated demo
     // rows would otherwise be missing from the charts and the DNS page
-    for rollup in ["TrafficEntries1Min", "DnsQueries5Min"] {
+    for rollup in ["TrafficEntries1Min", "TrafficTalkers5Min", "DnsQueries5Min"] {
         if let Err(e) = sqlx::query(sqlx::AssertSqlSafe(format!(r#"CALL refresh_continuous_aggregate('"{rollup}"', NULL, NULL)"#))).execute(db).await {
             tracing::warn!("[DemoSeed] Refreshing {rollup} failed: {e}");
         }

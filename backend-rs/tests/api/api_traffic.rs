@@ -237,6 +237,59 @@ async fn talkers_are_added_up_per_bucket_and_the_rest_is_other() {
 }
 
 #[tokio::test]
+async fn talkers_are_exact_across_the_rollup_and_raw_rows() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Router").await;
+    let other = device(&app, "Other router").await;
+    let mac = Some("AA:BB:CC:00:00:01");
+    // 24-hour window: 30 min is in the newest hour (raw), the rest in the rollup, 1439 min in the partial
+    // first bucket (raw), 1445 min just outside. The newest address is the client's current one.
+    for (minutes_ago, ip, tx, country) in
+        [(30, "fd00::1", 1, None), (90, "10.0.0.1", 20, Some("US")), (700, "10.0.0.9", 300, None), (1439, "10.0.0.1", 4000, Some("DE")), (1445, "10.0.0.1", 50000, None)]
+    {
+        traffic(&app, Traffic { source_mac: mac, source_ip: Some(ip), minutes_ago, country, ..Traffic::new(router, "HTTPS", tx, 0) }).await;
+    }
+    traffic(&app, Traffic { source_ip: Some("10.0.0.2"), minutes_ago: 120, ..Traffic::new(other, "DNS", 7, 3) }).await;
+    // The router's own traffic belongs to no client, in the rollup as in the raw rows
+    traffic(&app, Traffic { source_mac: mac, source_ip: Some("10.0.0.1"), minutes_ago: 200, ..Traffic::new(router, "NTP", 900_000, 0) }).await;
+    app.sql(r#"UPDATE "TrafficEntries" SET "IsRouterOriginated" = true WHERE "Application" = 'NTP'"#).await;
+    app.sql(r#"CALL refresh_continuous_aggregate('"TrafficTalkers5Min"', NULL, NULL)"#).await;
+
+    let totals = |r: &Value| -> Vec<(String, i64)> {
+        r["talkers"].as_array().unwrap().iter().map(|t| (t["ip"].as_str().unwrap().to_string(), t["totalBytes"].as_i64().unwrap())).collect()
+    };
+    let path = "/api/v1/traffic/timeseries/talkers?hours=24";
+    let r = app.get(path).await.ok();
+    assert_eq!(r["bucketSeconds"], 300);
+    assert_eq!(totals(&r), [("fd00::1".to_string(), 4321), ("10.0.0.2".to_string(), 10)]);
+    assert_eq!(totals(&app.get(&format!("{path}&externalOnly=true")).await.ok()), [("10.0.0.1".to_string(), 4020)]);
+    assert_eq!(totals(&app.get(&format!("{path}&deviceId={other}")).await.ok()), [("10.0.0.2".to_string(), 10)]);
+
+    // Rows older than an hour are read from the rollup: they still count after leaving the raw table
+    app.sql(r#"DELETE FROM "TrafficEntries" WHERE "Timestamp" BETWEEN now() - INTERVAL '1000 minutes' AND now() - INTERVAL '70 minutes'"#).await;
+    assert_eq!(totals(&app.get(path).await.ok()), [("fd00::1".to_string(), 4321), ("10.0.0.2".to_string(), 10)]);
+
+    // A deleted device takes its traffic with it, also what the rollup still holds
+    app.sql(&format!(r#"DELETE FROM "Devices" WHERE "Id" = '{other}'"#)).await;
+    assert_eq!(totals(&app.get(path).await.ok()), [("fd00::1".to_string(), 4321)]);
+}
+
+#[tokio::test]
+async fn a_talker_seen_with_two_addresses_at_once_shows_the_ipv4_one() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Router").await;
+    app.sql(&format!(
+        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","TxBytes","RxBytes","SourceMac","SourceIp")
+           SELECT '{router}', now() - INTERVAL '5 minutes', 'HTTPS', 'TCP', 1, 1, 'AA:BB:CC:00:00:01', ip FROM unnest(ARRAY['10.0.0.1', '2001:db8::1']) ip"#
+    ))
+    .await;
+    for hours in [1, 24] {
+        let r = app.get(&format!("/api/v1/traffic/timeseries/talkers?hours={hours}")).await.ok();
+        assert_eq!((r["talkers"][0]["ip"].as_str(), r["talkers"][0]["totalBytes"].as_i64()), (Some("10.0.0.1"), Some(4)), "hours={hours}");
+    }
+}
+
+#[tokio::test]
 async fn out_of_range_hours_are_clamped() {
     let app = TestApp::new().await;
     for hours in ["1e15", "-5", "0"] {

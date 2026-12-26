@@ -159,6 +159,14 @@ const HISTORY_DDL: &str = r#"CREATE TABLE IF NOT EXISTS "SchemaMigrations" (
 /// `__EFMigrationsHistory`): a database that ran it has exactly the initial script's schema.
 pub const LEGACY_LAST: &str = "20261203120000_AddIncidentsMaintenanceAndConfigHistory";
 
+/// A transaction with JIT off, for queries that add the newest raw rows to a rollup: the planner
+/// overestimates those rows by orders of magnitude, and compiling the query then takes longer than running it.
+pub async fn begin_without_jit(db: &PgPool) -> sqlx::Result<sqlx::Transaction<'static, sqlx::Postgres>> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SET LOCAL jit = off").execute(&mut *tx).await?;
+    Ok(tx)
+}
+
 /// Applies every embedded migration that `SchemaMigrations` does not list yet, statement by statement
 /// on one connection, so a script's own START TRANSACTION/COMMIT blocks and the statements that must
 /// run outside a transaction behave as written.

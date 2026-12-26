@@ -58,7 +58,7 @@ async fn purge_all_deletes_the_time_series() {
     let id = device(&app, "Test").await;
     app.sql(&format!(r#"INSERT INTO "DeviceMetrics" ("DeviceId","Timestamp") VALUES ('{id}', now())"#)).await;
     app.sql(&format!(
-        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","TxBytes","RxBytes") VALUES ('{id}', now() - INTERVAL '2 hours', 'HTTPS', 'TCP', 0, 0)"#
+        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","TxBytes","RxBytes","SourceIp") VALUES ('{id}', now() - INTERVAL '2 hours', 'HTTPS', 'TCP', 0, 0, '10.0.0.1')"#
     ))
     .await;
     app.sql(r#"INSERT INTO "DnsQueries" ("Timestamp","ClientIp","Domain","QueryType") VALUES (now() - INTERVAL '2 hours', '10.0.0.1', 'a.example.com', 'A')"#).await;
@@ -66,6 +66,8 @@ async fn purge_all_deletes_the_time_series() {
     assert_eq!(app.count("DnsQueries5Min").await, 1);
     app.sql(r#"CALL refresh_continuous_aggregate('"TrafficEntries1Min"', NULL, NULL)"#).await;
     assert_eq!(app.count("TrafficEntries1Min").await, 1);
+    app.sql(r#"CALL refresh_continuous_aggregate('"TrafficTalkers5Min"', NULL, NULL)"#).await;
+    assert_eq!(app.count("TrafficTalkers5Min").await, 1);
     let r = app.post_empty("/api/v1/settings/purge/all").await.ok();
     assert_eq!(r["deviceMetricsDeleted"], 1);
     assert_eq!(r["trafficDeleted"], 1);
@@ -73,19 +75,20 @@ async fn purge_all_deletes_the_time_series() {
     assert_eq!(app.count("TrafficEntries").await, 0);
     // The DNS rollup is emptied with the lookups it summarizes
     assert_eq!(app.count("DnsQueries5Min").await, 0);
-    // So is the long-term traffic rollup behind the Traffic timeline
-    assert_eq!(app.count("TrafficEntries1Min").await, 0);
+    // So are the traffic rollups behind the Traffic timeline
+    assert_eq!((app.count("TrafficEntries1Min").await, app.count("TrafficTalkers5Min").await), (0, 0));
 }
 
 /// Five days of traffic in compressed chunks, more than TimescaleDB decompresses per statement by default.
 async fn compressed_traffic(app: &TestApp) {
     let id = device(app, "Busy").await;
     app.sql(&format!(
-        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","TxBytes","RxBytes")
-           SELECT '{id}', now() - INTERVAL '5 days' + i * INTERVAL '2 seconds', 'HTTPS', 'TCP', 1, 1 FROM generate_series(0, 215999) i"#
+        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","TxBytes","RxBytes","SourceIp")
+           SELECT '{id}', now() - INTERVAL '5 days' + i * INTERVAL '2 seconds', 'HTTPS', 'TCP', 1, 1, '10.0.0.1' FROM generate_series(0, 215999) i"#
     ))
     .await;
     app.sql(r#"CALL refresh_continuous_aggregate('"TrafficEntries1Min"', NULL, NULL)"#).await;
+    app.sql(r#"CALL refresh_continuous_aggregate('"TrafficTalkers5Min"', NULL, NULL)"#).await;
     app.sql(r#"SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('"TrafficEntries"') c"#).await;
 }
 
@@ -101,6 +104,9 @@ async fn expired_rows_are_purged_from_large_compressed_chunks() {
     assert!((43_000..=43_200).contains(&left), "{left} rows left of one day");
     let expired: i64 = sqlx::query_scalar(r#"SELECT count(*) FROM "TrafficEntries" WHERE "Timestamp" < now() - INTERVAL '1 day 1 minute'"#).fetch_one(&app.db).await.unwrap();
     assert_eq!(expired, 0);
+    // The totals per client expire with the traffic
+    let talkers: i64 = sqlx::query_scalar(r#"SELECT COALESCE(SUM("TxBytes"), 0)::bigint FROM "TrafficTalkers5Min""#).fetch_one(&app.db).await.unwrap();
+    assert_eq!(talkers, left);
     // The per-minute totals have a longer retention of their own
     assert_eq!(app.count("TrafficEntries1Min").await, rollup);
 }
