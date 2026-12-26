@@ -3,6 +3,9 @@ node_modules/
 
 # Build outputs
 backend-rs/target/
+
+# Performance runs (backend-rs/perf/run.sh)
+backend-rs/perf/results/
 frontend/dist/
 
 # Test output

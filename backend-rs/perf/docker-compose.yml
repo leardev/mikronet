@@ -1,0 +1,45 @@
+# Added to e2e/docker-compose.yml by run.sh, so the backend stays on that file's internal network and
+# can't reach a real device. Paths are relative to that file.
+# A check starts a process in the container, whose CPU time would count as the service's: once a container
+# is up, none runs during a measurement
+x-healthcheck: &only-at-start
+  interval: 1h
+  start_period: 2m
+  start_interval: 1s
+
+services:
+  postgres:
+    healthcheck: *only-at-start
+    command: ["postgres", "-c", "shared_preload_libraries=timescaledb,pg_stat_statements"]
+    # Parallel queries share memory there; Docker's 64 MB is too little for them
+    shm_size: 1gb
+
+  backend:
+    healthcheck: *only-at-start
+    image: ${PERF_BACKEND_IMAGE}
+    build:
+      dockerfile: perf/Dockerfile
+    environment:
+      # Only the API is measured: pollers and other jobs would add noise (and have no device to poll)
+      DISABLE_BACKGROUND_SERVICES: "true"
+    # Lets perf sample the backend from inside its own container; SELinux blocks that despite the capability
+    cap_add: [PERFMON]
+    security_opt: ["label=disable"]
+
+  load:
+    image: ${NODE_IMAGE}
+    entrypoint: ["node", "/perf/load.mjs"]
+    environment:
+      PERF_SECONDS:
+      PERF_CONCURRENCY:
+      PERF_ONLY:
+      PERF_SCALE:
+      PERF_PROFILE_SECONDS:
+      PERF_COMMIT:
+      BACKEND_ID:
+      POSTGRES_ID:
+    volumes:
+      - ../backend-rs/perf:/perf:ro,z
+      # CPU time of the backend and database containers
+      - /sys/fs/cgroup:/host-cgroup:ro
+    networks: [internal]
