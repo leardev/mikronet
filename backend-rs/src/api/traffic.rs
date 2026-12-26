@@ -197,18 +197,39 @@ fn sort_take(mut v: Vec<TrafficDestinationDto>, n: usize) -> Vec<TrafficDestinat
     v
 }
 
+/// CTE `traffic`: traffic to every destination from `$1`, with the raw table's columns. Whole hours come from
+/// the "TrafficDestinations1Hour" rollup, raw rows cover the partial first hour and everything from the start
+/// of the previous hour, which the rollup's policy may not have reached yet. Totals match the raw table;
+/// deleting a device deletes its raw rows but not its buckets, so those are left out here.
+/// Filters on these columns in the outer query reach every branch (the CTE is used once, so inlined).
+const DESTINATION_TRAFFIC: &str = r#"traffic AS (
+                SELECT "DeviceId", "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "DestinationCountry", "Port", "Protocol", "TxBytes", "RxBytes"
+                FROM "TrafficDestinations1Hour"
+                WHERE "Bucket" >= time_bucket(INTERVAL '1 hour', $1 + INTERVAL '1 hour' - INTERVAL '1 microsecond')
+                  AND "Bucket" < time_bucket(INTERVAL '1 hour', now() - INTERVAL '1 hour')
+                  AND "DeviceId" IN (SELECT "Id" FROM "Devices")
+                UNION ALL
+                SELECT "DeviceId", "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "DestinationCountry", "Port", "Protocol", "TxBytes", "RxBytes"
+                FROM "TrafficEntries"
+                WHERE NOT "IsRouterOriginated" AND "Timestamp" >= $1
+                  AND "Timestamp" < LEAST(time_bucket(INTERVAL '1 hour', $1 + INTERVAL '1 hour' - INTERVAL '1 microsecond'),
+                                          time_bucket(INTERVAL '1 hour', now() - INTERVAL '1 hour'))
+                UNION ALL
+                SELECT "DeviceId", "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "DestinationCountry", "Port", "Protocol", "TxBytes", "RxBytes"
+                FROM "TrafficEntries"
+                WHERE NOT "IsRouterOriginated" AND "Timestamp" >= GREATEST($1, time_bucket(INTERVAL '1 hour', now() - INTERVAL '1 hour'))
+            )"#;
+
 async fn by_application(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<AppQ>) -> ApiResult<Response> {
     let since = w.since;
-    let mut tx = ctx.db.begin().await?;
-    sqlx::query("SET LOCAL jit = off").execute(&mut *tx).await?;
-    let rows = sqlx::query_as::<_, CombinedRow>(
-        r#"WITH agg AS (
+    let mut tx = crate::db::begin_without_jit(&ctx.db).await?;
+    let rows = sqlx::query_as::<_, CombinedRow>(sqlx::AssertSqlSafe(format!(
+        r#"WITH {DESTINATION_TRAFFIC},
+            agg AS (
                 SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol",
                        SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
-                FROM "TrafficEntries"
-                WHERE "Timestamp" >= $1
-                  AND "IsRouterOriginated" = false
-                  AND (CAST($2 AS TEXT) IS NULL OR CAST("DeviceId" AS TEXT) = CAST($2 AS TEXT))
+                FROM traffic
+                WHERE ($2::uuid IS NULL OR "DeviceId" = $2)
                   AND ($3 = false OR "DestinationCountry" IS NOT NULL)
                 GROUP BY "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol"
             ),
@@ -240,8 +261,8 @@ async fn by_application(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): 
              AND (a."DestinationIp" = r."DestinationIp" OR (a."DestinationIp" IS NULL AND r."DestinationIp" IS NULL))
              AND (a."DestinationAsn" = r."DestinationAsn" OR (a."DestinationAsn" IS NULL AND r."DestinationAsn" IS NULL))
              AND (a."Port" = r."Port" OR (a."Port" IS NULL AND r."Port" IS NULL))
-            WHERE r."Rank" <= 5"#,
-    )
+            WHERE r."Rank" <= 5"#
+    )))
     .bind(since)
     .bind(q.device_id)
     .bind(q.external_only)

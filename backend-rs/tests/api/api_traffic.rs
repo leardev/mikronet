@@ -119,6 +119,79 @@ async fn top_destinations_are_ranked_and_limited_to_five_per_app() {
 }
 
 #[tokio::test]
+async fn applications_are_exact_across_the_rollup_and_raw_rows() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Router").await;
+    let other = device(&app, "Other router").await;
+    // 24-hour window: 30 min is always raw, 200 and 700 min always in the rollup, 1439 min in the partial
+    // first hour (raw), 1445 min just outside. One destination over two protocols, by IPv4 and IPv6.
+    for (minutes_ago, ip, protocol, tx, country) in [
+        (30, "198.18.0.1", "TCP", 1, None),
+        (200, "198.18.0.1", "UDP", 20, None),
+        (700, "2001:db8::1", "TCP", 300, Some("US")),
+        (1439, "2001:db8::1", "TCP", 4000, Some("US")),
+        (1445, "198.18.0.1", "TCP", 50000, None),
+    ] {
+        app.sql(&format!(
+            r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","TxBytes","RxBytes","DestinationIp","DestinationCountry","Port","DestinationDomain","DestinationAsn")
+               VALUES ('{router}', now() - INTERVAL '{minutes_ago} minutes', 'HTTPS', '{protocol}', {tx}, 0, '{ip}', {}, 443, 'a.example', 'AS64500')"#,
+            country.map_or("NULL".into(), |c| format!("'{c}'")),
+        ))
+        .await;
+    }
+    insert(&app, row(other, 200, "DNS", "UDP", 7, 3)).await;
+    // The router's own traffic is left out, in the rollup as in the raw rows
+    insert(&app, row(router, 200, "NTP", "UDP", 900_000, 0)).await;
+    app.sql(r#"UPDATE "TrafficEntries" SET "IsRouterOriginated" = true WHERE "Application" = 'NTP'"#).await;
+    app.sql(r#"CALL refresh_continuous_aggregate('"TrafficDestinations1Hour"', NULL, NULL)"#).await;
+
+    let totals = |r: &Value| -> Vec<(String, i64)> {
+        r["applications"].as_array().unwrap().iter().map(|a| (a["application"].as_str().unwrap().to_string(), a["totalBytes"].as_i64().unwrap())).collect()
+    };
+    let (https, dns) = (("HTTPS".to_string(), 4321), ("DNS".to_string(), 10));
+    let path = "/api/v1/traffic/applications?hours=24";
+    let r = app.get(path).await.ok();
+    assert_eq!(totals(&r), [https.clone(), dns.clone()]);
+    let dests: Vec<_> = r["applications"][0]["topDestinations"].as_array().unwrap().iter().map(|d| (d["ip"].as_str().unwrap(), d["protocol"].as_str().unwrap(), d["totalBytes"].as_i64().unwrap())).collect();
+    // One row each: raw and rollup rows agree on every column of the destination
+    assert_eq!(dests, [("2001:db8::1", "tcp", 4300), ("198.18.0.1", "tcp/udp", 21)]);
+    let first = &r["applications"][0]["topDestinations"][0];
+    assert_eq!((first["domain"].as_str(), first["asn"].as_str(), first["port"].as_i64()), (Some("a.example"), Some("AS64500"), Some(443)));
+    assert_eq!(totals(&app.get(&format!("{path}&externalOnly=true")).await.ok()), [("HTTPS".to_string(), 4300)]);
+    assert_eq!(totals(&app.get(&format!("{path}&deviceId={other}")).await.ok()), std::slice::from_ref(&dns));
+
+    // Rows older than two hours are read from the rollup: they still count after leaving the raw table
+    app.sql(r#"DELETE FROM "TrafficEntries" WHERE "Timestamp" BETWEEN now() - INTERVAL '1000 minutes' AND now() - INTERVAL '150 minutes'"#).await;
+    assert_eq!(totals(&app.get(path).await.ok()), [https.clone(), dns]);
+
+    // A deleted device takes its traffic with it, also what the rollup still holds
+    app.sql(&format!(r#"DELETE FROM "Devices" WHERE "Id" = '{other}'"#)).await;
+    assert_eq!(totals(&app.get(path).await.ok()), [https]);
+}
+
+#[tokio::test]
+async fn reclassified_history_reaches_the_applications_list() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Router").await;
+    // Stored before port 22 had a rule, longer ago than the rollup's policy looks back
+    app.sql(&format!(
+        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes") VALUES ('{router}', now() - INTERVAL '3 days', 'TCP/22', 'TCP', 22, 10, 0)"#
+    ))
+    .await;
+    app.sql(r#"CALL refresh_continuous_aggregate('"TrafficDestinations1Hour"', NULL, NULL)"#).await;
+    let path = "/api/v1/traffic/applications?hours=168";
+    assert_eq!(app.get(path).await.ok()["applications"][0]["application"], "TCP");
+    assert_eq!(mikrotik_network::services::demo_seed::reclassify_traffic(&app.db).await.unwrap(), 1);
+    let r = app.get(path).await.ok();
+    assert_eq!(r["applications"].as_array().unwrap().len(), 1);
+    assert_eq!((r["applications"][0]["application"].as_str(), r["totalTxBytes"].as_i64()), (Some("SSH"), Some(10)));
+    // Rows relabelled by a run that stopped before the refresh are caught up on, with nothing left to relabel
+    app.sql(r#"UPDATE "TrafficEntries" SET "Application" = 'Renamed'"#).await;
+    assert_eq!(mikrotik_network::services::demo_seed::reclassify_traffic(&app.db).await.unwrap(), 0);
+    assert_eq!(app.get(path).await.ok()["applications"][0]["application"], "Renamed");
+}
+
+#[tokio::test]
 async fn search_ignores_short_queries_and_matches_app_names() {
     let app = TestApp::new().await;
     assert!(app.get("/api/v1/traffic/search?q=a&hours=24").await.ok()["applications"].as_array().unwrap().is_empty());

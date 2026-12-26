@@ -28,16 +28,16 @@ pub struct Retention {
     pub default_days: i32,
     /// What expires; `None` when the setting governs an in-memory buffer or an expiry date.
     pub target: Option<PurgeTarget>,
-    /// Continuous aggregate of `target` kept for the same time: it shares the retention policy, and
-    /// purges refresh it so purged rows leave it too.
-    pub rollup: Option<&'static str>,
+    /// Continuous aggregates of `target` kept for the same time: they share the retention policy, and
+    /// purges refresh them so purged rows leave them too (which works for buckets of up to one hour).
+    pub rollups: &'static [&'static str],
     /// Continuous aggregate of `target` that outlives it under a retention policy of its own: only
     /// deleting everything empties it.
     pub long_term_rollup: Option<&'static str>,
 }
 
 const fn retention(key: &'static str, default_days: i32, table: &'static str, column: &'static str) -> Retention {
-    Retention { key, default_days, target: Some(PurgeTarget { table, column, condition: "" }), rollup: None, long_term_rollup: None }
+    Retention { key, default_days, target: Some(PurgeTarget { table, column, condition: "" }), rollups: &[], long_term_rollup: None }
 }
 
 // Defaults match the rows the migrations seed (20260425000000_AddRetentionSettings and later).
@@ -48,7 +48,7 @@ pub const COUNTERS: Retention = retention("retention.counters.days", 14, "Device
 pub const DEVICE_EVENTS: Retention = retention("retention.deviceEvents.days", 90, "DeviceEvents", "At");
 pub const LATENCY: Retention = retention("retention.latency.days", 30, "LatencyMeasurements", "Timestamp");
 pub const TRAFFIC: Retention = Retention {
-    rollup: Some("TrafficTalkers5Min"),
+    rollups: &["TrafficTalkers5Min", "TrafficDestinations1Hour"],
     long_term_rollup: Some("TrafficEntries1Min"),
     ..retention("retention.traffic.days", 14, "TrafficEntries", "Timestamp")
 };
@@ -56,14 +56,14 @@ pub const GEO_TRAFFIC: Retention = retention("retention.geoTraffic.days", 30, "G
 pub const ARP_ENTRIES: Retention = retention("retention.arpEntries.days", 7, "ArpEntries", "LastSeenAt");
 /// By their end: an open session (NULL) never expires, or a device that is always on would seem to arrive anew.
 pub const CLIENT_SESSIONS: Retention = retention("retention.clientSessions.days", 30, "ClientSessions", "DisconnectedAt");
-pub const DNS_QUERIES: Retention = Retention { rollup: Some("DnsQueries5Min"), ..retention("retention.dnsQueries.days", 30, "DnsQueries", "Timestamp") };
+pub const DNS_QUERIES: Retention = Retention { rollups: &["DnsQueries5Min"], ..retention("retention.dnsQueries.days", 30, "DnsQueries", "Timestamp") };
 pub const WATCHDOG_CHECKS: Retention = retention("retention.watchdogChecks.days", 30, "WatchdogChecks", "Timestamp");
 pub const WATCHDOG_EVENTS: Retention = retention("retention.watchdogEvents.days", 365, "WatchdogEvents", "Timestamp");
 pub const IDS: Retention = Retention {
     key: "retention.ids.days",
     default_days: 90,
     target: Some(PurgeTarget { table: "IdsIncidents", column: "LastSeenAt", condition: r#""ResolvedAt" IS NOT NULL"# }),
-    rollup: None,
+    rollups: &[],
     long_term_rollup: None,
 };
 /// Follows the device events setting: problems are the same history, seen as whole problems.
@@ -71,14 +71,14 @@ pub const PROBLEMS: Retention = Retention {
     key: "retention.deviceEvents.days",
     default_days: 90,
     target: Some(PurgeTarget { table: "Incidents", column: "ResolvedAt", condition: "" }),
-    rollup: None,
+    rollups: &[],
     long_term_rollup: None,
 };
 pub const CONFIG_CHANGES: Retention = retention("retention.deviceEvents.days", 90, "DeviceConfigChanges", "DetectedAt");
 /// Router log ring buffer (in memory).
-pub const LOGS: Retention = Retention { key: "retention.logs.days", default_days: 30, target: None, rollup: None, long_term_rollup: None };
+pub const LOGS: Retention = Retention { key: "retention.logs.days", default_days: 30, target: None, rollups: &[], long_term_rollup: None };
 /// Lifetime given to a fetched icon (rows expire by their own `ExpiresAt`).
-pub const ICON_CACHE: Retention = Retention { key: "retention.iconCache.days", default_days: 30, target: None, rollup: None, long_term_rollup: None };
+pub const ICON_CACHE: Retention = Retention { key: "retention.iconCache.days", default_days: 30, target: None, rollups: &[], long_term_rollup: None };
 
 /// TimescaleDB drops old chunks of these itself; the hourly job only keeps the policy in sync.
 const HYPERTABLES: [&Retention; 7] = [&TRAFFIC, &DEVICE_METRICS, &DEVICE_HEALTH, &PORT_STATS, &COUNTERS, &LATENCY, &DNS_QUERIES];
@@ -141,7 +141,7 @@ impl Retention {
         let deleted = if let Some(c) = cutoff { q.bind(c) } else { q }.execute(&mut *tx).await?.rows_affected();
         tx.commit().await?;
         n = n.max(deleted);
-        for rollup in self.rollup.into_iter().chain(self.long_term_rollup.filter(|_| cutoff.is_none())) {
+        for rollup in self.rollups.iter().copied().chain(self.long_term_rollup.filter(|_| cutoff.is_none())) {
             // The policy only refreshes recent buckets, so deleted history would stay in the rollup.
             // A refresh rebuilds only whole buckets in its window: the end goes past the cutoff so the
             // bucket containing it is rebuilt too (rows after the cutoff were kept, so it stays exact).
@@ -212,7 +212,7 @@ async fn purge(ctx: &AppCtx) -> anyhow::Result<()> {
     let s = settings::all(&ctx.db).await?;
     for r in HYPERTABLES {
         let Some(t) = &r.target else { continue };
-        for table in std::iter::once(t.table).chain(r.rollup) {
+        for table in std::iter::once(t.table).chain(r.rollups.iter().copied()) {
             if let Err(e) = sync_policy(&ctx.db, table, r.days(&s)).await {
                 tracing::debug!("Could not sync retention policy for {table} — TimescaleDB may not be active: {e}");
             }

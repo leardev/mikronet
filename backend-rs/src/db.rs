@@ -206,7 +206,7 @@ pub async fn migrate(conn_str: &str) -> anyhow::Result<()> {
                 } else if upper == "COMMIT" || upper == "END" {
                     in_tx = false;
                 }
-                if let Err(e) = execute_migration_stmt(&mut conn, stmt, in_tx).await {
+                if let Err(e) = execute_when_unlocked(&mut conn, stmt, in_tx).await {
                     if in_tx {
                         let _ = sqlx::raw_sql("ROLLBACK").execute(&mut conn).await;
                     }
@@ -229,16 +229,16 @@ pub async fn migrate(conn_str: &str) -> anyhow::Result<()> {
     result
 }
 
-/// Runs one migration statement. Outside a transaction a statement that finds its lock taken
+/// Runs one statement of a migration or of a startup task. Outside a transaction a statement that finds its lock taken
 /// (SQLSTATE 55P03) is retried for up to two minutes: a continuous aggregate refresh fails that way
-/// while the aggregate's policy job, which starts as soon as its migration commits, is refreshing it.
-async fn execute_migration_stmt(conn: &mut sqlx::PgConnection, stmt: &str, in_tx: bool) -> Result<(), sqlx::Error> {
+/// while another refresh of it runs, such as its policy job, which starts as soon as its migration commits.
+pub async fn execute_when_unlocked(conn: &mut sqlx::PgConnection, stmt: &str, in_tx: bool) -> Result<(), sqlx::Error> {
     const ATTEMPTS: u32 = 60;
     let mut attempt = 1;
     loop {
         match sqlx::raw_sql(sqlx::AssertSqlSafe(stmt)).execute(&mut *conn).await {
             Err(sqlx::Error::Database(e)) if !in_tx && attempt < ATTEMPTS && e.code().as_deref() == Some("55P03") => {
-                tracing::info!("Migration statement waits for a lock held elsewhere ({e}); retrying");
+                tracing::info!("Database statement waits for a lock held elsewhere ({e}); retrying");
                 attempt += 1;
                 tokio::time::sleep(Duration::from_secs(2)).await;
             }

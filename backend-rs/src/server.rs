@@ -62,7 +62,7 @@ pub async fn run() -> anyhow::Result<()> {
             match services::demo_seed::reclassify_traffic(&state.db).await {
                 Ok(n) if n > 0 => tracing::info!("[Startup] Reclassified {n} traffic entries with updated port mappings"),
                 Ok(_) => {}
-                Err(e) => tracing::warn!("[Startup] Background traffic reclassification failed: {e}"),
+                Err(e) => tracing::warn!("[Startup] Background traffic reclassification failed: {e:#}"),
             }
         });
     }
