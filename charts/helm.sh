@@ -13,9 +13,9 @@
 # into the cluster and use them; without them the cluster pulls the "latest" images from GHCR.
 set -euo pipefail
 cd "$(dirname "$0")"
-HELM_IMAGE=alpine/helm:4.3.2@sha256:a3b9d617c0c30a6c488cebb429c4ba83995a26dc2184599af5fd408a361b2e67
+HELM_IMAGE=alpine/helm:4.3.3@sha256:7a67b35df96f2ebc295072d4748a82853224c8ea70eed5aaddc107482d0589ba
 KUBECONFORM_IMAGE=ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
-K3S_IMAGE=rancher/k3s:v1.34.2-k3s1@sha256:331ec2db7e78a5ccc5da6a744003079045e0b0ecc35b7d1733b7185c5f48829e
+K3S_IMAGE=rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a
 # kubeconform validates against the Kubernetes version of the k3s image (v1.34.2-k3s1 → 1.34.2)
 KUBERNETES_VERSION=${K3S_IMAGE#*:v}
 KUBERNETES_VERSION=${KUBERNETES_VERSION%%-*}
