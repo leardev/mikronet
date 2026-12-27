@@ -12,7 +12,7 @@ import { useState, useEffect, useMemo } from 'react';
 import {
   mdiEarth, mdiLock, mdiShieldOutline, mdiEmail, mdiConsole, mdiMessageText,
   mdiVideo, mdiRadio, mdiServer, mdiWifi, mdiCellphone, mdiHarddisk,
-  mdiClock, mdiEye, mdiLan, mdiServerNetwork,
+  mdiClock, mdiDotsHorizontal, mdiEye, mdiLan, mdiServerNetwork,
 } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
 import { asnToFaviconDomain, buildFaviconDomains } from '../utils';
@@ -88,6 +88,10 @@ interface ProtocolIconEntry { icon: ReactNode; color: string }
 const SIZE = 16;
 
 const PROTOCOL_ICONS: Record<string, ProtocolIconEntry> = {
+  // Sums, not applications: no site to take an icon from
+  'Other': { icon: <MdiIcon path={mdiDotsHorizontal} size={SIZE} />, color: '#9aa3b2' },
+  'Other applications': { icon: <MdiIcon path={mdiDotsHorizontal} size={SIZE} />, color: '#9aa3b2' },
+  'Other connections': { icon: <MdiIcon path={mdiDotsHorizontal} size={SIZE} />, color: '#9aa3b2' },
   'TCP': { icon: <MdiIcon path={mdiLock} size={SIZE} />, color: '#9aa3b2' },
   'UDP': { icon: <MdiIcon path={mdiRadio} size={SIZE} />, color: '#9aa3b2' },
   'HTTPS': { icon: <MdiIcon path={mdiLock} size={SIZE} />, color: '#00b373' },

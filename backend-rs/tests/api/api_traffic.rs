@@ -280,6 +280,79 @@ async fn destination_lists_rank_whole_destinations() {
     assert_eq!(list(&of_client["topDestinations"]), expected(165, 15));
 }
 
+#[tokio::test]
+async fn a_port_scan_does_not_flood_the_applications_of_a_client() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Router").await;
+    let id = client(&app, NewClient::new("AA:BB:CC:00:00:07")).await;
+    // 60 ports of 101 to 160 bytes; the smallest one has a destination of its own
+    app.sql(&format!(
+        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","SourceMac","DestinationIp")
+           SELECT '{router}'::uuid, now() - INTERVAL '1 hour', 'UDP/' || i, 'UDP', i, i, 100, 'AA:BB:CC:00:00:07', CASE WHEN i = 1 THEN '2001:db8::1' ELSE '203.0.113.5' END
+           FROM generate_series(1, 60) i"#
+    ))
+    .await;
+    let s = app.get(&format!("/api/v1/traffic/clients/{id}/applications?hours=24")).await.ok();
+    let listed = apps(&s);
+    assert_eq!(listed.len(), 51);
+    assert_eq!((listed[0], listed[49], listed[50]), ("UDP/60", "UDP/11", "Other applications"));
+    let rest = &s["applications"][50];
+    assert_eq!((rest["txBytes"].as_i64(), rest["rxBytes"].as_i64(), &rest["topDestinations"]), (Some(55), Some(1_000), &Value::Null));
+    assert_eq!((s["totalTxBytes"].as_i64(), s["totalRxBytes"].as_i64()), (Some(1_830), Some(6_000)));
+    let destinations: Vec<_> = s["topDestinations"].as_array().unwrap().iter().map(|d| (d["ip"].as_str().unwrap(), d["totalBytes"].as_i64().unwrap())).collect();
+    assert_eq!(destinations, [("203.0.113.5", 7_729), ("2001:db8::1", 101)]);
+
+    let a = app.get(&format!("/api/v1/traffic/clients/{id}/activity?hours=24&slots=24")).await.ok();
+    let slots = a["slots"].as_array().unwrap();
+    assert_eq!((slots.len(), slots[0]["applications"].as_array().unwrap().len()), (1, 51));
+    assert_eq!(slots[0]["applications"][0], serde_json::json!({ "name": "Other applications", "txBytes": 55, "rxBytes": 1_000 }));
+    assert_eq!(slots[0]["applications"][50]["name"], "UDP/11");
+}
+
+#[tokio::test]
+async fn summed_connections_are_one_destination_per_country() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Router").await;
+    // One more protocol from Germany, and an address in two countries, which stays one destination
+    app.sql(&format!(
+        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","DestinationIp","DestinationCountry")
+           SELECT '{router}'::uuid, now() - INTERVAL '1 hour', 'Other connections', v.proto, 0, v.tx, 0, v.ip, v.cc
+           FROM (VALUES ('UDP', 90, NULL, '??'), ('UDP', 10, NULL, 'DE'), ('TCP', 5, NULL, 'DE'), ('UDP', 20, NULL, 'US'),
+                        ('UDP', 7, '2001:db8::1', 'FR'), ('UDP', 1, '2001:db8::1', '??'), ('UDP', 500, NULL, NULL)) v(proto, tx, ip, cc)"#
+    ))
+    .await;
+    let list = |v: &Value| {
+        let row = |d: &Value| (d["ip"].as_str().map(String::from), d["countryCode"].as_str().map(String::from), d["totalBytes"].as_i64().unwrap());
+        v.as_array().unwrap().iter().map(row).collect::<Vec<_>>()
+    };
+    let row = |ip: Option<&str>, country: Option<&str>, bytes| (ip.map(String::from), country.map(String::from), bytes);
+    // Traffic from unknown countries is still traffic with the internet; that without any is not
+    let expected = [row(None, None, 90), row(None, Some("US"), 20), row(None, Some("DE"), 15), row(Some("2001:db8::1"), Some("FR"), 8)];
+    let d = app.get("/api/v1/traffic/applications/destinations/Other%20connections?hours=24&externalOnly=true").await.ok();
+    assert_eq!(list(&d), expected);
+    let s = app.get("/api/v1/traffic/search?hours=24&q=other&externalOnly=true").await.ok();
+    assert_eq!(list(&s["applications"][0]["destinations"]), expected);
+}
+
+#[tokio::test]
+async fn search_lists_the_largest_clients_with_their_whole_traffic() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Router").await;
+    // 12 clients with two destinations each: 201 to 212 bytes in total
+    app.sql(&format!(
+        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","SourceIp","DestinationIp")
+           SELECT '{router}'::uuid, now() - INTERVAL '1 hour', 'HTTPS', 'TCP', 443, 100, CASE WHEN d = 1 THEN i ELSE 0 END, '10.0.0.' || i, '203.0.113.' || d
+           FROM generate_series(1, 12) i, generate_series(1, 2) d"#
+    ))
+    .await;
+    let s = app.get("/api/v1/traffic/search?hours=24&q=https").await.ok();
+    let clients: Vec<_> = s["applications"][0]["clients"].as_array().unwrap().iter()
+        .map(|c| (c["sourceIp"].as_str().unwrap().to_string(), c["txBytes"].as_i64().unwrap(), c["rxBytes"].as_i64().unwrap()))
+        .collect();
+    let expected: Vec<_> = (3..=12).rev().map(|i| (format!("10.0.0.{i}"), 200, i)).collect();
+    assert_eq!(clients, expected);
+}
+
 /// A client with Steam 3 h ago, HTTPS 90 min ago and DNS 5 min ago.
 async fn client_window(app: &TestApp) -> i64 {
     let r1 = device(app, "R1").await;

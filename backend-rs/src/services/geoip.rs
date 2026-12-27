@@ -18,6 +18,9 @@ const MAX_CACHE_ENTRIES: usize = 100_000;
 /// The IPinfo token saved in Settings (encrypted); `GeoIp__Token` / `IPINFO_TOKEN` wins over it.
 pub const TOKEN_SETTING: &str = "geoip.token";
 
+/// The code stored for traffic with the internet whose country isn't known.
+pub const UNKNOWN_COUNTRY: &str = "??";
+
 #[derive(Debug, Clone, Default)]
 pub struct GeoIpResult {
     pub country_code: String,

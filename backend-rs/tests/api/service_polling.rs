@@ -111,14 +111,18 @@ async fn router_with(fatal: &'static str, rows: Rows) -> (u16, Commands) {
             let (mut socket, _) = listener.accept().await.unwrap();
             let (log, rows) = (log.clone(), rows.clone());
             tokio::spawn(async move {
-                let mut command = String::new();
+                let (mut command, mut proplist) = (String::new(), None);
                 while let Ok(first) = socket.read_u8().await {
                     let len = if first & 0x80 == 0 { first as usize } else { ((first & 0x3F) as usize) << 8 | socket.read_u8().await.unwrap() as usize };
                     if len > 0 {
                         let mut word = vec![0u8; len];
                         socket.read_exact(&mut word).await.unwrap();
+                        let word = String::from_utf8(word).unwrap();
+                        if let Some(names) = word.strip_prefix("=.proplist=") {
+                            proplist = Some(names.split(',').map(str::to_string).collect::<Vec<_>>());
+                        }
                         if command.is_empty() {
-                            command = String::from_utf8(word).unwrap();
+                            command = word;
                         }
                         continue;
                     }
@@ -138,10 +142,15 @@ async fn router_with(fatal: &'static str, rows: Rows) -> (u16, Commands) {
                             replies.extend(rows.iter().filter(|(c, _)| *c == command).map(|(_, row)| row.clone()));
                         }
                     }
-                    for row in replies {
+                    for mut row in replies {
+                        // Only what the command asked for
+                        if let Some(names) = proplist.as_ref().filter(|_| row[0] == "!re") {
+                            row.retain(|w| w == "!re" || names.iter().any(|n| w[1..].split('=').next() == Some(n)));
+                        }
                         socket.write_all(&encode_sentence(&row)).await.unwrap();
                     }
                     command.clear();
+                    proplist = None;
                     socket.write_all(&encode_sentence(&["!done"])).await.unwrap();
                 }
             });
@@ -340,7 +349,10 @@ type Traffic = (String, Option<String>, i32, i64, i64, bool);
 
 impl Hosting {
     async fn new() -> Hosting {
-        let app = TestApp::new().await;
+        Self::on(TestApp::new().await).await
+    }
+
+    async fn on(app: TestApp) -> Hosting {
         let rows = Rows::default();
         let (port, _) = router_with("", rows.clone()).await;
         add_router(&app, port).await;
@@ -520,6 +532,76 @@ async fn connections_missed_by_a_failed_ipv6_read_are_not_counted_again() {
     assert_eq!(hosting.poll(vec![visitor(1_000)]).await, []);
     assert_eq!(hosting.poll(vec![(V6, trap("action failed"))]).await, []);
     assert_eq!(hosting.poll(vec![visitor(1_010)]).await, [traffic("2001:db8:9::20", "2001:db8:5::7", 443, 10, 10, false)]);
+}
+
+#[tokio::test]
+async fn pings_between_the_same_two_hosts_are_counted_apart() {
+    let hosting = Hosting::new().await;
+    let ping = |table, client: &str, peer: &str, id: u16, bytes| {
+        let mut row = conn("icmp", client, peer, peer, bytes, bytes);
+        row.push(format!("=icmp-id={id}"));
+        (table, row)
+    };
+    let pings = |first, second| {
+        [(V4, "10.9.0.20", "203.0.113.6"), (V6, "2001:db8:9::20", "2001:db8:5::7")]
+            .into_iter()
+            .flat_map(|(table, client, peer)| [ping(table, client, peer, 1, first), ping(table, client, peer, 2, second)])
+            .collect()
+    };
+    let expected = |bytes| [traffic("10.9.0.20", "203.0.113.6", 0, bytes, bytes, false), traffic("2001:db8:9::20", "2001:db8:5::7", 0, bytes, bytes, false)];
+    hosting.poll(vec![]).await;
+    assert_eq!(hosting.poll(pings(1_000, 50)).await, expected(1_050));
+    assert_eq!(hosting.poll(pings(1_010, 60)).await, expected(20));
+}
+
+/// A DNS server that answers every question with one host name after a while.
+async fn dns_server(name: &'static str, delay: Duration) -> u16 {
+    use hickory_proto::op::{Message, OpCode};
+    use hickory_proto::rr::{Name, RData, Record, rdata::PTR};
+    let socket = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let port = socket.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut buf = [0u8; 1024];
+        while let Ok((len, from)) = socket.recv_from(&mut buf).await {
+            let (query, socket) = (Message::from_vec(&buf[..len]).unwrap(), socket.clone());
+            tokio::spawn(async move {
+                let mut answer = Message::response(query.metadata.id, OpCode::Query);
+                let question = query.queries[0].clone();
+                answer.add_answer(Record::from_rdata(question.name().clone(), 60, RData::PTR(PTR(Name::from_ascii(name).unwrap()))));
+                answer.add_query(question);
+                tokio::time::sleep(delay).await;
+                socket.send_to(&answer.to_vec().unwrap(), from).await.unwrap();
+            });
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn a_name_that_arrives_after_the_poll_is_used_by_the_next_one() {
+    use hickory_resolver::config::{ConnectionConfig, NameServerConfig, ResolverConfig};
+    let mut server = NameServerConfig::udp([127, 0, 0, 1].into());
+    let mut connection = ConnectionConfig::udp();
+    connection.port = dns_server("visitor.example.", Duration::from_secs(3)).await;
+    server.connections = vec![connection];
+    let config = ResolverConfig::from_parts(None, vec![], vec![server]);
+    let resolver = hickory_resolver::TokioResolver::builder_with_config(config, Default::default()).build().unwrap();
+    let hosting = Hosting::on(TestApp::with_state_and_tokens(|state| state.ext.resolver = resolver).await).await;
+
+    let visitor = |bytes| (V4, conn("tcp", "203.0.113.6:4000", "198.51.100.1:443", "10.9.0.20:443", bytes, bytes));
+    let domains = async || -> Vec<Option<String>> {
+        sqlx::query_scalar(r#"SELECT "DestinationDomain" FROM "TrafficEntries""#).fetch_all(&hosting.app.db).await.unwrap()
+    };
+    hosting.poll(vec![]).await;
+    hosting.poll(vec![visitor(10)]).await;
+    assert_eq!(domains().await, [None]);
+    let started = Instant::now();
+    while !hosting.app.ctx.ext.polling.dns_reverse_map.contains_key("203.0.113.6") {
+        assert!(started.elapsed() < Duration::from_secs(10), "the late answer was lost");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    hosting.poll(vec![visitor(20)]).await;
+    assert_eq!(domains().await, [Some("visitor.example".to_string())]);
 }
 
 #[tokio::test]
