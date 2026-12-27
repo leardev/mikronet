@@ -17,11 +17,12 @@ use uuid::Uuid;
 use super::dns_names::{CnameAliases, DnsName};
 use super::dns_schedule::DnsCacheSchedule;
 use super::dto::{ActiveConnectionDto, ActiveGeoCountryDto};
-use super::routeros::RouterOsPoller;
+use super::routeros::{RouterOsPoller, split_csv};
 use super::routeros_client::{RouterOsClient, Row, read_age};
 use super::routeros_tls::{CertificateChanged, TlsFailure, TlsHandshakeFailed, VERIFY_PINNED};
 use super::tplink::TpLinkPoller;
 use super::types::*;
+use crate::ids::services::{MAX_FORWARDS, NAT_PATHS, NAT_WORDS, PortForward};
 use crate::models::{ArpEntry, Client, ClientSession, DEVICE_COLUMNS, Device, DeviceType, MonitoredHost, Ts};
 use crate::services::classifier;
 use crate::services::modules::ModuleState;
@@ -649,7 +650,7 @@ impl PollingService {
                     me.poll_connections(ctx, &mut c, device, &result.lan_interfaces, &result.own_ip_addresses, &ip_to_mac, elapsed, &modules, read_dns).await;
                 c.ensure_usable()?;
                 if device.device_type == DeviceType::RouterOsRouter && modules.security() {
-                    me.poll_address_lists(ctx, &mut c, device).await;
+                    me.poll_security_config(ctx, &mut c, device, &result.lan_interfaces).await;
                     c.ensure_usable()?;
                 }
             }
@@ -770,12 +771,17 @@ impl PollingService {
         }
     }
 
-    async fn poll_address_lists(&self, ctx: &AppCtx, c: &mut RouterOsClient, device: &Device) {
+    async fn poll_security_config(&self, ctx: &AppCtx, c: &mut RouterOsClient, device: &Device, lan: &CiSet) {
         let now = Utc::now();
         if self.last_address_list_poll.get(&device.id).is_some_and(|l| now - *l < address_list_poll_interval()) {
             return;
         }
         self.last_address_list_poll.insert(device.id, now);
+        self.poll_port_forwards(ctx, c, device, lan).await;
+        self.poll_address_lists(ctx, c, device, now).await;
+    }
+
+    async fn poll_address_lists(&self, ctx: &AppCtx, c: &mut RouterOsClient, device: &Device, now: Ts) {
         let words = ["?dynamic=true", "=.proplist=list,address,dynamic,timeout,comment"];
         let mut rows = match c.execute_optional("/ip/firewall/address-list/print", &words).await {
             Ok(r) => r,
@@ -795,6 +801,30 @@ impl PollingService {
             }
         }
         ctx.ext.ids.observe_router_config(device.id, &device.name, &tables, now);
+    }
+
+    async fn poll_port_forwards(&self, ctx: &AppCtx, c: &mut RouterOsClient, device: &Device, lan: &CiSet) {
+        let (mut rules, mut failed) = (vec![], false);
+        for path in NAT_PATHS {
+            match c.execute_optional(path, NAT_WORDS).await {
+                Ok(r) => rules.extend(r),
+                // A router without IPv6 has no such menu
+                Err(e) if path.starts_with("/ipv6/") && e.to_string().starts_with("Command error") => {}
+                Err(e) => {
+                    tracing::debug!("Device {}: port forward poll failed: {e}", device.name);
+                    failed = true;
+                }
+            }
+        }
+        if !failed {
+            let lists = |l: &Option<String>| l.as_deref().map(split_csv).unwrap_or_default();
+            let forwards = PortForward::parse(&rules, lan, &lists(&device.lan_interface_list), &lists(&device.wan_interface_list));
+            let at_limit = forwards.len() == MAX_FORWARDS;
+            let before = ctx.ext.ids.observe_port_forwards(device.id, forwards);
+            if at_limit && before.is_none_or(|b| b.len() < MAX_FORWARDS) {
+                tracing::warn!("Device {}: only {MAX_FORWARDS} of its port forwards are kept", device.name);
+            }
+        }
     }
 
     // ========== Latency ==========

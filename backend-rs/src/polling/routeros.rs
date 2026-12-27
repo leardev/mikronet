@@ -48,7 +48,7 @@ fn is_true(row: &Row, key: &str) -> bool {
     row.get(key).map(String::as_str) == Some("true")
 }
 
-fn split_csv(s: &str) -> Vec<String> {
+pub(super) fn split_csv(s: &str) -> Vec<String> {
     s.split(',').map(str::trim).filter(|x| !x.is_empty()).map(str::to_string).collect()
 }
 

@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::analyzers::*;
 use super::models::*;
 use super::rules::*;
+use super::services::PublicServices;
 use super::threat_intel::{NoThreatIntel, ThreatLookup, contains_domain_or_parent};
 use super::evaluate_connection_rules;
 use crate::models::{IdsSuppression, Ts};
@@ -132,7 +133,7 @@ fn threat(feed_id: &str, name: &str, severity: i32, category: &str) -> ThreatMat
 
 fn evaluate_full(set: &IdsRuleSet, rows: &[ActiveConnectionDto], intel: &dyn ThreatLookup, first_seen: Option<Ts>) -> Vec<IdsFinding> {
     let label = |c: &ActiveConnectionDto| c.client_name.clone().unwrap_or_else(|| c.client_ip.clone());
-    evaluate_connection_rules(set, intel, rows, now(), &label, &|_| first_seen)
+    evaluate_connection_rules(set, intel, &PublicServices::new(), rows, now(), &label, &|_| first_seen)
 }
 
 fn evaluate(rows: &[ActiveConnectionDto]) -> Vec<IdsFinding> {
@@ -1069,4 +1070,41 @@ fn a_rules_file_that_still_customizes_the_retired_cloudflare_rule_loads() {
     let set = with_override(r#"{"rules":[{"id":"dns-category","enabled":false,"params":{"fetchPerScan":0}}]}"#).unwrap();
     assert!(set.find("dns-category").is_none());
     assert!(set.find(rule_ids::DNS_THREAT).is_some());
+}
+
+#[test]
+fn services_marked_as_public_raise_no_findings_about_being_reachable() {
+    let set = defaults();
+    let label = |c: &ActiveConnectionDto| c.client_ip.clone();
+    let mut intel = FakeIntel::default();
+    intel.ips.insert("45.9.148.50".into(), vec![threat("drop", "Spamhaus DROP", CRITICAL, "reputation")]);
+    intel.ips.insert("45.9.148.51".into(), vec![threat("tor", "Tor exits", WARNING, "tor-exit")]);
+    let flow = |port, peer: &'static str, app: &'static str, inbound| C { app, inbound, ..c(peer, Some(port)) }.dto();
+    let rows = [
+        flow(443, "8.8.4.4", "HTTPS", true),
+        flow(443, "45.9.148.50", "HTTPS", true),
+        flow(443, "45.9.148.51", "HTTPS", true),
+        flow(3389, "8.8.4.4", "RDP", true),
+        flow(1194, "8.8.4.4", "OpenVPN", true),
+    ];
+    let rules = |public: &PublicServices, rows: &[ActiveConnectionDto]| {
+        let mut ids: Vec<_> = evaluate_connection_rules(&set, &intel, public, rows, now(), &label, &|_| None).into_iter().map(|f| f.rule_id).collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(rules(&PublicServices::new(), &rows), ["port-forward", "risky-port", "threat-intel", "tor", "vpn-tunnel"]);
+    let service = |protocol: &str, port| ("AA:BB:CC:00:00:01".to_string(), protocol.to_string(), port);
+    let public = PublicServices::from([service("TCP", 443), service("TCP", 3389), service("TCP", 1194)]);
+    assert_eq!(rules(&public, &rows), [""; 0]);
+    // A blocklisted host at a database or remote-access port is still worth knowing
+    assert_eq!(rules(&public, &[flow(3389, "45.9.148.50", "RDP", true)]), ["threat-intel"]);
+    // Another protocol is another service, and the client's own connections still count
+    let quic = C { proto: "UDP", inbound: true, ..c("8.8.4.4", Some(443)) }.dto();
+    let both = [rows[0].clone(), quic];
+    assert_eq!(rules(&PublicServices::new(), &both), ["port-forward", "port-forward"]);
+    // The PublicServices migration writes such keys
+    let keys: Vec<String> = evaluate_connection_rules(&set, &intel, &PublicServices::new(), &both, now(), &label, &|_| None).into_iter().map(|f| f.key).collect();
+    assert_eq!(keys, ["port-forward|AA:BB:CC:00:00:01|TCP|443", "port-forward|AA:BB:CC:00:00:01|UDP|443"]);
+    assert_eq!(rules(&PublicServices::from([service("TCP", 443)]), &both), ["port-forward"]);
+    assert_eq!(rules(&public, &[flow(443, "45.9.148.50", "HTTPS", false)]), ["threat-intel"]);
 }

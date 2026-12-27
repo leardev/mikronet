@@ -13,11 +13,13 @@ use uuid::Uuid;
 pub mod analyzers;
 pub mod models;
 pub mod rules;
+pub mod services;
 pub mod threat_intel;
 
 use analyzers::{ArpAnalyzer, ClientRef, DnsAnalyzer, RouterLogAnalyzer};
 use models::*;
 use rules::{EvalCtx, FlowFacts, IdsRuleSet, IdsRuleStore, client_key_of};
+use services::{PortForward, PublicServices};
 use threat_intel::{ThreatIntel, ThreatLookup};
 
 use crate::models::{IdsIncident, IdsSuppression, Ts};
@@ -96,6 +98,9 @@ pub struct IdsService {
     inner: Mutex<Inner>,
     write_gate: tokio::sync::Mutex<()>,
     suppressions: ArcSwap<Vec<IdsMute>>,
+    public_services: ArcSwap<PublicServices>,
+    /// Per router, as last read; none until that worked
+    port_forwards: Mutex<HashMap<Uuid, Arc<Vec<PortForward>>>>,
     roster: ArcSwap<Roster>,
     loaded: std::sync::atomic::AtomicBool,
 }
@@ -124,6 +129,8 @@ impl IdsService {
             inner: Mutex::new(Inner::default()),
             write_gate: tokio::sync::Mutex::new(()),
             suppressions: ArcSwap::from_pointee(vec![]),
+            public_services: ArcSwap::from_pointee(PublicServices::new()),
+            port_forwards: Mutex::default(),
             roster: ArcSwap::from_pointee(Roster::default()),
             loaded: std::sync::atomic::AtomicBool::new(false),
         }
@@ -173,7 +180,7 @@ impl IdsService {
                 .unwrap_or_else(|| c.client_ip.clone())
         };
         let first_seen_of = |id: &str| first_seen.get(id).copied();
-        let findings = Arc::new(evaluate_connection_rules(&set, &self.intel, rows, now, &label_of, &first_seen_of));
+        let findings = Arc::new(evaluate_connection_rules(&set, &self.intel, &self.public_services.load(), rows, now, &label_of, &first_seen_of));
         self.inner.lock().live.insert(device, (now, findings.clone()));
         let mut flagged = HashSet::new();
         for f in findings.iter() {
@@ -228,7 +235,35 @@ impl IdsService {
             g.live.remove(&device);
             g.flow_first_seen.remove(&device);
         }
+        self.port_forwards.lock().remove(&device);
         self.arp.forget(device);
+    }
+
+    /// Returns the ones known before.
+    pub fn observe_port_forwards(&self, device: Uuid, forwards: Vec<PortForward>) -> Option<Arc<Vec<PortForward>>> {
+        self.port_forwards.lock().insert(device, Arc::new(forwards))
+    }
+
+    pub fn port_forwards(&self) -> Vec<(Uuid, Arc<Vec<PortForward>>)> {
+        self.port_forwards.lock().iter().map(|(d, f)| (*d, f.clone())).collect()
+    }
+
+    pub async fn reload_public_services(&self, db: &sqlx::PgPool) -> anyhow::Result<()> {
+        self.public_services.store(Arc::new(services::load_public(db).await?));
+        Ok(())
+    }
+
+    fn is_answered(&self, i: &OpenIncident) -> bool {
+        services::ANSWERED_RULES.contains(&i.rule_id.as_str()) && self.uses_public_service(i.inbound, &i.client_key, &i.protocol, i.port)
+    }
+
+    pub fn is_public_service(&self, i: &IdsIncident) -> bool {
+        self.uses_public_service(i.inbound, &i.client_key, &i.protocol, i.port)
+    }
+
+    fn uses_public_service(&self, inbound: Option<bool>, client: &Option<String>, protocol: &Option<String>, port: Option<i32>) -> bool {
+        let (Some(true), Some(client), Some(protocol), Some(port)) = (inbound, client, protocol, port) else { return false };
+        self.public_services.load().contains(&(client.clone(), protocol.to_uppercase(), port))
     }
 
     pub fn live_findings(&self) -> Vec<LiveFinding> {
@@ -393,7 +428,7 @@ impl IdsService {
             let mut g = self.inner.lock();
             for inc in g.open.values_mut() {
                 let t = Self::target_of(inc);
-                inc.suppressed = !set.is_enabled(&inc.rule_id) || mutes.iter().any(|m| m.matches(&t, now));
+                inc.suppressed = !set.is_enabled(&inc.rule_id) || mutes.iter().any(|m| m.matches(&t, now)) || self.is_answered(inc);
             }
         }
         self.suppressions.store(Arc::new(mutes));
@@ -425,6 +460,7 @@ impl IdsService {
                     return Ok(());
                 }
                 if !me.loaded.load(std::sync::atomic::Ordering::Acquire) {
+                    me.reload_public_services(&ctx.db).await?;
                     me.load_open(&ctx).await?;
                 }
                 if me.rules.reload_if_changed() {
@@ -434,6 +470,7 @@ impl IdsService {
                 let now = Utc::now();
                 if now - last_roster > Duration::seconds(60) {
                     me.refresh_roster(&ctx).await?;
+                    me.reload_public_services(&ctx.db).await?;
                     me.reload_suppressions(&ctx).await?;
                     last_roster = now;
                     let set = me.rules.current();
@@ -743,12 +780,13 @@ fn snapshot(i: &OpenIncident, resolve: bool) -> IdsIncident {
 pub fn evaluate_connection_rules(
     set: &IdsRuleSet,
     intel: &dyn ThreatLookup,
+    public: &PublicServices,
     rows: &[ActiveConnectionDto],
     now: Ts,
     label_of: &dyn Fn(&ActiveConnectionDto) -> String,
     first_seen_of: &dyn Fn(&str) -> Option<Ts>,
 ) -> Vec<IdsFinding> {
-    let ectx = EvalCtx::new(intel);
+    let ectx = EvalCtx::new(intel, public);
     let mut clients: HashMap<(Option<String>, String), (String, String)> = HashMap::new();
     let mut flows: Vec<FlowFacts> = Vec::with_capacity(rows.len());
     for c in rows {

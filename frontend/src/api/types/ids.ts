@@ -36,6 +36,10 @@ export interface IdsIncidentDto {
   peerDomain: string | null;
   port: number | null;
   protocol: string | null;
+  /** Whether the peer connected to the client; null when unknown. */
+  inbound: boolean | null;
+  /** Whether the service it is about is marked as public. */
+  servicePublic: boolean;
   firstSeenAt: string;
   lastSeenAt: string;
   resolvedAt: string | null;
@@ -164,6 +168,77 @@ export interface IdsSuppressionSaveDto {
   /** On update: leave the expiry unchanged. */
   keepExpiry?: boolean;
   acknowledgeOpen?: boolean;
+}
+
+/** A port on a client; `client` is its MAC, or its IP when no MAC is known. */
+export interface ServiceKey {
+  client: string;
+  protocol: string;
+  port: number;
+}
+
+export interface PublicServiceSaveDto extends ServiceKey {
+  public: boolean;
+}
+
+export interface PortForwardDto {
+  deviceName: string | null;
+  /** TCP or UDP; null forwards both. */
+  protocol: string | null;
+  externalAddress: string | null;
+  /** The port or range visitors use, which services go by; null forwards all of them. */
+  externalPorts: string | null;
+  /** An address, or a range of them. */
+  clientIp: string;
+  /** Null for the same ports as outside. */
+  clientPorts: string | null;
+  /** The only visitors it is open to: an address, a network or an address list on the router. */
+  sources: string | null;
+  comment: string | null;
+  /** Added by UPnP or another service on the router. */
+  dynamic: boolean;
+}
+
+export interface PublishedServiceDto {
+  clientKey: string;
+  clientId: number | null;
+  clientName: string | null;
+  clientIp: string | null;
+  /** Null when a port forward covers TCP and UDP. */
+  protocol: string | null;
+  /** Null for a forwarded range nobody used yet. */
+  port: number | null;
+  application: string | null;
+  visitors: number;
+  txBytes: number;
+  rxBytes: number;
+  lastSeenAt: string | null;
+  /** The countries most of the traffic came from. */
+  countries: { countryCode: string; totalBytes: number }[];
+  countryCount: number;
+  portForwards: PortForwardDto[];
+  public: { by: string | null; at: string } | null;
+}
+
+export interface PublishedServicesDto {
+  services: PublishedServiceDto[];
+  /** Traffic of the smaller visitors, stored without its port. */
+  otherBytes: number;
+  /** Only the busiest services are listed. */
+  truncated: boolean;
+  /** Routers whose port forwards haven't been read yet. */
+  unreadRouters: string[];
+}
+
+export interface ServiceVisitorDto {
+  domain: string | null;
+  ip: string | null;
+  asn: string | null;
+  countryCode: string | null;
+  txBytes: number;
+  rxBytes: number;
+  totalBytes: number;
+  lastSeenAt: string;
 }
 
 export interface IdsFeedDto {

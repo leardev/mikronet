@@ -11,6 +11,34 @@ Every rule (connection heuristics, DNS, router-log and ARP detectors) is defined
 [`backend-rs/data/ids-rules.json`](../backend-rs/data/ids-rules.json), which is built into the
 backend. **Security → Rules** shows what is active.
 
+## Published services
+
+**Security → Published services** lists what hosts on the internet can reach behind the router: every
+port forward (IPv4 and IPv6, including the ones UPnP opened) and every client port that had visitors in
+the chosen time range, with the number of visitors, their countries and the traffic. A service goes by
+the port its visitors use, also when the router forwards it to a different one on the client.
+
+Port forwards are read from the router's destination NAT rules (chain `dstnat`) once a minute. Rules that
+only apply to traffic from the LAN are left out, and rules in chains of your own aren't followed: what they
+publish shows up with its first visitor.
+
+Mark the services that are meant to be public. From then on, these rules skip incoming connections to
+them, because all they would report is that the service is reachable:
+
+- service exposed by port forward, and risky service over the internet
+- VPN server reachable from the internet
+- blocklisted hosts and Tor exit nodes that connect to it: every public server gets these all day.
+  They are still reported on the ports of the `@riskyPorts` list: the standard ports of remote desktop,
+  VNC, Telnet, databases and file sharing. SSH isn't on it, and neither is remote desktop on another port.
+
+Everything else still applies, and so do all rules for the connections the client opens itself. A mark
+covers one client, protocol and port. Taking it back also takes back the acknowledgements it gave; incidents
+resolved in the meantime are raised again with the next visitor. In your own rules, use the
+`publicService` condition.
+
+Of the many small visitors a poll finds, only the busiest are stored one by one. The rest are added up
+without their port, so they don't count towards a service's visitors.
+
 ## Changing rules without a rebuild
 
 Write an **override file** to the path in `Ids__RulesFile` (Docker Compose: `/data/ids/rules.json`

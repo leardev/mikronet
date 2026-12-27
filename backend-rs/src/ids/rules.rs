@@ -16,10 +16,11 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use super::models::*;
+use super::services::PublicServices;
 use super::threat_intel::ThreatLookup;
 use crate::models::Ts;
 use crate::polling::dto::ActiveConnectionDto;
-use crate::services::net::is_public_ip_str;
+use crate::services::net::{is_public_ip_str, normalize_ip};
 
 pub const EMBEDDED_RULES: &str = include_str!("../../data/ids-rules.json");
 
@@ -513,12 +514,13 @@ fn format_val(v: TVal, format: Option<&str>, arg: Option<&str>, arg2: Option<&st
 
 pub struct EvalCtx<'a> {
     pub intel: &'a dyn ThreatLookup,
+    public: &'a PublicServices,
     cache: RefCell<HashMap<(String, Option<i32>, Option<String>, Option<String>), Arc<Vec<ThreatMatch>>>>,
 }
 
 impl<'a> EvalCtx<'a> {
-    pub fn new(intel: &'a dyn ThreatLookup) -> Self {
-        EvalCtx { intel, cache: RefCell::new(HashMap::new()) }
+    pub fn new(intel: &'a dyn ThreatLookup, public: &'a PublicServices) -> Self {
+        EvalCtx { intel, public, cache: RefCell::new(HashMap::new()) }
     }
     fn intel_for(&self, c: &ActiveConnectionDto) -> Arc<Vec<ThreatMatch>> {
         let key = (c.peer_ip.clone(), c.port, c.domain.clone(), c.cname_target.clone());
@@ -551,6 +553,12 @@ impl<'a> FlowFacts<'a> {
     }
     pub fn public_peer(&self) -> bool {
         *self.public_peer.get_or_init(|| is_public_ip_str(&self.conn.peer_ip))
+    }
+    /// Whether it uses a service that an admin marked as public.
+    fn public_service(&self) -> bool {
+        self.conn.is_inbound
+            && !self.ctx.public.is_empty()
+            && self.conn.port.is_some_and(|p| self.ctx.public.contains(&(self.client_key.clone(), self.conn.protocol.to_uppercase(), p)))
     }
     pub fn intel(&self) -> Arc<Vec<ThreatMatch>> {
         self.intel.get_or_init(|| if self.public_peer() { self.ctx.intel_for(self.conn) } else { Arc::new(vec![]) }).clone()
@@ -711,6 +719,7 @@ impl FlowCondition {
                 "domain" => domain_cond(value, &p, lists, negated)?,
                 "application" => text_set(lists.resolve(Some(value), &p)?, |f| Some(f.conn.application.clone())),
                 "unclassified" => flag(Some(value), &p, |f| is_unclassified(&f.conn.application))?,
+                "publicService" => flag(Some(value), &p, |f| f.public_service())?,
                 "tcpState" => text_set(lists.resolve(Some(value), &p)?, |f| f.conn.tcp_state.clone()),
                 "txBytes" | "rxBytes" | "totalBytes" | "rate" | "connections" | "age" | "uploadRatio" => {
                     let t = NumberTest::parse(Some(value), &p)?;
@@ -719,7 +728,7 @@ impl FlowCondition {
                 }
                 "intel" => intel_cond(value, &p, lists)?,
                 _ => return err(format!(
-                    "{p}: unknown condition (known: all, any, not, direction, protocol, port, peer, peerIp, clientIp, client, domain, application, unclassified, tcpState, txBytes, rxBytes, totalBytes, rate, connections, age, uploadRatio, intel)"
+                    "{p}: unknown condition (known: all, any, not, direction, protocol, port, peer, peerIp, clientIp, client, domain, application, unclassified, publicService, tcpState, txBytes, rxBytes, totalBytes, rate, connections, age, uploadRatio, intel)"
                 )),
             };
             parts.push(if matches!(key.as_str(), "all" | "any" | "not") { c } else { leaf(c, key, value) });
@@ -773,6 +782,7 @@ fn actual(key: &str, f: &FlowFacts, intel: Option<&IntelFilter>) -> String {
         }
         "domain" => c.domain.clone().unwrap_or_else(|| "none".into()),
         "application" | "unclassified" => c.application.clone(),
+        "publicService" => f.public_service().to_string(),
         "tcpState" => c.tcp_state.clone().unwrap_or_else(|| "none".into()),
         "txBytes" => format_bytes(c.tx_bytes),
         "rxBytes" => format_bytes(c.rx_bytes),
@@ -1651,7 +1661,7 @@ pub fn connection_evidence(c: &ActiveConnectionDto, now: Ts) -> IdsEvidence {
 }
 
 pub fn client_key_of(c: &ActiveConnectionDto) -> String {
-    c.client_mac.as_ref().map(|m| m.to_uppercase()).unwrap_or_else(|| c.client_ip.clone())
+    c.client_mac.as_ref().map(|m| m.to_uppercase()).unwrap_or_else(|| normalize_ip(&c.client_ip).unwrap_or_else(|| c.client_ip.clone()))
 }
 
 // ---------------------------------------------------------------- rule set

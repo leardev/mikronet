@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
-import { mdiShieldCheckOutline, mdiCheck, mdiCheckAll, mdiBellOffOutline, mdiSwapHorizontal } from '@mdi/js';
-import { api, errorMessage, type IdsEvidenceDto, type IdsIncidentDto, type IdsIncidentFilter, type IdsRuleDto, type IdsSeverity, type IdsSuppressionSaveDto } from '../../api';
+import { mdiShieldCheckOutline, mdiCheck, mdiCheckAll, mdiBellOffOutline, mdiSwapHorizontal, mdiWeb } from '@mdi/js';
+import { api, errorMessage, type IdsEvidenceDto, type IdsIncidentDto, type IdsIncidentFilter, type IdsRuleDto, type IdsSeverity, type IdsSuppressionSaveDto, type ServiceKey } from '../../api';
 import { Card, StatCard, Button, Modal, EmptyState, SkeletonTable, SkeletonStatRow, SkeletonChart, SegmentedControl, SearchInput, Input, Pagination, LoadError, RowButton } from '../../components/ui';
 import { DetailPanel } from '../../components/DetailPanel';
 import { MobileList, MobileListRow, MobileFilters, Facts } from '../../components/MobileList';
@@ -16,7 +16,7 @@ import { useToast } from '../../hooks/useToast';
 import { formatBytes, formatDurationBetween, formatRelative } from '../../utils';
 import styles from '../SecurityPage.module.css';
 import { SeverityIcon } from './SeverityIcon';
-import { MUTE_DURATIONS, formatDateTime, clientText, peerText, useUndo } from './shared';
+import { MUTE_DURATIONS, formatDateTime, PUBLIC_MARK_HINT, clientText, peerText, usePublicService, useUndo } from './shared';
 
 type StatusFilter = 'all' | 'open' | 'resolved';
 
@@ -38,6 +38,12 @@ function connectionsLink(i: IdsIncidentDto): string {
   // The flows behind an incident are usually idle or closed by now
   params.set('hideIdle', '0');
   return `/connections?${params.toString()}`;
+}
+
+/** The service an incident only reports as reachable: marking it as public answers the incident. */
+function exposedService(i: IdsIncidentDto): ServiceKey | null {
+  const reachable = i.ruleId === 'port-forward' || (i.ruleId === 'risky-port' && i.inbound);
+  return reachable && i.clientKey && i.port !== null && i.protocol ? { client: i.clientKey, protocol: i.protocol, port: i.port } : null;
 }
 
 export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
@@ -375,7 +381,9 @@ function IncidentPanel({ id, rules, isAdmin, expanded, onToggleExpand, onClose }
     onError: (e) => toast.error(errorMessage(e)),
   });
 
+  const setPublic = usePublicService();
   const incident = data?.incident;
+  const exposed = incident && exposedService(incident);
   const rule = rules.find(r => r.id === incident?.ruleId);
 
   return (
@@ -446,12 +454,24 @@ function IncidentPanel({ id, rules, isAdmin, expanded, onToggleExpand, onClose }
                 <MdiIcon path={mdiCheck} size={14} /> Acknowledge
               </Button>
             )}
+            {exposed && incident.servicePublic && (
+              <Link to={`/security?tab=services&service=${encodeURIComponent(`${exposed.client}|${exposed.protocol}|${exposed.port}`)}`} className={styles.actionLink}>
+                <MdiIcon path={mdiWeb} size={14} /> Service is marked as public
+              </Link>
+            )}
+            {isAdmin && exposed && !incident.servicePublic && (
+              <Button size="small" variant="secondary" disabled={setPublic.isPending} onClick={() => setPublic.mutate({ ...exposed, host: clientText(incident)!, public: true })}>
+                <MdiIcon path={mdiWeb} size={14} /> Mark service as public
+              </Button>
+            )}
             {isAdmin && (
               <Button size="small" variant="secondary" onClick={() => setMuting(true)}>
                 <MdiIcon path={mdiBellOffOutline} size={14} /> Mute…
               </Button>
             )}
           </div>
+
+          {isAdmin && exposed && !incident.servicePublic && <p className={styles.muted}>Is it meant to be public? {PUBLIC_MARK_HINT}</p>}
 
           <h4 className={styles.sectionLabel}>Evidence</h4>
           <EvidenceTable rows={data!.evidence} />

@@ -95,6 +95,17 @@ test('the flows link of an incident shows idle and closed flows too', async ({ p
   await expect(page.getByRole('link', { name: 'Show live flows' })).toHaveAttribute('href', /hideIdle=0/);
 });
 
+test('published services: says which router was not read, and who a port forward is open to', async ({ page }) => {
+  await page.route('**/api/v1/ids/services?*', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), unreadRouters: ['Branch Router'] } });
+  });
+  await selectTab(page, 'Published services');
+  await expect(page.getByText('The port forwards of Branch Router haven’t been read yet')).toBeVisible();
+  await page.getByRole('button', { name: 'TCP/UDP 27015-27030' }).click();
+  await expect(page.getByTestId('detail-panel')).toContainText('Only open to friends');
+});
+
 test('mute from an incident: cancel, then mute and remove it again', async ({ page }) => {
   await page.getByRole('radiogroup', { name: 'Status' }).getByRole('radio', { name: 'Resolved' }).click();
   await tableRows(page).filter({ hasText: 'Outbound SMTP' }).first().click();
@@ -155,6 +166,71 @@ test('mutes: add with every criterion, validate, disable, edit and remove', asyn
   await expect(edited).toBeVisible();
   await edited.getByRole('button', { name: 'Remove mute' }).click();
   await expect(edited).toHaveCount(0);
+});
+
+test('published services: visitors, port forwards, and marking one as public with undo', async ({ page }) => {
+  await selectTab(page, 'Published services');
+  const row = (name: string) => tableRows(page).filter({ has: page.getByRole('button', { name, exact: true }) });
+  const https = row('TCP 443');
+  for (const text of ['NAS Server', 'HTTPS', '443 → 8443', 'DE', 'FR', 'US']) await expect(https).toContainText(text);
+  // Opened by UPnP, and a range that nobody used: neither has a port to mark yet, or a visitor
+  await expect(row('UDP 9308')).toContainText('UPnP');
+  await expect(row('TCP/UDP 27015-27030')).toContainText('Not in this time range');
+  await expect(row('TCP/UDP 27015-27030').getByRole('switch')).toHaveCount(0);
+
+  await https.getByRole('button', { name: 'TCP 443' }).click();
+  const panel = page.getByTestId('detail-panel');
+  for (const text of ['dsl-24.example.net', '2001:db8:77::1', 'Photo gallery', 'Main Router', 'Not marked']) await expect(panel).toContainText(text);
+  await expect(panel.getByRole('link', { name: 'Show live flows' })).toHaveAttribute('href', /direction=in/);
+
+  const search = page.getByRole('searchbox', { name: 'Search services' });
+  await search.fill('game server');
+  await expect(tableRows(page).filter({ hasText: 'Gaming PC' })).toBeVisible();
+  await expect(https).toHaveCount(0);
+  await search.fill('');
+  await page.getByRole('columnheader', { name: 'Client' }).click();
+  await expect(page.locator('main table').first().locator('tbody tr').first()).toContainText('Gaming PC');
+
+  const mark = https.getByRole('switch', { name: 'TCP 443 on NAS Server is public' });
+  await mark.click();
+  await expect(page.getByText('TCP 443 on NAS Server marked as public')).toBeVisible();
+  await expect(mark).toBeChecked();
+  await expect(panel).toContainText(/Marked .* by/);
+  await page.getByRole('radio', { name: 'Not marked as public' }).click();
+  await expect(https).toHaveCount(0);
+  await expect(row('UDP 9308')).toBeVisible();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(https).toBeVisible();
+  await expect(panel).toContainText('Not marked');
+});
+
+test('an incident about an exposed service can mark it as public', async ({ page, request, authHeaders }) => {
+  // Another test may have acknowledged it
+  const headers = await authHeaders('admin');
+  const { items } = await (await request.get('/api/v1/ids/incidents?status=open&rule=port-forward', { headers })).json();
+  expect(items.length).toBeGreaterThan(0);
+  for (const { id } of items) expect((await request.delete(`/api/v1/ids/incidents/${id}/acknowledge`, { headers })).ok()).toBe(true);
+  await navigateTo(page, '/security?status=open&rule=port-forward');
+  await tableRows(page).filter({ hasText: 'TCP 443 exposed to the internet' }).first().click();
+  const mark = page.getByRole('button', { name: 'Mark service as public' });
+  await mark.click();
+  await expect(mark).toHaveCount(0);
+  await expect(page.getByTestId('detail-panel')).toContainText(/Acknowledged.*by/);
+  await page.getByRole('link', { name: 'Service is marked as public' }).click();
+  await expect(page.getByTestId('detail-panel')).toContainText('TCP 443 on NAS Server');
+  const toggle = page.getByRole('switch', { name: 'TCP 443 on NAS Server is public' });
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+});
+
+test('viewers see published services but cannot mark them', async ({ page, loginAsViewer }) => {
+  await loginAsViewer();
+  await navigateTo(page, '/security?tab=services');
+  await page.getByRole('button', { name: 'TCP 443', exact: true }).click();
+  await expect(page.getByTestId('detail-panel')).toContainText('dsl-24.example.net');
+  await expect(page.getByRole('switch')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Mark as public' })).toHaveCount(0);
 });
 
 test('rules: download the effective rules, reload, rule list', async ({ page }) => {

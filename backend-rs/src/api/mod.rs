@@ -90,9 +90,9 @@ fn serde_urlencoded_from_str<T: DeserializeOwned>(q: &str) -> Result<T, String> 
         .map_err(|e| e.body_text())
 }
 
-/// Writes an audit log row and broadcasts the AuditEvent.
-pub async fn audit(
-    ctx: &AppCtx,
+/// Writes an audit log row as part of a transaction; the caller broadcasts the AuditEvent after the commit.
+pub async fn audit_in(
+    conn: &mut sqlx::PgConnection,
     user: &Principal,
     action: &str,
     entity_type: &str,
@@ -110,8 +110,21 @@ pub async fn audit(
     .bind(details)
     .bind(user.remote_ip.as_deref())
     .bind(chrono::Utc::now())
-    .execute(&ctx.db)
+    .execute(conn)
     .await?;
+    Ok(())
+}
+
+/// Writes an audit log row and broadcasts the AuditEvent.
+pub async fn audit(
+    ctx: &AppCtx,
+    user: &Principal,
+    action: &str,
+    entity_type: &str,
+    entity_id: Option<String>,
+    details: Option<String>,
+) -> anyhow::Result<()> {
+    audit_in(&mut *ctx.db.acquire().await?, user, action, entity_type, entity_id, details).await?;
     ctx.hub.audit_event(action, entity_type, user.name.as_deref());
     Ok(())
 }

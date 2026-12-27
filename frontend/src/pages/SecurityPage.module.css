@@ -249,6 +249,45 @@
   overflow-wrap: anywhere;
 }
 
+.tabIntro,
+.tabNote {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.tabIntro {
+  margin-bottom: 12px;
+}
+
+.tabNotice {
+  margin-bottom: 12px;
+}
+
+.tabNote {
+  margin-top: 12px;
+}
+
+.table tbody td.clientCell {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.toggleCell > * {
+  vertical-align: middle;
+}
+
+.publicBadge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--radius-lg);
+  background: var(--color-success-subtle);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
 .liveBadge {
   display: inline-block;
   padding: 1px 6px;

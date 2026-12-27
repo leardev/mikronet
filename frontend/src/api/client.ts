@@ -1,5 +1,9 @@
 import { BASE, deleteReq, downloadFile, fetchJson, parseJsonBody, postJson, putJson, qs, request, type QueryValue } from './http';
 import type {
+  PublicServiceSaveDto,
+  PublishedServicesDto,
+  ServiceKey,
+  ServiceVisitorDto,
   ActiveConnectionDto,
   ActiveGeoCountryDto,
   AlertNotificationDto,
@@ -213,6 +217,9 @@ export const api = {
   createIdsSuppression: (dto: IdsSuppressionSaveDto) => postJson<IdsSuppressionDto>('/ids/suppressions', dto),
   updateIdsSuppression: (id: string, dto: IdsSuppressionSaveDto) => putJson<IdsSuppressionDto>(`/ids/suppressions/${id}`, dto),
   deleteIdsSuppression: (id: string) => deleteReq(`/ids/suppressions/${id}`),
+  getPublishedServices: (hours: number) => fetchJson<PublishedServicesDto>(`/ids/services${qs({ hours })}`),
+  getServiceVisitors: (key: ServiceKey, hours: number) => fetchJson<ServiceVisitorDto[]>(`/ids/services/visitors${qs({ ...key, hours })}`),
+  setPublicService: (dto: PublicServiceSaveDto) => putJson<{ changed: boolean }>('/ids/services/public', dto),
   getIdsFeeds: () => fetchJson<IdsFeedDto[]>('/ids/feeds'),
   setIdsFeedEnabled: (id: string, enabled: boolean) => putJson<IdsFeedDto[]>(`/ids/feeds/${id}?enabled=${enabled}`, {}),
   refreshIdsFeeds: () => postJson<void>('/ids/feeds/refresh', {}),

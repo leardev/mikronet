@@ -210,6 +210,11 @@ await each(HOURS.filter(h => h >= 1), hours => each(['open', 'resolved', 'all'],
 }));
 await each(problems, id => record(`/incidents/${id}`, jobs));
 await each([...HOURS.filter(h => h >= 1), 720], hours => record(`/ids/summary${query({ hours })}`, jobs));
+await eachHours(async hours => {
+  const { services } = await record(`/ids/services${query({ hours })}`, jobs);
+  await each(services.filter(s => s.visitors > 0), s =>
+    record(`/ids/services/visitors${query({ client: s.clientKey, protocol: s.protocol, port: s.port, hours })}`, jobs));
+});
 const { items: incidents } = await recordAll(`/ids/incidents${query({ hours: 720 })}`, JOBS);
 await each(incidents, i => record(`/ids/incidents/${i.id}`, jobs));
 
