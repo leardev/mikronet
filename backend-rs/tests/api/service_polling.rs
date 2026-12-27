@@ -619,3 +619,51 @@ async fn slow_reverse_dns_does_not_hold_up_the_poll() {
     assert_eq!(hosting.app.ctx.ext.polling.active_connections().len(), 1);
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }
+
+/// Address, port, visitors and number of port forwards of each published service, and how many routers weren't read.
+async fn services(app: &TestApp) -> (Vec<(String, Option<i64>, i64, usize)>, usize) {
+    let list = app.get("/api/v1/ids/services").await.ok();
+    let of = |s: &serde_json::Value| {
+        (s["clientIp"].as_str().unwrap().to_string(), s["port"].as_i64(), s["visitors"].as_i64().unwrap(), s["portForwards"].as_array().unwrap().len())
+    };
+    (list["services"].as_array().unwrap().iter().map(of).collect(), list["unreadRouters"].as_array().unwrap().len())
+}
+
+#[tokio::test]
+async fn port_forwards_are_matched_with_the_visitors_that_used_them() {
+    const NAT: &str = "/ip/firewall/nat/print";
+    let hosting = Hosting::new().await;
+    let rule = |to: &str, extra: &[&str]| {
+        let base = ["!re", "=action=dst-nat", "=protocol=tcp", "=dst-port=2222", "=to-ports=22"].map(str::to_string);
+        base.into_iter().chain([format!("=to-addresses={to}")]).chain(extra.iter().map(|w| w.to_string())).collect::<Vec<_>>()
+    };
+    // A slow or refused read of other tables doesn't matter
+    hosting.poll(vec![("/ip/firewall/address-list/print", trap("timeout"))]).await;
+    assert_eq!(services(&hosting.app).await, (vec![], 0));
+
+    let hosting = Hosting::new().await;
+    assert_eq!(services(&hosting.app).await, (vec![], 1), "not read yet");
+    // The router has no IPv6 NAT menu; the second rule redirects the LAN's own traffic
+    let nat = vec![(NAT, rule("10.9.0.20", &[])), (NAT, rule("10.9.0.21", &["=in-interface-list=LAN"])), ("/ipv6/firewall/nat/print", trap("no such command prefix"))];
+    hosting.poll(nat).await;
+    assert_eq!(services(&hosting.app).await, (vec![("10.9.0.20".into(), Some(2222), 0, 1)], 0));
+    // The visitor connects to the router's port, and the client answers from its own
+    hosting.poll(vec![(V4, conn("tcp", "203.0.113.5:4000", "198.51.100.1:2222", "10.9.0.20:22", 300, 700))]).await;
+    assert_eq!(services(&hosting.app).await, (vec![("10.9.0.20".into(), Some(2222), 1, 1)], 0));
+    // The PublicServices migration writes such keys
+    hosting.app.ctx.ext.ids.flush(&hosting.app.ctx).await.unwrap();
+    let keys: Vec<String> = sqlx::query_scalar(r#"SELECT "Key" FROM "IdsIncidents" WHERE "RuleId" = 'port-forward'"#).fetch_all(&hosting.app.db).await.unwrap();
+    assert_eq!(keys, ["port-forward|10.9.0.20|TCP|2222"]);
+    // A read that failed isn't an empty list
+    let refused = Hosting::new().await;
+    let id: uuid::Uuid = sqlx::query_scalar(r#"SELECT "Id" FROM "Devices""#).fetch_one(&refused.app.db).await.unwrap();
+    let known = hosting.app.ctx.ext.ids.port_forwards()[0].1.to_vec();
+    refused.app.ctx.ext.ids.observe_port_forwards(id, known);
+    refused.poll(vec![(NAT, trap("not enough permissions"))]).await;
+    assert_eq!(services(&refused.app).await, (vec![("10.9.0.20".into(), Some(2222), 0, 1)], 0));
+    // A removed router takes its forwards along
+    let ids = &hosting.app.ctx.ext.ids;
+    let router = ids.port_forwards()[0].0;
+    ids.forget_device(router);
+    assert!(ids.port_forwards().is_empty());
+}

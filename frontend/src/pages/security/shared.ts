@@ -1,6 +1,6 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { mdiAlertOctagon, mdiAlert, mdiInformationOutline } from '@mdi/js';
-import { errorMessage, type IdsIncidentDto, type IdsSeverity } from '../../api';
+import { api, errorMessage, type IdsIncidentDto, type IdsSeverity, type PublicServiceSaveDto } from '../../api';
 import { useToast } from '../../hooks/useToast';
 import styles from '../SecurityPage.module.css';
 
@@ -43,4 +43,27 @@ export function useUndo(): (reverse: () => Promise<unknown>) => void {
       })
       .catch((e) => toast.error(`Undo failed: ${errorMessage(e)}`));
   };
+}
+
+/** What marking a service as public does, shown wherever it can be marked. */
+export const PUBLIC_MARK_HINT = 'A public service no longer raises incidents for being reachable, or for blocklisted hosts and Tor exits that connect to it. On the standard ports of remote desktop, databases and file sharing, blocklisted hosts are still reported.';
+
+/** Marks a service as public on purpose, or takes the mark back. `host` names the client in the messages. */
+export function usePublicService() {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const undo = useUndo();
+  return useMutation({
+    mutationFn: ({ client, protocol, port, public: isPublic }: PublicServiceSaveDto & { host: string }) =>
+      api.setPublicService({ client, protocol, port, public: isPublic }),
+    onSuccess: ({ changed }, { host, ...dto }) => {
+      const { client, protocol, port } = dto;
+      toast.success(`${protocol} ${port} on ${host} ${dto.public ? 'marked as public' : 'no longer marked as public'}`,
+        changed ? { label: 'Undo', onClick: () => undo(() => api.setPublicService({ client, protocol, port, public: !dto.public })) } : undefined);
+      void queryClient.invalidateQueries({ queryKey: ['ids-live'] });
+      // Pending until the new state is on screen
+      return queryClient.invalidateQueries({ queryKey: ['ids'] });
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
 }

@@ -56,7 +56,7 @@
     ]
   },
 
-  "_rules": "Connection rules run on every poll over the router's open, client-originated flows. Each one: match (condition) and exclude (conditions) pick flows; groupBy (client, peer, port, domain, protocol, direction, flow) splits them into groups; aggregate computes named values per group (count, countDistinct, sum, max, fraction, any); having filters groups on those values; metric names the value that ranks the evidence. cases are tried in order and the first whose when matches any flow of the group overrides title, detail and severity. Severity \"intel\" takes the worst matching threat-intel feed, maxSeverity caps it, escalate raises it by metric. Conditions are ANDed objects: all, any, not, direction, protocol, port, peer (public|private), peerIp, client, domain (suffix/contains/label/labelPrefix/regex/exists), application, unclassified, tcpState, txBytes, rxBytes, totalBytes, rate, connections, age, uploadRatio, intel (category/excludeCategory). Numbers take {gt, gte, lt, lte, eq} and units (100MB, 125KB, 6h, 30m). Templates: {client} {host} {peer} {domain} {port} {protocol} {country} {asName} {application} {hosts} {ports} {peers} {feeds} {metric} and every aggregate name, with formats |bytes |rate |n:word[:plural] |list |paren |hours |map:list |ports:word. Detector rules (\"detector\": true) are the stateful DNS, router-log and ARP analyzers; their code is fixed, their thresholds are in params.",
+  "_rules": "Connection rules run on every poll over the router's open, client-originated flows. Each one: match (condition) and exclude (conditions) pick flows; groupBy (client, peer, port, domain, protocol, direction, flow) splits them into groups; aggregate computes named values per group (count, countDistinct, sum, max, fraction, any); having filters groups on those values; metric names the value that ranks the evidence. cases are tried in order and the first whose when matches any flow of the group overrides title, detail and severity. Severity \"intel\" takes the worst matching threat-intel feed, maxSeverity caps it, escalate raises it by metric. Conditions are ANDed objects: all, any, not, direction, protocol, port, peer (public|private), peerIp, client, domain (suffix/contains/label/labelPrefix/regex/exists), application, unclassified, publicService (marked as public under Security → Published services), tcpState, txBytes, rxBytes, totalBytes, rate, connections, age, uploadRatio, intel (category/excludeCategory). Numbers take {gt, gte, lt, lte, eq} and units (100MB, 125KB, 6h, 30m). Templates: {client} {host} {peer} {domain} {port} {protocol} {country} {asName} {application} {hosts} {ports} {peers} {feeds} {metric} and every aggregate name, with formats |bytes |rate |n:word[:plural] |list |paren |hours |map:list |ports:word. Detector rules (\"detector\": true) are the stateful DNS, router-log and ARP analyzers; their code is fixed, their thresholds are in params.",
   "rules": [
     {
       "id": "port-scan",
@@ -165,6 +165,7 @@
       "severity": "warning",
       "_note": "TCP only: every service in @riskyPorts runs over TCP, and the same port numbers on UDP are other things (Steam game servers use UDP 27000-27100, so UDP 27017 is not MongoDB). RDP's UDP transport always rides alongside a TCP 3389 session, which still fires.",
       "match": { "protocol": "tcp", "port": "@riskyPorts", "peer": "public" },
+      "exclude": [{ "publicService": true }],
       "groupBy": ["client", "peer", "port"],
       "alertTitle": "{port|map:riskyPorts} over the internet",
       "detail": "{client} ↔ {host}:{port}{country|paren}",
@@ -210,6 +211,8 @@
       "description": "Traffic with an address or domain on a threat-intel blocklist.",
       "severity": "intel",
       "match": { "peer": "public", "intel": { "excludeCategory": ["tor-*"] } },
+      "_exclude": "Every public web or mail server gets these all day. On a database or remote-access port they are still worth knowing.",
+      "exclude": [{ "publicService": true, "not": { "protocol": "tcp", "port": "@riskyPorts" } }],
       "groupBy": ["client", "peer"],
       "metric": "totalBytes",
       "alertTitle": "Traffic to blocklisted host",
@@ -237,6 +240,7 @@
           { "direction": "inbound", "intel": { "category": ["tor-exit"] } }
         ]
       },
+      "exclude": [{ "publicService": true, "not": { "protocol": "tcp", "port": "@riskyPorts" } }],
       "groupBy": ["client", "direction"],
       "metric": "totalBytes",
       "alertTitle": "Tor network",
@@ -257,7 +261,7 @@
       "severity": "info",
       "_note": "Wi-Fi calling runs IPsec (500/4500) to the carrier's ePDG under 3gppnetwork.org and is not a VPN in this sense.",
       "match": { "application": "@vpnApplications", "peer": "public" },
-      "exclude": [{ "domain": { "suffix": "@wifiCallingSuffixes" } }],
+      "exclude": [{ "domain": { "suffix": "@wifiCallingSuffixes" } }, { "publicService": true }],
       "groupBy": ["client", "direction"],
       "metric": "totalBytes",
       "alertTitle": "VPN tunnel",
@@ -294,8 +298,8 @@
       "severity": "info",
       "_note": "TCP/UDP only: ICMP has no port, and inbound ICMPv6 (Packet Too Big, unreachable, echo) must be allowed for IPv6 to work (RFC 4890).",
       "match": { "direction": "inbound", "peer": "public", "protocol": ["tcp", "udp"] },
-      "exclude": [{ "protocol": "tcp", "port": "@riskyPorts" }, { "application": "@vpnApplications" }],
-      "groupBy": ["client", "port"],
+      "exclude": [{ "protocol": "tcp", "port": "@riskyPorts" }, { "application": "@vpnApplications" }, { "publicService": true }],
+      "groupBy": ["client", "protocol", "port"],
       "aggregate": { "peerCount": { "countDistinct": "peer" } },
       "metric": "peerCount",
       "alertTitle": "{protocol} {port} exposed to the internet",

@@ -3843,6 +3843,175 @@
         }
       }
     },
+    "/api/v1/ids/services": {
+      "get": {
+        "tags": [
+          "Ids"
+        ],
+        "summary": "Services that were reached from the internet, have a port forward or are marked as public",
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "default": 24
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishedServicesDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ids/services/public": {
+      "put": {
+        "tags": [
+          "Ids"
+        ],
+        "summary": "Mark a service as public on purpose, or take the mark back",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicServiceSaveDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "changed"
+                  ],
+                  "properties": {
+                    "changed": {
+                      "type": "boolean",
+                      "description": "False when the service already was as asked."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ids/services/visitors": {
+      "get": {
+        "tags": [
+          "Ids"
+        ],
+        "summary": "The largest visitors of one service",
+        "parameters": [
+          {
+            "name": "client",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "protocol",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "port",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "hours",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "default": 24
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ServiceVisitorDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/ids/feeds": {
       "get": {
         "tags": [
@@ -10873,6 +11042,8 @@
           "peerDomain",
           "port",
           "protocol",
+          "inbound",
+          "servicePublic",
           "firstSeenAt",
           "lastSeenAt",
           "resolvedAt",
@@ -10976,6 +11147,16 @@
               "null",
               "string"
             ]
+          },
+          "inbound": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          },
+          "servicePublic": {
+            "type": "boolean",
+            "description": "Whether the service it is about is marked as public."
           },
           "firstSeenAt": {
             "type": "string",
@@ -11446,6 +11627,334 @@
               "string"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "PublishedServicesDto": {
+        "required": [
+          "services",
+          "otherBytes",
+          "truncated",
+          "unreadRouters"
+        ],
+        "type": "object",
+        "properties": {
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublishedServiceDto"
+            }
+          },
+          "otherBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Traffic of the smaller visitors, which is stored without its port."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Whether only the busiest services are listed."
+          },
+          "unreadRouters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Routers whose port forwards haven't been read since the backend started."
+          }
+        }
+      },
+      "PublishedServiceDto": {
+        "required": [
+          "clientKey",
+          "clientId",
+          "clientName",
+          "clientIp",
+          "protocol",
+          "port",
+          "application",
+          "visitors",
+          "txBytes",
+          "rxBytes",
+          "lastSeenAt",
+          "countries",
+          "countryCount",
+          "portForwards",
+          "public"
+        ],
+        "type": "object",
+        "properties": {
+          "clientKey": {
+            "type": "string",
+            "description": "The client's MAC address, or its IP address when no MAC is known."
+          },
+          "clientId": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "clientName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "clientIp": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "protocol": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "TCP or UDP; null when a port forward covers both."
+          },
+          "port": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32",
+            "description": "Null when a port forward covers a range or every port and nobody used it."
+          },
+          "application": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "visitors": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "txBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rxBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastSeenAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "countries": {
+            "type": "array",
+            "items": {
+              "required": [
+                "countryCode",
+                "totalBytes"
+              ],
+              "type": "object",
+              "properties": {
+                "countryCode": {
+                  "type": "string"
+                },
+                "totalBytes": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
+            }
+          },
+          "countryCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "portForwards": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortForwardDto"
+            }
+          },
+          "public": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "required": [
+                  "by",
+                  "at"
+                ],
+                "type": "object",
+                "properties": {
+                  "by": {
+                    "type": [
+                      "null",
+                      "string"
+                    ]
+                  },
+                  "at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            ],
+            "description": "Who marked the service as public on purpose, and when."
+          }
+        }
+      },
+      "PortForwardDto": {
+        "required": [
+          "deviceName",
+          "protocol",
+          "externalAddress",
+          "externalPorts",
+          "clientIp",
+          "clientPorts",
+          "sources",
+          "comment",
+          "dynamic"
+        ],
+        "type": "object",
+        "properties": {
+          "deviceName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "protocol": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "externalAddress": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "externalPorts": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The port or range visitors use; services go by it. Null forwards all of them."
+          },
+          "clientIp": {
+            "type": "string",
+            "description": "An address, or a range of them."
+          },
+          "clientPorts": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "sources": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The only visitors it is open to: an address, a network or the name of an address list on the router."
+          },
+          "comment": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "dynamic": {
+            "type": "boolean",
+            "description": "Added by UPnP or another service on the router."
+          }
+        }
+      },
+      "ServiceVisitorDto": {
+        "required": [
+          "domain",
+          "ip",
+          "asn",
+          "countryCode",
+          "txBytes",
+          "rxBytes",
+          "totalBytes",
+          "lastSeenAt"
+        ],
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "ip": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "asn": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "countryCode": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "txBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rxBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "totalBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PublicServiceSaveDto": {
+        "required": [
+          "client",
+          "protocol",
+          "port",
+          "public"
+        ],
+        "type": "object",
+        "properties": {
+          "client": {
+            "type": "string",
+            "description": "MAC or IP address"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "TCP",
+              "UDP"
+            ]
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "public": {
+            "type": "boolean"
           }
         }
       },

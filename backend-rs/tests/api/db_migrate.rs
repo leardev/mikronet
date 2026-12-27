@@ -141,3 +141,28 @@ async fn fill_migration_waits_for_a_concurrent_rollup_refresh() {
     let buckets: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "DnsQueries5Min""#).fetch_one(db.pool()).await.unwrap();
     assert_eq!(buckets, 1);
 }
+
+#[tokio::test]
+async fn open_port_forward_incidents_keep_their_acknowledgement() {
+    const ID: &str = "20261227190000_PublicServices";
+    let db = TestDb::new().await;
+    sqlx::raw_sql(
+        r#"DROP TABLE "PublicServices";
+           INSERT INTO "IdsIncidents" ("Key", "RuleId", "Severity", "Title", "Detail", "Protocol", "FirstSeenAt", "LastSeenAt", "ResolvedAt", "HitCount")
+           VALUES ('port-forward|AA:BB:CC:00:00:07|443', 'port-forward', 1, 't', '', 'TCP', now(), now(), NULL, 1),
+                  ('port-forward|2001:db8::7|53', 'port-forward', 1, 't', '', 'UDP', now(), now(), NULL, 1),
+                  ('port-forward|10.0.0.7|80', 'port-forward', 1, 't', '', NULL, now(), now(), NULL, 1),
+                  ('port-forward|10.0.0.7|81', 'port-forward', 1, 't', '', 'TCP', now(), now(), now(), 1),
+                  ('risky-port|10.0.0.7|22', 'risky-port', 1, 't', '', 'TCP', now(), now(), NULL, 1);"#,
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query(r#"DELETE FROM "SchemaMigrations" WHERE "Id" = $1"#).bind(ID).execute(db.pool()).await.unwrap();
+    migrate(&db.conn_str()).await.unwrap();
+    let keys: Vec<String> = sqlx::query_scalar(r#"SELECT "Key" FROM "IdsIncidents" ORDER BY "Id""#).fetch_all(db.pool()).await.unwrap();
+    assert_eq!(
+        keys,
+        ["port-forward|AA:BB:CC:00:00:07|TCP|443", "port-forward|2001:db8::7|UDP|53", "port-forward|10.0.0.7|80", "port-forward|10.0.0.7|81", "risky-port|10.0.0.7|22"]
+    );
+}

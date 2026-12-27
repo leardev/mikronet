@@ -7,6 +7,8 @@ use rand::{RngExt, SeedableRng};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::ids::services::PortForward;
+
 /// The seeded UniFi console. Nothing is behind it, and in demo mode it is never contacted: on a real network
 /// the name could belong to an actual console.
 pub const DEMO_UNIFI_HOST: &str = "https://unifi.home.arpa";
@@ -455,14 +457,15 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
     for i in 0..60 {
         let (ip, domain, asn, country) = DEMO_VISITORS[i % DEMO_VISITORS.len()];
         sqlx::query(
-            r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","SourceIp","DestinationIp",
-               "DestinationDomain","DestinationAsn","DestinationCountry","IsInbound") VALUES ($1,$2,'HTTPS','TCP',443,$3,$4,$5,$6,$7,$8,$9,true)"#,
+            r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","SourceIp","SourceMac",
+               "DestinationIp","DestinationDomain","DestinationAsn","DestinationCountry","IsInbound") VALUES ($1,$2,'HTTPS','TCP',443,$3,$4,$5,$6,$7,$8,$9,$10,true)"#,
         )
         .bind(router.id)
         .bind(now - Duration::minutes(i as i64 * 4))
         .bind(rng.random_range(50_000i64..2_000_000))
         .bind(rng.random_range(1000i64..100_000))
         .bind(nas.ip)
+        .bind(nas.mac)
         .bind(ip)
         .bind(domain)
         .bind(asn)
@@ -659,6 +662,11 @@ pub async fn run_live(ctx: crate::state::AppCtx) {
     if clients.is_empty() {
         return;
     }
+    let routers: Vec<Uuid> =
+        sqlx::query_scalar(r#"SELECT "Id" FROM "Devices" WHERE "DeviceType" = 'RouterOsRouter'"#).fetch_all(&ctx.db).await.unwrap_or_default();
+    for id in routers {
+        ctx.ext.ids.observe_port_forwards(id, if id == router { demo_port_forwards() } else { vec![] });
+    }
     let mut tick: u64 = 0;
     loop {
         let now = Utc::now();
@@ -696,6 +704,24 @@ const DEMO_VISITORS: [(&str, Option<&str>, &str, &str); 3] = [
     ("198.51.100.77", None, "AS64501 Example Mobile", "FR"),
     ("2001:db8:77::1", None, "AS64502 Example Fiber", "US"),
 ];
+
+fn demo_port_forwards() -> Vec<PortForward> {
+    let forward = |protocol: Option<&str>, ports: &str, client_ports: Option<&str>, client_ip: &str, sources: Option<&str>, comment: &str, dynamic| PortForward {
+        protocol: protocol.map(str::to_string),
+        external_address: None,
+        external_ports: Some(ports.into()),
+        client_ip: client_ip.into(),
+        client_ports: client_ports.map(str::to_string),
+        sources: sources.map(str::to_string),
+        comment: Some(comment.into()),
+        dynamic,
+    };
+    vec![
+        forward(Some("TCP"), "443", Some("8443"), "192.168.1.110", None, "Photo gallery", false),
+        forward(None, "27015-27030", None, "192.168.1.100", Some("friends"), "Game server", false),
+        forward(Some("UDP"), "9308", None, "192.168.1.109", None, "192.168.1.109:9308 to 9308 (UDP)", true),
+    ]
+}
 
 /// (application, protocol, port, peer, domain, AS name, country code, country name)
 #[rustfmt::skip]

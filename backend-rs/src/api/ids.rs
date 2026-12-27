@@ -20,7 +20,7 @@ use crate::auth::{Admin, Principal, Viewer};
 use crate::error::{ApiError, ApiResult, created, no_content, ok};
 use crate::ids::models::*;
 use crate::ids::threat_intel::{ABUSECH_AUTH_KEY_SETTING, FEEDS, setting_key};
-use crate::ids::{IdsService, deserialize_evidence};
+use crate::ids::{IdsService, deserialize_evidence, services};
 use crate::models::{IdsIncident, IdsSuppression};
 use crate::services::client_directory::ClientDirectorySnapshot;
 use crate::state::AppCtx;
@@ -39,6 +39,9 @@ pub fn routes() -> Router<AppCtx> {
         .route("/api/v1/ids/rules/reload", post(reload))
         .route("/api/v1/ids/suppressions", get(suppressions).post(create_suppression))
         .route("/api/v1/ids/suppressions/{id}", put(update_suppression).delete(delete_suppression))
+        .route("/api/v1/ids/services", get(published_services))
+        .route("/api/v1/ids/services/public", put(set_public_service))
+        .route("/api/v1/ids/services/visitors", get(service_visitors))
         .route("/api/v1/ids/feeds", get(feeds))
         .route("/api/v1/ids/feeds/abusech-key", put(set_auth_key))
         .route("/api/v1/ids/feeds/refresh", post(refresh_feeds))
@@ -111,7 +114,8 @@ fn incident_dto(ctx: &AppCtx, i: &IdsIncident, names: &ClientDirectorySnapshot) 
         "source": rule.map(|r| r.source.clone()).unwrap_or_default(), "severity": severity_name(i.severity), "title": i.title, "detail": i.detail,
         "deviceId": i.device_id, "clientKey": i.client_key, "clientIp": i.client_ip, "clientMac": i.client_mac,
         "clientName": client.as_ref().map(|c| c.name.clone()), "clientId": client.as_ref().map(|c| c.id),
-        "peerIp": i.peer_ip, "peerDomain": i.peer_domain, "port": i.port, "protocol": i.protocol, "firstSeenAt": i.first_seen_at,
+        "peerIp": i.peer_ip, "peerDomain": i.peer_domain, "port": i.port, "protocol": i.protocol, "inbound": i.inbound, "servicePublic": ctx.ext.ids.is_public_service(i),
+        "firstSeenAt": i.first_seen_at,
         "lastSeenAt": i.last_seen_at, "resolvedAt": i.resolved_at, "isOpen": i.resolved_at.is_none(), "hitCount": i.hit_count,
         "peakMetric": i.peak_metric, "acknowledgedAt": i.acknowledged_at, "acknowledgedBy": i.acknowledged_by,
     })
@@ -611,6 +615,41 @@ async fn delete_suppression(State(ctx): State<AppCtx>, Admin(user): Admin, Path(
     audit(&ctx, &user, "Delete", "IdsSuppression", Some(id.to_string()), Some(describe(&s))).await?;
     ctx.ext.ids.reload_suppressions(&ctx).await?;
     no_content()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ServiceQ {
+    client: String,
+    protocol: String,
+    port: i32,
+}
+
+impl ServiceQ {
+    fn key(&self) -> Result<services::ServiceKey, ApiError> {
+        services::parse_key(&self.client, &self.protocol, self.port)
+            .ok_or_else(|| ApiError::problem("Name a service by the client's MAC or IP address, TCP or UDP, and a port from 1 to 65535"))
+    }
+}
+
+async fn published_services(State(ctx): State<AppCtx>, _: Viewer, w: Window) -> ApiResult<Response> {
+    ok(services::list(&ctx, w.since, w.until).await?)
+}
+
+async fn service_visitors(State(ctx): State<AppCtx>, _: Viewer, w: Window, Q(q): Q<ServiceQ>) -> ApiResult<Response> {
+    ok(services::visitors(&ctx, &q.key()?, w.since, w.until).await?)
+}
+
+#[derive(Deserialize)]
+struct PublicDto {
+    #[serde(flatten)]
+    service: ServiceQ,
+    public: bool,
+}
+
+async fn set_public_service(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<PublicDto>) -> ApiResult<Response> {
+    let changed = services::set_public(&ctx, &user, &d.service.key()?, d.public).await?;
+    ok(json!({ "changed": changed }))
 }
 
 fn feed_dtos(ctx: &AppCtx) -> Vec<Value> {

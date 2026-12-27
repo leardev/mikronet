@@ -10,8 +10,9 @@ import { FeedsTab } from './security/FeedsTab';
 import { IncidentsTab } from './security/IncidentsTab';
 import { MutesTab } from './security/MutesTab';
 import { RulesTab } from './security/RulesTab';
+import { ServicesTab } from './security/ServicesTab';
 
-type Tab = 'incidents' | 'mutes' | 'rules' | 'feeds';
+type Tab = 'incidents' | 'services' | 'mutes' | 'rules' | 'feeds';
 
 export function SecurityPage() {
   const [hours, setHours] = useTimeRange();
@@ -22,7 +23,7 @@ export function SecurityPage() {
   return (
     <div className={styles.page}>
       <PageHeader title="Security" icon={mdiShieldAlertOutline} subtitle="Intrusion detection — what happened, when">
-        {tab === 'incidents' && <TimeRangeSelector value={hours} onChange={setHours} />}
+        {(tab === 'incidents' || tab === 'services') && <TimeRangeSelector value={hours} onChange={setHours} />}
         <RefreshButton queryKeys={['ids']} />
       </PageHeader>
 
@@ -31,6 +32,7 @@ export function SecurityPage() {
         onChange={setTab}
         items={[
           { id: 'incidents', label: 'Incidents' },
+          { id: 'services', label: 'Published services' },
           { id: 'mutes', label: 'Mutes' },
           { id: 'rules', label: 'Rules' },
           { id: 'feeds', label: 'Threat intel & sources' },
@@ -38,6 +40,7 @@ export function SecurityPage() {
       />
 
       {tab === 'incidents' && <IncidentsTab hours={hours} isAdmin={isAdmin} />}
+      {tab === 'services' && <ServicesTab hours={hours} isAdmin={isAdmin} />}
       {tab === 'mutes' && <MutesTab isAdmin={isAdmin} />}
       {tab === 'rules' && <RulesTab isAdmin={isAdmin} />}
       {tab === 'feeds' && <FeedsTab isAdmin={isAdmin} />}
