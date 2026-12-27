@@ -377,7 +377,7 @@ mod tests {
     #[tokio::test]
     async fn self_signed_console_is_pinned_then_a_changed_certificate_is_refused() {
         // The server installs this at startup; reqwest needs it for the verifying client
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let (_, leaf, key) = ca_and_leaf();
         let expected = fingerprint(&leaf);
         let (url, requests) = console(leaf, key).await;

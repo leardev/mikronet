@@ -552,7 +552,7 @@ mod tests {
     }
 
     async fn get(url: &str) -> reqwest::Response {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         feed_client(Duration::from_millis(200)).unwrap().get(url).send().await.unwrap()
     }
 

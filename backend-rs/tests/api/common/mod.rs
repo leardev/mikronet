@@ -6,8 +6,6 @@
 //! on the server until the migrations change); every test gets its own copy, dropped in the background
 //! after the test. A server can be reused across runs and shared by several runs at once.
 
-#![allow(dead_code)]
-
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -372,7 +370,7 @@ impl TestApp {
     /// As [`Self::with_config`], with services replaced by the test's own.
     pub async fn with_state(change: impl FnOnce(&mut Config), replace: impl FnOnce(&mut AppState)) -> TestApp {
         // As server::run does: reqwest and rustls take their crypto from this provider
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let test_db = TestDb::new().await;
         let mut config = test_config(&test_db.name);
         change(&mut config);
@@ -484,10 +482,6 @@ impl TestApp {
         self.request(Method::PUT, path, Some(body), As::Admin).await
     }
 
-    pub async fn patch(&self, path: &str, body: Value) -> Resp {
-        self.request(Method::PATCH, path, Some(body), As::Admin).await
-    }
-
     pub async fn delete(&self, path: &str) -> Resp {
         self.request(Method::DELETE, path, None, As::Admin).await
     }
@@ -501,8 +495,6 @@ impl TestApp {
         sqlx::query_scalar(sqlx::AssertSqlSafe(format!(r#"SELECT COUNT(*) FROM "{table}""#))).fetch_one(&self.db).await.unwrap()
     }
 }
-
-pub type Ctx = Arc<mikrotik_network::state::AppState>;
 
 // ── Fixtures ──
 
