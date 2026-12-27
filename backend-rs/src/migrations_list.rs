@@ -17,4 +17,5 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("20261226130001_FillTrafficDestinationsRollup", include_str!("../migrations/20261226130001_FillTrafficDestinationsRollup.sql")),
     ("20261227180000_TrafficDirection", include_str!("../migrations/20261227180000_TrafficDirection.sql")),
     ("20261227190000_PublicServices", include_str!("../migrations/20261227190000_PublicServices.sql")),
+    ("20261227200000_IncidentDirection", include_str!("../migrations/20261227200000_IncidentDirection.sql")),
 ];

@@ -620,6 +620,21 @@ async fn slow_reverse_dns_does_not_hold_up_the_poll() {
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }
 
+#[tokio::test]
+async fn a_handshake_state_means_that_none_of_the_connections_got_further() {
+    let hosting = Hosting::new().await;
+    let with = |source_port: i32, port: i32, state: &str| {
+        let mut row = conn("tcp", &format!("203.0.113.5:{source_port}"), &format!("198.51.100.1:{port}"), &format!("10.9.0.20:{port}"), 1, 1);
+        row.push(format!("=tcp-state={state}"));
+        (V4, row)
+    };
+    hosting.poll(vec![with(1, 443, "syn-received"), with(2, 443, "established"), with(3, 443, "syn-sent"), with(4, 80, "syn-sent"), with(5, 80, "syn-received")]).await;
+    let live = hosting.app.ctx.ext.polling.active_connections();
+    let state = |port| live.iter().find(|c| c.port == Some(port)).and_then(|c| c.tcp_state.clone()).unwrap();
+    assert_eq!(state(443), "established");
+    assert!(state(80).starts_with("syn-"));
+}
+
 /// Address, port, visitors and number of port forwards of each published service, and how many routers weren't read.
 async fn services(app: &TestApp) -> (Vec<(String, Option<i64>, i64, usize)>, usize) {
     let list = app.get("/api/v1/ids/services").await.ok();

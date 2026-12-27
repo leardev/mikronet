@@ -106,6 +106,33 @@ test('published services: says which router was not read, and who a port forward
   await expect(page.getByTestId('detail-panel')).toContainText('Only open to friends');
 });
 
+test('an incident that came back shows how old its evidence is, and a large transfer can be marked as public', async ({ page }) => {
+  let evidenceAge = 2 * 60 * 60 * 1000;
+  await page.route(/\/api\/v1\/ids\/incidents\/\d+$/, async route => {
+    const response = await route.fetch();
+    const { incident, evidence } = await response.json();
+    const time = new Date(Date.parse(incident.lastSeenAt) - evidenceAge).toISOString();
+    await route.fulfill({
+      response,
+      json: {
+        incident: { ...incident, ruleId: 'inbound-transfer', inbound: true, protocol: 'TCP', port: 8443, isOpen: true, servicePublic: false },
+        evidence: [0, 1].map(() => ({ ...evidence[0], time })),
+      },
+    });
+  });
+  await expect(page.getByRole('columnheader', { name: 'Last seen' })).toBeVisible();
+  await tableRows(page).filter({ hasText: 'Work Laptop' }).first().click();
+  const panel = page.getByTestId('detail-panel');
+  await expect(panel.getByRole('button', { name: 'Mark service as public' })).toBeVisible();
+  await expect(panel.getByRole('columnheader', { name: 'Time' })).toBeVisible();
+
+  evidenceAge = 0;
+  await page.reload();
+  await expect(panel.getByRole('button', { name: 'Mark service as public' })).toBeVisible();
+  await expect(panel.getByRole('columnheader', { name: 'Peer' })).toBeVisible();
+  await expect(panel.getByRole('columnheader', { name: 'Time' })).toHaveCount(0);
+});
+
 test('mute from an incident: cancel, then mute and remove it again', async ({ page }) => {
   await page.getByRole('radiogroup', { name: 'Status' }).getByRole('radio', { name: 'Resolved' }).click();
   await tableRows(page).filter({ hasText: 'Outbound SMTP' }).first().click();

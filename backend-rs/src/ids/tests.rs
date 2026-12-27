@@ -1108,3 +1108,112 @@ fn services_marked_as_public_raise_no_findings_about_being_reachable() {
     assert_eq!(rules(&PublicServices::from([service("TCP", 443)]), &both), ["port-forward"]);
     assert_eq!(rules(&public, &[flow(443, "45.9.148.50", "HTTPS", false)]), ["threat-intel"]);
 }
+
+fn visits(n: usize, change: impl Fn(usize, &mut ActiveConnectionDto)) -> Vec<ActiveConnectionDto> {
+    let visit = |i| {
+        let mut row = C { inbound: true, ..c("203.0.113.5", Some(443)) }.dto();
+        change(i, &mut row);
+        row.id = format!("{}|{}|{:?}", row.peer_ip, row.client_ip, row.port);
+        row
+    };
+    (0..n).map(visit).collect()
+}
+
+fn found(rows: &[ActiveConnectionDto], rule: &str) -> Option<String> {
+    evaluate(rows).into_iter().find(|f| f.rule_id == rule).map(|f| f.detail)
+}
+
+#[test]
+fn incoming_scans_are_noticed_across_ports_and_clients() {
+    let unanswered = |row: &mut ActiveConnectionDto| {
+        row.tx_bytes = 0;
+        row.tcp_state = Some("syn-sent".into());
+    };
+    let ports = |n| visits(n, |i, row| { unanswered(row); row.port = Some(1000 + i as i32); });
+    let hosts = |n| visits(n, |i, row| { unanswered(row); row.client_ip = format!("192.168.1.{i}"); row.client_mac = None; });
+    assert_eq!(found(&ports(15), "inbound-scan").unwrap(), "203.0.113.5 tried 15 services on 1 client, most without an answer");
+    assert_eq!(found(&hosts(15), "inbound-scan").unwrap(), "203.0.113.5 tried 15 services on 15 clients, most without an answer");
+    assert_eq!(found(&ports(14), "inbound-scan"), None);
+    // A visitor that uses many services gets answers, and a scan of the client's own is the outgoing rule's
+    assert_eq!(found(&visits(40, |i, row| row.port = Some(1000 + i as i32)), "inbound-scan"), None);
+    assert_eq!(found(&visits(40, |i, row| { unanswered(row); row.port = Some(1000 + i as i32); row.is_inbound = false; }), "inbound-scan"), None);
+}
+
+#[test]
+fn floods_and_hogs_are_told_from_a_busy_server() {
+    let from = |i: usize| format!("198.18.{}.{}", i / 250, i % 250);
+    let busy = visits(5_000, |i, row| row.peer_ip = from(i));
+    for rule in ["connection-flood", "inbound-flood", "inbound-hog", "inbound-scan"] {
+        assert_eq!(found(&busy, rule), None, "{rule}");
+    }
+    let handshakes = |n| visits(n, |i, row| (row.peer_ip, row.tcp_state) = (from(i), Some("syn-received".into())));
+    assert_eq!(
+        found(&handshakes(500), "inbound-flood").unwrap(),
+        "500 unanswered connections from 500 internet hosts to 192.168.1.10:443 (TCP) — a flood, or the service is down or overloaded"
+    );
+    assert_eq!(found(&handshakes(499), "inbound-flood"), None);
+    let datagrams = |sent| visits(500, |i, row| (row.peer_ip, row.protocol, row.tcp_state, row.tx_bytes) = (from(i), "UDP".into(), None, sent));
+    assert!(found(&datagrams(0), "inbound-flood").is_some() && found(&datagrams(1), "inbound-flood").is_none());
+    let hog = |n| visits(1, |_, row| row.connection_count = n);
+    assert_eq!(found(&hog(1_000), "inbound-hog").unwrap(), "203.0.113.5 holds 1,000 connections to 192.168.1.10");
+    assert_eq!(found(&hog(999), "inbound-hog"), None);
+    let v6 = visits(1, |_, row| (row.peer_ip, row.connection_count) = ("2001:db8::9".into(), 1_000));
+    assert_eq!(found(&v6, "inbound-hog").unwrap(), "2001:db8::9 holds 1,000 connections to 192.168.1.10");
+    // A flood of one service doesn't hide a visitor that takes up another
+    let mut both = handshakes(500);
+    both.extend(visits(1, |_, row| (row.port, row.connection_count) = (Some(22), 1_000)));
+    assert!(found(&both, "inbound-flood").is_some() && found(&both, "inbound-hog").is_some());
+    // The client's own connections still have a limit
+    assert!(found(&[C { count: 1_500, ..c("203.0.113.5", Some(443)) }.dto()], "connection-flood").is_some());
+}
+
+#[test]
+fn large_transfers_to_visitors_count_unless_the_service_is_public() {
+    let set = defaults();
+    let label = |c: &ActiveConnectionDto| c.client_ip.clone();
+    let rows = |tx| visits(1, |_, row| row.tx_bytes = tx);
+    let found = |public: &PublicServices, tx| {
+        evaluate_connection_rules(&set, &NoThreatIntel, public, &rows(tx), now(), &label, &|_| None).iter().any(|f| f.rule_id == "inbound-transfer")
+    };
+    assert!(found(&PublicServices::new(), 1 << 30));
+    assert!(!found(&PublicServices::new(), (1 << 30) - 1));
+    let detail = |port| {
+        let rows = visits(1, |_, row| (row.tx_bytes, row.port) = (1 << 30, port));
+        evaluate(&rows).into_iter().find(|f| f.rule_id == "inbound-transfer").unwrap().detail
+    };
+    assert_eq!(detail(Some(443)), "192.168.1.10:443 sent 1 GB to 203.0.113.5, which connected from the internet");
+    assert_eq!(detail(None), "192.168.1.10 sent 1 GB to 203.0.113.5, which connected from the internet");
+    assert!(!found(&PublicServices::from([("AA:BB:CC:00:00:01".into(), "TCP".into(), 443)]), 1 << 30));
+}
+
+#[test]
+fn incoming_and_outgoing_connections_are_incidents_of_their_own() {
+    // The IncidentDirection migration writes such keys
+    let rows = [true, false].map(|inbound| C { inbound, ..c("203.0.113.5", Some(3389)) }.dto());
+    let mut keys: Vec<String> = evaluate(&rows).into_iter().filter(|f| f.rule_id == "risky-port").map(|f| f.key).collect();
+    keys.sort();
+    assert_eq!(keys, ["risky-port|AA:BB:CC:00:00:01|203.0.113.5|3389|inbound", "risky-port|AA:BB:CC:00:00:01|203.0.113.5|3389|outbound"]);
+}
+
+#[test]
+fn an_incident_that_comes_back_while_it_cannot_be_stored_keeps_its_history() {
+    let ids = super::IdsService::new(None, None);
+    let report = |severity, metric| {
+        let mut f = IdsFinding::new("k", "inbound-hog", severity, "t", format!("{severity}"));
+        f.metric = Some(metric);
+        ids.report(vec![f], now());
+    };
+    report(CRITICAL, 9.0);
+    let mut inc = ids.inner.lock().open.remove("k").unwrap();
+    (inc.db_id, inc.first_seen) = (7, now() - Duration::minutes(30));
+    report(WARNING, 2.0);
+    let write = |inc: &super::OpenIncident| super::Write { inc: inc.clone(), resolve: true, notified: CRITICAL, resumed: false };
+    // The second time it already has its history
+    for _ in 0..2 {
+        ids.keep_unsaved(vec![write(&inc)], now());
+        let g = ids.inner.lock();
+        let o = &g.open["k"];
+        assert_eq!((o.db_id, o.first_seen, o.hits, o.severity, o.peak, o.detail.as_str()), (7, inc.first_seen, 2, CRITICAL, Some(9.0), "3"));
+        assert_eq!((o.significant, o.notified_severity), (true, CRITICAL));
+    }
+}

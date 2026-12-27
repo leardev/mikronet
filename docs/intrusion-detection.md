@@ -23,21 +23,51 @@ only apply to traffic from the LAN are left out, and rules in chains of your own
 publish shows up with its first visitor.
 
 Mark the services that are meant to be public. From then on, these rules skip incoming connections to
-them, because all they would report is that the service is reachable:
+them, because all they would report is that the service is reachable and used:
 
 - service exposed by port forward, and risky service over the internet
 - VPN server reachable from the internet
+- large transfer to a visitor
 - blocklisted hosts and Tor exit nodes that connect to it: every public server gets these all day.
   They are still reported on the ports of the `@riskyPorts` list: the standard ports of remote desktop,
   VNC, Telnet, databases and file sharing. SSH isn't on it, and neither is remote desktop on another port.
 
 Everything else still applies, and so do all rules for the connections the client opens itself. A mark
 covers one client, protocol and port. Taking it back also takes back the acknowledgements it gave; incidents
-resolved in the meantime are raised again with the next visitor. In your own rules, use the
+resolved in the meantime come back with the next visitor. In your own rules, use the
 `publicService` condition.
 
 Of the many small visitors a poll finds, only the busiest are stored one by one. The rest are added up
 without their port, so they don't count towards a service's visitors.
+
+## Attacks from the internet
+
+Four rules watch the connections that hosts on the internet open to your clients:
+
+| Rule | Reports | Severity |
+| --- | --- | --- |
+| Incoming scan (`inbound-scan`) | one host tried 15 or more ports or clients, and at least half didn't answer | Info |
+| Flood of incoming connections (`inbound-flood`) | 500 or more TCP handshakes that weren't completed, or UDP connections that weren't answered, to one service | Warning |
+| Many connections from one visitor (`inbound-hog`) | one host holds 1,000 or more connections to a client | Warning |
+| Large transfer to a visitor (`inbound-transfer`) | a client sent 1 GB or more, and more than four times what it received, over a connection opened from the internet; services marked as public are skipped | Info |
+
+They see what is in the router's connection table when it is read. Packets that the firewall drops never
+get there, so a scan or flood that the router already blocks isn't reported, and neither are connections
+that open and close between two polls. A scan is only noticed when 15 or more services are open to the
+internet.
+
+If your own monitoring, reverse proxy or CDN triggers one of these rules, exclude its address as shown below.
+
+## Incidents that come back
+
+An incident is resolved once it hasn't been seen for 10 minutes. If a connection rule sees the same traffic
+from the internet again within 6 hours, the old incident is continued: it keeps its start time and
+acknowledgement, and alerts again only if it got worse. Everything else is recorded as a new incident and
+alerts again: what your own clients do, router logins, configuration changes and address conflicts.
+
+At most 5,000 incidents are open at a time. Those caused from the internet, including failed router logins,
+are no longer added beyond 2,500 open incidents (1,000 for severity Info), so an attacker can't crowd out
+those about your own network.
 
 ## Changing rules without a rebuild
 

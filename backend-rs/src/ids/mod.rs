@@ -1,6 +1,7 @@
 //! Intrusion detection: connection rules, DNS/log/ARP detectors, threat intel and incidents.
 
 use std::collections::{HashMap, HashSet};
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
@@ -39,9 +40,25 @@ pub mod router_state {
 
 const MAX_EVIDENCE: usize = 50;
 const MAX_OPEN: usize = 5000;
+/// Hosts on the internet choose the addresses and ports their connections use, so they can raise any number of
+/// incidents. With this many open, only the network's own are still recorded; notes stop earlier.
+const MAX_OPEN_FROM_OUTSIDE: usize = 2500;
+const MAX_OPEN_INFO_FROM_OUTSIDE: usize = 1000;
+const MAX_OPEN_INFO: usize = 4000;
 
 fn quiet_period() -> Duration {
     Duration::minutes(10)
+}
+
+/// How long after its last sighting an incident about traffic from the internet is continued instead of recorded
+/// again. Visitors of a quiet service come every now and then; each would be an incident of its own.
+fn reopen_period() -> Duration {
+    Duration::hours(6)
+}
+
+/// How long after its last sighting a new incident that can't be stored is kept.
+fn unsaved_period() -> Duration {
+    Duration::hours(1)
 }
 
 #[derive(Clone)]
@@ -74,6 +91,33 @@ struct OpenIncident {
     suppressed: bool,
 }
 
+impl OpenIncident {
+    /// Continues an incident that was resolved a while ago.
+    fn resume(&mut self, old: &IdsIncident) {
+        self.db_id = old.id;
+        self.first_seen = old.first_seen_at;
+        self.hits = self.hits.saturating_add(old.hit_count);
+        if old.severity > self.severity {
+            self.severity = old.severity;
+            self.title = old.title.clone();
+            self.detail = old.detail.clone();
+        }
+        if old.peak_metric > self.peak {
+            self.peak = old.peak_metric;
+            self.evidence = deserialize_evidence(old.evidence_json.as_deref());
+        }
+    }
+}
+
+/// An incident that is due to be stored.
+struct Write {
+    inc: OpenIncident,
+    resolve: bool,
+    /// The severity the last alert was about.
+    notified: i32,
+    resumed: bool,
+}
+
 #[derive(Default)]
 struct Roster {
     service_accounts: HashSet<String>,
@@ -86,7 +130,8 @@ struct Inner {
     open: HashMap<String, OpenIncident>,
     live: HashMap<Uuid, (Ts, Arc<Vec<IdsFinding>>)>,
     flow_first_seen: HashMap<Uuid, HashMap<String, Ts>>,
-    cap_warned: bool,
+    /// The highest limit of open incidents that was logged as reached.
+    cap_warned: usize,
 }
 
 pub struct IdsService {
@@ -115,7 +160,7 @@ pub fn deserialize_evidence(json: Option<&str>) -> Vec<IdsEvidence> {
 }
 
 fn clip(s: &Option<String>, max: usize) -> Option<String> {
-    s.as_ref().map(|v| if v.chars().count() <= max { v.clone() } else { v.chars().take(max).collect() })
+    s.as_ref().map(|v| v.chars().filter(|c| *c != '\0').take(max).collect())
 }
 
 impl IdsService {
@@ -302,10 +347,18 @@ impl IdsService {
 
     fn fold(g: &mut Inner, f: &IdsFinding, now: Ts) {
         let Some(inc) = g.open.get_mut(&f.key) else {
-            if g.open.len() >= MAX_OPEN {
-                if !g.cap_warned {
-                    g.cap_warned = true;
-                    tracing::warn!("IDS has {MAX_OPEN} open incidents; new ones are dropped until some resolve");
+            // Failed logins name a peer only when they come from the internet
+            let from_outside = f.inbound == Some(true) || (f.rule_id == rule_ids::LOGIN_FAILURE && f.peer_ip.is_some());
+            let limit = match (from_outside, f.severity == models::INFO) {
+                (true, true) => MAX_OPEN_INFO_FROM_OUTSIDE,
+                (true, false) => MAX_OPEN_FROM_OUTSIDE,
+                (false, true) => MAX_OPEN_INFO,
+                (false, false) => MAX_OPEN,
+            };
+            if g.open.len() >= limit {
+                if g.cap_warned < limit {
+                    g.cap_warned = limit;
+                    tracing::warn!("IDS has {limit} open incidents; new ones that matter less are dropped until some resolve");
                 }
                 return;
             }
@@ -370,8 +423,11 @@ impl IdsService {
         fill!(peer_domain);
         fill!(port);
         fill!(source_port);
-        fill!(inbound);
         fill!(device_id);
+        // Both directions: not just a visitor any more
+        if f.inbound != inc.inbound {
+            inc.inbound = None;
+        }
         let is_peak = f.metric.is_some_and(|m| inc.peak.is_none_or(|p| m > p));
         if is_peak {
             inc.peak = f.metric;
@@ -562,15 +618,14 @@ impl IdsService {
         {
             let mut g = self.inner.lock();
             g.open.clear();
-            g.cap_warned = false;
+            g.cap_warned = 0;
         }
         Ok(sqlx::query(r#"DELETE FROM "IdsIncidents""#).execute(&ctx.db).await?.rows_affected())
     }
 
     async fn flush_core(&self, ctx: &AppCtx) -> anyhow::Result<()> {
         let now = Utc::now();
-        let mut inserts: Vec<(OpenIncident, IdsIncident, bool)> = vec![];
-        let mut updates: Vec<(IdsIncident, bool, bool)> = vec![];
+        let mut writes: Vec<Write> = vec![];
         {
             let mut g = self.inner.lock();
             let keys: Vec<String> = g.open.keys().cloned().collect();
@@ -580,39 +635,64 @@ impl IdsService {
                     inc.suppressed || now - inc.last_seen > quiet_period()
                 };
                 let mut inc = if resolve { g.open.remove(&k).unwrap() } else { g.open[&k].clone() };
-                let target_insert = if inc.db_id == 0 {
+                if inc.db_id == 0 {
                     if inc.suppressed {
                         continue;
                     }
-                    true
-                } else if resolve || inc.significant || (inc.dirty && now - inc.last_written > Duration::seconds(60)) {
-                    false
-                } else {
+                } else if !(resolve || inc.significant || (inc.dirty && now - inc.last_written > Duration::seconds(60))) {
                     continue;
-                };
-                let escalated = inc.severity > inc.notified_severity;
-                let snap = snapshot(&inc, resolve);
+                }
+                let notified = inc.notified_severity;
                 inc.dirty = false;
                 inc.significant = false;
                 inc.last_written = now;
                 inc.notified_severity = inc.severity;
                 if !resolve {
-                    g.open.insert(k.clone(), inc.clone());
+                    g.open.insert(k, inc.clone());
                 }
-                if target_insert {
-                    inserts.push((inc, snap, resolve));
-                } else {
-                    updates.push((snap, resolve, escalated));
+                writes.push(Write { inc, resolve, notified, resumed: false });
+            }
+        }
+        if writes.is_empty() {
+            return Ok(());
+        }
+        let new_ids = match self.store(ctx, &mut writes, now).await {
+            Ok(ids) => ids,
+            Err(e) => {
+                self.keep_unsaved(writes, now);
+                return Err(e);
+            }
+        };
+        {
+            let mut g = self.inner.lock();
+            for (key, id) in &new_ids {
+                if let Some(o) = g.open.get_mut(key) {
+                    o.db_id = *id;
                 }
             }
         }
-        if inserts.is_empty() && updates.is_empty() {
-            return Ok(());
+        for w in &writes {
+            let mut s = snapshot(&w.inc, w.resolve);
+            if let Some(id) = new_ids.get(&w.inc.key) {
+                s.id = *id;
+                self.notify(ctx, &s, true);
+            } else if w.inc.severity > w.notified && !w.resolve {
+                self.notify(ctx, &s, false);
+            } else if w.resumed {
+                self.broadcast(ctx, &s);
+            }
         }
-        let mut new_ids = vec![];
-        let ins: anyhow::Result<()> = async {
-            let mut tx = ctx.db.begin().await?;
-            for (_, s, _) in &inserts {
+        Ok(())
+    }
+
+    /// Writes all or nothing. Returns the ids of the new incidents by key.
+    async fn store(&self, ctx: &AppCtx, writes: &mut [Write], now: Ts) -> anyhow::Result<HashMap<String, i64>> {
+        self.resume_recent(ctx, writes, now).await?;
+        let mut new_ids = HashMap::new();
+        let mut tx = ctx.db.begin().await?;
+        for w in writes.iter() {
+            let s = snapshot(&w.inc, w.resolve);
+            if s.id == 0 {
                 let id: i64 = sqlx::query_scalar(
                     r#"INSERT INTO "IdsIncidents" ("Key","RuleId","Severity","Title","Detail","DeviceId","ClientKey","ClientIp","ClientMac","PeerIp","PeerDomain",
                          "Port","SourcePort","Protocol","Inbound","FirstSeenAt","LastSeenAt","ResolvedAt","HitCount","PeakMetric","EvidenceJson")
@@ -641,69 +721,94 @@ impl IdsService {
                 .bind(&s.evidence_json)
                 .fetch_one(&mut *tx)
                 .await?;
-                new_ids.push(id);
+                new_ids.insert(w.inc.key.clone(), id);
+                continue;
             }
-            tx.commit().await?;
-            Ok(())
+            // An escalation needs a fresh look, so it takes back the acknowledgement (SET reads the old severity)
+            sqlx::query(
+                r#"UPDATE "IdsIncidents" SET "AcknowledgedAt"=CASE WHEN "Severity" < $2 THEN NULL ELSE "AcknowledgedAt" END,
+                     "AcknowledgedBy"=CASE WHEN "Severity" < $2 THEN NULL ELSE "AcknowledgedBy" END,
+                     "Severity"=$2,"Title"=$3,"Detail"=$4,"ClientKey"=$5,"ClientIp"=$6,"ClientMac"=$7,"PeerIp"=$8,"PeerDomain"=$9,
+                     "Port"=$10,"SourcePort"=$11,"Inbound"=$12,"LastSeenAt"=$13,"HitCount"=$14,"PeakMetric"=$15,"EvidenceJson"=$16,"ResolvedAt"=$17 WHERE "Id"=$1"#,
+            )
+            .bind(s.id)
+            .bind(s.severity)
+            .bind(&s.title)
+            .bind(&s.detail)
+            .bind(&s.client_key)
+            .bind(&s.client_ip)
+            .bind(&s.client_mac)
+            .bind(&s.peer_ip)
+            .bind(&s.peer_domain)
+            .bind(s.port)
+            .bind(s.source_port)
+            .bind(s.inbound)
+            .bind(s.last_seen_at)
+            .bind(s.hit_count)
+            .bind(s.peak_metric)
+            .bind(&s.evidence_json)
+            .bind(s.resolved_at)
+            .execute(&mut *tx)
+            .await?;
         }
-        .await;
-        if let Err(e) = ins {
-            let mut g = self.inner.lock();
-            for (inc, _, resolve) in &inserts {
-                if !resolve {
-                    g.open.entry(inc.key.clone()).or_insert_with(|| inc.clone());
+        tx.commit().await?;
+        Ok(new_ids)
+    }
+
+    /// The next flush tries again, and still sends the alerts. A new incident the database keeps refusing would hold up
+    /// all others, so it is given up after a while.
+    fn keep_unsaved(&self, writes: Vec<Write>, now: Ts) {
+        let mut g = self.inner.lock();
+        for w in writes {
+            if w.inc.db_id == 0 && now - w.inc.last_seen > unsaved_period() {
+                tracing::warn!(key = ?w.inc.key, "IDS incident could not be stored and is dropped");
+                continue;
+            }
+            let o = match g.open.entry(w.inc.key.clone()) {
+                Entry::Vacant(e) => e.insert(w.inc),
+                Entry::Occupied(e) => {
+                    let o = e.into_mut();
+                    // It was resolving, and came back in the meantime
+                    if w.resolve && o.db_id == 0 {
+                        o.resume(&snapshot(&w.inc, true));
+                    }
+                    o
                 }
-            }
-            return Err(e);
+            };
+            o.significant = true;
+            o.notified_severity = w.notified;
         }
-        {
-            let mut g = self.inner.lock();
-            for ((inc, _, _), id) in inserts.iter().zip(new_ids.iter()) {
-                if let Some(o) = g.open.get_mut(&inc.key) {
-                    o.db_id = *id;
-                }
-            }
+    }
+
+    /// Lets new incidents about traffic from the internet continue the ones they repeat. Everything else is a new
+    /// event each time: another login, or a client that contacts a blocklisted host again.
+    async fn resume_recent(&self, ctx: &AppCtx, writes: &mut [Write], now: Ts) -> anyhow::Result<()> {
+        let set = self.rules.current();
+        let repeats = |i: &OpenIncident| i.db_id == 0 && i.inbound == Some(true) && set.find(&i.rule_id).is_some_and(|r| r.connection.is_some());
+        let keys: Vec<String> = writes.iter().filter(|w| repeats(&w.inc)).map(|w| truncate(&w.inc.key, 300)).collect();
+        if keys.is_empty() {
+            return Ok(());
         }
-        if !updates.is_empty() {
-            let mut tx = ctx.db.begin().await?;
-            for (s, _, _) in &updates {
-                // An escalation needs a fresh look, so it takes back the acknowledgement (SET reads the old severity)
-                sqlx::query(
-                    r#"UPDATE "IdsIncidents" SET "AcknowledgedAt"=CASE WHEN "Severity" < $2 THEN NULL ELSE "AcknowledgedAt" END,
-                         "AcknowledgedBy"=CASE WHEN "Severity" < $2 THEN NULL ELSE "AcknowledgedBy" END,
-                         "Severity"=$2,"Title"=$3,"Detail"=$4,"ClientKey"=$5,"ClientIp"=$6,"ClientMac"=$7,"PeerIp"=$8,"PeerDomain"=$9,
-                         "Port"=$10,"SourcePort"=$11,"Inbound"=$12,"LastSeenAt"=$13,"HitCount"=$14,"PeakMetric"=$15,"EvidenceJson"=$16,"ResolvedAt"=$17 WHERE "Id"=$1"#,
-                )
-                .bind(s.id)
-                .bind(s.severity)
-                .bind(&s.title)
-                .bind(&s.detail)
-                .bind(&s.client_key)
-                .bind(&s.client_ip)
-                .bind(&s.client_mac)
-                .bind(&s.peer_ip)
-                .bind(&s.peer_domain)
-                .bind(s.port)
-                .bind(s.source_port)
-                .bind(s.inbound)
-                .bind(s.last_seen_at)
-                .bind(s.hit_count)
-                .bind(s.peak_metric)
-                .bind(&s.evidence_json)
-                .bind(s.resolved_at)
-                .execute(&mut *tx)
-                .await?;
-            }
-            tx.commit().await?;
-        }
-        for ((_, s, _), id) in inserts.iter().zip(new_ids.iter()) {
-            let mut s = s.clone();
-            s.id = *id;
-            self.notify(ctx, &s, true);
-        }
-        for (s, resolve, escalated) in &updates {
-            if *escalated && !resolve {
-                self.notify(ctx, s, false);
+        let recent: HashMap<String, IdsIncident> = sqlx::query_as::<_, IdsIncident>(
+            r#"SELECT DISTINCT ON ("Key") * FROM "IdsIncidents" WHERE "Key" = ANY($1) AND "Inbound" AND "LastSeenAt" >= $2 AND "ResolvedAt" IS NOT NULL ORDER BY "Key", "LastSeenAt" DESC"#,
+        )
+        .bind(keys)
+        .bind(now - reopen_period())
+        .fetch_all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|i| (i.key.clone(), i))
+        .collect();
+        let mut g = self.inner.lock();
+        for w in writes.iter_mut().filter(|w| repeats(&w.inc)) {
+            let Some(old) = recent.get(&truncate(&w.inc.key, 300)) else { continue };
+            w.inc.resume(old);
+            w.notified = old.severity;
+            w.resumed = true;
+            // Findings may have come in since it was copied
+            if let Some(o) = g.open.get_mut(&w.inc.key) {
+                o.resume(old);
+                o.notified_severity = w.inc.severity;
             }
         }
         Ok(())
@@ -738,6 +843,11 @@ impl IdsService {
             // The incident's panel shows the peer, the client and the flows behind it
             link: Some(format!("/security?incident={}", i.id)),
         });
+        self.broadcast(ctx, i);
+    }
+
+    /// Tells open pages, without an alert.
+    fn broadcast(&self, ctx: &AppCtx, i: &IdsIncident) {
         ctx.hub.send(
             "IdsIncident",
             json!({ "id": i.id, "severity": severity_name(i.severity), "title": i.title, "detail": i.detail, "timestamp": Utc::now() }),

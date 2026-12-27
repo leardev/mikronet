@@ -78,6 +78,23 @@ async fn acknowledged_incidents_leave_the_open_counts() {
 }
 
 #[tokio::test]
+async fn open_incidents_are_listed_before_the_resolved_ones() {
+    let app = TestApp::new().await;
+    // Name, and how many hours ago it was first seen and resolved; the oldest was continued and is open again
+    for (key, first, resolved) in [("old-open", 90, None), ("long", 80, Some(1)), ("short", 3, Some(2)), ("new-open", 5, None), ("oldest", 95, Some(94))] {
+        incident(&app, key).await;
+        let resolved = resolved.map_or("NULL".to_string(), |h| format!("now() - INTERVAL '{h} hours'"));
+        app.sql(&format!(r#"UPDATE "IdsIncidents" SET "FirstSeenAt" = now() - INTERVAL '{first} hours', "ResolvedAt" = {resolved} WHERE "Key" = '{key}'"#)).await;
+    }
+    let mut listed = vec![];
+    for page in 1..=3 {
+        let list = app.get(&format!("/api/v1/ids/incidents?hours=168&page={page}&pageSize=2")).await.ok();
+        listed.extend(list["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string()));
+    }
+    assert_eq!(listed, ["new-open", "old-open", "long", "short", "oldest"]);
+}
+
+#[tokio::test]
 async fn undoing_a_bulk_acknowledgement_leaves_earlier_ones_alone() {
     let app = TestApp::new().await;
     for k in ["a", "b", "c"] {
@@ -196,7 +213,7 @@ async fn marking_a_service_as_public_answers_its_open_incidents() {
                VALUES ('{key}', '{rule}', 1, 't', 'd', '{MAC}', {port}, 'TCP', {inbound}, now(), now(), 1)"#
         )
     };
-    for i in [incident("a", "port-forward", 443, true), incident("b", "port-forward", 80, true), incident("c", "threat-intel", 443, true), incident("d", "risky-port", 443, false), incident("e", "risky-port", 443, true)] {
+    for i in [incident("a", "port-forward", 443, true), incident("b", "port-forward", 80, true), incident("c", "threat-intel", 443, true), incident("d", "risky-port", 443, false), incident("e", "risky-port", 443, true), incident("f", "inbound-transfer", 443, true)] {
         app.sql(&i).await;
     }
     let body = |public: bool| json!({ "client": MAC.to_lowercase(), "protocol": "tcp", "port": 443, "public": public });
@@ -218,7 +235,7 @@ async fn marking_a_service_as_public_answers_its_open_incidents() {
     let acknowledged = || async {
         sqlx::query_scalar::<_, String>(r#"SELECT "Key" FROM "IdsIncidents" WHERE "AcknowledgedAt" IS NOT NULL ORDER BY 1"#).fetch_all(&app.db).await.unwrap()
     };
-    assert_eq!(acknowledged().await, ["a", "e"]);
+    assert_eq!(acknowledged().await, ["a", "e", "f"]);
     // Acknowledged by hand; and the answered one has been closed since
     app.sql(r#"UPDATE "IdsIncidents" SET "AcknowledgedAt" = now() WHERE "Key" = 'b'"#).await;
     app.sql(r#"UPDATE "IdsIncidents" SET "ResolvedAt" = now() WHERE "Key" = 'a'"#).await;

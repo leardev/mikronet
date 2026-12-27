@@ -126,7 +126,7 @@ async fn incidents(State(ctx): State<AppCtx>, _v: Viewer, w: Window, p: Paging<5
     let total: i64 =
         bind_filter!(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(r#"SELECT COUNT(*)::bigint FROM "IdsIncidents" WHERE {FILTER}"#))), f).fetch_one(&ctx.db).await?;
     let rows = bind_filter!(
-        sqlx::query_as::<_, IdsIncident>(sqlx::AssertSqlSafe(format!(r#"SELECT * FROM "IdsIncidents" WHERE {FILTER} ORDER BY "FirstSeenAt" DESC, "Id" DESC OFFSET $8 LIMIT $9"#))),
+        sqlx::query_as::<_, IdsIncident>(sqlx::AssertSqlSafe(format!(r#"SELECT * FROM "IdsIncidents" WHERE {FILTER} ORDER BY "ResolvedAt" DESC NULLS FIRST, "FirstSeenAt" DESC, "Id" DESC OFFSET $8 LIMIT $9"#))),
         f
     )
     .bind(p.offset())
