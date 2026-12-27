@@ -281,6 +281,25 @@ test('the classification popover names the CNAME target and which name decided',
   await expect(popover).toContainText('Classified by time.cloudflare.com');
 });
 
+test('an inbound connection is explained without the visitor\'s provider', async ({ page }) => {
+  await page.route('**/api/v1/connections/active*', async route => {
+    const response = await route.fetch();
+    const [row] = await response.json();
+    const visitor = {
+      ...row, isInbound: true, isOpen: true, peerIp: '203.0.113.7', protocol: 'TCP', port: 443, application: 'HTTPS',
+      domain: 'visitor.dip0.t-ipconnect.de', cnameTarget: null, asName: 'Deutsche Telekom AG', asDomain: 'telekom.de',
+    };
+    await route.fulfill({ response, json: [visitor] });
+  });
+  await page.reload();
+  const row = tableRows(page).filter({ hasText: 'visitor.dip0.t-ipconnect.de' });
+  await row.getByRole('button', { name: 'Why was this classified as HTTPS?' }).hover();
+  const popover = page.locator('[class*="_classifyPopover_"]').last();
+  await expect(popover).toContainText('Incoming connection: labelled by port and protocol only');
+  await expect(popover).toContainText('HTTPS');
+  await expect(popover).not.toContainText('Telekom');
+});
+
 test('insights tab: ranking metric, breakdown filters and detections', async ({ page }) => {
   await page.getByRole('tab', { name: /^Insights/ }).click();
   await expect(page).toHaveURL(/view=insights/);

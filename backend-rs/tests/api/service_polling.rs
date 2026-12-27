@@ -8,8 +8,10 @@ use uuid::Uuid;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use mikrotik_network::api::devices::load_device;
+use mikrotik_network::polling::dns_names::DnsName;
 use mikrotik_network::polling::routeros_client::encode_sentence;
 use mikrotik_network::polling::service::PollingService;
+use mikrotik_network::services::net::{PTR_LOOKUP_CONCURRENCY, PTR_LOOKUP_GATE};
 
 use crate::common::{NewClient, TestApp, client};
 
@@ -92,6 +94,14 @@ const LAN: &[(&str, &[&str])] = &[
 
 /// A router with one row for each command in `rows` and none for others, and the commands it got.
 async fn router(fatal: &'static str, rows: &'static [(&str, &[&str])]) -> (u16, Commands) {
+    let rows = rows.iter().map(|(command, row)| (*command, row.iter().map(|w| w.to_string()).collect())).collect();
+    router_with(fatal, Arc::new(parking_lot::Mutex::new(rows))).await
+}
+
+/// Rows a test can change between polls. Each `!trap` is the whole answer once, before the rows.
+type Rows = Arc<parking_lot::Mutex<Vec<(&'static str, Vec<String>)>>>;
+
+async fn router_with(fatal: &'static str, rows: Rows) -> (u16, Commands) {
     let commands = Commands::default();
     let log = commands.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -99,7 +109,7 @@ async fn router(fatal: &'static str, rows: &'static [(&str, &[&str])]) -> (u16, 
     tokio::spawn(async move {
         loop {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let log = log.clone();
+            let (log, rows) = (log.clone(), rows.clone());
             tokio::spawn(async move {
                 let mut command = String::new();
                 while let Ok(first) = socket.read_u8().await {
@@ -119,8 +129,17 @@ async fn router(fatal: &'static str, rows: &'static [(&str, &[&str])]) -> (u16, 
                     if command == "/ping" {
                         tokio::time::sleep(Duration::from_millis(500)).await;
                     }
-                    for (_, row) in rows.iter().filter(|(c, _)| *c == command) {
-                        socket.write_all(&encode_sentence(row)).await.unwrap();
+                    let mut replies: Vec<Vec<String>> = vec![];
+                    {
+                        let mut rows = rows.lock();
+                        if let Some(i) = rows.iter().position(|(c, row)| *c == command && row[0] == "!trap") {
+                            replies.push(rows.remove(i).1);
+                        } else {
+                            replies.extend(rows.iter().filter(|(c, _)| *c == command).map(|(_, row)| row.clone()));
+                        }
+                    }
+                    for row in replies {
+                        socket.write_all(&encode_sentence(&row)).await.unwrap();
                     }
                     command.clear();
                     socket.write_all(&encode_sentence(&["!done"])).await.unwrap();
@@ -293,4 +312,223 @@ async fn a_reply_lost_late_in_the_poll_fails_it_and_keeps_the_client_rates() {
         let rate: i64 = sqlx::query_scalar(r#"SELECT "TxRate" FROM "Clients""#).fetch_one(&app.db).await.unwrap();
         assert_eq!(rate, 1234);
     }
+}
+
+const V4: &str = "/ip/firewall/connection/print";
+const V6: &str = "/ipv6/firewall/connection/print";
+
+/// One row of a connection table: protocol, from, to, who answers, and the bytes sent by either side.
+fn conn(proto: &str, src: &str, dst: &str, reply_src: &str, orig: i64, repl: i64) -> Vec<String> {
+    let mut row = vec!["!re".to_string(), format!("=protocol={proto}"), format!("=reply-src-address={reply_src}")];
+    row.extend([format!("=src-address={src}"), format!("=dst-address={dst}")]);
+    row.extend([format!("=orig-bytes={orig}"), format!("=repl-bytes={repl}")]);
+    row
+}
+
+fn trap(message: &str) -> Vec<String> {
+    vec!["!trap".into(), format!("=message={message}")]
+}
+
+/// A hosting setup: servers behind a router whose public addresses are 198.51.100.1 and 2001:db8:ffff::1.
+struct Hosting {
+    app: TestApp,
+    rows: Rows,
+}
+
+/// Client, peer, port, sent, received and whether it is the router's own traffic.
+type Traffic = (String, Option<String>, i32, i64, i64, bool);
+
+impl Hosting {
+    async fn new() -> Hosting {
+        let app = TestApp::new().await;
+        let rows = Rows::default();
+        let (port, _) = router_with("", rows.clone()).await;
+        add_router(&app, port).await;
+        app.sql(r#"UPDATE "Devices" SET "LanInterfaceList" = 'LAN', "PollingIntervalSeconds" = 1"#).await;
+        Hosting { app, rows }
+    }
+
+    /// Polls with these connection tables and returns the traffic this poll stored.
+    async fn poll(&self, tables: Vec<(&'static str, Vec<String>)>) -> Vec<Traffic> {
+        self.app.sql(r#"DELETE FROM "TrafficEntries""#).await;
+        let address = |c, address: &str, interface: &str| (c, vec!["!re".into(), format!("=address={address}"), format!("=interface={interface}")]);
+        let mut rows = vec![
+            ("/interface/list/member/print", vec!["!re".into(), "=list=LAN".into(), "=interface=servers".into()]),
+            address("/ip/address/print", "10.9.0.1/24", "servers"),
+            address("/ip/address/print", "198.51.100.1/32", "wan"),
+            address("/ipv6/address/print", "2001:db8:9::1/64", "servers"),
+            address("/ipv6/address/print", "2001:db8:ffff::1/64", "wan"),
+        ];
+        rows.extend(tables);
+        *self.rows.lock() = rows;
+        for poll in PollingService::start_device_polls(&self.app.ctx).await.unwrap() {
+            poll.await.unwrap();
+        }
+        // The next poll is due after a second
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        sqlx::query_as(
+            r#"SELECT "SourceIp","DestinationIp","Port","TxBytes","RxBytes","IsRouterOriginated" FROM "TrafficEntries" ORDER BY "SourceIp","DestinationIp""#,
+        )
+        .fetch_all(&self.app.db)
+        .await
+        .unwrap()
+    }
+
+    async fn applications(&self) -> Vec<String> {
+        sqlx::query_scalar(r#"SELECT "Application" FROM "TrafficEntries" ORDER BY 1"#).fetch_all(&self.app.db).await.unwrap()
+    }
+}
+
+fn traffic(client: &str, peer: &str, port: i32, tx: i64, rx: i64, router: bool) -> Traffic {
+    (client.into(), Some(peer.into()), port, tx, rx, router)
+}
+
+#[tokio::test]
+async fn visitors_are_recorded_one_by_one_from_their_first_byte() {
+    let hosting = Hosting::new().await;
+    let old = |orig, repl| (V4, conn("tcp", "203.0.113.5:4000", "198.51.100.1:443", "10.9.0.20:443", orig, repl));
+    // Open for who knows how long: its bytes so far don't belong to this poll
+    assert_eq!(hosting.poll(vec![old(1_000, 9_000)]).await, []);
+
+    let rows = hosting
+        .poll(vec![
+            old(1_100, 9_900),
+            (V4, conn("tcp", "203.0.113.6:4000", "198.51.100.1:443", "10.9.0.20:443", 300, 700)),
+            (V6, conn("tcp", "[2001:db8:5::7]:4000", "[2001:db8:9::20]:443", "[2001:db8:9::20]:443", 30, 70)),
+            // To the router itself, and between two networks that are neither its own nor a client's
+            (V4, conn("udp", "203.0.113.8:4000", "198.51.100.1:51820", "198.51.100.1:51820", 40, 60)),
+            (V4, conn("udp", "203.0.113.9:4000", "192.0.2.1:53", "192.0.2.1:53", 40, 60)),
+            // A client's own connection still counts as sent by it
+            (V4, conn("tcp", "10.9.0.20:5000", "203.0.113.10:443", "203.0.113.10:443", 11, 22)),
+        ])
+        .await;
+    assert_eq!(
+        rows,
+        [
+            traffic("10.9.0.20", "203.0.113.10", 443, 11, 22, false),
+            traffic("10.9.0.20", "203.0.113.5", 443, 900, 100, false),
+            traffic("10.9.0.20", "203.0.113.6", 443, 700, 300, false),
+            traffic("198.51.100.1", "203.0.113.8", 51820, 60, 40, true),
+            traffic("2001:db8:9::20", "2001:db8:5::7", 443, 70, 30, false),
+        ]
+    );
+    let live = hosting.app.ctx.ext.polling.active_connections();
+    assert_eq!(hosting.applications().await, ["HTTPS", "HTTPS", "HTTPS", "HTTPS", "WireGuard"]);
+    let inbound = |peer: &str| live.iter().find(|c| c.peer_ip == peer).map(|c| (c.is_inbound, c.is_router_originated));
+    assert_eq!(inbound("203.0.113.8"), Some((true, true)));
+    assert_eq!(inbound("203.0.113.6"), Some((true, false)));
+    assert_eq!(inbound("203.0.113.10"), Some((false, false)));
+}
+
+#[tokio::test]
+async fn visitors_with_a_name_are_stored_under_it_and_do_not_rename_the_service() {
+    let hosting = Hosting::new().await;
+    let polling = &hosting.app.ctx.ext.polling;
+    for ip in ["203.0.113.5", "203.0.113.6"] {
+        let name = DnsName { name: "crawler.facebook.com".into(), cname_target: None, from_ptr: false };
+        polling.dns_reverse_map.insert(ip.into(), name);
+    }
+    let visit = |ip: &str| (V4, conn("tcp", &format!("{ip}:4000"), "198.51.100.1:443", "10.9.0.20:443", 10, 20));
+    hosting.poll(vec![]).await;
+    let rows = hosting.poll(vec![visit("203.0.113.5"), visit("203.0.113.6")]).await;
+    // One name, one row
+    assert_eq!(rows.iter().map(|r| (r.3, r.4)).collect::<Vec<_>>(), [(40, 20)]);
+    assert_eq!(hosting.applications().await, ["HTTPS"]);
+    let live = polling.active_connections();
+    assert_eq!(live.len(), 2);
+    assert!(live.iter().all(|c| c.application == "HTTPS" && c.domain.as_deref() == Some("crawler.facebook.com")), "{live:?}");
+}
+
+#[tokio::test]
+async fn a_flood_of_visitors_is_stored_in_a_limited_number_of_rows() {
+    let hosting = Hosting::new().await;
+    hosting.poll(vec![]).await;
+    let flood = (0..2_000).map(|i| (V4, conn("udp", &format!("198.19.{}.{}:4000", i / 250, i % 250), "198.51.100.1:123", "10.9.0.20:123", 1, 2)));
+    let busy = (V4, conn("tcp", "192.0.2.77:4000", "198.51.100.1:443", "10.9.0.20:443", 5_000, 5_000));
+    // The servers' own connections are not crowded out
+    let own = (0..100).map(|i| (V4, conn("udp", "10.9.0.20:5000", &format!("198.18.0.{i}:53"), &format!("198.18.0.{i}:53"), 1, 0)));
+    let rows = hosting.poll(flood.chain([busy]).chain(own).collect()).await;
+    assert_eq!(rows.len(), 50 + 1 + 100);
+    assert_eq!((rows.iter().map(|r| r.3).sum::<i64>(), rows.iter().map(|r| r.4).sum::<i64>()), (9_100, 7_000));
+    assert!(rows.iter().any(|r| r.1.as_deref() == Some("192.0.2.77")), "the busiest visitor keeps its own row");
+    let folded: Vec<(Option<String>, i64)> =
+        sqlx::query_as(r#"SELECT "DestinationIp","TxBytes" FROM "TrafficEntries" WHERE "Application" = 'Other connections'"#).fetch_all(&hosting.app.db).await.unwrap();
+    assert_eq!(folded, [(None, 2 * 1_951)]);
+}
+
+#[tokio::test]
+async fn own_connections_to_many_unnamed_addresses_are_limited_but_named_ones_never() {
+    let hosting = Hosting::new().await;
+    for i in 0..20 {
+        let name = DnsName { name: format!("host{i}.example"), cname_target: None, from_ptr: false };
+        hosting.app.ctx.ext.polling.dns_reverse_map.insert(format!("192.0.2.{i}"), name);
+    }
+    hosting.poll(vec![]).await;
+    let own = |peer: String, sent| (V4, conn("udp", "10.9.0.20:5000", &format!("{peer}:6881"), &format!("{peer}:6881"), sent, 1));
+    // The named ones are the smallest
+    let named = (0..20).map(|i| own(format!("192.0.2.{i}"), 1));
+    let unnamed = (0..600).map(|i| own(format!("198.18.{}.{}", i / 250, i % 250), 10));
+    let rows = hosting.poll(named.chain(unnamed).collect()).await;
+    assert_eq!((rows.iter().map(|r| r.3).sum::<i64>(), rows.iter().map(|r| r.4).sum::<i64>()), (20 + 6_000, 620));
+    let count = |test: fn(&str) -> bool| rows.iter().filter(|r| r.1.as_deref().is_some_and(test)).count();
+    assert_eq!(count(|ip| ip.starts_with("192.0.2.")), 20);
+    assert_eq!(count(|ip| ip.starts_with("198.18.")), 500);
+    let summed: Vec<_> = rows.iter().filter(|r| r.1.is_none()).collect();
+    assert_eq!(summed, [&("10.9.0.20".to_string(), None, 0, 1_000, 100, false)]);
+}
+
+#[tokio::test]
+async fn unanswered_scans_leave_no_traffic_and_no_clients() {
+    let hosting = Hosting::new().await;
+    hosting.poll(vec![]).await;
+    let rows = hosting
+        .poll(vec![
+            (V4, conn("tcp", "203.0.113.5:4000", "10.9.0.77:22", "10.9.0.77:22", 60, 0)),
+            (V4, conn("udp", "203.0.113.5:4000", "10.9.0.78:161", "10.9.0.78:161", 60, 0)),
+            ("/ip/arp/print", ["!re", "=address=10.9.0.20", "=mac-address=AA:BB:CC:00:00:20", "=interface=servers", "=complete=true"].map(String::from).to_vec()),
+            // Syslog has no answers
+            (V4, conn("udp", "203.0.113.5:4000", "10.9.0.20:514", "10.9.0.20:514", 60, 0)),
+        ])
+        .await;
+    assert_eq!(rows, [traffic("10.9.0.20", "203.0.113.5", 514, 0, 60, false)]);
+    let clients: i64 = sqlx::query_scalar(r#"SELECT count(*) FROM "Clients" WHERE "IpAddress" IN ('10.9.0.77','10.9.0.78')"#).fetch_one(&hosting.app.db).await.unwrap();
+    assert_eq!(clients, 0);
+}
+
+#[tokio::test]
+async fn a_connection_that_closes_during_the_read_does_not_cost_the_poll() {
+    let hosting = Hosting::new().await;
+    let visitor = |table, orig| (table, conn("tcp", "203.0.113.6:4000", "198.51.100.1:443", "10.9.0.20:443", orig, orig / 25));
+    hosting.poll(vec![visitor(V4, 100)]).await;
+    let vanished = |table, times| std::iter::repeat_n((table, trap("no such item (4)")), times);
+    // The last one gives up on IPv6, which leaves IPv4
+    for (i, (table, times)) in [(V4, 1), (V6, 1), (V4, 2), (V6, 3)].into_iter().enumerate() {
+        let rows = hosting.poll(vanished(table, times).chain([visitor(V4, 150 + 50 * i as i64)]).collect()).await;
+        assert_eq!(rows, [traffic("10.9.0.20", "203.0.113.6", 443, 2, 50, false)], "{table} {times}x");
+    }
+    // Never read: nothing to store, and the next poll makes up for it
+    assert_eq!(hosting.poll(vanished(V4, 3).chain([visitor(V4, 350)]).collect()).await, []);
+    assert_eq!(hosting.poll(vec![visitor(V4, 400)]).await, [traffic("10.9.0.20", "203.0.113.6", 443, 4, 100, false)]);
+}
+
+#[tokio::test]
+async fn connections_missed_by_a_failed_ipv6_read_are_not_counted_again() {
+    let hosting = Hosting::new().await;
+    let visitor = |orig| (V6, conn("tcp", "[2001:db8:5::7]:4000", "[2001:db8:9::20]:443", "[2001:db8:9::20]:443", orig, orig));
+    // Not read since the start either: the bytes so far are old
+    hosting.poll(vec![(V6, trap("action failed"))]).await;
+    assert_eq!(hosting.poll(vec![visitor(1_000)]).await, []);
+    assert_eq!(hosting.poll(vec![(V6, trap("action failed"))]).await, []);
+    assert_eq!(hosting.poll(vec![visitor(1_010)]).await, [traffic("2001:db8:9::20", "2001:db8:5::7", 443, 10, 10, false)]);
+}
+
+#[tokio::test]
+async fn slow_reverse_dns_does_not_hold_up_the_poll() {
+    let hosting = Hosting::new().await;
+    // Every lookup slot is taken
+    let _permits = PTR_LOOKUP_GATE.acquire_many(PTR_LOOKUP_CONCURRENCY as u32).await.unwrap();
+    let started = Instant::now();
+    hosting.poll(vec![(V4, conn("tcp", "203.0.113.6:4000", "198.51.100.1:443", "10.9.0.20:443", 1, 1))]).await;
+    assert_eq!(hosting.app.ctx.ext.polling.active_connections().len(), 1);
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }

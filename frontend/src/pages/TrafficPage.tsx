@@ -4,7 +4,7 @@ import { useAuth } from '../hooks/useAuth';
 import { api, type TrafficByClientDto, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
 import { Card, EmptyState, Skeleton, SkeletonChart, SkeletonTable, SearchInput, Tabs, SegmentedControl, LoadError, RowButton } from '../components/ui';
 import { PortProtocolBadge } from '../components/PortProtocolBadge';
-import { formatBytes, formatShare, compareSortValues } from '../utils';
+import { formatBytes, formatShare, compareSortValues, destinationLabel } from '../utils';
 import { isPublicIp } from '../components/connections/connectionAnalysis';
 import { getDomainCategory } from '../domainCategories';
 import { MdiIcon } from '../components/MdiIcon';
@@ -619,10 +619,11 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
     return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
   }, [destinations]);
 
-  // Private and link-local addresses have no network or location, whether or not GeoIP is loaded;
-  // a destination without an address is unknown, so it keeps the GeoIP hint
+  // Private and link-local addresses have no network or location, whether or not GeoIP is loaded
   const onlyLocal = useMemo(() => destinations.every(d => !!d.ip && !isPublicIp(d.ip)), [destinations]);
   const localHint = 'All destinations are local addresses, which have no network or location data.';
+  // Small connections the poller added up: they keep their country, but never have a network
+  const onlySummed = useMemo(() => destinations.every(d => !d.domain && !d.ip), [destinations]);
 
   const maxDestBytes = destinations.length > 0 ? Math.max(...destinations.map(d => d.totalBytes)) : 0;
   const clientsSorted = useMemo(
@@ -715,7 +716,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
             <div className={styles.sideSection}>
               <div className={styles.sideSectionTitle}><MdiIcon path={mdiServerNetwork} size={13} /> Networks (ASN)</div>
               {destinationsLoading ? <ChipSkeletons count={4} /> : asnRollup.length === 0 ? (
-                <div className={styles.emptyHint}>{onlyLocal ? localHint : <>No ASN data — the GeoIP database isn't loaded. {geoIpHint}</>}</div>
+                <div className={styles.emptyHint}>{onlyLocal ? localHint : onlySummed ? 'Small connections are added up without their network.' : <>No ASN data — the GeoIP database isn't loaded. {geoIpHint}</>}</div>
               ) : (
                 <div className={styles.portGrid}>
                   {asnRollup.map(([asn, bytes]) => (
@@ -733,7 +734,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
             <div className={styles.sideSection}>
               <div className={styles.sideSectionTitle}><MdiIcon path={mdiMapMarker} size={13} /> Countries</div>
               {destinationsLoading ? <ChipSkeletons count={4} /> : countryRollup.length === 0 ? (
-                <div className={styles.emptyHint}>{onlyLocal ? localHint : <>No geo data — the GeoIP database isn't loaded. {geoIpHint}</>}</div>
+                <div className={styles.emptyHint}>{onlyLocal ? localHint : onlySummed ? 'No country data for these connections.' : <>No geo data — the GeoIP database isn't loaded. {geoIpHint}</>}</div>
               ) : (
                 <div className={styles.portGrid}>
                   {countryRollup.map(([code, bytes]) => (
@@ -848,7 +849,7 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
 }
 
 function DestinationCard({ dest, rank, maxBytes }: { dest: TrafficDestinationDto; rank: number; maxBytes: number }) {
-  const label = dest.domain || dest.ip || 'Unknown';
+  const label = destinationLabel(dest);
   const category = dest.domain ? getDomainCategory(dest.domain) : null;
   const pct = maxBytes > 0 ? (dest.totalBytes / maxBytes) * 100 : 0;
   const rxShare = dest.totalBytes > 0 ? (dest.rxBytes / dest.totalBytes) * 100 : 50;
@@ -951,9 +952,9 @@ function DestinationRow({ dest }: { dest: TrafficDestinationDto }) {
   return (
     <div className={styles.detailItem}>
       <div className={styles.destInfo}>
-        <div className={styles.destDomain} title={domain || ip || 'Unknown'}>
+        <div className={styles.destDomain} title={destinationLabel(dest)}>
           <DestinationIcon domain={domain} asn={dest.asn} size={16} className={styles.favicon} />
-          {domain || ip || 'Unknown'}
+          {destinationLabel(dest)}
         </div>
         {ip && <div className={styles.destIp} title={ip}>{ip}{dest.port ? `:${dest.port}` : ''}{dest.protocol ? `/${dest.protocol}` : ''}</div>}
         {(dest.asn || dest.countryCode) && (

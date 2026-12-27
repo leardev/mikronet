@@ -12,6 +12,13 @@ Classification uses up to three kinds of evidence per connection:
   failing that, a reverse (PTR) lookup;
 - the **network operator (ASN)** that owns the address, from the [GeoIP database](geoip.md).
 
+Connections from outside to one of your own services (on the router, through a port forward or on a public
+address) are labelled by port and protocol only. There, the host name and network belong to the visitor, not
+the service.
+
+Each poll stores the 50 busiest visitors one by one and adds up the rest per client, protocol and country as
+"Other connections". The same happens to clients' own connections beyond 500 addresses without a name.
+
 ## How a label is chosen
 
 A rule matches only when **all** of its conditions match, and its score is the **sum** of the matched

@@ -1,7 +1,73 @@
 //! Connection tracking: reads the router's connection tables, classifies and aggregates traffic,
 //! and keeps the live and recently closed connections.
 
+use std::collections::hash_map::Entry;
+
 use super::*;
+use crate::services::geoip::GeoIpResult;
+
+/// Traffic of one poll is stored per application, client, peer name (or address, when it has no name) and direction.
+#[derive(PartialEq, Eq, Hash)]
+struct TrafficKey {
+    app: String,
+    client_ip: String,
+    domain: Option<String>,
+    unnamed_peer: Option<String>,
+    inbound: bool,
+}
+
+impl TrafficKey {
+    fn new(app: String, client_ip: String, domain: Option<String>, peer_ip: &str, inbound: bool) -> Self {
+        let unnamed_peer = domain.is_none().then(|| peer_ip.to_string());
+        TrafficKey { app, client_ip, domain, unnamed_peer, inbound }
+    }
+}
+
+/// What a poll adds to one [`TrafficKey`].
+struct Agg {
+    protocol: String,
+    port: i32,
+    src_port: i32,
+    /// None for [`OTHER_CONNECTIONS`]
+    peer_ip: Option<String>,
+    country: Option<String>,
+    dst_asn: Option<String>,
+    tx: i64,
+    rx: i64,
+    router_own: bool,
+}
+
+/// Adds up traffic that is not stored in detail, as rows without a peer.
+fn sum_up(rows: Vec<(TrafficKey, Agg)>) -> impl Iterator<Item = (TrafficKey, Agg)> {
+    let mut sums: HashMap<(String, String, Option<String>, bool, bool), (i64, i64)> = HashMap::new();
+    for (k, d) in rows {
+        let e = sums.entry((k.client_ip, d.protocol, d.country, k.inbound, d.router_own)).or_default();
+        e.0 += d.tx;
+        e.1 += d.rx;
+    }
+    sums.into_iter().map(|((client_ip, protocol, country, inbound, router_own), (tx, rx))| {
+        let key = TrafficKey { app: OTHER_CONNECTIONS.into(), client_ip, domain: None, unnamed_peer: None, inbound };
+        (key, Agg { protocol, port: 0, src_port: 0, peer_ip: None, country, dst_asn: None, tx, rx, router_own })
+    })
+}
+
+/// An inbound flow uses a service of our own, so only its protocol and port name it: the peer's network and
+/// host name say who the visitor is.
+fn classify_flow(proto: &str, port: Option<i32>, src_port: Option<i32>, inbound: bool, geo: Option<&GeoIpResult>, dns: Option<&DnsName>) -> String {
+    if inbound {
+        return classifier::classify_port(proto, port);
+    }
+    classifier::classify_named(
+        proto,
+        port,
+        geo.and_then(|g| g.as_name.as_deref()),
+        geo.and_then(|g| g.as_domain.as_deref()),
+        dns.map(|d| d.name.as_str()),
+        dns.and_then(|d| d.cname_target.as_deref()),
+        dns.is_some_and(|d| d.from_ptr),
+        src_port,
+    )
+}
 
 impl PollingService {
     #[allow(clippy::too_many_arguments)]
@@ -42,10 +108,12 @@ impl PollingService {
         let write_traffic = modules.writes_traffic_entries();
 
         let r: anyhow::Result<Subnets> = async {
-            let mut all = c.execute_words("/ip/firewall/connection/print", &[CONNECTION_PROPLIST]).await?;
-            if let Ok(c6) = c.execute_words("/ipv6/firewall/connection/print", &[CONNECTION_PROPLIST]).await {
-                all.extend(c6);
-            }
+            let mut all = read_connections(c, "/ip/firewall/connection/print").await?;
+            let ipv4_rows = all.len();
+            // Always fails on a router without IPv6
+            let ipv6 = read_connections(c, "/ipv6/firewall/connection/print").await.ok();
+            let ipv6_read = ipv6.is_some();
+            all.extend(ipv6.into_iter().flatten());
             if read_dns {
                 let dsts = connection_destination_ips(&all);
                 if self.dns_schedule.should_dump(device.id, Utc::now(), dsts.iter().map(String::as_str), |ip| {
@@ -60,18 +128,6 @@ impl PollingService {
             let now = Utc::now();
             let bucket = now.with_minute(0).and_then(|t| t.with_second(0)).and_then(|t| t.with_nanosecond(0)).unwrap_or(now);
 
-            #[derive(Clone)]
-            struct Agg {
-                protocol: String,
-                port: i32,
-                src_port: i32,
-                dst_ip: Option<String>,
-                dst_domain: Option<String>,
-                dst_asn: Option<String>,
-                tx: i64,
-                rx: i64,
-                router_own: bool,
-            }
             #[derive(Clone)]
             struct Live {
                 mac: Option<String>,
@@ -94,44 +150,61 @@ impl PollingService {
                 timeout: Option<f64>,
                 inbound: bool,
             }
-            let mut traffic: Vec<((String, Option<String>, Option<String>), Agg)> = vec![];
-            let mut traffic_idx: HashMap<(String, Option<String>, Option<String>), usize> = HashMap::new();
+            let mut traffic: HashMap<TrafficKey, Agg> = HashMap::new();
             let mut geo_agg: Vec<(String, (Option<String>, i64, i64, i64))> = vec![];
             let mut live: Vec<((String, String, i32, String), Live)> = vec![];
             let mut live_idx: HashMap<(String, String, i32, String), usize> = HashMap::new();
             let mut active_keys: HashSet<String> = HashSet::with_capacity(all.len());
+            // Without a last read there is no telling how much of a connection's bytes are new
+            let ipv4_baseline = self.prev_connection_bytes.contains_key(&device.id);
             let mut prev = self.prev_connection_bytes.entry(device.id).or_default();
+            let ipv6_baseline = prev.ipv6_read;
+            prev.ipv6_read |= ipv6_read;
 
-            for conn in &all {
+            for (i, conn) in all.iter().enumerate() {
                 let (Some(src_raw), Some(dst_raw)) = (conn.get("src-address"), conn.get("dst-address")) else { continue };
                 let proto = conn.get("protocol").cloned().unwrap_or_else(|| "tcp".into());
+                let p = |k: &str| conn.get(k).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+                let (ob, rb, oft, rft) = (p("orig-bytes"), p("repl-bytes"), p("orig-fasttrack-bytes"), p("repl-fasttrack-bytes"));
+                let mut total_tx = if oft <= ob { ob } else { ob + oft };
+                let mut total_rx = if rft <= rb { rb } else { rb + rft };
+                let current = total_tx + total_rx;
+                let dst_port_str = conn.get("dst-port");
+                let src_port_str = conn.get("src-port");
+                let ipv4 = i < ipv4_rows;
+                let key = format!(
+                    "{}|{src_raw}:{}:{dst_raw}:{}:{proto}",
+                    if ipv4 { '4' } else { '6' },
+                    src_port_str.map(String::as_str).unwrap_or(""),
+                    dst_port_str.map(String::as_str).unwrap_or("")
+                );
+                active_keys.insert(key.clone());
+                // Remembered for the skipped connections below too: one that isn't in here opened since the last read
+                let prev_total = prev.by_key.insert(key, current);
+                let is_new = prev_total.is_none();
+                let delta = match prev_total {
+                    Some(before) => (current - before).max(0),
+                    None if (if ipv4 { ipv4_baseline } else { ipv6_baseline }) => current,
+                    None => 0,
+                };
                 let Some(src_ip) = parse_address(src_raw).0 else { continue };
                 if is_link_local_ip(&src_ip) {
                     continue;
                 }
                 let src_local = is_in_local_subnet(&src_ip, &subnets);
                 let src_router = own.contains(&src_ip);
-                let mut dstnat_local: Option<String> = None;
-                if !src_local && !src_router
-                    && let Some(r) = conn.get("reply-src-address")
-                    && let Some(rip) = parse_address(r).0
-                    && is_in_local_subnet(&rip, &subnets)
-                {
-                    dstnat_local = Some(rip);
-                }
-                if !src_local && !src_router && dstnat_local.is_none() {
-                    continue;
-                }
-                let is_dstnat = dstnat_local.is_some();
-                let p = |k: &str| conn.get(k).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
-                let (ob, rb, oft, rft) = (p("orig-bytes"), p("repl-bytes"), p("orig-fasttrack-bytes"), p("repl-fasttrack-bytes"));
-                let mut total_tx = if oft <= ob { ob } else { ob + oft };
-                let mut total_rx = if rft <= rb { rb } else { rb + rft };
-                if is_dstnat {
+                // Who answers a connection from outside: a client behind a port forward or with a public
+                // address, or the router itself (VPN, remote access)
+                let mut answered_by: Option<String> = None;
+                if !src_local && !src_router {
+                    let Some(ip) = conn.get("reply-src-address").and_then(|r| parse_address(r).0) else { continue };
+                    if !is_in_local_subnet(&ip, &subnets) && !own.contains(&ip) {
+                        continue;
+                    }
                     std::mem::swap(&mut total_tx, &mut total_rx);
+                    answered_by = Some(ip);
                 }
-                let dst_port_str = conn.get("dst-port");
-                let src_port_str = conn.get("src-port");
+                let inbound = answered_by.is_some();
                 let mut dst_port = dst_port_str.and_then(|v| v.parse::<i32>().ok());
                 let mut dst_ip = Some(dst_raw.clone());
                 if dst_port.is_none() {
@@ -140,24 +213,16 @@ impl PollingService {
                     dst_port = pt;
                 }
                 let Some(dst_ip) = dst_ip else { continue };
-                let key = format!(
-                    "{src_raw}:{}:{dst_raw}:{}:{proto}",
-                    src_port_str.map(String::as_str).unwrap_or(""),
-                    dst_port_str.map(String::as_str).unwrap_or("")
-                );
-                active_keys.insert(key.clone());
-                let current = total_tx + total_rx;
-                let prev_total = prev.insert(key, current);
-                let is_new = prev_total.is_none();
-                let delta = if is_new { 0 } else if current > prev_total.unwrap() { current - prev_total.unwrap() } else { 0 };
                 let (mut dtx, mut drx) = (0i64, 0i64);
                 if delta > 0 && current > 0 {
                     let ratio = total_tx as f64 / current as f64;
                     dtx = (delta as f64 * ratio) as i64;
                     drx = delta - dtx;
                 }
-                let client_ip = if is_dstnat { dstnat_local.clone().unwrap() } else { src_ip.clone() };
-                let peer_ip = if is_dstnat { src_ip.clone() } else { dst_ip.clone() };
+                let (client_ip, peer_ip) = match answered_by {
+                    Some(ip) => (ip, src_ip),
+                    None => (src_ip, dst_ip),
+                };
                 let is_router_own = own.contains(&client_ip);
 
                 let mut geo = None;
@@ -170,16 +235,7 @@ impl PollingService {
                     dst_domain = dns.as_ref().map(|d| d.name.clone());
                     let cname_target = dns.as_ref().and_then(|d| d.cname_target.clone());
                     src_port = src_port_str.and_then(|v| v.parse().ok());
-                    app = classifier::classify_named(
-                        &proto,
-                        dst_port,
-                        geo.as_ref().and_then(|g| g.as_name.as_deref()),
-                        geo.as_ref().and_then(|g| g.as_domain.as_deref()),
-                        dst_domain.as_deref(),
-                        cname_target.as_deref(),
-                        dns.as_ref().is_some_and(|d| d.from_ptr),
-                        src_port,
-                    );
+                    app = classify_flow(&proto, dst_port, src_port, inbound, geo.as_deref(), dns.as_ref());
                     let lkey = (client_ip.clone(), peer_ip.clone(), dst_port.unwrap_or(0), proto.to_uppercase());
                     let client_mac = ip_to_mac.get(&client_ip).cloned();
                     let timeout = conn.get("timeout").and_then(|t| parse_routeros_duration(Some(t)));
@@ -238,7 +294,7 @@ impl PollingService {
                                     src_port,
                                     has_new: is_new,
                                     timeout,
-                                    inbound: is_dstnat,
+                                    inbound,
                                 },
                             ));
                         }
@@ -246,6 +302,11 @@ impl PollingService {
                 }
                 let dst_asn = geo.as_ref().and_then(|g| g.as_name.clone());
                 if dtx == 0 && drx == 0 {
+                    continue;
+                }
+                // Nobody answered a visitor: a port or address scan, not traffic of a client. One-way UDP to a
+                // known client (syslog, media) is.
+                if inbound && total_tx == 0 && (proto.eq_ignore_ascii_case("tcp") || !ip_to_mac.contains_key(&client_ip)) {
                     continue;
                 }
                 if is_router_own {
@@ -257,35 +318,22 @@ impl PollingService {
                     e.1 += drx;
                 }
                 if write_traffic {
-                    let k = (app.clone(), Some(client_ip.clone()), dst_domain.clone());
-                    match traffic_idx.get(&k) {
-                        Some(&i) => {
-                            let a = &mut traffic[i].1;
-                            if a.dst_asn.is_none() {
-                                a.dst_asn = dst_asn.clone();
-                            }
-                            a.tx += dtx;
-                            a.rx += drx;
-                            a.router_own |= is_router_own;
-                        }
-                        None => {
-                            traffic_idx.insert(k.clone(), traffic.len());
-                            traffic.push((
-                                k,
-                                Agg {
-                                    protocol: proto.to_uppercase(),
-                                    port: dst_port.unwrap_or(0),
-                                    src_port: src_port.unwrap_or(0),
-                                    dst_ip: Some(peer_ip.clone()),
-                                    dst_domain: dst_domain.clone(),
-                                    dst_asn: dst_asn.clone(),
-                                    tx: dtx,
-                                    rx: drx,
-                                    router_own: is_router_own,
-                                },
-                            ));
-                        }
-                    }
+                    let k = TrafficKey::new(app, client_ip, dst_domain, &peer_ip, inbound);
+                    let a = traffic.entry(k).or_insert_with(|| Agg {
+                        protocol: proto.to_uppercase(),
+                        port: dst_port.unwrap_or(0),
+                        src_port: src_port.unwrap_or(0),
+                        peer_ip: Some(peer_ip),
+                        country: geo.as_ref().map(|g| g.country_code.clone()),
+                        dst_asn: None,
+                        tx: 0,
+                        rx: 0,
+                        router_own: is_router_own,
+                    });
+                    a.dst_asn = a.dst_asn.take().or(dst_asn);
+                    a.tx += dtx;
+                    a.rx += drx;
+                    a.router_own |= is_router_own;
                 }
                 if modules.map() && !is_router_own
                     && let Some(g) = geo.as_ref().filter(|g| g.country_code != "??")
@@ -300,12 +348,13 @@ impl PollingService {
                     }
                 }
             }
-            prev.retain(|k, _| active_keys.contains(k));
+            // Connections that couldn't be read are still open, not new again next time
+            prev.by_key.retain(|k, _| active_keys.contains(k) || (!ipv6_read && k.starts_with('6')));
             drop(prev);
 
-            // Batched PTR resolution for unnamed peers, busiest first
+            // Batched PTR resolution for unnamed peers: those of our clients first, then visitors, busiest first
             let cutoff = Utc::now() - ptr_retry_after();
-            let mut peer_bytes: HashMap<String, (String, i64)> = HashMap::new();
+            let mut peer_bytes: HashMap<String, (String, bool, i64)> = HashMap::new();
             for ((_, peer, _, _), l) in &live {
                 let k = peer.to_lowercase();
                 if self.dns_reverse_map.contains_key(&k) {
@@ -314,40 +363,19 @@ impl PollingService {
                 if self.ptr_attempted.get(&k).is_some_and(|f| *f >= cutoff) {
                     continue;
                 }
-                peer_bytes.entry(k).or_insert((peer.clone(), 0)).1 += l.tx + l.rx;
+                let e = peer_bytes.entry(k).or_insert((peer.clone(), true, 0));
+                e.1 &= l.inbound;
+                e.2 += l.tx + l.rx;
             }
-            let mut unmapped: Vec<(String, i64)> = peer_bytes.into_values().collect();
-            unmapped.sort_by_key(|a| std::cmp::Reverse(a.1));
-            unmapped.truncate(MAX_PTR_LOOKUPS_PER_POLL);
-            if !unmapped.is_empty() {
-                let resolver = &ctx.ext.resolver;
-                let deadline = tokio::time::Instant::now() + PTR_LOOKUP_TIMEOUT;
-                let futs = unmapped.into_iter().map(|(ip, _)| async move {
-                    let key = ip.to_lowercase();
-                    self.ptr_attempted.insert(key.clone(), Utc::now());
-                    let Ok(addr) = ip.parse::<IpAddr>() else { return };
-                    let r = tokio::time::timeout_at(deadline, async {
-                        let _permit = PTR_LOOKUP_GATE.acquire().await.ok()?;
-                        resolver.reverse_lookup(addr).await.ok()
-                    })
-                    .await;
-                    match r {
-                        Ok(Some(names)) => {
-                            if let Some(n) = crate::services::net::first_ptr(&names) {
-                                let name = n.to_utf8().trim_end_matches('.').to_lowercase();
-                                if !name.is_empty() && name != key {
-                                    self.dns_reverse_map.entry(key.clone()).or_insert(DnsName { name, cname_target: None, from_ptr: true });
-                                    self.ptr_attempted.remove(&key);
-                                }
-                            }
-                        }
-                        Ok(None) => {}
-                        Err(_) => {
-                            self.ptr_attempted.remove(&key);
-                        }
-                    }
-                });
-                futures::future::join_all(futs).await;
+            self.expire_ptr_names(Utc::now());
+            let full = self.ptr_attempted.len() >= MAX_PTR_REMEMBERED;
+            let mut unmapped: Vec<(String, bool, i64)> = peer_bytes.into_values().filter(|(_, visitor, _)| !(full && *visitor)).collect();
+            unmapped.sort_by_key(|(_, visitor, bytes)| (*visitor, std::cmp::Reverse(*bytes)));
+            unmapped.truncate(MAX_PTR_LOOKUPS_PER_BATCH);
+            if !unmapped.is_empty()
+                && let Some(batch) = self.start_ptr_lookups(ctx, unmapped.into_iter().map(|(ip, ..)| ip).collect())
+            {
+                let _ = tokio::time::timeout(PTR_HEAD_START, batch).await;
             }
 
             for ((_, peer, port, proto), lc) in live.iter_mut() {
@@ -358,16 +386,7 @@ impl PollingService {
                 let geo = ctx.geo.lookup(peer);
                 lc.domain = Some(dns.name.clone());
                 lc.cname_target = dns.cname_target.clone();
-                lc.app = classifier::classify_named(
-                    proto,
-                    if *port == 0 { None } else { Some(*port) },
-                    geo.as_ref().and_then(|g| g.as_name.as_deref()),
-                    geo.as_ref().and_then(|g| g.as_domain.as_deref()),
-                    Some(&dns.name),
-                    dns.cname_target.as_deref(),
-                    dns.from_ptr,
-                    lc.src_port,
-                );
+                lc.app = classify_flow(proto, (*port != 0).then_some(*port), lc.src_port, lc.inbound, geo.as_deref(), Some(&dns));
             }
 
             if modules.map() {
@@ -471,84 +490,71 @@ impl PollingService {
             }
 
             // Second-pass reclassification with the freshest names
-            let mut reclassified: Vec<((String, Option<String>, Option<String>), Agg)> = vec![];
-            let mut remove: HashSet<usize> = HashSet::new();
-            for (i, ((app, src, domain), data)) in traffic.iter().enumerate() {
-                let mut new_domain = None;
-                let mut cname_target = None;
-                let mut from_ptr = false;
-                if let Some(d) = data.dst_ip.as_ref().and_then(|ip| self.dns_name(ip)) {
-                    new_domain = Some(d.name);
-                    cname_target = d.cname_target;
-                    from_ptr = d.from_ptr;
-                }
-                let new_domain = new_domain.or(domain.clone());
-                let Some(nd) = new_domain else { continue };
-                let geo = data.dst_ip.as_ref().and_then(|ip| ctx.geo.lookup(ip));
-                let fresh = classifier::classify_named(
-                    &data.protocol,
-                    Some(data.port),
-                    geo.as_ref().and_then(|g| g.as_name.as_deref()),
-                    geo.as_ref().and_then(|g| g.as_domain.as_deref()),
-                    Some(&nd),
-                    cname_target.as_deref(),
-                    from_ptr,
-                    Some(data.src_port),
-                );
-                if fresh == *app && Some(&nd) == domain.as_ref() {
-                    continue;
-                }
-                remove.insert(i);
-                let nk = (fresh, src.clone(), Some(nd.clone()));
-                let mut nd_data = data.clone();
-                nd_data.dst_domain = Some(nd);
-                match reclassified.iter_mut().find(|(k, _)| *k == nk) {
-                    Some((_, e)) => {
-                        if e.dst_asn.is_none() {
-                            e.dst_asn = nd_data.dst_asn.clone();
-                        }
-                        e.tx += nd_data.tx;
-                        e.rx += nd_data.rx;
-                        e.router_own |= nd_data.router_own;
+            let mut merged: HashMap<TrafficKey, Agg> = HashMap::with_capacity(traffic.len());
+            for (k, data) in traffic {
+                let k = match data.peer_ip.as_deref().and_then(|ip| Some((ip, self.dns_name(ip)?))) {
+                    Some((peer_ip, dns)) => {
+                        let geo = ctx.geo.lookup(peer_ip);
+                        let app = classify_flow(&data.protocol, Some(data.port), Some(data.src_port), k.inbound, geo.as_deref(), Some(&dns));
+                        TrafficKey::new(app, k.client_ip, Some(dns.name), peer_ip, k.inbound)
                     }
-                    None => reclassified.push((nk, nd_data)),
-                }
-            }
-            let mut final_traffic: Vec<((String, Option<String>, Option<String>), Agg)> =
-                traffic.into_iter().enumerate().filter(|(i, _)| !remove.contains(i)).map(|(_, t)| t).collect();
-            for (k, v) in reclassified {
-                match final_traffic.iter_mut().find(|(fk, _)| *fk == k) {
-                    Some((_, e)) => *e = v,
-                    None => final_traffic.push((k, v)),
+                    None => k,
+                };
+                match merged.entry(k) {
+                    Entry::Occupied(mut e) => {
+                        let e = e.get_mut();
+                        e.dst_asn = e.dst_asn.take().or(data.dst_asn);
+                        e.tx += data.tx;
+                        e.rx += data.rx;
+                        e.router_own |= data.router_own;
+                    }
+                    Entry::Vacant(e) => {
+                        e.insert(data);
+                    }
                 }
             }
 
-            // Persist traffic rows in one batch
-            let rows: Vec<_> = final_traffic.iter().filter(|(_, d)| d.tx != 0 || d.rx != 0).collect();
+            let (mut inbound, mut unnamed, mut rows) = (vec![], vec![], vec![]);
+            for (k, d) in merged {
+                let group = match k {
+                    TrafficKey { inbound: true, .. } => &mut inbound,
+                    TrafficKey { domain: None, .. } => &mut unnamed,
+                    _ => &mut rows,
+                };
+                group.push((k, d));
+            }
+            for (mut group, limit) in [(inbound, MAX_INBOUND_ROWS_PER_POLL), (unnamed, MAX_UNNAMED_ROWS_PER_POLL)] {
+                if group.len() > limit {
+                    group.sort_by_key(|(_, d)| std::cmp::Reverse(d.tx + d.rx));
+                    rows.extend(sum_up(group.split_off(limit)));
+                }
+                rows.extend(group);
+            }
             if !rows.is_empty() {
-                let mut geo_cache: HashMap<String, Option<String>> = HashMap::new();
-                let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(
-                    r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","SourceIp","SourceMac","DestinationIp","DestinationDomain","DestinationAsn","DestinationCountry","IsRouterOriginated") "#,
-                );
-                qb.push_values(rows, |mut b, ((app, src, _), d)| {
-                    let gk = d.dst_ip.clone().unwrap_or_default();
-                    let cc = geo_cache.entry(gk.clone()).or_insert_with(|| ctx.geo.lookup(&gk).map(|g| g.country_code.clone())).clone();
-                    b.push_bind(device.id)
-                        .push_bind(now)
-                        .push_bind(truncate(app, 100))
-                        .push_bind(truncate(&d.protocol, 10))
-                        .push_bind(d.port)
-                        .push_bind(d.tx)
-                        .push_bind(d.rx)
-                        .push_bind(src.clone())
-                        .push_bind(src.as_ref().and_then(|s| ip_to_mac.get(s).cloned()))
-                        .push_bind(d.dst_ip.clone())
-                        .push_bind(d.dst_domain.as_deref().map(|s| truncate(s, 255)))
-                        .push_bind(d.dst_asn.as_deref().map(|s| truncate(s, 200)))
-                        .push_bind(cc)
-                        .push_bind(d.router_own);
-                });
-                qb.build().execute(&ctx.db).await?;
+                let mut tx = ctx.db.begin().await?;
+                for rows in rows.chunks(TRAFFIC_ROWS_PER_INSERT) {
+                    let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(
+                        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","SourceIp","SourceMac","DestinationIp","DestinationDomain","DestinationAsn","DestinationCountry","IsRouterOriginated") "#,
+                    );
+                    qb.push_values(rows, |mut b, (k, d)| {
+                        b.push_bind(device.id)
+                            .push_bind(now)
+                            .push_bind(truncate(&k.app, 100))
+                            .push_bind(truncate(&d.protocol, 10))
+                            .push_bind(d.port)
+                            .push_bind(d.tx)
+                            .push_bind(d.rx)
+                            .push_bind(&k.client_ip)
+                            .push_bind(ip_to_mac.get(&k.client_ip))
+                            .push_bind(&d.peer_ip)
+                            .push_bind(k.domain.as_deref().map(|s| truncate(s, 255)))
+                            .push_bind(d.dst_asn.as_deref().map(|s| truncate(s, 200)))
+                            .push_bind(&d.country)
+                            .push_bind(d.router_own);
+                    });
+                    qb.build().execute(&mut *tx).await?;
+                }
+                tx.commit().await?;
             }
             for (cc, (name, tx, rx, count)) in geo_agg {
                 if tx == 0 && rx == 0 {
@@ -582,6 +588,45 @@ impl PollingService {
         }
     }
 
+    /// Forgets addresses whose reverse lookup is due again. Names the router's DNS cache gave stay.
+    fn expire_ptr_names(&self, now: Ts) {
+        let (retry, expire) = (now - ptr_retry_after(), now - ptr_name_lifetime());
+        // Polls of several devices do this at the same time: no lock on one map while waiting for the other
+        let due: Vec<(String, Ts)> = self.ptr_attempted.iter().filter(|e| *e.value() < retry).map(|e| (e.key().clone(), *e.value())).collect();
+        for (ip, at) in due {
+            if at < expire || !self.dns_reverse_map.contains_key(&ip) {
+                self.dns_reverse_map.remove_if(&ip, |_, name| name.from_ptr);
+                self.ptr_attempted.remove(&ip);
+            }
+        }
+    }
+
+    /// Resolves the host names of peers in the background, one batch at a time. None while another one runs;
+    /// the next poll asks again for the peers that are left.
+    fn start_ptr_lookups(&self, ctx: &AppCtx, peers: Vec<String>) -> Option<tokio::task::JoinHandle<()>> {
+        let running = self.ptr_batch.clone().try_lock_owned().ok()?;
+        let ctx = ctx.clone();
+        Some(tokio::spawn(async move {
+            let _running = running;
+            let ctx = &ctx;
+            futures::future::join_all(peers.into_iter().map(|ip| async move {
+                let Ok(_permit) = PTR_LOOKUP_GATE.acquire().await else { return };
+                let me = &ctx.ext.polling;
+                let key = ip.to_lowercase();
+                // Also when it times out: an address with slow DNS must not take a slot in every batch
+                me.ptr_attempted.insert(key.clone(), Utc::now());
+                let Ok(addr) = ip.parse::<IpAddr>() else { return };
+                let Ok(Ok(names)) = tokio::time::timeout(PTR_LOOKUP_TIMEOUT, ctx.ext.resolver.reverse_lookup(addr)).await else { return };
+                let Some(name) = crate::services::net::first_ptr(&names) else { return };
+                let name = name.to_utf8().trim_end_matches('.').to_lowercase();
+                if !name.is_empty() && name != key {
+                    me.dns_reverse_map.entry(key).or_insert(DnsName { name, cname_target: None, from_ptr: true });
+                }
+            }))
+            .await;
+        }))
+    }
+
     fn track_closed(&self, device: Uuid, open: &[ActiveConnectionDto], now: Ts) -> Vec<ActiveConnectionDto> {
         let open_ids: HashSet<&str> = open.iter().map(|c| c.id.as_str()).collect();
         let mut store = self.closed_connections.entry(device).or_default();
@@ -608,5 +653,57 @@ impl PollingService {
             .collect();
         out.sort_by_key(|a| std::cmp::Reverse(a.total_bytes));
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_visitors_provider_does_not_name_the_service_it_uses() {
+        let provider = |name: &str, domain: &str| GeoIpResult {
+            country_code: "DE".into(),
+            country_name: None,
+            continent_code: None,
+            continent: None,
+            asn: None,
+            as_name: Some(name.into()),
+            as_domain: Some(domain.into()),
+        };
+        let ptr = DnsName { name: "crawler.facebook.com".into(), cname_target: None, from_ptr: true };
+        for geo in [provider("Deutsche Telekom AG", "telekom.de"), provider("Hetzner Online GmbH", "hetzner.com"), provider("Meta Platforms, Inc.", "facebook.com")] {
+            for (proto, port, app) in [("tcp", 443, "HTTPS"), ("udp", 443, "QUIC / HTTP3"), ("tcp", 993, "Email (IMAP)"), ("tcp", 30001, "TCP/30001")] {
+                for dns in [None, Some(&ptr)] {
+                    assert_eq!(classify_flow(proto, Some(port), Some(50_000), true, Some(&geo), dns), app, "{:?}", geo.as_name);
+                }
+            }
+            // The other way round it does
+            assert_ne!(classify_flow("tcp", Some(443), Some(50_000), false, Some(&geo), None), "HTTPS", "{:?}", geo.as_name);
+        }
+    }
+
+    #[test]
+    fn reverse_lookups_are_repeated_after_a_while() {
+        let polling = PollingService::default();
+        let now = Utc::now();
+        let looked_up = |ip: &str, minutes: i64, from_ptr: Option<bool>| {
+            polling.ptr_attempted.insert(ip.into(), now - Duration::minutes(minutes));
+            if let Some(from_ptr) = from_ptr {
+                polling.dns_reverse_map.insert(ip.into(), DnsName { name: "host.example".into(), cname_target: None, from_ptr });
+            }
+        };
+        looked_up("nameless", 29, None);
+        looked_up("nameless, due", 31, None);
+        looked_up("named", 31, Some(true));
+        looked_up("named, due", 361, Some(true));
+        looked_up("from the DNS cache", 361, Some(false));
+        polling.expire_ptr_names(now);
+        let sorted = |mut keys: Vec<String>| {
+            keys.sort();
+            keys
+        };
+        assert_eq!(sorted(polling.ptr_attempted.iter().map(|e| e.key().clone()).collect()), ["named", "nameless"]);
+        assert_eq!(sorted(polling.dns_reverse_map.iter().map(|e| e.key().clone()).collect()), ["from the DNS cache", "named"]);
     }
 }

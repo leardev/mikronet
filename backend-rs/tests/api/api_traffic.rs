@@ -245,6 +245,41 @@ async fn search_totals_cover_only_matching_rows() {
     assert_eq!(total(&search("e%5C").await), [0; 0]);
 }
 
+#[tokio::test]
+async fn destination_lists_rank_whole_destinations() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Router").await;
+    let id = client(&app, NewClient::new("AA:BB:CC:00:00:07")).await;
+    // 60 destinations of 100 to 159 bytes, and one of 160 made of two protocols in two countries; for
+    // the client's list it is also used by a second application
+    app.sql(&format!(
+        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","SourceMac","DestinationIp","DestinationCountry")
+           SELECT '{router}'::uuid, now() - INTERVAL '1 hour', 'HTTPS', 'TCP', 443, 100 + i, 0, 'AA:BB:CC:00:00:07', '203.0.113.' || i, 'DE' FROM generate_series(0, 59) i
+           UNION ALL SELECT '{router}'::uuid, now() - INTERVAL '1 hour', v.app, v.proto, 443, v.tx, 0, 'AA:BB:CC:00:00:07', '2001:db8::1', v.cc
+           FROM (VALUES ('HTTPS', 'TCP', 90, 'US'), ('HTTPS', 'UDP', 70, 'CA'), ('Steam', 'TCP', 5, 'US')) v(app, proto, tx, cc)"#
+    ))
+    .await;
+    let list = |v: &Value| v.as_array().unwrap().iter().map(|d| (d["ip"].as_str().unwrap().to_string(), d["totalBytes"].as_i64().unwrap())).collect::<Vec<_>>();
+    let expected = |first: i64, n: i64| {
+        let mut e = vec![("2001:db8::1".to_string(), first)];
+        e.extend((0..n - 1).map(|i| (format!("203.0.113.{}", 59 - i), 159 - i)));
+        e
+    };
+
+    let destinations = app.get("/api/v1/traffic/applications/destinations/HTTPS?hours=24").await.ok();
+    assert_eq!(list(&destinations), expected(160, 50));
+    assert_eq!((destinations[0]["protocol"].as_str(), destinations[0]["countryCode"].as_str()), (Some("tcp/udp"), Some("US")));
+
+    let search = app.get("/api/v1/traffic/search?hours=24&q=https").await.ok();
+    assert_eq!(list(&search["applications"][0]["destinations"]), expected(160, 5));
+
+    let of_client = app.get(&format!("/api/v1/traffic/clients/{id}/applications?hours=24")).await.ok();
+    assert_eq!(apps(&of_client), ["HTTPS", "Steam"]);
+    assert_eq!(list(&of_client["applications"][0]["topDestinations"]), expected(160, 5));
+    assert_eq!(list(&of_client["applications"][1]["topDestinations"]), expected(5, 1));
+    assert_eq!(list(&of_client["topDestinations"]), expected(165, 15));
+}
+
 /// A client with Steam 3 h ago, HTTPS 90 min ago and DNS 5 min ago.
 async fn client_window(app: &TestApp) -> i64 {
     let r1 = device(app, "R1").await;

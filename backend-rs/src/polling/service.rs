@@ -45,13 +45,29 @@ const DEVICE_POLL_TIMEOUT: StdDuration = StdDuration::from_secs(120);
 /// poll, which the syncs of the other devices wait for.
 const PING_TIMEOUT: StdDuration = StdDuration::from_secs(5);
 const PING_BUDGET: StdDuration = StdDuration::from_secs(10);
-const MAX_PTR_LOOKUPS_PER_POLL: usize = 250;
-const PTR_LOOKUP_TIMEOUT: StdDuration = StdDuration::from_secs(10);
+const MAX_PTR_LOOKUPS_PER_BATCH: usize = 250;
+/// With this many addresses looked up, new visitors stay without a name until older ones expire.
+const MAX_PTR_REMEMBERED: usize = 50_000;
+const PTR_LOOKUP_TIMEOUT: StdDuration = StdDuration::from_secs(5);
+/// How long a poll waits for reverse lookups, so that most new peers have their name from the start.
+/// The rest are looked up in the background: a server gets new visitors all the time, some with slow DNS.
+const PTR_HEAD_START: StdDuration = StdDuration::from_secs(1);
 const PING_MISSES_FOR_OFFLINE: i32 = 3;
 const MAX_LIVE_CONNECTIONS: usize = 2000;
 const MAX_FLAGGED_BEYOND_CAP: usize = 500;
 const SYNTHETIC_MAC_PREFIX: &str = "02:00:";
 const CONNECTION_PROPLIST: &str = "=.proplist=protocol,src-address,dst-address,src-port,dst-port,reply-src-address,orig-bytes,repl-bytes,orig-fasttrack-bytes,repl-fasttrack-bytes,tcp-state,timeout";
+/// A router lists its connections one by one and gives up when one closes in between.
+const CONNECTION_READ_ATTEMPTS: usize = 3;
+/// Visitors a poll stores in detail, busiest first. Anyone on the internet can open connections to a published
+/// service, and every poll can bring new ones: at one poll per 5 s this is up to 860,000 rows a day.
+const MAX_INBOUND_ROWS_PER_POLL: usize = 50;
+/// The same for clients' own connections to peers without a name. Those with a name are always stored.
+const MAX_UNNAMED_ROWS_PER_POLL: usize = 500;
+/// The application of the traffic beyond that, one row per client, protocol, country and direction.
+const OTHER_CONNECTIONS: &str = "Other connections";
+/// PostgreSQL takes 65,535 bind parameters per statement; a traffic row has 14.
+const TRAFFIC_ROWS_PER_INSERT: usize = 4000;
 const DNS_PROPLIST: &str = "=.proplist=name,type,data,address,cname";
 
 /// Why a device poll failed, stored in `Devices.LastErrorKind` for the UI.
@@ -118,6 +134,10 @@ static ASN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^AS?(\d+)\s*/
 fn ptr_retry_after() -> Duration {
     Duration::minutes(30)
 }
+/// How long a name from a reverse lookup is used before it is looked up again
+fn ptr_name_lifetime() -> Duration {
+    Duration::hours(6)
+}
 fn closed_connection_retention() -> Duration {
     Duration::minutes(5)
 }
@@ -142,6 +162,14 @@ struct WanCache {
 
 type Subnets = Vec<(Vec<u8>, u32)>;
 
+/// Bytes of every entry of a router's connection tables when they were last read.
+#[derive(Default)]
+struct ConnectionBytes {
+    by_key: HashMap<String, i64>,
+    /// Whether the IPv6 table was ever read. IPv4 always was: without it nothing is remembered.
+    ipv6_read: bool,
+}
+
 #[derive(Default)]
 pub struct PollingService {
     pub routeros: RouterOsPoller,
@@ -149,10 +177,13 @@ pub struct PollingService {
     running: DashMap<Uuid, Instant>,
     last_poll_time: DashMap<Uuid, Instant>,
     last_poll_start: DashMap<Uuid, Instant>,
-    prev_connection_bytes: DashMap<Uuid, HashMap<String, i64>>,
+    prev_connection_bytes: DashMap<Uuid, ConnectionBytes>,
     pub dns_reverse_map: DashMap<String, DnsName>,
     cname_aliases: CnameAliases,
+    /// When an address was last looked up, whether or not it has a name
     ptr_attempted: DashMap<String, Ts>,
+    /// Held while a batch of reverse lookups runs
+    ptr_batch: Arc<tokio::sync::Mutex<()>>,
     last_ping_time: DashMap<String, Ts>,
     ping_misses: DashMap<String, i32>,
     /// Per device, with the time until which it counts as live
@@ -1100,6 +1131,21 @@ pub fn is_in_local_subnet(ip: &str, subnets: &Subnets) -> bool {
     subnets.iter().any(|(net, prefix)| {
         net.len() == b.len() && b.iter().enumerate().all(|(i, x)| (x & mask_byte(*prefix, i)) == (net[i] & mask_byte(*prefix, i)))
     })
+}
+
+/// Reads a connection table, again when a connection that closed meanwhile ended the listing early.
+async fn read_connections(c: &mut RouterOsClient, command: &str) -> anyhow::Result<Vec<Row>> {
+    let mut attempt = 1;
+    loop {
+        match c.execute_words(command, &[CONNECTION_PROPLIST]).await {
+            Err(e) if is_vanished_item(&e) && attempt < CONNECTION_READ_ATTEMPTS => attempt += 1,
+            result => return result,
+        }
+    }
+}
+
+fn is_vanished_item(e: &anyhow::Error) -> bool {
+    e.to_string().contains("no such item")
 }
 
 fn is_synthetic_client_ip(ip: &str) -> bool {
