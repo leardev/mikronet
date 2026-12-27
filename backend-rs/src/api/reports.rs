@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::api::query::Window;
 use crate::api::{Body, Q, audit};
+use crate::services::geoip::UNKNOWN_COUNTRY;
 use crate::services::settings;
 use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, no_content, ok};
@@ -252,13 +253,18 @@ struct DaysQ {
 type TrafficRow = (Ts, String, String, Option<i32>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, i64, i64);
 
 async fn traffic_rows(ctx: &AppCtx, since: Ts) -> anyhow::Result<Vec<TrafficRow>> {
-    Ok(sqlx::query_as(
+    let mut rows: Vec<TrafficRow> = sqlx::query_as(
         r#"SELECT "Timestamp","Application","Protocol","Port","SourceIp","DestinationIp","DestinationDomain","DestinationAsn","DestinationCountry","TxBytes","RxBytes"
            FROM "TrafficEntries" WHERE "Timestamp" >= $1 ORDER BY "Timestamp" DESC LIMIT 100000"#,
     )
     .bind(since)
     .fetch_all(&ctx.db)
-    .await?)
+    .await?;
+    // Local traffic has no country at all
+    for country in rows.iter_mut().filter_map(|r| r.8.as_mut()).filter(|c| *c == UNKNOWN_COUNTRY) {
+        *country = "unknown".into();
+    }
+    Ok(rows)
 }
 
 async fn traffic_csv(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiResult<Response> {

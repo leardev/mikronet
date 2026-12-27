@@ -82,9 +82,9 @@ test('application detail: tabs, more links, expand and close', async ({ page }) 
 });
 
 test('application detail: destinations stored as one sum have a name', async ({ page }) => {
-  let countryCode: string | null = 'DE';
   const sum = { domain: null, ip: null, asn: null, port: 0, protocol: 'udp', txBytes: 10, rxBytes: 90, totalBytes: 100 };
-  await page.route('**/api/v1/traffic/applications/destinations/**', route => route.fulfill({ json: [{ ...sum, countryCode }] }));
+  let destinations: object[] = [{ ...sum, countryCode: 'DE' }];
+  await page.route('**/api/v1/traffic/applications/destinations/**', route => route.fulfill({ json: destinations }));
   await tableRows(page).first().click();
   const main = page.locator('main');
   await expect(main.getByText('Several destinations')).toBeVisible();
@@ -94,10 +94,18 @@ test('application detail: destinations stored as one sum have a name', async ({ 
   await page.getByRole('tab', { name: /^Destinations/ }).click();
   await expect(main.getByText('Several destinations')).toBeVisible();
 
-  countryCode = null;
+  destinations = [{ ...sum, countryCode: null }];
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await tableRows(page).nth(1).click();
   await page.getByRole('tab', { name: /^Overview/ }).click();
+  await expect(main).toContainText('No country data for these connections.');
+  await expect(main).not.toContainText("GeoIP database isn't loaded");
+
+  // Nor do they next to local addresses
+  destinations = [{ ...sum, countryCode: null }, { ...sum, countryCode: null, ip: 'fd00::5' }];
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await tableRows(page).nth(2).click();
+  await expect(main).toContainText('No network data for these connections.');
   await expect(main).toContainText('No country data for these connections.');
   await expect(main).not.toContainText("GeoIP database isn't loaded");
 });

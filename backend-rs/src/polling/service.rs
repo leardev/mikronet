@@ -56,16 +56,20 @@ const PING_MISSES_FOR_OFFLINE: i32 = 3;
 const MAX_LIVE_CONNECTIONS: usize = 2000;
 const MAX_FLAGGED_BEYOND_CAP: usize = 500;
 const SYNTHETIC_MAC_PREFIX: &str = "02:00:";
-const CONNECTION_PROPLIST: &str = "=.proplist=protocol,src-address,dst-address,src-port,dst-port,reply-src-address,orig-bytes,repl-bytes,orig-fasttrack-bytes,repl-fasttrack-bytes,tcp-state,timeout";
+const CONNECTION_PROPLIST: &str = "=.proplist=protocol,src-address,dst-address,src-port,dst-port,reply-src-address,orig-bytes,repl-bytes,orig-fasttrack-bytes,repl-fasttrack-bytes,tcp-state,timeout,icmp-id";
 /// A router lists its connections one by one and gives up when one closes in between.
 const CONNECTION_READ_ATTEMPTS: usize = 3;
 /// Visitors a poll stores in detail, busiest first. Anyone on the internet can open connections to a published
-/// service, and every poll can bring new ones: at one poll per 5 s this is up to 860,000 rows a day.
+/// service, and every poll can bring new ones: at one poll per 5 s this is up to 860,000 rows a day, and
+/// 350,000 more for the countries of the rest.
 const MAX_INBOUND_ROWS_PER_POLL: usize = 50;
 /// The same for clients' own connections to peers without a name. Those with a name are always stored.
 const MAX_UNNAMED_ROWS_PER_POLL: usize = 500;
 /// The application of the traffic beyond that, one row per client, protocol, country and direction.
 const OTHER_CONNECTIONS: &str = "Other connections";
+/// The largest of those rows, for visitors and for own connections. The rest are added up without their
+/// country: spoofed senders can come from all of them at once.
+const MAX_COUNTRY_ROWS_PER_POLL: usize = 20;
 /// PostgreSQL takes 65,535 bind parameters per statement; a traffic row has 14.
 const TRAFFIC_ROWS_PER_INSERT: usize = 4000;
 const DNS_PROPLIST: &str = "=.proplist=name,type,data,address,cname";

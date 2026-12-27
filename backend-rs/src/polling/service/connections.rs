@@ -4,7 +4,7 @@
 use std::collections::hash_map::Entry;
 
 use super::*;
-use crate::services::geoip::GeoIpResult;
+use crate::services::geoip::{GeoIpResult, UNKNOWN_COUNTRY};
 
 /// Traffic of one poll is stored per application, client, peer name (or address, when it has no name) and direction.
 #[derive(PartialEq, Eq, Hash)]
@@ -39,11 +39,25 @@ struct Agg {
 
 /// Adds up traffic that is not stored in detail, as rows without a peer.
 fn sum_up(rows: Vec<(TrafficKey, Agg)>) -> impl Iterator<Item = (TrafficKey, Agg)> {
-    let mut sums: HashMap<(String, String, Option<String>, bool, bool), (i64, i64)> = HashMap::new();
+    type Sums = HashMap<(String, String, Option<String>, bool, bool), (i64, i64)>;
+    let add = |sums: &mut Sums, key, tx, rx| {
+        let e = sums.entry(key).or_default();
+        e.0 += tx;
+        e.1 += rx;
+    };
+    let mut by_country = Sums::new();
     for (k, d) in rows {
-        let e = sums.entry((k.client_ip, d.protocol, d.country, k.inbound, d.router_own)).or_default();
-        e.0 += d.tx;
-        e.1 += d.rx;
+        add(&mut by_country, (k.client_ip, d.protocol, d.country, k.inbound, d.router_own), d.tx, d.rx);
+    }
+    let mut by_country: Vec<_> = by_country.into_iter().collect();
+    by_country.sort_by_key(|(_, (tx, rx))| std::cmp::Reverse(tx + rx));
+    let mut sums = Sums::new();
+    for (i, (mut key, (tx, rx))) in by_country.into_iter().enumerate() {
+        // Unknown, not none: that would make it local traffic
+        if i >= MAX_COUNTRY_ROWS_PER_POLL && key.2.is_some() {
+            key.2 = Some(UNKNOWN_COUNTRY.into());
+        }
+        add(&mut sums, key, tx, rx);
     }
     sums.into_iter().map(|((client_ip, protocol, country, inbound, router_own), (tx, rx))| {
         let key = TrafficKey { app: OTHER_CONNECTIONS.into(), client_ip, domain: None, unnamed_peer: None, inbound };
@@ -172,11 +186,13 @@ impl PollingService {
                 let dst_port_str = conn.get("dst-port");
                 let src_port_str = conn.get("src-port");
                 let ipv4 = i < ipv4_rows;
+                // Pings between the same two addresses differ only in their id
                 let key = format!(
-                    "{}|{src_raw}:{}:{dst_raw}:{}:{proto}",
+                    "{}|{src_raw}:{}:{dst_raw}:{}:{proto}:{}",
                     if ipv4 { '4' } else { '6' },
                     src_port_str.map(String::as_str).unwrap_or(""),
-                    dst_port_str.map(String::as_str).unwrap_or("")
+                    dst_port_str.map(String::as_str).unwrap_or(""),
+                    conn.get("icmp-id").map(String::as_str).unwrap_or("")
                 );
                 active_keys.insert(key.clone());
                 // Remembered for the skipped connections below too: one that isn't in here opened since the last read
@@ -282,7 +298,7 @@ impl PollingService {
                                     app: app.clone(),
                                     as_name: geo.as_ref().and_then(|g| g.as_name.clone()),
                                     as_domain: geo.as_ref().and_then(|g| g.as_domain.clone()),
-                                    country_code: geo.as_ref().map(|g| g.country_code.clone()).filter(|c| c != "??"),
+                                    country_code: geo.as_ref().map(|g| g.country_code.clone()).filter(|c| c != UNKNOWN_COUNTRY),
                                     country_name: geo.as_ref().and_then(|g| g.country_name.clone()),
                                     tx: total_tx,
                                     rx: total_rx,
@@ -336,7 +352,7 @@ impl PollingService {
                     a.router_own |= is_router_own;
                 }
                 if modules.map() && !is_router_own
-                    && let Some(g) = geo.as_ref().filter(|g| g.country_code != "??")
+                    && let Some(g) = geo.as_ref().filter(|g| g.country_code != UNKNOWN_COUNTRY)
                 {
                     match geo_agg.iter_mut().find(|(cc, _)| *cc == g.country_code) {
                         Some((_, e)) => {
@@ -352,28 +368,9 @@ impl PollingService {
             prev.by_key.retain(|k, _| active_keys.contains(k) || (!ipv6_read && k.starts_with('6')));
             drop(prev);
 
-            // Batched PTR resolution for unnamed peers: those of our clients first, then visitors, busiest first
-            let cutoff = Utc::now() - ptr_retry_after();
-            let mut peer_bytes: HashMap<String, (String, bool, i64)> = HashMap::new();
-            for ((_, peer, _, _), l) in &live {
-                let k = peer.to_lowercase();
-                if self.dns_reverse_map.contains_key(&k) {
-                    continue;
-                }
-                if self.ptr_attempted.get(&k).is_some_and(|f| *f >= cutoff) {
-                    continue;
-                }
-                let e = peer_bytes.entry(k).or_insert((peer.clone(), true, 0));
-                e.1 &= l.inbound;
-                e.2 += l.tx + l.rx;
-            }
-            self.expire_ptr_names(Utc::now());
-            let full = self.ptr_attempted.len() >= MAX_PTR_REMEMBERED;
-            let mut unmapped: Vec<(String, bool, i64)> = peer_bytes.into_values().filter(|(_, visitor, _)| !(full && *visitor)).collect();
-            unmapped.sort_by_key(|(_, visitor, bytes)| (*visitor, std::cmp::Reverse(*bytes)));
-            unmapped.truncate(MAX_PTR_LOOKUPS_PER_BATCH);
-            if !unmapped.is_empty()
-                && let Some(batch) = self.start_ptr_lookups(ctx, unmapped.into_iter().map(|(ip, ..)| ip).collect())
+            let unnamed = self.peers_to_look_up(live.iter().map(|((_, peer, _, _), l)| (peer.as_str(), l.inbound, l.tx + l.rx)));
+            if !unnamed.is_empty()
+                && let Some(batch) = self.start_ptr_lookups(ctx, unnamed)
             {
                 let _ = tokio::time::timeout(PTR_HEAD_START, batch).await;
             }
@@ -588,16 +585,45 @@ impl PollingService {
         }
     }
 
+    /// The next batch of reverse lookups for these peers (address, whether it is a visitor, bytes): peers of our
+    /// clients first, then visitors, busiest first.
+    fn peers_to_look_up<'a>(&self, peers: impl Iterator<Item = (&'a str, bool, i64)>) -> Vec<String> {
+        let cutoff = Utc::now() - ptr_retry_after();
+        let mut unnamed: HashMap<String, (&str, bool, i64)> = HashMap::new();
+        for (peer, visitor, bytes) in peers {
+            let k = peer.to_lowercase();
+            if self.dns_reverse_map.contains_key(&k) || self.ptr_attempted.get(&k).is_some_and(|at| *at >= cutoff) {
+                continue;
+            }
+            let e = unnamed.entry(k).or_insert((peer, true, 0));
+            e.1 &= visitor;
+            e.2 += bytes;
+        }
+        self.expire_ptr_names(Utc::now());
+        let full = self.ptr_attempted.len() >= MAX_PTR_REMEMBERED;
+        let mut unnamed: Vec<(&str, bool, i64)> = unnamed.into_values().filter(|(_, visitor, _)| !(full && *visitor)).collect();
+        unnamed.sort_by_key(|(_, visitor, bytes)| (*visitor, std::cmp::Reverse(*bytes)));
+        unnamed.truncate(MAX_PTR_LOOKUPS_PER_BATCH);
+        unnamed.into_iter().map(|(ip, ..)| ip.to_string()).collect()
+    }
+
     /// Forgets addresses whose reverse lookup is due again. Names the router's DNS cache gave stay.
     fn expire_ptr_names(&self, now: Ts) {
         let (retry, expire) = (now - ptr_retry_after(), now - ptr_name_lifetime());
         // Polls of several devices do this at the same time: no lock on one map while waiting for the other
         let due: Vec<(String, Ts)> = self.ptr_attempted.iter().filter(|e| *e.value() < retry).map(|e| (e.key().clone(), *e.value())).collect();
         for (ip, at) in due {
-            if at < expire || !self.dns_reverse_map.contains_key(&ip) {
-                self.dns_reverse_map.remove_if(&ip, |_, name| name.from_ptr);
-                self.ptr_attempted.remove(&ip);
+            let named = self.dns_reverse_map.contains_key(&ip);
+            if at < expire || !named {
+                self.forget_ptr_lookup(&ip, at, named);
             }
+        }
+    }
+
+    /// Unless another poll has looked it up again since `at`
+    fn forget_ptr_lookup(&self, ip: &str, at: Ts, named: bool) {
+        if self.ptr_attempted.remove_if(ip, |_, last| *last == at).is_some() && named {
+            self.dns_reverse_map.remove_if(ip, |_, name| name.from_ptr);
         }
     }
 
@@ -705,5 +731,46 @@ mod tests {
         };
         assert_eq!(sorted(polling.ptr_attempted.iter().map(|e| e.key().clone()).collect()), ["named", "nameless"]);
         assert_eq!(sorted(polling.dns_reverse_map.iter().map(|e| e.key().clone()).collect()), ["from the DNS cache", "named"]);
+    }
+
+    #[test]
+    fn a_lookup_repeated_meanwhile_is_not_forgotten() {
+        let polling = PollingService::default();
+        let (before, now) = (Utc::now() - Duration::hours(7), Utc::now());
+        polling.ptr_attempted.insert("host".into(), now);
+        polling.dns_reverse_map.insert("host".into(), DnsName { name: "host.example".into(), cname_target: None, from_ptr: true });
+        polling.forget_ptr_lookup("host", before, true);
+        assert!(polling.ptr_attempted.contains_key("host") && polling.dns_reverse_map.contains_key("host"));
+        polling.forget_ptr_lookup("host", now, true);
+        assert!(!polling.ptr_attempted.contains_key("host") && !polling.dns_reverse_map.contains_key("host"));
+    }
+
+    #[test]
+    fn visitors_are_not_looked_up_while_too_many_addresses_are_remembered() {
+        let polling = PollingService::default();
+        let peers = || polling.peers_to_look_up([("2001:db8::5", true, 900), ("192.0.2.1", false, 1), ("192.0.2.2", false, 2)].into_iter());
+        for i in 1..MAX_PTR_REMEMBERED {
+            polling.ptr_attempted.insert(i.to_string(), Utc::now());
+        }
+        assert_eq!(peers(), ["192.0.2.2", "192.0.2.1", "2001:db8::5"]);
+        polling.ptr_attempted.insert("one more".into(), Utc::now());
+        assert_eq!(peers(), ["192.0.2.2", "192.0.2.1"]);
+    }
+
+    #[test]
+    fn only_the_largest_sums_keep_their_country() {
+        let row = |peer: String, country: Option<String>, tx| {
+            let key = TrafficKey::new("NTP".into(), "10.9.0.20".into(), None, &peer, true);
+            (key, Agg { protocol: "UDP".into(), port: 123, src_port: 0, peer_ip: Some(peer), country, dst_asn: None, tx, rx: 1, router_own: false })
+        };
+        // 100 countries with two visitors each, and one without a country (no GeoIP data)
+        let rows = (0..200).map(|i| row(format!("198.18.0.{i}"), Some(format!("{:02}", i % 100)), 10 + i % 100)).chain([row("192.0.2.1".into(), None, 1)]).collect();
+        let mut sums: Vec<_> = sum_up(rows).map(|(k, d)| (k.app, d.country, d.tx, d.rx)).collect();
+        sums.sort_by_key(|(_, _, tx, _)| std::cmp::Reverse(*tx));
+        let sum = |country: Option<&str>, tx, rx| (OTHER_CONNECTIONS.to_string(), country.map(String::from), tx, rx);
+        assert_eq!(sums.len(), 22);
+        assert_eq!(sums[0], sum(Some(UNKNOWN_COUNTRY), (0..80).map(|i| 2 * (10 + i)).sum(), 160));
+        assert_eq!((&sums[1], &sums[20]), (&sum(Some("99"), 218, 2), &sum(Some("80"), 180, 2)));
+        assert_eq!(sums[21], sum(None, 1, 1));
     }
 }

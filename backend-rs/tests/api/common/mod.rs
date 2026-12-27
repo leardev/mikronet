@@ -16,7 +16,7 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use mikrotik_network::config::Config;
-use mikrotik_network::state::AppCtx;
+use mikrotik_network::state::{AppCtx, AppState};
 use serde_json::Value;
 use sqlx::{Connection, PgConnection, PgPool};
 use tokio::sync::OnceCell;
@@ -349,7 +349,16 @@ impl TestApp {
 
     /// An app with a changed configuration and the usual admin and viewer tokens.
     pub async fn with_config_and_tokens(change: impl FnOnce(&mut Config)) -> TestApp {
-        let mut app = Self::with_config(change).await;
+        Self::with_config(change).await.with_tokens().await
+    }
+
+    /// An app with services replaced by the test's own and the usual tokens.
+    pub async fn with_state_and_tokens(replace: impl FnOnce(&mut AppState)) -> TestApp {
+        Self::with_state(|_| {}, replace).await.with_tokens().await
+    }
+
+    async fn with_tokens(self) -> TestApp {
+        let mut app = self;
         app.admin_token = app.token("test-admin", "admin").await;
         app.viewer_token = app.token("test-viewer", "viewer").await;
         app
@@ -357,6 +366,11 @@ impl TestApp {
 
     /// An app with a changed configuration and no tokens (e.g. without the test issuer: bootstrap mode).
     pub async fn with_config(change: impl FnOnce(&mut Config)) -> TestApp {
+        Self::with_state(change, |_| {}).await
+    }
+
+    /// As [`Self::with_config`], with services replaced by the test's own.
+    pub async fn with_state(change: impl FnOnce(&mut Config), replace: impl FnOnce(&mut AppState)) -> TestApp {
         // As server::run does: reqwest and rustls take their crypto from this provider
         let _ = rustls::crypto::ring::default_provider().install_default();
         let test_db = TestDb::new().await;
@@ -365,7 +379,8 @@ impl TestApp {
         let icons = mikrotik_network::services::geoip::IconService::from_json(
             mikrotik_network::services::classifier::EMBEDDED_SIGNATURES,
         );
-        let ctx = mikrotik_network::server::build_state(config, test_db.pool().clone(), icons).await.expect("build state");
+        let mut ctx = mikrotik_network::server::build_state(config, test_db.pool().clone(), icons).await.expect("build state");
+        replace(std::sync::Arc::get_mut(&mut ctx).expect("nothing else uses the state yet"));
         let router = mikrotik_network::server::build_router(ctx.clone());
         TestApp {
             db: test_db.pool().clone(),

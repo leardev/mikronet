@@ -17,6 +17,16 @@ test('a country row expands into its detail and collapses again', async ({ page 
   await expect(us).not.toHaveClass(/rowSelected/);
 });
 
+test('destinations stored as one sum have a name', async ({ page }) => {
+  const sum = { domain: null, ip: null, asn: null, countryCode: null, port: null, protocol: 'udp', txBytes: 10, rxBytes: 90, totalBytes: 100 };
+  await page.route('**/api/v1/traffic/geo/US?*', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), topDestinations: [sum] } });
+  });
+  await tableRows(page).filter({ hasText: 'United States' }).first().click();
+  await expect(page.locator('main').getByText('Several destinations')).toBeVisible();
+});
+
 test('home is the country of the internet connection, or central Europe when unknown', async ({ page }) => {
   const home = page.getByText('Your Network').locator('..');
   // The demo WAN addresses are documentation addresses, which are in no country

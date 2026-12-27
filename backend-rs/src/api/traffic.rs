@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
+use std::sync::LazyLock;
 
 use axum::Router;
 use axum::extract::{Path, State};
@@ -19,6 +20,7 @@ use crate::auth::Viewer;
 use crate::error::{ApiError, ApiResult, ok};
 use crate::models::{Client, Ts};
 use crate::services::classifier;
+use crate::services::geoip::UNKNOWN_COUNTRY;
 use crate::state::AppCtx;
 
 pub fn routes() -> Router<AppCtx> {
@@ -194,6 +196,19 @@ fn top_destination_rows(grouped: &str, per: &str, destination: &str, take: usize
 
 /// The columns that make up one destination in the lists.
 const DESTINATION: &str = r#""DestinationDomain", "DestinationIp", "DestinationAsn", "Port""#;
+
+/// [`DESTINATION`] for lists that show the country. Connections the poller added up have neither name nor address:
+/// those of each country are a destination of their own, as in [`merge_dests_with_country`].
+static DESTINATION_WITH_COUNTRY: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        r#"{DESTINATION}, (CASE WHEN "DestinationDomain" IS NULL AND "DestinationIp" IS NULL THEN NULLIF("DestinationCountry", '{UNKNOWN_COUNTRY}') END)"#
+    )
+});
+
+/// What the client's lists call the applications beyond the largest.
+const OTHER_APPLICATIONS: &str = "Other applications";
+/// A port scan leaves one application per port, so only this many of a client are listed by name.
+const CLIENT_APPLICATIONS_LISTED: usize = 50;
 
 /// Groups rows by (domain, ip, asn, port) in first-seen order.
 fn group_dests<T, K: Eq + Hash + Clone>(rows: &[T], key: impl Fn(&T) -> K) -> Vec<(K, Vec<&T>)> {
@@ -467,7 +482,7 @@ async fn search(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Search
                ("Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry")
            )"#,
         r#""Kind", "Application""#,
-        DESTINATION,
+        &DESTINATION_WITH_COUNTRY,
         5,
     );
     let rows: Vec<SearchRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -543,15 +558,19 @@ struct DestRow {
 }
 
 fn merge_dests_with_country(rows: &[DestRow], take: usize) -> Vec<TrafficDestinationDto> {
-    let groups = group_dests(rows, |d| (d.domain.clone(), d.ip.clone(), d.asn.clone(), d.port));
+    let known_country = |d: &DestRow| d.country.clone().filter(|c| c != UNKNOWN_COUNTRY);
+    let groups = group_dests(rows, |d| {
+        let summed = d.domain.is_none() && d.ip.is_none();
+        (d.domain.clone(), d.ip.clone(), d.asn.clone(), d.port, known_country(d).filter(|_| summed))
+    });
     let v = groups
         .into_iter()
-        .map(|((domain, ip, asn, port), g)| {
+        .map(|((domain, ip, asn, port, _), g)| {
             let tx: i64 = g.iter().map(|x| x.tx).sum();
             let rx: i64 = g.iter().map(|x| x.rx).sum();
             let mut countries: Vec<(String, i64)> = vec![];
-            for x in g.iter().filter(|x| x.country.is_some()) {
-                let c = x.country.clone().unwrap();
+            for x in g.iter() {
+                let Some(c) = known_country(x) else { continue };
                 match countries.iter_mut().find(|(k, _)| *k == c) {
                     Some((_, t)) => *t += x.tx + x.rx,
                     None => countries.push((c, x.tx + x.rx)),
@@ -592,7 +611,7 @@ async fn destinations_by_app(State(ctx): State<AppCtx>, _v: Viewer, Path(app): P
            GROUP BY "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry""#
     );
     let rows: Vec<(Option<String>, Option<String>, Option<String>, Option<i32>, String, Option<String>, i64, i64)> =
-        sqlx::query_as(sqlx::AssertSqlSafe(top_destination_rows(&grouped, "", DESTINATION, LISTED)))
+        sqlx::query_as(sqlx::AssertSqlSafe(top_destination_rows(&grouped, "", &DESTINATION_WITH_COUNTRY, LISTED)))
     .bind(since)
     .bind(bind)
     .bind(q.external_only)
@@ -666,9 +685,14 @@ async fn client_applications(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Pa
     let base = format!(
         r#""Timestamp" >= $1 AND ($4::timestamptz IS NULL OR "Timestamp" < $4) AND {CLIENT_MATCH} AND ($5 = false OR "DestinationCountry" IS NOT NULL)"#
     );
-    let grouped: Vec<(String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        r#"SELECT "Application", COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries" WHERE {base}
-           GROUP BY "Application" ORDER BY COALESCE(SUM("TxBytes"),0) + COALESCE(SUM("RxBytes"),0) DESC"#
+    // The row without a name is the rest
+    let grouped: Vec<(Option<String>, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        r#"SELECT CASE WHEN "Rank" <= {CLIENT_APPLICATIONS_LISTED} THEN "Application" END AS app, SUM(tx)::bigint, SUM(rx)::bigint FROM (
+               SELECT *, ROW_NUMBER() OVER (ORDER BY tx + rx DESC, "Application") AS "Rank" FROM (
+                   SELECT "Application", COALESCE(SUM("TxBytes"),0) AS tx, COALESCE(SUM("RxBytes"),0) AS rx FROM "TrafficEntries" WHERE {base}
+                   GROUP BY "Application"
+               ) a
+           ) r GROUP BY app ORDER BY MIN("Rank")"#
     )))
     .bind(since)
     .bind(&mac)
@@ -680,16 +704,16 @@ async fn client_applications(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Pa
     let total_tx: i64 = grouped.iter().map(|g| g.1).sum();
     let total_rx: i64 = grouped.iter().map(|g| g.2).sum();
     let grand = total_tx + total_rx;
-    let app_names: Vec<String> = grouped.iter().map(|g| g.0.clone()).collect();
+    let app_names: Vec<String> = grouped.iter().filter_map(|g| g.0.clone()).collect();
     // The largest of each application, and the client's largest of all
-    let by_app = top_destination_rows("SELECT * FROM grouped", r#""Application""#, DESTINATION, 5);
+    let by_app = top_destination_rows(r#"SELECT * FROM grouped WHERE "Application" = ANY($6)"#, r#""Application""#, DESTINATION, 5);
     let overall = top_destination_rows("SELECT * FROM grouped", "", r#""DestinationDomain", "DestinationIp""#, 15);
     type ClientDest = (String, Option<String>, Option<String>, Option<String>, Option<i32>, String, i64, i64, bool);
     let dq: Vec<ClientDest> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"WITH grouped AS MATERIALIZED (
               SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol",
                   COALESCE(SUM("TxBytes"),0)::bigint AS tx, COALESCE(SUM("RxBytes"),0)::bigint AS rx FROM "TrafficEntries"
-              WHERE {base} AND "Application" = ANY($6)
+              WHERE {base}
               GROUP BY "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol"
            ), ranked AS (SELECT *, false AS overall FROM ({by_app}) a UNION ALL SELECT *, true FROM ({overall}) o)
            SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", tx, rx, overall FROM ranked"#
@@ -719,13 +743,14 @@ async fn client_applications(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Pa
     let apps: Vec<serde_json::Value> = grouped
         .iter()
         .map(|(app, tx, rx)| {
-            let dests = dest_by_app.get(app).map(|d| {
+            let dests = app.as_ref().and_then(|a| dest_by_app.get(a)).map(|d| {
                 let mut v = merge_dests_with_country(d, 5);
                 for x in v.iter_mut() {
                     x.country_code = None;
                 }
                 v
             });
+            let app = app.as_deref().unwrap_or(OTHER_APPLICATIONS);
             json!({ "application": app, "txBytes": tx, "rxBytes": rx, "totalBytes": tx + rx, "percentage": pct(tx + rx, grand), "topDestinations": dests })
         })
         .collect();
@@ -794,10 +819,16 @@ async fn client_activity(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i
     let first = now_ms / slot_ms * slot_ms - (slots - 1) * slot_ms;
     let since = DateTime::from_timestamp_millis(first).unwrap();
     let rows: Vec<(i64, String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        r#"SELECT (floor(EXTRACT(EPOCH FROM "Timestamp") * 1000)::bigint - $5) / $6 * $6 + $5, "Application",
-                  COALESCE(SUM("TxBytes"),0)::bigint, COALESCE(SUM("RxBytes"),0)::bigint FROM "TrafficEntries"
-           WHERE "Timestamp" >= $1 AND {CLIENT_MATCH} AND ($4 = false OR "DestinationCountry" IS NOT NULL)
-           GROUP BY 1, 2 ORDER BY 1"#
+        r#"WITH by_slot AS MATERIALIZED (
+              SELECT (floor(EXTRACT(EPOCH FROM "Timestamp") * 1000)::bigint - $5) / $6 * $6 + $5 AS slot, "Application",
+                  COALESCE(SUM("TxBytes"),0) AS tx, COALESCE(SUM("RxBytes"),0) AS rx FROM "TrafficEntries"
+              WHERE "Timestamp" >= $1 AND {CLIENT_MATCH} AND ($4 = false OR "DestinationCountry" IS NOT NULL)
+              GROUP BY 1, 2
+           ), top AS (
+              SELECT "Application" FROM by_slot GROUP BY "Application" ORDER BY SUM(tx + rx) DESC, "Application" LIMIT {CLIENT_APPLICATIONS_LISTED}
+           )
+           SELECT slot, COALESCE(top."Application", '{OTHER_APPLICATIONS}') AS app, SUM(tx)::bigint, SUM(rx)::bigint
+           FROM by_slot LEFT JOIN top USING ("Application") GROUP BY slot, app ORDER BY slot"#
     )))
     .bind(since)
     .bind(client.mac_address.to_uppercase())

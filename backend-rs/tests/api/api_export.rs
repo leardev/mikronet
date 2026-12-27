@@ -56,9 +56,14 @@ async fn traffic_csv_respects_the_hours_filter() {
 }
 
 #[tokio::test]
-async fn traffic_json_is_ok() {
+async fn traffic_exports_spell_out_an_unknown_country() {
     let app = TestApp::new().await;
-    assert!(app.get("/api/v1/export/traffic/json?hours=24").await.ok().is_array());
+    let router = device(&app, "R1").await;
+    traffic(&app, Traffic::new(router, "Other connections", 100, 200)).await;
+    app.sql(r#"UPDATE "TrafficEntries" SET "DestinationCountry" = '??'"#).await;
+    let text = app.get("/api/v1/export/traffic/csv?hours=24").await.text();
+    assert!(lines(&text)[1].ends_with(",unknown,100,200"), "{text}");
+    assert_eq!(app.get("/api/v1/export/traffic/json?hours=24").await.ok()[0]["destinationCountry"], "unknown");
 }
 
 #[tokio::test]

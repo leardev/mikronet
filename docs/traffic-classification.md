@@ -17,7 +17,9 @@ address) are labelled by port and protocol only. There, the host name and networ
 the service.
 
 Each poll stores the 50 busiest visitors one by one and adds up the rest per client, protocol and country as
-"Other connections". The same happens to clients' own connections beyond 500 addresses without a name.
+"Other connections". The same happens to clients' own connections beyond 500 addresses without a name. The 20
+largest of these sums keep their country; the others are added up as "country unknown". The Map's country totals
+include all of them, but a country's details leave out what was added up without it.
 
 ## How a label is chosen
 
