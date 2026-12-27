@@ -31,6 +31,13 @@ test('opens the application detail as a sheet on tap', async ({ page }) => {
   await expect(sheet(page)).toBeVisible();
 });
 
+test('the visitors of a service fit the phone', async ({ page }) => {
+  await rowButton(listRows(page, 'Applications').filter({ hasText: 'HTTPS' }).first()).click();
+  await sheet(page).getByRole('tab', { name: /^Visitors/ }).click();
+  await expect(sheet(page).getByText('dsl-24.example.net')).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+});
+
 test('the bandwidth timeline chart has height', async ({ page }) => {
   // The chart's container once collapsed to zero height on phones, leaving an empty card
   const chart = page.locator('.recharts-responsive-container').first();

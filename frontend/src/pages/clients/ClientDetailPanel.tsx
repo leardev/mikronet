@@ -1,11 +1,11 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, keepPreviousData } from '@tanstack/react-query';
-import { api, errorMessage, type ClientDto, type ClientUpdateDto } from '../../api';
+import { api, errorMessage, type ClientDto, type ClientUpdateDto, type TrafficDestinationDto } from '../../api';
 import { Button, SourceBadge, Skeleton, Tabs, LiveNumber, LoadError, Toggle } from '../../components/ui';
 import { PortProtocolBadge } from '../../components/PortProtocolBadge';
 import { DeviceIcon, ALL_ICONS, deviceTypeLabel } from '../../components/DeviceIcon';
 import { ClientIcon } from '../../components/ClientIcon';
-import { destinationLabel, formatBytes, formatBitsPerSec, formatDurationBetween, formatRelative, formatUptime, formatShare, formatWindow } from '../../utils';
+import { destinationLabel, splitByDirection, formatBytes, formatBitsPerSec, formatDurationBetween, formatRelative, formatUptime, formatShare, formatWindow } from '../../utils';
 import { MdiIcon } from '../../components/MdiIcon';
 import { mdiArrowDown, mdiArrowUp, mdiClock, mdiPulse, mdiEarth, mdiHistory } from '@mdi/js';
 import { AppIcon, DestinationIcon, AsnIcon } from '../../components/AppIcons';
@@ -144,6 +144,8 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
     }
     return [...ports.values()].sort((a, b) => b.totalBytes - a.totalBytes).slice(0, 8);
   }, [trafficData]);
+
+  const { destinations, visitors } = useMemo(() => splitByDirection(trafficData?.topDestinations ?? []), [trafficData]);
 
   const activeSessionsCount = useMemo(() => sessions?.filter(s => !s.disconnectedAt).length ?? 0, [sessions]);
 
@@ -462,8 +464,9 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
               </div>
               <div className={styles.trafficServiceGrid}>
                 {trafficData.applications.map((a) => {
+                  // A visitor's name says nothing about the service it uses
                   const primaryCategory = a.topDestinations
-                    ?.map(dest => dest.domain ? getDomainCategory(dest.domain) : null)
+                    ?.map(dest => dest.domain && !dest.isInbound ? getDomainCategory(dest.domain) : null)
                     .find(Boolean) ?? null;
 
                   return (
@@ -515,6 +518,7 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
                                 </div>
                                 <div className={styles.destRowDetail}>
                                   <PortProtocolBadge protocol={d.protocol} port={d.port} />
+                                  {d.isInbound && <span className={styles.visitorBadge}>Visitor</span>}
                                   {d.ip && domain && <span className={styles.destRowIpInline} title={d.ip}>{d.ip}</span>}
                                   <span className={styles.destRowBytes}>
                                     <span className={styles.download}>↓{formatBytes(d.rxBytes)}</span>
@@ -530,7 +534,7 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
                       {(a.topDestinations?.length ?? 0) > 4 && (
                         <div className={styles.trafficServiceFooter}>
                           <span className={styles.trafficServiceHint}>
-                            +{a.topDestinations!.length - 4} more destination{a.topDestinations!.length - 4 === 1 ? '' : 's'}
+                            +{a.topDestinations!.length - 4} more
                           </span>
                         </div>
                       )}
@@ -563,7 +567,7 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
           ) : trafficData && trafficData.topDestinations && trafficData.topDestinations.length > 0 ? (
             <div className={styles.detailSection}>
               <div className={styles.detailSectionTitle}>
-                Top Destinations ({rangeLabel})
+                All Traffic ({rangeLabel})
                 {' — '}
                 <span className={styles.download}><MdiIcon path={mdiArrowDown} size={9} />{formatBytes(trafficData.totalRxBytes)}</span>
                 {' '}
@@ -582,61 +586,18 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
                   </div>
                 </div>
               )}
-              <div className={styles.destCards}>
-                {trafficData.topDestinations.map((d, i) => {
-                  const domain = d.domain;
-                  const category = domain ? getDomainCategory(domain) : null;
-                  const total = d.rxBytes + d.txBytes;
-                  const maxTotal = trafficData.topDestinations[0].rxBytes + trafficData.topDestinations[0].txBytes;
-                  const pct = maxTotal > 0 ? (total / maxTotal) * 100 : 0;
-                  const rxPct = total > 0 ? (d.rxBytes / total) * 100 : 50;
-                  return (
-                    <div key={i} className={styles.destCard}>
-                      <div className={styles.destCardHeader}>
-                        <span className={styles.destCardRank}>#{i + 1}</span>
-                        <DestinationIcon domain={domain} asn={d.asn} size={16} />
-                        <div className={styles.destCardName}>
-                          <div className={styles.destCardTitleRow}>
-                            <span className={styles.destCardDomain} title={destinationLabel(d)}>
-                              {destinationLabel(d)}
-                            </span>
-                          </div>
-                          {d.ip && (
-                            <span className={`${styles.destCardIp} mono`} title={d.ip}>{d.ip}</span>
-                          )}
-                        </div>
-                        <span className={styles.destCardTotal}>{formatBytes(total)}</span>
-                      </div>
-                      <div className={styles.destCardBar}>
-                        <div className={styles.destCardBarTrack}>
-                          <div
-                            className={styles.destCardBarRx}
-                            style={{ width: `${pct * (rxPct / 100)}%` }}
-                          />
-                          <div
-                            className={styles.destCardBarTx}
-                            style={{ width: `${pct * ((100 - rxPct) / 100)}%` }}
-                          />
-                        </div>
-                      </div>
-                      <div className={styles.destCardMetaRow}>
-                        <span className={styles.destMetaChip}>Rank #{i + 1}</span>
-                        {category && (
-                          <span className={styles.destMetaChip} style={{ borderColor: `${category.color}55`, color: category.color }}>
-                            {category.name}
-                          </span>
-                        )}
-                        <PortProtocolBadge protocol={d.protocol} port={d.port} portPrefix="Port " />
-                        {d.asn && <span className={styles.destMetaChip} title={d.asn}><AsnIcon asName={d.asn} size={11} />{d.asn}</span>}
-                      </div>
-                      <div className={styles.destCardStats}>
-                        <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(d.rxBytes)}</span>
-                        <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} />{formatBytes(d.txBytes)}</span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              {destinations.length > 0 && (
+                <>
+                  <div className={`${styles.detailSectionTitle} ${styles.listTitle}`}>Top Destinations</div>
+                  <DestinationCards list={destinations} />
+                </>
+              )}
+              {visitors.length > 0 && (
+                <>
+                  <div className={`${styles.detailSectionTitle} ${styles.listTitle}`}>Top Visitors</div>
+                  <DestinationCards list={visitors} />
+                </>
+              )}
             </div>
           ) : (
             <div className={styles.emptyTab}>
@@ -730,5 +691,65 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
         </>
       )}
     </DetailPanel>
+  );
+}
+
+function DestinationCards({ list }: { list: TrafficDestinationDto[] }) {
+  const maxTotal = list[0].totalBytes;
+  return (
+    <div className={styles.destCards}>
+      {list.map((d, i) => {
+        const domain = d.domain;
+        const category = domain && !d.isInbound ? getDomainCategory(domain) : null;
+        const total = d.rxBytes + d.txBytes;
+        const pct = maxTotal > 0 ? (total / maxTotal) * 100 : 0;
+        const rxPct = total > 0 ? (d.rxBytes / total) * 100 : 50;
+        return (
+          <div key={i} className={styles.destCard}>
+            <div className={styles.destCardHeader}>
+              <span className={styles.destCardRank}>#{i + 1}</span>
+              <DestinationIcon domain={domain} asn={d.asn} size={16} />
+              <div className={styles.destCardName}>
+                <div className={styles.destCardTitleRow}>
+                  <span className={styles.destCardDomain} title={destinationLabel(d)}>
+                    {destinationLabel(d)}
+                  </span>
+                </div>
+                {d.ip && (
+                  <span className={`${styles.destCardIp} mono`} title={d.ip}>{d.ip}</span>
+                )}
+              </div>
+              <span className={styles.destCardTotal}>{formatBytes(total)}</span>
+            </div>
+            <div className={styles.destCardBar}>
+              <div className={styles.destCardBarTrack}>
+                <div
+                  className={styles.destCardBarRx}
+                  style={{ width: `${pct * (rxPct / 100)}%` }}
+                />
+                <div
+                  className={styles.destCardBarTx}
+                  style={{ width: `${pct * ((100 - rxPct) / 100)}%` }}
+                />
+              </div>
+            </div>
+            <div className={styles.destCardMetaRow}>
+              <span className={styles.destMetaChip}>Rank #{i + 1}</span>
+              {category && (
+                <span className={styles.destMetaChip} style={{ borderColor: `${category.color}55`, color: category.color }}>
+                  {category.name}
+                </span>
+              )}
+              <PortProtocolBadge protocol={d.protocol} port={d.port} portPrefix="Port " />
+              {d.asn && <span className={styles.destMetaChip} title={d.asn}><AsnIcon asName={d.asn} size={11} />{d.asn}</span>}
+            </div>
+            <div className={styles.destCardStats}>
+              <span className={styles.download}><MdiIcon path={mdiArrowDown} size={10} />{formatBytes(d.rxBytes)}</span>
+              <span className={styles.upload}><MdiIcon path={mdiArrowUp} size={10} />{formatBytes(d.txBytes)}</span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }

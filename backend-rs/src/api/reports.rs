@@ -250,11 +250,11 @@ struct DaysQ {
     days: Option<f64>,
 }
 
-type TrafficRow = (Ts, String, String, Option<i32>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, i64, i64);
+type TrafficRow = (Ts, String, String, Option<i32>, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, i64, i64, Option<bool>);
 
 async fn traffic_rows(ctx: &AppCtx, since: Ts) -> anyhow::Result<Vec<TrafficRow>> {
     let mut rows: Vec<TrafficRow> = sqlx::query_as(
-        r#"SELECT "Timestamp","Application","Protocol","Port","SourceIp","DestinationIp","DestinationDomain","DestinationAsn","DestinationCountry","TxBytes","RxBytes"
+        r#"SELECT "Timestamp","Application","Protocol","Port","SourceIp","DestinationIp","DestinationDomain","DestinationAsn","DestinationCountry","TxBytes","RxBytes","IsInbound"
            FROM "TrafficEntries" WHERE "Timestamp" >= $1 ORDER BY "Timestamp" DESC LIMIT 100000"#,
     )
     .bind(since)
@@ -267,10 +267,15 @@ async fn traffic_rows(ctx: &AppCtx, since: Ts) -> anyhow::Result<Vec<TrafficRow>
     Ok(rows)
 }
 
+/// Unknown for traffic stored before the direction was.
+fn direction(inbound: Option<bool>) -> Option<&'static str> {
+    inbound.map(|i| if i { "inbound" } else { "outbound" })
+}
+
 async fn traffic_csv(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiResult<Response> {
     let rows = traffic_rows(&ctx, w.since).await?;
-    let mut s = String::from("Timestamp,Application,Protocol,Port,SourceIp,DestinationIp,DestinationDomain,DestinationAsn,DestinationCountry,TxBytes,RxBytes\n");
-    for (t, app, proto, port, src, dst, dom, asn, cc, tx, rx) in rows {
+    let mut s = String::from("Timestamp,Application,Protocol,Port,SourceIp,DestinationIp,DestinationDomain,DestinationAsn,DestinationCountry,TxBytes,RxBytes,Direction\n");
+    for (t, app, proto, port, src, dst, dom, asn, cc, tx, rx, inbound) in rows {
         s.push_str(
             &[
                 iso_o(t),
@@ -284,6 +289,7 @@ async fn traffic_csv(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiRes
                 csv(cc.as_deref()),
                 tx.to_string(),
                 rx.to_string(),
+                direction(inbound).unwrap_or_default().to_string(),
             ]
             .join(","),
         );
@@ -296,10 +302,11 @@ async fn traffic_json(State(ctx): State<AppCtx>, _v: Viewer, w: Window) -> ApiRe
     let rows = traffic_rows(&ctx, w.since).await?;
     ok(rows
         .into_iter()
-        .map(|(t, app, proto, port, src, dst, dom, asn, cc, tx, rx)| {
+        .map(|(t, app, proto, port, src, dst, dom, asn, cc, tx, rx, inbound)| {
             json!({
                 "timestamp": t, "application": app, "protocol": proto, "port": port, "sourceIp": src, "destinationIp": dst,
                 "destinationDomain": dom, "destinationAsn": asn, "destinationCountry": cc, "txBytes": tx, "rxBytes": rx,
+                "direction": direction(inbound),
             })
         })
         .collect::<Vec<_>>())

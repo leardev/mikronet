@@ -26,6 +26,17 @@ test('search filters by name, IP and MAC and can be cleared', async ({ page }) =
   await expect(tableRows(page)).toHaveCount(12);
 });
 
+test('a client that runs a service lists its visitors', async ({ page }) => {
+  await tableRows(page).filter({ hasText: 'NAS Server' }).click();
+  const main = page.locator('main');
+  await page.getByRole('tab', { name: 'Traffic' }).click();
+  await expect(main.locator('[class*="_trafficServiceCard_"]').filter({ hasText: 'HTTPS' }).getByText('Visitor', { exact: true }).first()).toBeVisible();
+  await page.getByRole('tab', { name: 'Details' }).click();
+  await expect(main.getByText('Top Destinations')).toBeVisible();
+  await expect(main.getByText('Top Visitors')).toBeVisible();
+  await expect(main.getByText('dsl-24.example.net').first()).toBeVisible();
+});
+
 test('source filter narrows the list', async ({ page }) => {
   const source = page.locator('main select').first();
   await source.selectOption('UniFi');

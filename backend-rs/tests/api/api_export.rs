@@ -62,8 +62,27 @@ async fn traffic_exports_spell_out_an_unknown_country() {
     traffic(&app, Traffic::new(router, "Other connections", 100, 200)).await;
     app.sql(r#"UPDATE "TrafficEntries" SET "DestinationCountry" = '??'"#).await;
     let text = app.get("/api/v1/export/traffic/csv?hours=24").await.text();
-    assert!(lines(&text)[1].ends_with(",unknown,100,200"), "{text}");
+    assert!(lines(&text)[1].ends_with(",unknown,100,200,"), "{text}");
     assert_eq!(app.get("/api/v1/export/traffic/json?hours=24").await.ok()[0]["destinationCountry"], "unknown");
+}
+
+#[tokio::test]
+async fn traffic_exports_say_who_connected() {
+    let app = TestApp::new().await;
+    let router = device(&app, "R1").await;
+    for (name, inbound) in [("In", "true"), ("Old", "NULL"), ("Out", "false")] {
+        traffic(&app, Traffic::new(router, name, 100, 200)).await;
+        app.sql(&format!(r#"UPDATE "TrafficEntries" SET "IsInbound" = {inbound} WHERE "Application" = '{name}'"#)).await;
+    }
+    let text = app.get("/api/v1/export/traffic/csv?hours=24").await.text();
+    let l = lines(&text);
+    assert!(l[0].ends_with(",Direction"), "{text}");
+    let json = app.get("/api/v1/export/traffic/json?hours=24").await.ok();
+    for (name, csv, direction) in [("In", ",inbound", Some("inbound")), ("Old", ",200,", None), ("Out", ",outbound", Some("outbound"))] {
+        assert!(l.iter().any(|l| l.contains(&format!(",{name},")) && l.ends_with(csv)), "{name}: {text}");
+        let row = json.as_array().unwrap().iter().find(|r| r["application"] == name).unwrap();
+        assert_eq!(row["direction"].as_str(), direction, "{name}");
+    }
 }
 
 #[tokio::test]

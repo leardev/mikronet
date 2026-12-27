@@ -430,6 +430,11 @@ async fn visitors_are_recorded_one_by_one_from_their_first_byte() {
     assert_eq!(inbound("203.0.113.8"), Some((true, true)));
     assert_eq!(inbound("203.0.113.6"), Some((true, false)));
     assert_eq!(inbound("203.0.113.10"), Some((false, false)));
+    let mut stored: Vec<(String, Option<bool>)> =
+        sqlx::query_as(r#"SELECT "DestinationIp","IsInbound" FROM "TrafficEntries""#).fetch_all(&hosting.app.db).await.unwrap();
+    let expected = [("2001:db8:5::7", true), ("203.0.113.10", false), ("203.0.113.5", true), ("203.0.113.6", true), ("203.0.113.8", true)];
+    stored.sort();
+    assert_eq!(stored, expected.map(|(ip, inbound)| (ip.to_string(), Some(inbound))));
 }
 
 #[tokio::test]

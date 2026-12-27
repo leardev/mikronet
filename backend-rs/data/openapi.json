@@ -12870,6 +12870,10 @@
               "null",
               "string"
             ]
+          },
+          "isInbound": {
+            "type": "boolean",
+            "description": "The address connected to one of our own services: a visitor, not a destination. Missing in lists that don't tell them apart."
           }
         }
       },

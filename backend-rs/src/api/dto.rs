@@ -186,4 +186,7 @@ pub struct TrafficDestinationDto {
     pub rx_bytes: i64,
     pub total_bytes: i64,
     pub country_code: Option<String>,
+    /// A visitor of one of our own services instead of a destination. None where the lists don't tell them apart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_inbound: Option<bool>,
 }

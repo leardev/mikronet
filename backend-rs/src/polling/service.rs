@@ -70,7 +70,7 @@ const OTHER_CONNECTIONS: &str = "Other connections";
 /// The largest of those rows, for visitors and for own connections. The rest are added up without their
 /// country: spoofed senders can come from all of them at once.
 const MAX_COUNTRY_ROWS_PER_POLL: usize = 20;
-/// PostgreSQL takes 65,535 bind parameters per statement; a traffic row has 14.
+/// PostgreSQL takes 65,535 bind parameters per statement; a traffic row has 15.
 const TRAFFIC_ROWS_PER_INSERT: usize = 4000;
 const DNS_PROPLIST: &str = "=.proplist=name,type,data,address,cname";
 

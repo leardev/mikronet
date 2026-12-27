@@ -77,7 +77,7 @@ test('the line between checked and unchecked filter options is a thin rule witho
 
 test('destination and port filters, then Clear filters', async ({ page }) => {
   const total = await rowCount(page);
-  await page.getByRole('searchbox', { name: 'Destination IP or host' }).fill('1.1.1.1');
+  await page.getByRole('searchbox', { name: 'Remote IP or host' }).fill('1.1.1.1');
   await expect(page).toHaveURL(/destination=1\.1\.1\.1/);
   await expect.poll(() => rowCount(page)).toBeLessThan(total);
   await moreFilters(page);
@@ -169,7 +169,7 @@ test('the status dot leads the client cell and moves to the destination when cli
 
   const panel = await openDropdown(page, 'Columns');
   await panel.locator('label').filter({ hasText: /^Client$/ }).click();
-  await expect(table.getByRole('columnheader').first()).toHaveText('Destination');
+  await expect(table.getByRole('columnheader').first()).toHaveText('Remote host');
   await expect(firstCell.getByRole('img', { name: dot })).toBeVisible();
 });
 
@@ -245,7 +245,7 @@ test('the table header stays in place while the rows scroll', async ({ page }) =
 
 test('table sorts by every column', async ({ page }) => {
   await expectSortableColumns(page.locator('main table'), [
-    'Client', 'Destination', 'Application', 'Proto', 'Src Port', 'Dst Port', 'ASN', 'Conns', 'Download', 'Upload', 'Total', 'Rate', 'Idle',
+    'Client', 'Remote host', 'Application', 'Proto', 'Src Port', 'Dst Port', 'ASN', 'Conns', 'Download', 'Upload', 'Total', 'Rate', 'Idle',
   ]);
 });
 
@@ -279,6 +279,27 @@ test('the classification popover names the CNAME target and which name decided',
   await why('ntp.example.test').hover();
   await expect(popover).toContainText('ntp.example.test via time.cloudflare.com');
   await expect(popover).toContainText('Classified by time.cloudflare.com');
+});
+
+test('incoming connections are marked and can be filtered', async ({ page }) => {
+  const visitor = tableRows(page).filter({ hasText: 'dsl-24.example.net' });
+  await expect(visitor.getByText('Incoming', { exact: true })).toBeVisible();
+  await moreFilters(page);
+  const direction = page.getByRole('combobox', { name: 'Direction' });
+  await direction.selectOption('Incoming');
+  await expect(page).toHaveURL(/[?&]direction=in/);
+  await expect(tableRows(page)).toHaveCount(1);
+  await expect(visitor).toHaveCount(1);
+  await direction.selectOption('Outgoing');
+  await expect(visitor).toHaveCount(0);
+  await expect.poll(() => rowCount(page)).toBeGreaterThan(1);
+  await direction.selectOption('All');
+  await expect(page).not.toHaveURL(/direction=/);
+  await expect(visitor).toHaveCount(1);
+  // A broken link shows both directions
+  await navigateTo(page, '/connections?direction=__proto__');
+  await expect(visitor).toHaveCount(1);
+  await expect.poll(() => rowCount(page)).toBeGreaterThan(1);
 });
 
 test('an inbound connection is explained without the visitor\'s provider', async ({ page }) => {
@@ -398,7 +419,7 @@ test('focus mode fills the window with the list and stays put when the list gets
   await expect(table.getByRole('columnheader', { name: 'Client', exact: true })).toBeInViewport();
 
   // Fewer rows, then none: the list keeps its place and size
-  const search = page.getByRole('searchbox', { name: 'Destination IP or host' });
+  const search = page.getByRole('searchbox', { name: 'Remote IP or host' });
   await search.fill('1.1.1.1');
   await expect.poll(async () => (await layout()).listScrolls).toBe(false);
   expect(await card.boundingBox()).toEqual(before);
