@@ -1,6 +1,6 @@
 //! Polls RouterOS routers and CRS switches over persistent API connections.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1038,9 +1038,6 @@ pub fn parse_routeros_uptime(s: &str) -> i64 {
     }
     total
 }
-
-#[allow(dead_code)]
-fn _unused(_: BTreeSet<i32>) {}
 
 #[cfg(test)]
 mod tests {

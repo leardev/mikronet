@@ -34,7 +34,9 @@ export default defineConfig({
   },
   build: {
     chunkSizeWarningLimit: 3000,
-    rollupOptions: {
+    rolldownOptions: {
+      // Directives such as "use no memo" in dependencies mean nothing here: no React compiler, no server components
+      checks: { moduleLevelDirective: false },
       input: {
         main: resolve(import.meta.dirname, 'index.html'),
         silentRenew: resolve(import.meta.dirname, 'silent-renew.html'),

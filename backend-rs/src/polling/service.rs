@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration as StdDuration, Instant};
 
 use arc_swap::ArcSwap;
-use chrono::{DateTime, Duration, Timelike, Utc};
+use chrono::{Duration, Timelike, Utc};
 use dashmap::DashMap;
 use futures::FutureExt;
 use regex::Regex;
@@ -1305,9 +1305,6 @@ async fn trust_on_first_use(ctx: &AppCtx, device: &mut Device, der: &[u8], versi
     }
     Ok(())
 }
-
-#[allow(dead_code)]
-fn _assert_dt(_: DateTime<Utc>) {}
 
 #[cfg(test)]
 mod tests {
