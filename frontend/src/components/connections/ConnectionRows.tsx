@@ -332,7 +332,8 @@ function ClassifyDebugButton({ conn }: { conn: ActiveConnectionDto }) {
 }
 
 function ClassifyPopoverBody({ conn, open }: { conn: ActiveConnectionDto; open: boolean }) {
-  const classifyParams = useMemo(() => ({
+  // An inbound flow is labelled by port and protocol alone: the rest describes the visitor
+  const classifyParams = useMemo(() => (conn.isInbound ? { protocol: conn.protocol, port: conn.port } : {
     protocol: conn.protocol,
     port: conn.port,
     srcPort: conn.sourcePort,
@@ -341,7 +342,7 @@ function ClassifyPopoverBody({ conn, open }: { conn: ActiveConnectionDto; open: 
     cnameTarget: conn.cnameTarget,
     asName: conn.asName,
     asDomain: conn.asDomain,
-  }), [conn.protocol, conn.port, conn.sourcePort, conn.peerIp, conn.domain, conn.cnameTarget, conn.asName, conn.asDomain]);
+  }), [conn.isInbound, conn.protocol, conn.port, conn.sourcePort, conn.peerIp, conn.domain, conn.cnameTarget, conn.asName, conn.asDomain]);
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ['classify', classifyParams],
@@ -352,10 +353,10 @@ function ClassifyPopoverBody({ conn, open }: { conn: ActiveConnectionDto; open: 
 
   if (isLoading) return <div className={styles.classifyLoading}>Classifying…</div>;
   if (isError || !data) return <div className={styles.classifyLoading}>Failed to classify connection</div>;
-  return <ClassifyPopoverContent result={data} />;
+  return <ClassifyPopoverContent result={data} inbound={conn.isInbound} />;
 }
 
-function ClassifyPopoverContent({ result }: { result: ClassificationExplainDto }) {
+function ClassifyPopoverContent({ result, inbound }: { result: ClassificationExplainDto; inbound: boolean }) {
   const sorted = useMemo(
     () => [...result.candidates].sort((a, b) => b.score - a.score),
     [result.candidates],
@@ -376,6 +377,7 @@ function ClassifyPopoverContent({ result }: { result: ClassificationExplainDto }
         {result.hostname && result.cnameTarget ? ` via ${result.cnameTarget}` : ''}
         {result.asName ? ` · ${result.asName}` : ''}
       </div>
+      {inbound && <div className={styles.classifyMeta}>Incoming connection: labelled by port and protocol only</div>}
       {result.matchedName && result.matchedName !== result.hostname && (
         <div className={styles.classifyMeta}>Classified by {result.matchedName}</div>
       )}

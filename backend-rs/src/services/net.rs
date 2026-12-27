@@ -166,7 +166,8 @@ where
 
 /// Bounded concurrency for outbound resolutions.
 pub static ICON_FETCH_GATE: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(8));
-pub static PTR_LOOKUP_GATE: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(4));
+pub static PTR_LOOKUP_GATE: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(PTR_LOOKUP_CONCURRENCY));
+pub const PTR_LOOKUP_CONCURRENCY: usize = 16;
 
 /// The host name of the first PTR record in a reverse lookup.
 pub fn first_ptr(lookup: &hickory_resolver::lookup::Lookup) -> Option<&hickory_proto::rr::Name> {

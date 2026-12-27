@@ -52,6 +52,13 @@ an hour. The IDS matches domain rules and threat intel against both names.
 from the CNAME target can therefore classify differently when you replay it with `hostname` alone:
 look up the target (`dig <domain>`) and pass it as `cnameTarget`.
 
+## Inbound connections
+
+A connection from outside to a client (port forward, public address) or to the router itself uses one of
+our own services. The poller classifies it by protocol and port alone: the peer's network and host name
+belong to the visitor, so they must not turn a website visit into "Deutsche Telekom". To replay one with
+`/traffic/classify`, pass only `protocol` and `port`.
+
 ## Before changing anything: ask the API why
 
 ```bash

@@ -5,7 +5,7 @@ import { Button, SourceBadge, Skeleton, Tabs, LiveNumber, LoadError, Toggle } fr
 import { PortProtocolBadge } from '../../components/PortProtocolBadge';
 import { DeviceIcon, ALL_ICONS, deviceTypeLabel } from '../../components/DeviceIcon';
 import { ClientIcon } from '../../components/ClientIcon';
-import { formatBytes, formatBitsPerSec, formatDurationBetween, formatRelative, formatUptime, formatShare, formatWindow } from '../../utils';
+import { destinationLabel, formatBytes, formatBitsPerSec, formatDurationBetween, formatRelative, formatUptime, formatShare, formatWindow } from '../../utils';
 import { MdiIcon } from '../../components/MdiIcon';
 import { mdiArrowDown, mdiArrowUp, mdiClock, mdiPulse, mdiEarth, mdiHistory } from '@mdi/js';
 import { AppIcon, DestinationIcon, AsnIcon } from '../../components/AppIcons';
@@ -510,7 +510,7 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
                               <div key={i} className={styles.destRowCompact}>
                                 <div className={styles.destRowInfo}>
                                   <DestinationIcon domain={domain} asn={d.asn} size={14} />
-                                  <span className={styles.destRowDomain} title={domain || d.ip || 'Unknown'}>{domain || d.ip || 'Unknown'}</span>
+                                  <span className={styles.destRowDomain} title={destinationLabel(d)}>{destinationLabel(d)}</span>
                                   <span className={styles.destRowTotal}>{formatBytes(d.rxBytes + d.txBytes)}</span>
                                 </div>
                                 <div className={styles.destRowDetail}>
@@ -597,8 +597,8 @@ export function ClientDetailPanel({ client, onClose, onSaved, hours, externalOnl
                         <DestinationIcon domain={domain} asn={d.asn} size={16} />
                         <div className={styles.destCardName}>
                           <div className={styles.destCardTitleRow}>
-                            <span className={styles.destCardDomain} title={domain || d.ip || 'Unknown'}>
-                              {domain || d.ip || 'Unknown'}
+                            <span className={styles.destCardDomain} title={destinationLabel(d)}>
+                              {destinationLabel(d)}
                             </span>
                           </div>
                           {d.ip && (

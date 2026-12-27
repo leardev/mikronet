@@ -9,6 +9,11 @@ export function themeColor(variable: string, fallback: string): string {
   return value || fallback;
 }
 
+/** The name of a traffic destination. One without a name and an address stands for the small ones the poller summed up. */
+export function destinationLabel(d: { domain: string | null; ip: string | null }): string {
+  return d.domain || d.ip || 'Several destinations';
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 0.5) return '0 B';
   const k = 1024;
