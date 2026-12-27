@@ -180,8 +180,9 @@ export async function navigateMobile(page: Page, linkName: string): Promise<void
     await waitForLoading(page);
     return;
   }
-  // The bar renders after sign-in; counting its links any earlier finds none
-  await expect(bottomNav(page)).toBeVisible();
+  // The bar starts without the sections that can be turned off, or without any before sign-in. Clients is one
+  // that belongs in it, so once it shows, every section is in its place.
+  await expect(bottomNav(page).getByRole('link', { name: 'Clients', exact: true })).toBeVisible({ timeout: 15_000 });
   const tab = bottomNav(page).getByRole('link', { name: BOTTOM_TAB_LABELS[linkName] ?? linkName, exact: true });
   if ((await tab.count()) > 0) {
     await tab.click();

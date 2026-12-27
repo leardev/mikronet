@@ -16,6 +16,8 @@ test.afterEach(() => expect(escaped, 'requests sent to a backend').toEqual([]));
 
 async function open(page: Page, path: string) {
   await page.goto(path);
+  // An empty page counts as loaded, but only the running demo answers requests
+  await expect(page.getByText("Demo · sample data, changes aren't saved")).toBeVisible();
   await waitForLoading(page);
 }
 
@@ -26,7 +28,6 @@ for (const [name, path] of PAGES) {
     const crashes: string[] = [];
     page.on('pageerror', e => crashes.push(e.message));
     await open(page, path);
-    await expect(page.getByText("Demo · sample data, changes aren't saved")).toBeVisible();
     await expect(page.locator('main')).not.toBeEmpty();
     await expect(loadErrors(page)).toHaveCount(0);
     expect(crashes).toEqual([]);

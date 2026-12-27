@@ -100,7 +100,14 @@ test('traffic pages are tabs that fit the screen', async ({ page }) => {
   await expect(sheet(page).getByRole('link', { name: 'Traffic', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
-test('search opens full screen from the top bar', async ({ page }) => {
+test('search opens full screen from the top bar', async ({ page, request, authHeaders }) => {
+  // The backend first records its problems 15 s after it started, longer than the search below waits for them
+  const headers = await authHeaders('admin');
+  await expect.poll(async () => {
+    const response = await request.get('/api/v1/incidents?status=all&hours=24', { headers });
+    expect(response.ok()).toBe(true);
+    return response.text();
+  }, { timeout: 30_000 }).toContain('BGP');
   await page.getByRole('button', { name: 'Open search' }).click();
   const palette = sheet(page, 'Search');
   await expect(palette.getByRole('combobox')).toBeFocused();
