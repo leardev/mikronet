@@ -462,6 +462,10 @@
   min-width: 0;
 }
 
+.peerList + .peerList {
+  margin-top: 16px;
+}
+
 .detailColTitle {
   font-size: 12px;
   font-weight: 600;

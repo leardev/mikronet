@@ -70,3 +70,10 @@ test('shows the time range selector', async ({ page }) => {
   if ((await selector.count()) === 0) return; // Not present on this page variant
   await expect(selector.first()).toBeVisible();
 });
+
+test('the visitors from a country fit the phone', async ({ page }) => {
+  await rowButton(countries(page).filter({ hasText: 'France' }).first()).click();
+  await expect(page.getByText('Top Visitors')).toBeVisible();
+  await expect(page.getByText('198.51.100.77')).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+});

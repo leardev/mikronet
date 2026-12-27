@@ -21,7 +21,7 @@ function connectionStatus(conn: ActiveConnectionDto): { className: string; label
     : { className: styles.statusIdle, label: `Open · no traffic for ${formatDuration(conn.idleSeconds)}` };
 }
 
-/** Mobile list item: destination, then client · application · protocol and port; rate and volume on the right. */
+/** Mobile list item: remote host, then client · application · protocol and port; rate and volume on the right. */
 export function ConnectionListRow({ conn, isNew, flag, sortKey }: { conn: ActiveConnectionDto; isNew: boolean; flag: RowFlag | undefined; sortKey: SortKey }) {
   const status = connectionStatus(conn);
   const byVolume = sortKey === 'totalBytes' || sortKey === 'rxBytes' || sortKey === 'txBytes';
@@ -39,6 +39,7 @@ export function ConnectionListRow({ conn, isNew, flag, sortKey }: { conn: Active
         <span className={styles.cellText}>{conn.domain ?? conn.peerIp}</span>
       </span>}
       titleSuffix={<>
+        {conn.isInbound && <IncomingBadge />}
         {isNew && <span className={styles.newBadge}>New</span>}
         {flag && <FlagButton flag={flag} />}
       </>}
@@ -51,6 +52,10 @@ export function ConnectionListRow({ conn, isNew, flag, sortKey }: { conn: Active
       subValue={byVolume ? formatBitsPerSec(conn.txRate + conn.rxRate) : formatBytes(conn.rxBytes + conn.txBytes)}
     />
   );
+}
+
+function IncomingBadge() {
+  return <span className={styles.incomingBadge} title="The remote host opened this connection">Incoming</span>;
 }
 
 const FLAG_ICONS: Record<DetectionSeverity, { path: string; className: string }> = {
@@ -149,6 +154,7 @@ export function ConnectionRow({ conn, columns, isClientFiltered, isNew, flag, on
                 ) : null}
                 <span className={styles.cellText}>{conn.domain ?? conn.peerIp}</span>
                 {conn.domain && <span className={styles.subtle}>{conn.peerIp}</span>}
+                {conn.isInbound && <IncomingBadge />}
                 {isNew && <span className={styles.newBadge} title="Appeared in the last minute">New</span>}
                 {flag && <FlagButton flag={flag} />}
               </div>

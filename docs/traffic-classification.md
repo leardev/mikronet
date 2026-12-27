@@ -16,6 +16,10 @@ Connections from outside to one of your own services (on the router, through a p
 address) are labelled by port and protocol only. There, the host name and network belong to the visitor, not
 the service.
 
+The Connections page marks these connections "Incoming" and can filter by direction. The Traffic and Map pages and
+a client's details list the hosts that opened them as visitors, apart from the destinations your own clients
+connected to. Traffic stored before the direction was recorded counts as destinations.
+
 Each poll stores the 50 busiest visitors one by one and adds up the rest per client, protocol and country as
 "Other connections". The same happens to clients' own connections beyond 500 addresses without a name. The 20
 largest of these sums keep their country; the others are added up as "country unknown". The Map's country totals

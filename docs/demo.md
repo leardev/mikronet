@@ -33,7 +33,7 @@ Upload `frontend/dist/` to any static host. Two settings matter there:
 - Unknown paths such as `/devices` have to return `index.html` ("single-page app" or "rewrite" setting).
 
 The host should also send the headers in `frontend/security-headers.conf`, which the Docker image does,
-and compress JSON: the recording is 2.7 MB, or 0.35 MB compressed.
+and compress JSON: the recording is 2.9 MB, or 0.37 MB compressed.
 
 As in a normal installation, visitors' browsers load the map data from unpkg.com and the flags from
 flagcdn.com. The icons of apps, sites and vendors are part of the recording.

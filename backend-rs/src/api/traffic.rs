@@ -176,19 +176,18 @@ struct TrafficByApplicationDto {
 }
 
 fn dest(domain: Option<String>, ip: Option<String>, asn: Option<String>, port: Option<i32>, protocol: String, tx: i64, rx: i64) -> TrafficDestinationDto {
-    TrafficDestinationDto { domain, ip, asn, port, protocol: Some(protocol), tx_bytes: tx, rx_bytes: rx, total_bytes: tx + rx, country_code: None }
+    TrafficDestinationDto { domain, ip, asn, port, protocol: Some(protocol), tx_bytes: tx, rx_bytes: rx, total_bytes: tx + rx, country_code: None, is_inbound: None }
 }
 
 /// SQL for the rows of `grouped` (totals `tx` and `rx` per destination, and maybe more columns) that belong to
-/// the `take` largest destinations of each `per` group. Visitors of a published service are destinations too,
-/// so there can be millions: too many to load and rank here.
+/// the `take` largest destinations of each `per` group, and as many visitors (`"Inbound"`). A published service can
+/// have millions of those: too many to load and rank here.
 fn top_destination_rows(grouped: &str, per: &str, destination: &str, take: usize) -> String {
-    let partition = if per.is_empty() { String::new() } else { format!("PARTITION BY {per}") };
-    let within = if per.is_empty() { destination.to_string() } else { format!("{per}, {destination}") };
+    let per = if per.is_empty() { r#""Inbound""#.to_string() } else { format!(r#"{per}, "Inbound""#) };
     format!(
         r#"SELECT * FROM (
-             SELECT *, DENSE_RANK() OVER ({partition} ORDER BY "DestinationTotal" DESC, {destination}) AS "Rank" FROM (
-               SELECT *, SUM(tx + rx) OVER (PARTITION BY {within}) AS "DestinationTotal" FROM ({grouped}) g
+             SELECT *, DENSE_RANK() OVER (PARTITION BY {per} ORDER BY "DestinationTotal" DESC, {destination}) AS "Rank" FROM (
+               SELECT *, SUM(tx + rx) OVER (PARTITION BY {per}, {destination}) AS "DestinationTotal" FROM ({grouped}) g
              ) t
            ) r WHERE "Rank" <= {take}"#
     )
@@ -210,7 +209,7 @@ const OTHER_APPLICATIONS: &str = "Other applications";
 /// A port scan leaves one application per port, so only this many of a client are listed by name.
 const CLIENT_APPLICATIONS_LISTED: usize = 50;
 
-/// Groups rows by (domain, ip, asn, port) in first-seen order.
+/// Groups rows by `key` in first-seen order.
 fn group_dests<T, K: Eq + Hash + Clone>(rows: &[T], key: impl Fn(&T) -> K) -> Vec<(K, Vec<&T>)> {
     let mut out: Vec<(K, Vec<&T>)> = vec![];
     let mut idx: HashMap<K, usize> = HashMap::new();
@@ -227,6 +226,18 @@ fn group_dests<T, K: Eq + Hash + Clone>(rows: &[T], key: impl Fn(&T) -> K) -> Ve
 fn sort_take(mut v: Vec<TrafficDestinationDto>, n: usize) -> Vec<TrafficDestinationDto> {
     v.sort_by_key(|a| std::cmp::Reverse(a.total_bytes));
     v.truncate(n);
+    v
+}
+
+/// The `n` largest destinations and the `n` largest visitors.
+fn sort_take_each(mut v: Vec<TrafficDestinationDto>, n: usize) -> Vec<TrafficDestinationDto> {
+    v.sort_by_key(|a| std::cmp::Reverse(a.total_bytes));
+    let mut taken = [0; 2];
+    v.retain(|d| {
+        let taken = &mut taken[usize::from(d.is_inbound == Some(true))];
+        *taken += 1;
+        *taken <= n
+    });
     v
 }
 
@@ -451,6 +462,7 @@ struct SearchRow {
     port: Option<i32>,
     protocol: Option<String>,
     destination_country: Option<String>,
+    inbound: Option<bool>,
     #[sqlx(rename = "tx")]
     tx: i64,
     #[sqlx(rename = "rx")]
@@ -473,13 +485,13 @@ async fn search(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Search
     // Application and client totals have no destination: each counts as the one of its kind, so all are kept
     let top_rows = top_destination_rows(
         r#"SELECT GROUPING("SourceIp", "Protocol") AS "Kind", "Application", "SourceIp",
-                  "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry",
+                  "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry", "Inbound",
                   SUM("TxBytes")::bigint AS tx, SUM("RxBytes")::bigint AS rx
            FROM hits WHERE "Application" IN (SELECT "Application" FROM top)
            GROUP BY GROUPING SETS (
                ("Application"),
                ("Application", "SourceIp"),
-               ("Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry")
+               ("Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry", "Inbound")
            )"#,
         r#""Kind", "Application""#,
         &DESTINATION_WITH_COUNTRY,
@@ -488,9 +500,9 @@ async fn search(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Search
     let rows: Vec<SearchRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"WITH hits AS MATERIALIZED (
                 SELECT "Application", "SourceIp", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry",
-                       SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
+                       "IsInbound" IS TRUE AS "Inbound", SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
                 FROM "TrafficEntries" WHERE {SEARCH_FILTER}
-                GROUP BY "Application", "SourceIp", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry"
+                GROUP BY "Application", "SourceIp", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry", "Inbound"
             ),
             top AS (SELECT "Application" FROM hits GROUP BY "Application" ORDER BY SUM("TxBytes" + "RxBytes") DESC, "Application" LIMIT 20)
             {top_rows}"#
@@ -517,6 +529,7 @@ async fn search(State(ctx): State<AppCtx>, _v: Viewer, w: Window, Q(q): Q<Search
                 port: r.port,
                 protocol: r.protocol,
                 country: r.destination_country,
+                inbound: r.inbound == Some(true),
                 tx: r.tx,
                 rx: r.rx,
             }),
@@ -553,6 +566,7 @@ struct DestRow {
     port: Option<i32>,
     protocol: Option<String>,
     country: Option<String>,
+    inbound: bool,
     tx: i64,
     rx: i64,
 }
@@ -561,11 +575,11 @@ fn merge_dests_with_country(rows: &[DestRow], take: usize) -> Vec<TrafficDestina
     let known_country = |d: &DestRow| d.country.clone().filter(|c| c != UNKNOWN_COUNTRY);
     let groups = group_dests(rows, |d| {
         let summed = d.domain.is_none() && d.ip.is_none();
-        (d.domain.clone(), d.ip.clone(), d.asn.clone(), d.port, known_country(d).filter(|_| summed))
+        (d.domain.clone(), d.ip.clone(), d.asn.clone(), d.port, d.inbound, known_country(d).filter(|_| summed))
     });
     let v = groups
         .into_iter()
-        .map(|((domain, ip, asn, port, _), g)| {
+        .map(|((domain, ip, asn, port, inbound, _), g)| {
             let tx: i64 = g.iter().map(|x| x.tx).sum();
             let rx: i64 = g.iter().map(|x| x.rx).sum();
             let mut countries: Vec<(String, i64)> = vec![];
@@ -579,10 +593,11 @@ fn merge_dests_with_country(rows: &[DestRow], take: usize) -> Vec<TrafficDestina
             countries.sort_by_key(|a| std::cmp::Reverse(a.1));
             let mut d = dest(domain, ip, asn, port, merge_protocol_strings(g.iter().map(|x| x.protocol.as_deref())), tx, rx);
             d.country_code = countries.first().map(|c| c.0.clone());
+            d.is_inbound = Some(inbound);
             d
         })
         .collect();
-    sort_take(v, take)
+    sort_take_each(v, take)
 }
 
 fn merged_app_filter(app: &str) -> (&'static str, String) {
@@ -605,12 +620,12 @@ async fn destinations_by_app(State(ctx): State<AppCtx>, _v: Viewer, Path(app): P
     const LISTED: usize = 50;
     let (filter, bind) = merged_app_filter(&app);
     let grouped = format!(
-        r#"SELECT "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry",
+        r#"SELECT "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry", "IsInbound" IS TRUE AS "Inbound",
               COALESCE(SUM("TxBytes"),0)::bigint AS tx, COALESCE(SUM("RxBytes"),0)::bigint AS rx FROM "TrafficEntries"
            WHERE "Timestamp" >= $1 AND NOT "IsRouterOriginated" AND {filter} AND ($3 = false OR "DestinationCountry" IS NOT NULL)
-           GROUP BY "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry""#
+           GROUP BY "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "DestinationCountry", "Inbound""#
     );
-    let rows: Vec<(Option<String>, Option<String>, Option<String>, Option<i32>, String, Option<String>, i64, i64)> =
+    let rows: Vec<(Option<String>, Option<String>, Option<String>, Option<i32>, String, Option<String>, bool, i64, i64)> =
         sqlx::query_as(sqlx::AssertSqlSafe(top_destination_rows(&grouped, "", &DESTINATION_WITH_COUNTRY, LISTED)))
     .bind(since)
     .bind(bind)
@@ -619,7 +634,7 @@ async fn destinations_by_app(State(ctx): State<AppCtx>, _v: Viewer, Path(app): P
     .await?;
     let rows: Vec<DestRow> = rows
         .into_iter()
-        .map(|(domain, ip, asn, port, protocol, country, tx, rx)| DestRow { domain, ip, asn, port, protocol: Some(protocol), country, tx, rx })
+        .map(|(domain, ip, asn, port, protocol, country, inbound, tx, rx)| DestRow { domain, ip, asn, port, protocol: Some(protocol), country, inbound, tx, rx })
         .collect();
     ok(merge_dests_with_country(&rows, LISTED))
 }
@@ -708,15 +723,15 @@ async fn client_applications(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Pa
     // The largest of each application, and the client's largest of all
     let by_app = top_destination_rows(r#"SELECT * FROM grouped WHERE "Application" = ANY($6)"#, r#""Application""#, DESTINATION, 5);
     let overall = top_destination_rows("SELECT * FROM grouped", "", r#""DestinationDomain", "DestinationIp""#, 15);
-    type ClientDest = (String, Option<String>, Option<String>, Option<String>, Option<i32>, String, i64, i64, bool);
+    type ClientDest = (String, Option<String>, Option<String>, Option<String>, Option<i32>, String, i64, i64, bool, bool);
     let dq: Vec<ClientDest> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"WITH grouped AS MATERIALIZED (
-              SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol",
+              SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "IsInbound" IS TRUE AS "Inbound",
                   COALESCE(SUM("TxBytes"),0)::bigint AS tx, COALESCE(SUM("RxBytes"),0)::bigint AS rx FROM "TrafficEntries"
               WHERE {base}
-              GROUP BY "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol"
+              GROUP BY "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", "Inbound"
            ), ranked AS (SELECT *, false AS overall FROM ({by_app}) a UNION ALL SELECT *, true FROM ({overall}) o)
-           SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", tx, rx, overall FROM ranked"#
+           SELECT "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "Port", "Protocol", tx, rx, "Inbound", overall FROM ranked"#
     )))
     .bind(since)
     .bind(&mac)
@@ -727,8 +742,8 @@ async fn client_applications(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Pa
     .fetch_all(&ctx.db)
     .await?;
     let mut dest_by_app: HashMap<String, Vec<DestRow>> = HashMap::new();
-    let (overall, by_app): (Vec<ClientDest>, Vec<ClientDest>) = dq.into_iter().partition(|d| d.8);
-    for (app, domain, ip, asn, port, protocol, tx, rx, _) in &by_app {
+    let (overall, by_app): (Vec<ClientDest>, Vec<ClientDest>) = dq.into_iter().partition(|d| d.9);
+    for (app, domain, ip, asn, port, protocol, tx, rx, inbound, _) in &by_app {
         dest_by_app.entry(app.clone()).or_default().push(DestRow {
             domain: domain.clone(),
             ip: ip.clone(),
@@ -736,6 +751,7 @@ async fn client_applications(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Pa
             port: *port,
             protocol: Some(protocol.clone()),
             country: None,
+            inbound: *inbound,
             tx: *tx,
             rx: *rx,
         });
@@ -754,16 +770,18 @@ async fn client_applications(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Pa
             json!({ "application": app, "txBytes": tx, "rxBytes": rx, "totalBytes": tx + rx, "percentage": pct(tx + rx, grand), "topDestinations": dests })
         })
         .collect();
-    let groups = group_dests(&overall, |d| (d.1.clone(), d.2.clone()));
+    let groups = group_dests(&overall, |d| (d.1.clone(), d.2.clone(), d.8));
     let top: Vec<TrafficDestinationDto> = groups
         .into_iter()
-        .map(|((domain, ip), g)| {
+        .map(|((domain, ip, inbound), g)| {
             let tx: i64 = g.iter().map(|x| x.6).sum();
             let rx: i64 = g.iter().map(|x| x.7).sum();
-            dest(domain, ip, g.first().and_then(|x| x.3.clone()), None, merge_protocol_strings(g.iter().map(|x| Some(x.5.as_str()))), tx, rx)
+            let mut d = dest(domain, ip, g.first().and_then(|x| x.3.clone()), None, merge_protocol_strings(g.iter().map(|x| Some(x.5.as_str()))), tx, rx);
+            d.is_inbound = Some(inbound);
+            d
         })
         .collect();
-    ok(json!({ "totalTxBytes": total_tx, "totalRxBytes": total_rx, "applications": apps, "topDestinations": sort_take(top, 15) }))
+    ok(json!({ "totalTxBytes": total_tx, "totalRxBytes": total_rx, "applications": apps, "topDestinations": sort_take_each(top, 15) }))
 }
 
 async fn client_timeseries(State(ctx): State<AppCtx>, _v: Viewer, Path(id): Path<i64>, w: Window<1>) -> ApiResult<Response> {
@@ -877,6 +895,7 @@ struct GeoRow {
     tx_bytes: Option<i64>,
     rx_bytes: Option<i64>,
     cnt: Option<i64>,
+    inbound: Option<bool>,
 }
 
 async fn geo_country(State(ctx): State<AppCtx>, _v: Viewer, Path(cc): Path<String>, w: Window) -> ApiResult<Response> {
@@ -896,7 +915,7 @@ async fn geo_country(State(ctx): State<AppCtx>, _v: Viewer, Path(cc): Path<Strin
     sqlx::query("SET LOCAL work_mem = '128MB'").execute(&mut *tx).await?;
     let rows = sqlx::query_as::<_, GeoRow>(
         r#"WITH filtered AS MATERIALIZED (
-                SELECT "Application", "Protocol", "Port", "DestinationDomain", "DestinationIp", "DestinationAsn", "TxBytes", "RxBytes"
+                SELECT "Application", "Protocol", "Port", "DestinationDomain", "DestinationIp", "DestinationAsn", "TxBytes", "RxBytes", "IsInbound" IS TRUE AS "Inbound"
                 FROM "TrafficEntries"
                 WHERE "Timestamp" >= $1 AND "IsRouterOriginated" = false AND "DestinationCountry" = $2
             ),
@@ -910,23 +929,23 @@ async fn geo_country(State(ctx): State<AppCtx>, _v: Viewer, Path(cc): Path<Strin
                 GROUP BY "Protocol", "Port" ORDER BY SUM("TxBytes" + "RxBytes") DESC LIMIT 10
             ),
             dest_pairs AS (
-                SELECT "DestinationDomain", "DestinationIp", "DestinationAsn", "Protocol", SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
-                FROM filtered GROUP BY "DestinationDomain", "DestinationIp", "DestinationAsn", "Protocol"
+                SELECT "DestinationDomain", "DestinationIp", "DestinationAsn", "Inbound", "Protocol", SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
+                FROM filtered GROUP BY "DestinationDomain", "DestinationIp", "DestinationAsn", "Inbound", "Protocol"
             ),
             dest_totals AS (
-                SELECT "DestinationDomain", "DestinationIp", "DestinationAsn",
+                SELECT "DestinationDomain", "DestinationIp", "DestinationAsn", "Inbound",
+                       ROW_NUMBER() OVER (PARTITION BY "Inbound" ORDER BY SUM("TxBytes" + "RxBytes") DESC) AS "Rank",
                        string_agg(DISTINCT lower("Protocol"), '/' ORDER BY lower("Protocol")) AS "Protocol",
                        SUM("TxBytes") AS "TxBytes", SUM("RxBytes") AS "RxBytes"
-                FROM dest_pairs GROUP BY "DestinationDomain", "DestinationIp", "DestinationAsn"
-                ORDER BY SUM("TxBytes" + "RxBytes") DESC LIMIT 10
+                FROM dest_pairs GROUP BY "DestinationDomain", "DestinationIp", "DestinationAsn", "Inbound"
             )
             SELECT 'summary' AS "RowType", CAST(NULL AS text) AS "Application", CAST(NULL AS text) AS "Domain",
                    CAST(NULL AS text) AS "Ip", CAST(NULL AS text) AS "Asn", CAST(NULL AS int) AS "Port",
-                   CAST(NULL AS text) AS "Protocol", "TxBytes"::bigint AS "TxBytes", "RxBytes"::bigint AS "RxBytes", "Cnt"
+                   CAST(NULL AS text) AS "Protocol", "TxBytes"::bigint AS "TxBytes", "RxBytes"::bigint AS "RxBytes", "Cnt", CAST(NULL AS boolean) AS "Inbound"
             FROM summary
-            UNION ALL SELECT 'app', "Application", NULL, NULL, NULL, NULL, NULL, "TxBytes"::bigint, "RxBytes"::bigint, CAST(NULL AS bigint) FROM app_totals
-            UNION ALL SELECT 'proto', NULL, NULL, NULL, NULL, "Port", "Protocol", "TxBytes"::bigint, "RxBytes"::bigint, CAST(NULL AS bigint) FROM proto_totals
-            UNION ALL SELECT 'dest', NULL, "DestinationDomain", "DestinationIp", "DestinationAsn", NULL, "Protocol", "TxBytes"::bigint, "RxBytes"::bigint, CAST(NULL AS bigint) FROM dest_totals"#,
+            UNION ALL SELECT 'app', "Application", NULL, NULL, NULL, NULL, NULL, "TxBytes"::bigint, "RxBytes"::bigint, CAST(NULL AS bigint), NULL FROM app_totals
+            UNION ALL SELECT 'proto', NULL, NULL, NULL, NULL, "Port", "Protocol", "TxBytes"::bigint, "RxBytes"::bigint, CAST(NULL AS bigint), NULL FROM proto_totals
+            UNION ALL SELECT 'dest', NULL, "DestinationDomain", "DestinationIp", "DestinationAsn", NULL, "Protocol", "TxBytes"::bigint, "RxBytes"::bigint, CAST(NULL AS bigint), "Inbound" FROM dest_totals WHERE "Rank" <= 10"#,
     )
     .bind(since)
     .bind(&cc)
@@ -968,7 +987,9 @@ async fn geo_country(State(ctx): State<AppCtx>, _v: Viewer, Path(cc): Path<Strin
         .into_iter()
         .map(|d| {
             let (t, r) = (d.tx_bytes.unwrap_or(0), d.rx_bytes.unwrap_or(0));
-            dest(d.domain.clone(), d.ip.clone(), d.asn.clone(), None, d.protocol.clone().unwrap_or_default(), t, r)
+            let mut dto = dest(d.domain.clone(), d.ip.clone(), d.asn.clone(), None, d.protocol.clone().unwrap_or_default(), t, r);
+            dto.is_inbound = d.inbound;
+            dto
         })
         .collect();
     ok(json!({

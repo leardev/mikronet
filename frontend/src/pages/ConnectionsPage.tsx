@@ -45,10 +45,12 @@ const CLOSED_LIMITS = [
 
 const DEFAULT_CLOSED_LIMIT = '30';
 
+const DIRECTION_LABELS = { in: 'Incoming', out: 'Outgoing' };
+
 /** Every column, in display order. */
 const COLUMNS: readonly { id: SortKey; label: string; align?: 'right' }[] = [
   { id: 'client', label: 'Client' },
-  { id: 'destination', label: 'Destination' },
+  { id: 'destination', label: 'Remote host' },
   { id: 'application', label: 'Application' },
   { id: 'protocol', label: 'Proto' },
   { id: 'sourcePort', label: 'Src Port', align: 'right' },
@@ -66,7 +68,7 @@ const COLUMN_WIDTH_INDEX: Record<SortKey, number> = Object.fromEntries(COLUMNS.m
 
 const COLUMNS_STORAGE_KEY = 'connections-visible-cols-v1';
 
-// Client, destination and ASN share any width left over on wide screens
+// Client, remote host and ASN share any width left over on wide screens
 const FLEX_COLUMNS = [0, 1, 6];
 
 function loadVisibleColumns(): Set<SortKey> {
@@ -149,7 +151,7 @@ const MOBILE_SORT_OPTIONS: readonly { id: SortKey; label: string }[] = [
   { id: 'connections', label: 'Connections' },
   { id: 'idle', label: 'Idle' },
   { id: 'client', label: 'Client' },
-  { id: 'destination', label: 'Destination' },
+  { id: 'destination', label: 'Remote host' },
   { id: 'application', label: 'Application' },
 ];
 
@@ -186,6 +188,8 @@ export function ConnectionsPage() {
   const [hideIdleParam, setHideIdle] = useUrlState<'0' | '1'>('hideIdle', '1');
   const hideIdle = hideIdleParam === '1';
   const [countryFilter, setCountryFilter] = useUrlArrayState('country');
+  const [directionParam, setDirection] = useUrlState('direction');
+  const direction = directionParam === 'in' || directionParam === 'out' ? directionParam : null;
   const [onlyNew, setOnlyNew] = useUrlState<string>('new');
   const [onlyFlagged, setOnlyFlagged] = useUrlState<string>('flagged');
   const [visibleColumns, setVisibleColumns] = useState<Set<SortKey>>(loadVisibleColumns);
@@ -355,6 +359,7 @@ export function ConnectionsPage() {
     const countryOk = filterMatcher(countryFilter);
     return connections.filter(c => {
       if (hideIdle && !c.isActive) return false;
+      if (direction && c.isInbound !== (direction === 'in')) return false;
       if (!protocolOk(c.protocol)) return false;
       if (!applicationOk(c.application)) return false;
       if (srcPort !== null && !Number.isNaN(srcPort) && c.sourcePort !== srcPort) return false;
@@ -367,7 +372,7 @@ export function ConnectionsPage() {
       if (onlyFlagged && !flagsById.has(c.id)) return false;
       return true;
     });
-  }, [connections, clientFilter, destinationFilter, protocolFilter, applicationFilter, srcPortFilter, dstPortFilter, asnFilter, countryFilter, hideIdle, onlyNew, onlyFlagged, tracking, now, flagsById]);
+  }, [connections, clientFilter, destinationFilter, protocolFilter, applicationFilter, srcPortFilter, dstPortFilter, asnFilter, countryFilter, direction, hideIdle, onlyNew, onlyFlagged, tracking, now, flagsById]);
 
   const sorted = useMemo(
     () => [...filtered].sort((a, b) => compareSortValues(getSortValue(a, sortKey), getSortValue(b, sortKey), sortDir)),
@@ -382,7 +387,7 @@ export function ConnectionsPage() {
   }), [filtered]);
 
   // Only transferring is on by default, so the empty state looks at the other filters on their own
-  const hasOtherFilters = clientFilter.size > 0 || !!destinationFilter || protocolFilter.size > 0 || applicationFilter.size > 0 || !!srcPortFilter || !!dstPortFilter || asnFilter.size > 0 || countryFilter.size > 0 || !!onlyNew || !!onlyFlagged;
+  const hasOtherFilters = clientFilter.size > 0 || !!destinationFilter || protocolFilter.size > 0 || applicationFilter.size > 0 || !!srcPortFilter || !!dstPortFilter || asnFilter.size > 0 || countryFilter.size > 0 || !!direction || !!onlyNew || !!onlyFlagged;
   const hasFilters = hasOtherFilters || hideIdle;
   const onlyIdleHidden = !hasOtherFilters && hideIdle && connections.length > 0;
 
@@ -391,7 +396,7 @@ export function ConnectionsPage() {
   const setUrlState = useSetUrlState();
   const CLEARED_FILTERS = {
     client: null, destination: null, protocol: null, application: null, srcPort: null,
-    dstPort: null, asn: null, country: null, new: null, flagged: null,
+    dstPort: null, asn: null, country: null, direction: null, new: null, flagged: null,
     // Clearing shows everything, idle and closed flows included (the default only shows transferring ones)
     hideIdle: '0',
   };
@@ -409,6 +414,7 @@ export function ConnectionsPage() {
     !!dstPortFilter && { label: `Dst port ${dstPortFilter}`, clear: () => setDstPortFilter(null) },
     asnFilter.size > 0 && { label: chipLabel('ASN', asnFilter, 'ASNs'), clear: () => setAsnFilter(new Set()) },
     countryFilter.size > 0 && { label: chipLabel('Country', countryFilter, 'countries', v => countries.find(o => o.value === v)?.label ?? v), clear: () => setCountryFilter(new Set()) },
+    !!direction && { label: `Direction: ${DIRECTION_LABELS[direction]}`, clear: () => setDirection(null) },
     hideIdle && { label: 'Only transferring', clear: () => setHideIdle('0') },
     !!onlyNew && { label: 'Only new', clear: () => setOnlyNew(null) },
     !!onlyFlagged && { label: 'Only flagged', clear: () => setOnlyFlagged(null) },
@@ -499,6 +505,14 @@ export function ConnectionsPage() {
     <FilterCombobox allowExclude label="ASN" options={asns} selected={asnFilter} onChange={setAsnFilter} />
     <FilterCombobox allowExclude label="Countries" options={countries} selected={countryFilter} onChange={setCountryFilter} />
     <label className={styles.idleLabel}>
+      Direction
+      <Select size="small" className={styles.filterSelect} value={direction ?? ''} onChange={e => setDirection(e.target.value || null)}>
+        <option value="">All</option>
+        <option value="in">{DIRECTION_LABELS.in}</option>
+        <option value="out">{DIRECTION_LABELS.out}</option>
+      </Select>
+    </label>
+    <label className={styles.idleLabel}>
       Keep closed
       <Select size="small" className={styles.filterSelect} value={closedLimit ?? DEFAULT_CLOSED_LIMIT} onChange={e => setClosedLimit(e.target.value)}>
         {CLOSED_LIMITS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -508,7 +522,7 @@ export function ConnectionsPage() {
       <input type="checkbox" checked={hideIdle} onChange={e => setHideIdle(e.target.checked ? '1' : '0')} />
       Only transferring
     </label>
-    <label className={styles.idleLabel} title="Client → destination pairs that appeared in the last minute">
+    <label className={styles.idleLabel} title="Pairs of client and remote host that appeared in the last minute">
       <input type="checkbox" checked={!!onlyNew} onChange={e => setOnlyNew(e.target.checked ? '1' : null)} />
       Only new
     </label>
@@ -518,12 +532,12 @@ export function ConnectionsPage() {
     </label>
   </>;
 
-  const secondaryFilterCount = [protocolFilter.size > 0, !!srcPortFilter, !!dstPortFilter, asnFilter.size > 0, countryFilter.size > 0, hideIdle, !!onlyNew, !!onlyFlagged].filter(Boolean).length;
+  const secondaryFilterCount = [protocolFilter.size > 0, !!srcPortFilter, !!dstPortFilter, asnFilter.size > 0, countryFilter.size > 0, !!direction, hideIdle, !!onlyNew, !!onlyFlagged].filter(Boolean).length;
 
   const destinationSearch = (
     <SearchInput
       className={styles.destinationInput}
-      placeholder="Destination IP or host"
+      placeholder="Remote IP or host"
       value={destinationFilter ?? ''}
       onChange={v => setDestinationFilter(v || null)}
     />

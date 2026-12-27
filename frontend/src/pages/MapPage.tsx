@@ -4,10 +4,10 @@ import Globe from 'react-globe.gl';
 import * as THREE from 'three';
 import { feature } from 'topojson-client';
 import type { Topology } from 'topojson-specification';
-import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto } from '../api';
+import { api, type GeoTrafficCountryDto, type GeoCountryDetailDto, type TrafficDestinationDto } from '../api';
 import { Card, EmptyState, SkeletonStatRow, SkeletonChart, SkeletonTable, LoadError, RowButton } from '../components/ui';
 import { AppIcon, DestinationIcon, AsnIcon } from '../components/AppIcons';
-import { formatBytes, compareSortValues, destinationLabel, themeColor } from '../utils';
+import { formatBytes, compareSortValues, destinationLabel, splitByDirection, themeColor } from '../utils';
 import { MdiIcon } from '../components/MdiIcon';
 import { mdiEarth, mdiChevronRight, mdiArrowBottomRight, mdiArrowTopRight, mdiFlash, mdiMapMarker, mdiPulse, mdiLoading } from '@mdi/js';
 import { TimeRangeSelector, ExternalTrafficToggle, useExternalOnly, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
@@ -781,9 +781,10 @@ function CountryRow({
   );
 }
 
-/** Inline detail panel showing services, protocols, destinations */
+/** Inline detail panel showing services, protocols, destinations and visitors */
 function CountryDetail({ detail, totalBytes }: { detail: GeoCountryDetailDto; totalBytes: number }) {
   const total = detail.txBytes + detail.rxBytes;
+  const { destinations, visitors } = splitByDirection(detail.topDestinations);
   const rxPctFull = total > 0 ? ((detail.rxBytes / total) * 100).toFixed(1) : '0';
   const txPctFull = total > 0 ? ((detail.txBytes / total) * 100).toFixed(1) : '0';
   const maxAppBytes = detail.topApplications.length > 0
@@ -831,7 +832,7 @@ function CountryDetail({ detail, totalBytes }: { detail: GeoCountryDetailDto; to
         </div>
       </div>
 
-      {/* Three columns: Services, Protocols, Destinations */}
+      {/* Three columns: services, protocols, and destinations with visitors */}
       <div className={styles.detailColumns}>
         {/* Services / Applications */}
         <div className={styles.detailColumn}>
@@ -889,44 +890,52 @@ function CountryDetail({ detail, totalBytes }: { detail: GeoCountryDetailDto; to
           )}
         </div>
 
-        {/* Top Destinations */}
         <div className={styles.detailColumn}>
-          <div className={styles.detailColTitle}>Top Destinations</div>
-          {detail.topDestinations.length === 0 ? (
-            <div className={styles.detailEmpty}>No data</div>
-          ) : (
-            <div className={styles.detailList}>
-              {detail.topDestinations.map((d, i) => (
-                <div key={`${d.domain ?? d.ip}-${i}`} className={styles.detailListItem}>
-                  <div className={styles.detailItemHeader}>
-                    <span className={styles.detailItemName}>
-                      {d.domain ? (
-                        <>
-                          <DestinationIcon domain={d.domain} asn={d.asn} size={14} />
-                          <span className={styles.destDomain} title={d.domain}>{d.domain}</span>
-                        </>
-                      ) : (
-                        <span className={styles.destIp} title={destinationLabel(d)}>{destinationLabel(d)}</span>
-                      )}
-                    </span>
-                    <span className={styles.detailItemBytes}>{formatBytes(d.totalBytes)}</span>
-                  </div>
-                  {d.domain && d.ip && (
-                    <div className={styles.destIpSub} title={d.ip ?? undefined}>{d.ip}</div>
-                  )}
-                  {d.asn && (
-                    <div className={styles.destAsn} title={d.asn}><AsnIcon asName={d.asn} size={12} />{d.asn}</div>
-                  )}
-                  <div className={styles.detailItemMeta}>
-                    <span className={styles.dlValue}>↓ {formatBytes(d.rxBytes)}</span>
-                    <span className={styles.ulValue}>↑ {formatBytes(d.txBytes)}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          {(destinations.length > 0 || visitors.length === 0) && <PeerList title="Top Destinations" list={destinations} />}
+          {visitors.length > 0 && <PeerList title="Top Visitors" list={visitors} />}
         </div>
       </div>
+    </div>
+  );
+}
+
+function PeerList({ title, list }: { title: string; list: TrafficDestinationDto[] }) {
+  return (
+    <div className={styles.peerList}>
+      <div className={styles.detailColTitle}>{title}</div>
+      {list.length === 0 ? (
+        <div className={styles.detailEmpty}>No data</div>
+      ) : (
+        <div className={styles.detailList}>
+          {list.map((d, i) => (
+            <div key={`${d.domain ?? d.ip}-${i}`} className={styles.detailListItem}>
+              <div className={styles.detailItemHeader}>
+                <span className={styles.detailItemName}>
+                  {d.domain ? (
+                    <>
+                      <DestinationIcon domain={d.domain} asn={d.asn} size={14} />
+                      <span className={styles.destDomain} title={d.domain}>{d.domain}</span>
+                    </>
+                  ) : (
+                    <span className={styles.destIp} title={destinationLabel(d)}>{destinationLabel(d)}</span>
+                  )}
+                </span>
+                <span className={styles.detailItemBytes}>{formatBytes(d.totalBytes)}</span>
+              </div>
+              {d.domain && d.ip && (
+                <div className={styles.destIpSub} title={d.ip ?? undefined}>{d.ip}</div>
+              )}
+              {d.asn && (
+                <div className={styles.destAsn} title={d.asn}><AsnIcon asName={d.asn} size={12} />{d.asn}</div>
+              )}
+              <div className={styles.detailItemMeta}>
+                <span className={styles.dlValue}>↓ {formatBytes(d.rxBytes)}</span>
+                <span className={styles.ulValue}>↑ {formatBytes(d.txBytes)}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

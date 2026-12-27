@@ -1,4 +1,4 @@
-import { test, expect, navigateTo } from './fixtures';
+import { test, expect, listRows, navigateTo } from './fixtures';
 
 test('active filters show as chips that clear them; an excluded value reads as "not"', async ({ page }) => {
   await navigateTo(page, '/connections?protocol=!UDP');
@@ -17,4 +17,14 @@ test('focus mode is desktop only: a shared link opens the normal page', async ({
   await expect(page.getByRole('list', { name: 'Connections' })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole('navigation', { name: 'Traffic views' })).toBeVisible();
   await expect(page.getByRole('button', { name: /focus/i })).toHaveCount(0);
+});
+
+test('incoming connections are marked, and the direction filter shows as a chip', async ({ page }) => {
+  await navigateTo(page, '/connections?direction=in');
+  const rows = listRows(page, 'Connections');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('dsl-24.example.net');
+  await expect(rows.first().getByText('Incoming', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Remove filter Direction: Incoming' }).click();
+  await expect.poll(() => rows.count()).toBeGreaterThan(1);
 });

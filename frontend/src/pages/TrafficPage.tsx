@@ -4,11 +4,11 @@ import { useAuth } from '../hooks/useAuth';
 import { api, type TrafficByClientDto, type TrafficDestinationDto, type TrafficPortBreakdownDto } from '../api';
 import { Card, EmptyState, Skeleton, SkeletonChart, SkeletonTable, SearchInput, Tabs, SegmentedControl, LoadError, RowButton } from '../components/ui';
 import { PortProtocolBadge } from '../components/PortProtocolBadge';
-import { formatBytes, formatShare, compareSortValues, destinationLabel } from '../utils';
+import { formatBytes, formatShare, compareSortValues, destinationLabel, plural, splitByDirection } from '../utils';
 import { isPublicIp } from '../components/connections/connectionAnalysis';
 import { getDomainCategory } from '../domainCategories';
 import { MdiIcon } from '../components/MdiIcon';
-import { mdiPulse, mdiArrowDown, mdiArrowUp, mdiChevronRight, mdiEarth, mdiAccountMultiple, mdiLan, mdiServerNetwork, mdiMapMarker, mdiSwapVertical } from '@mdi/js';
+import { mdiPulse, mdiArrowDown, mdiArrowUp, mdiChevronRight, mdiEarth, mdiLocationEnter, mdiAccountMultiple, mdiLan, mdiServerNetwork, mdiMapMarker, mdiSwapVertical } from '@mdi/js';
 import { AppIcon, getAppColor, DestinationIcon, useFaviconColors, AsnIcon } from '../components/AppIcons';
 import { ClientIcon } from '../components/ClientIcon';
 import { TimeRangeSelector, formatTimeRange, ExternalTrafficToggle, useExternalOnly, useTimeRange, pollIntervalFor } from '../components/TimeRangeSelector';
@@ -106,7 +106,7 @@ const CLOUD_HEIGHT = 460;
 const CLOUD_HEIGHT_MOBILE = 280;
 
 type SortKey = 'application' | 'txBytes' | 'rxBytes' | 'totalBytes' | 'percentage';
-type AppDetailTab = 'overview' | 'destinations' | 'clients';
+type AppDetailTab = 'overview' | 'destinations' | 'visitors' | 'clients';
 
 interface AppSummary { txBytes: number; rxBytes: number; totalBytes: number; percentage: number }
 interface PortRow { port: number; protocol: string | null; rxBytes: number; txBytes: number; totalBytes: number }
@@ -591,14 +591,18 @@ interface AppDetailPanelProps {
 function AppDetailPanel({ appName, summary, destinations, clients, ports, destinationsLoading, clientsLoading, destinationsError, clientsError, hours, expanded, onToggleExpand, onClose }: AppDetailPanelProps) {
   // Only admins can add the token
   const geoIpHint = useAuth().role === 'admin' ? 'Add an IPinfo token in Settings → Traffic.' : 'An admin can add an IPinfo token in Settings.';
-  const [tab, setTab] = useUrlState<AppDetailTab>('tab', 'overview');
+  const [tabParam, setTab] = useUrlState<AppDetailTab>('tab', 'overview');
+  const peersByDirection = useMemo(() => splitByDirection(destinations), [destinations]);
+  // Only published services have visitors, so the tab isn't there for every application
+  const tab = tabParam === 'visitors' && !destinationsLoading && peersByDirection.visitors.length === 0 ? 'destinations' : tabParam;
 
   const total = summary?.totalBytes ?? 0;
   const rxShare = total > 0 ? ((summary?.rxBytes ?? 0) / total) * 100 : 50;
 
+  // A visitor's name says nothing about the service it uses
   const category = useMemo(
-    () => destinations.map(d => (d.domain ? getDomainCategory(d.domain) : null)).find(Boolean) ?? null,
-    [destinations],
+    () => peersByDirection.destinations.map(d => (d.domain ? getDomainCategory(d.domain) : null)).find(Boolean) ?? null,
+    [peersByDirection],
   );
 
   const asnRollup = useMemo(() => {
@@ -622,13 +626,12 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
   // Private and link-local addresses have no network or location, whether or not GeoIP is loaded
   const isLocal = (d: TrafficDestinationDto) => !!d.ip && !isPublicIp(d.ip);
   const onlyLocal = destinations.every(isLocal);
-  const localHint = 'All destinations are local addresses, which have no network or location data.';
+  const localHint = 'All remote hosts have local addresses, which have no network or location data.';
   // Small connections the poller added up: only the largest sums keep their country, and none has a network
   const isSummed = (d: TrafficDestinationDto) => !d.domain && !d.ip;
   const onlySummed = destinations.every(isSummed);
   const onlyLocalOrSummed = destinations.every(d => isLocal(d) || isSummed(d));
 
-  const maxDestBytes = destinations.length > 0 ? Math.max(...destinations.map(d => d.totalBytes)) : 0;
   const clientsSorted = useMemo(
     () => [...clients].sort((a, b) => (b.rxBytes + b.txBytes) - (a.rxBytes + a.txBytes)),
     [clients],
@@ -656,7 +659,12 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
       onClose={onClose}
     >
       <div className={styles.detailHeaderMeta}>
-        {formatTimeRange(hours)} · {destinationsError ? '—' : destinationsLoading ? '…' : destinations.length} destinations · {clientsError ? '—' : clientsLoading ? '…' : clients.length} clients
+        {[
+          formatTimeRange(hours),
+          destinationsError ? '— destinations' : destinationsLoading ? '… destinations' : plural(peersByDirection.destinations.length, 'destination'),
+          peersByDirection.visitors.length > 0 && plural(peersByDirection.visitors.length, 'visitor'),
+          clientsError ? '— clients' : clientsLoading ? '… clients' : plural(clients.length, 'client'),
+        ].filter(Boolean).join(' · ')}
       </div>
 
       <div className={styles.summaryStrip}>
@@ -690,7 +698,10 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
           onChange={setTab}
           items={[
             { id: 'overview', label: 'Overview', icon: mdiPulse },
-            { id: 'destinations', label: 'Destinations', icon: mdiEarth, count: destinations.length },
+            { id: 'destinations', label: 'Destinations', icon: mdiEarth, count: peersByDirection.destinations.length },
+            ...(tab === 'visitors' || peersByDirection.visitors.length > 0
+              ? [{ id: 'visitors' as const, label: 'Visitors', icon: mdiLocationEnter, count: peersByDirection.visitors.length }]
+              : []),
             { id: 'clients', label: 'Clients', icon: mdiAccountMultiple, count: clients.length },
           ]}
         />
@@ -753,33 +764,35 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
           )}
 
           <div className={styles.overviewCols}>
-            <div className={styles.sideSection}>
-              <div className={styles.sideSectionTitle}><MdiIcon path={mdiEarth} size={13} /> Top Destinations</div>
-              {destinationsLoading ? (
-                <div className={styles.detailList}>
-                  {Array.from({ length: 5 }, (_, i) => (
-                    <div key={i} className={styles.detailItem}>
-                      <div className={styles.destInfo}>
-                        <Skeleton width="60%" height={12} />
-                        <Skeleton width="40%" height={10} style={{ marginTop: 4 }} />
+            {(peersByDirection.destinations.length > 0 || peersByDirection.visitors.length === 0) && (
+              <div className={styles.sideSection}>
+                <div className={styles.sideSectionTitle}><MdiIcon path={mdiEarth} size={13} /> Top Destinations</div>
+                {destinationsLoading ? (
+                  <div className={styles.detailList}>
+                    {Array.from({ length: 5 }, (_, i) => (
+                      <div key={i} className={styles.detailItem}>
+                        <div className={styles.destInfo}>
+                          <Skeleton width="60%" height={12} />
+                          <Skeleton width="40%" height={10} style={{ marginTop: 4 }} />
+                        </div>
+                        <Skeleton width={80} height={12} />
                       </div>
-                      <Skeleton width={80} height={12} />
-                    </div>
-                  ))}
-                </div>
-              ) : destinationsError ? destinationsError : destinations.length === 0 ? (
-                <div className={styles.emptyDetail}>No destination data yet.</div>
-              ) : (
-                <div className={styles.detailList}>
-                  {destinations.slice(0, 5).map((d, i) => <DestinationRow key={i} dest={d} />)}
-                </div>
-              )}
-              {destinations.length > 5 && (
-                <button className={styles.moreLink} onClick={() => setTab('destinations')}>
-                  View all {destinations.length} destinations
-                </button>
-              )}
-            </div>
+                    ))}
+                  </div>
+                ) : destinationsError ? destinationsError : destinations.length === 0 ? (
+                  <div className={styles.emptyDetail}>No destination data yet.</div>
+                ) : (
+                  <TopPeers list={peersByDirection.destinations} noun="destinations" onViewAll={() => setTab('destinations')} />
+                )}
+              </div>
+            )}
+
+            {peersByDirection.visitors.length > 0 && (
+              <div className={styles.sideSection}>
+                <div className={styles.sideSectionTitle}><MdiIcon path={mdiLocationEnter} size={13} /> Top Visitors</div>
+                <TopPeers list={peersByDirection.visitors} noun="visitors" onViewAll={() => setTab('visitors')} />
+              </div>
+            )}
 
             <div className={styles.sideSection}>
               <div className={styles.sideSectionTitle}><MdiIcon path={mdiAccountMultiple} size={13} /> Top Clients</div>
@@ -814,18 +827,18 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
         </>
       )}
 
-      {tab === 'destinations' && (
+      {(tab === 'destinations' || tab === 'visitors') && (
         destinationsLoading ? (
           <CardSkeletons count={6} />
-        ) : destinationsError ? destinationsError : destinations.length === 0 ? (
+        ) : destinationsError ? destinationsError : peersByDirection[tab].length === 0 ? (
           <div className={styles.emptyTab}>
             <MdiIcon path={mdiEarth} size={20} className={styles.emptyTabIcon} />
             <span>No destination data for {formatTimeRange(hours)}</span>
           </div>
         ) : (
           <div className={styles.destCards}>
-            {destinations.map((d, i) => (
-              <DestinationCard key={i} dest={d} rank={i + 1} maxBytes={maxDestBytes} />
+            {peersByDirection[tab].map((d, i) => (
+              <DestinationCard key={i} dest={d} rank={i + 1} maxBytes={peersByDirection[tab][0].totalBytes} />
             ))}
           </div>
         )
@@ -851,9 +864,24 @@ function AppDetailPanel({ appName, summary, destinations, clients, ports, destin
   );
 }
 
+function TopPeers({ list, noun, onViewAll }: { list: TrafficDestinationDto[]; noun: string; onViewAll: () => void }) {
+  return (
+    <>
+      <div className={styles.detailList}>
+        {list.slice(0, 5).map((d, i) => <DestinationRow key={i} dest={d} />)}
+      </div>
+      {list.length > 5 && (
+        <button className={styles.moreLink} onClick={onViewAll}>
+          View all {list.length} {noun}
+        </button>
+      )}
+    </>
+  );
+}
+
 function DestinationCard({ dest, rank, maxBytes }: { dest: TrafficDestinationDto; rank: number; maxBytes: number }) {
   const label = destinationLabel(dest);
-  const category = dest.domain ? getDomainCategory(dest.domain) : null;
+  const category = dest.domain && !dest.isInbound ? getDomainCategory(dest.domain) : null;
   const pct = maxBytes > 0 ? (dest.totalBytes / maxBytes) * 100 : 0;
   const rxShare = dest.totalBytes > 0 ? (dest.rxBytes / dest.totalBytes) * 100 : 50;
 
@@ -959,12 +987,19 @@ function DestinationRow({ dest }: { dest: TrafficDestinationDto }) {
           <DestinationIcon domain={domain} asn={dest.asn} size={16} className={styles.favicon} />
           {destinationLabel(dest)}
         </div>
-        {ip && <div className={styles.destIp} title={ip}>{ip}{dest.port ? `:${dest.port}` : ''}{dest.protocol ? `/${dest.protocol}` : ''}</div>}
+        {ip && (
+          <div className={styles.destIp} title={ip}>
+            {dest.isInbound
+              // The port is the one of our own service, not the visitor's
+              ? <>{ip}{dest.port ? ` · port ${dest.port}` : ''}{dest.protocol ? `/${dest.protocol}` : ''}</>
+              : <>{ip}{dest.port ? `:${dest.port}` : ''}{dest.protocol ? `/${dest.protocol}` : ''}</>}
+          </div>
+        )}
         {(dest.asn || dest.countryCode) && (
           <div className={styles.destAsn} title={dest.asn ?? dest.countryCode ?? ''}>
             {dest.countryCode && <CountryFlag code={dest.countryCode} size={14} />}
             {dest.asn && <AsnIcon asName={dest.asn} size={12} />}
-            {dest.asn}
+            {dest.asn ?? dest.countryCode}
           </div>
         )}
       </div>

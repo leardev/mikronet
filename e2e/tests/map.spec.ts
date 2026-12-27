@@ -17,6 +17,15 @@ test('a country row expands into its detail and collapses again', async ({ page 
   await expect(us).not.toHaveClass(/rowSelected/);
 });
 
+test('a country lists its visitors apart from its destinations', async ({ page }) => {
+  await tableRows(page).filter({ hasText: 'France' }).first().click();
+  const main = page.locator('main');
+  await expect(main.getByText('Top Visitors')).toBeVisible();
+  await expect(main.getByText('198.51.100.77')).toBeVisible();
+  // Nobody connected to France, only from there
+  await expect(main.getByText('Top Destinations')).toHaveCount(0);
+});
+
 test('destinations stored as one sum have a name', async ({ page }) => {
   const sum = { domain: null, ip: null, asn: null, countryCode: null, port: null, protocol: 'udp', txBytes: 10, rxBytes: 90, totalBytes: 100 };
   await page.route('**/api/v1/traffic/geo/US?*', async route => {

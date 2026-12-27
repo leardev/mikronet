@@ -9,10 +9,18 @@ export function themeColor(variable: string, fallback: string): string {
   return value || fallback;
 }
 
-/** The name of a traffic destination. One without a name and an address stands for the small ones the poller summed up. */
-export function destinationLabel(d: { domain: string | null; ip: string | null }): string {
-  return d.domain || d.ip || 'Several destinations';
+/** The name of a traffic destination or visitor. One without a name and an address stands for the small ones the poller summed up. */
+export function destinationLabel(d: { domain: string | null; ip: string | null; isInbound?: boolean }): string {
+  return d.domain || d.ip || (d.isInbound ? 'Several visitors' : 'Several destinations');
 }
+
+/** Where our own clients connected to, and who connected to them. */
+export function splitByDirection<T extends { isInbound?: boolean }>(list: readonly T[]): { destinations: T[]; visitors: T[] } {
+  return { destinations: list.filter(d => !d.isInbound), visitors: list.filter(d => d.isInbound) };
+}
+
+/** "1 visitor", "2 visitors" */
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export function formatBytes(bytes: number): string {
   if (bytes < 0.5) return '0 B';

@@ -531,7 +531,7 @@ impl PollingService {
                 let mut tx = ctx.db.begin().await?;
                 for rows in rows.chunks(TRAFFIC_ROWS_PER_INSERT) {
                     let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(
-                        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","SourceIp","SourceMac","DestinationIp","DestinationDomain","DestinationAsn","DestinationCountry","IsRouterOriginated") "#,
+                        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","SourceIp","SourceMac","DestinationIp","DestinationDomain","DestinationAsn","DestinationCountry","IsRouterOriginated","IsInbound") "#,
                     );
                     qb.push_values(rows, |mut b, (k, d)| {
                         b.push_bind(device.id)
@@ -547,7 +547,8 @@ impl PollingService {
                             .push_bind(k.domain.as_deref().map(|s| truncate(s, 255)))
                             .push_bind(d.dst_asn.as_deref().map(|s| truncate(s, 200)))
                             .push_bind(&d.country)
-                            .push_bind(d.router_own);
+                            .push_bind(d.router_own)
+                            .push_bind(k.inbound);
                     });
                     qb.build().execute(&mut *tx).await?;
                 }

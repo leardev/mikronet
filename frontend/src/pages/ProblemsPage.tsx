@@ -16,7 +16,7 @@ import { Button, Card, EmptyState, LoadError, Notice, SegmentedControl, Skeleton
 import { useModules } from '../hooks/useModules';
 import { useToast } from '../hooks/useToast';
 import { useDetailSelection, useSetUrlState, useUrlNumberState, useUrlState } from '../hooks/useUrlState';
-import { formatDurationBetween } from '../utils';
+import { formatDurationBetween, plural } from '../utils';
 import styles from './ProblemsPage.module.css';
 
 const TYPE_LABEL: Record<Problem['type'], string> = {
@@ -33,7 +33,6 @@ const STATUSES: { value: ProblemStatus; label: string }[] = [
   { value: 'all', label: 'All' },
 ];
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Where to look at what the problem is about. */
 function subjectLink(i: Problem): { to: string; label: string } | null {

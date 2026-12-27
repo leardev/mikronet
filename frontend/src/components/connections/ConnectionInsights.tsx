@@ -158,7 +158,7 @@ export function ConnectionInsights(props: ConnectionInsightsProps) {
               <MdiIcon path={mdiShieldCheckOutline} size={13} /> No detections
             </span>
           )}
-          <span className={styles.newFlows} title="Client → destination pairs that appeared in the last minute">
+          <span className={styles.newFlows} title="Pairs of client and remote host that appeared in the last minute">
             {newFlowCount.toLocaleString()} new / min
           </span>
           <span className={styles.newFlows} title="Trends follow the client filter only; the cards below follow every table filter">
@@ -208,7 +208,7 @@ export function ConnectionInsights(props: ConnectionInsightsProps) {
               selected={props.selected.countries}
               onToggle={props.onToggleCountry}
               icon={item => <Flag code={item.key} />}
-              emptyText="No geolocated destinations"
+              emptyText="No remote hosts with a known country"
             />
             <BreakdownCard
               title="Networks"

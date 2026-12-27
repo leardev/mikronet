@@ -8,6 +8,8 @@ export interface TrafficDestinationDto {
   rxBytes: number;
   totalBytes: number;
   countryCode: string | null;
+  /** It connected to one of our own services: a visitor, not a destination. Absent where they aren't told apart. */
+  isInbound?: boolean;
 }
 
 export interface TrafficPortBreakdownDto {

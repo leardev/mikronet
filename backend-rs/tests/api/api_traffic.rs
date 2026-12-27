@@ -281,6 +281,37 @@ async fn destination_lists_rank_whole_destinations() {
 }
 
 #[tokio::test]
+async fn visitors_are_ranked_apart_from_destinations() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Router").await;
+    let id = client(&app, NewClient::new("AA:BB:CC:00:00:07")).await;
+    // 60 visitors, all larger than the two destinations; one address is both, and one row is from before the direction was stored
+    app.sql(&format!(
+        r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","SourceMac","DestinationIp","DestinationCountry","IsInbound")
+           SELECT '{router}'::uuid, now() - INTERVAL '1 hour', 'HTTPS', 'TCP', 443, 100 + i, 0, 'AA:BB:CC:00:00:07', '203.0.113.' || i, 'DE', true FROM generate_series(0, 59) i
+           UNION ALL SELECT '{router}'::uuid, now() - INTERVAL '1 hour', 'HTTPS', 'TCP', 443, 9, 0, 'AA:BB:CC:00:00:07', '203.0.113.59', 'DE', false
+           UNION ALL SELECT '{router}'::uuid, now() - INTERVAL '1 hour', 'HTTPS', 'TCP', 443, 8, 0, 'AA:BB:CC:00:00:07', '2001:db8::1', 'DE', NULL"#
+    ))
+    .await;
+    let list = |v: &Value, inbound: bool| {
+        let of = v.as_array().unwrap().iter().filter(|d| d["isInbound"] == inbound);
+        of.map(|d| (d["ip"].as_str().unwrap().to_string(), d["totalBytes"].as_i64().unwrap())).collect::<Vec<_>>()
+    };
+    let destinations = [("203.0.113.59".to_string(), 9), ("2001:db8::1".to_string(), 8)];
+    let visitors = |n: i64| (0..n).map(|i| (format!("203.0.113.{}", 59 - i), 159 - i)).collect::<Vec<_>>();
+
+    let of_app = app.get("/api/v1/traffic/applications/destinations/HTTPS?hours=24").await.ok();
+    let search = app.get("/api/v1/traffic/search?hours=24&q=https").await.ok()["applications"][0]["destinations"].clone();
+    let of_client = app.get(&format!("/api/v1/traffic/clients/{id}/applications?hours=24")).await.ok();
+    let of_country = app.get("/api/v1/traffic/geo/DE?hours=24").await.ok()["topDestinations"].clone();
+    let lists = [(&of_app, 50), (&search, 5), (&of_client["applications"][0]["topDestinations"], 5), (&of_client["topDestinations"], 15), (&of_country, 10)];
+    for (i, (l, n)) in lists.into_iter().enumerate() {
+        assert_eq!(list(l, false), destinations, "list {i}");
+        assert_eq!(list(l, true), visitors(n), "list {i}");
+    }
+}
+
+#[tokio::test]
 async fn a_port_scan_does_not_flood_the_applications_of_a_client() {
     let app = TestApp::new().await;
     let router = device(&app, "Router").await;

@@ -450,6 +450,26 @@ pub async fn seed(db: &PgPool) -> anyhow::Result<()> {
         .execute(&mut *tx)
         .await?;
     }
+    // Visitors of a web server on the NAS
+    let nas = &clients[10];
+    for i in 0..60 {
+        let (ip, domain, asn, country) = DEMO_VISITORS[i % DEMO_VISITORS.len()];
+        sqlx::query(
+            r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","SourceIp","DestinationIp",
+               "DestinationDomain","DestinationAsn","DestinationCountry","IsInbound") VALUES ($1,$2,'HTTPS','TCP',443,$3,$4,$5,$6,$7,$8,$9,true)"#,
+        )
+        .bind(router.id)
+        .bind(now - Duration::minutes(i as i64 * 4))
+        .bind(rng.random_range(50_000i64..2_000_000))
+        .bind(rng.random_range(1000i64..100_000))
+        .bind(nas.ip)
+        .bind(ip)
+        .bind(domain)
+        .bind(asn)
+        .bind(country)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     // ── Geo traffic summaries ──
     let countries = [
@@ -669,6 +689,14 @@ pub async fn run_live(ctx: crate::state::AppCtx) {
     }
 }
 
+/// (address, name, network, country) of the hosts that visit the demo's web server
+#[rustfmt::skip]
+const DEMO_VISITORS: [(&str, Option<&str>, &str, &str); 3] = [
+    ("203.0.113.24", Some("dsl-24.example.net"), "AS64500 Example Broadband", "DE"),
+    ("198.51.100.77", None, "AS64501 Example Mobile", "FR"),
+    ("2001:db8:77::1", None, "AS64502 Example Fiber", "US"),
+];
+
 /// (application, protocol, port, peer, domain, AS name, country code, country name)
 #[rustfmt::skip]
 const DEMO_FLOWS: [(&str, &str, Option<i32>, &str, Option<&str>, Option<&str>, Option<&str>, Option<&str>); 10] = [
@@ -741,6 +769,45 @@ fn demo_connections(router: Uuid, clients: &[(String, String, String)], tick: u6
                 is_inbound: false,
             });
         }
+    }
+    if let Some((ip, mac, name)) = clients.iter().find(|c| c.2 == "NAS Server") {
+        let (peer, domain, as_name, cc) = DEMO_VISITORS[0];
+        let grow = tick as i64 * 9_000;
+        rows.push(crate::polling::dto::ActiveConnectionDto {
+            id: format!("{router}|{peer}|{ip}|443|TCP"),
+            device_id: router,
+            device_name: "Main Router".into(),
+            protocol: "TCP".into(),
+            client_ip: ip.clone(),
+            client_mac: Some(mac.clone()),
+            client_name: Some(name.clone()),
+            client_icon: None,
+            client_id: None,
+            peer_ip: peer.into(),
+            port: Some(443),
+            source_port: Some(51234),
+            domain: domain.map(str::to_string),
+            cname_target: None,
+            application: "HTTPS".into(),
+            as_name: Some(as_name.into()),
+            as_domain: None,
+            country_code: Some(cc.into()),
+            country_name: Some("Germany".into()),
+            tx_bytes: 400_000 + grow,
+            rx_bytes: 30_000 + grow / 10,
+            total_bytes: 430_000 + grow + grow / 10,
+            tx_rate: 18_000,
+            rx_rate: 1_800,
+            connection_count: 1,
+            tcp_state: Some("established".into()),
+            is_router_originated: false,
+            is_active: true,
+            idle_seconds: Some(0.0),
+            is_open: true,
+            closed_seconds: None,
+            timeout_seconds: Some(3600.0),
+            is_inbound: true,
+        });
     }
     rows.sort_by_key(|a| std::cmp::Reverse(a.total_bytes));
     rows

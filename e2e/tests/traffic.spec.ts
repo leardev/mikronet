@@ -81,6 +81,43 @@ test('application detail: tabs, more links, expand and close', async ({ page }) 
   await expect(page.getByRole('tab', { name: /^Destinations/ })).toHaveCount(0);
 });
 
+test('application detail: visitors of our own services are listed apart from destinations', async ({ page }) => {
+  await tableRows(page).filter({ hasText: 'HTTPS' }).first().click();
+  const main = page.locator('main');
+  await expect(main.getByText('Top Visitors')).toBeVisible();
+  await expect(main.getByText('Top Destinations')).toBeVisible();
+  await page.getByRole('tab', { name: /^Visitors/ }).click();
+  const cards = main.locator('[class*="_destCard_"]');
+  await expect(cards).toHaveCount(3);
+  await expect(cards.filter({ hasText: 'dsl-24.example.net' })).toBeVisible();
+  await page.getByRole('tab', { name: /^Destinations/ }).click();
+  await expect(cards.first()).toBeVisible();
+  await expect(cards.filter({ hasText: 'dsl-24.example.net' })).toHaveCount(0);
+
+  // A link to the visitors of an application nobody connects to
+  await navigateTo(page, '/traffic?app=Steam&tab=visitors');
+  await expect(cards.first()).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^Destinations/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: /^Visitors/ })).toHaveCount(0);
+});
+
+test('application detail: a service that only has visitors', async ({ page }) => {
+  const visitor = { domain: 'edge.netflix.com', ip: '2001:db8:77::1', asn: null, port: 443, protocol: 'tcp', countryCode: 'DE', txBytes: 90, rxBytes: 10, totalBytes: 100, isInbound: true };
+  const sum = { ...visitor, domain: null, ip: null, port: 0 };
+  await page.route('**/api/v1/traffic/applications/destinations/**', route => route.fulfill({ json: [visitor, sum] }));
+  await tableRows(page).first().click();
+  const main = page.locator('main');
+  await expect(main).toContainText('0 destinations · 2 visitors');
+  await expect(main.getByText('Top Destinations')).toHaveCount(0);
+  await expect(main.getByText('2001:db8:77::1 · port 443/tcp')).toBeVisible();
+  await expect(main.getByText('Several visitors')).toBeVisible();
+  // Its visitors' names don't put a service in a category
+  await expect(main.getByText('Video Streaming')).toHaveCount(0);
+  await page.getByRole('tab', { name: /^Visitors/ }).click();
+  await expect(main.getByText('Several visitors')).toBeVisible();
+  await expect(main.getByText('Video Streaming')).toHaveCount(0);
+});
+
 test('application detail: destinations stored as one sum have a name', async ({ page }) => {
   const sum = { domain: null, ip: null, asn: null, port: 0, protocol: 'udp', txBytes: 10, rxBytes: 90, totalBytes: 100 };
   let destinations: object[] = [{ ...sum, countryCode: 'DE' }];
@@ -116,7 +153,7 @@ test('application detail: local destinations get no GeoIP hint', async ({ page }
   await page.route('**/api/v1/traffic/applications/destinations/**', (route) => route.fulfill({ json: ips.map(ip => ({ ...destination, ip })) }));
   const panel = page.locator('main');
   await tableRows(page).first().click();
-  await expect(panel.getByText('All destinations are local addresses, which have no network or location data.')).toHaveCount(2);
+  await expect(panel.getByText('All remote hosts have local addresses, which have no network or location data.')).toHaveCount(2);
   await expect(panel).not.toContainText("GeoIP database isn't loaded");
 
   // One public address without data means the GeoIP database is missing
@@ -125,5 +162,5 @@ test('application detail: local destinations get no GeoIP hint', async ({ page }
   await tableRows(page).nth(1).click();
   await expect(panel).toContainText("No ASN data — the GeoIP database isn't loaded.");
   await expect(panel).toContainText("No geo data — the GeoIP database isn't loaded.");
-  await expect(panel).not.toContainText('All destinations are local addresses');
+  await expect(panel).not.toContainText('All remote hosts have local addresses');
 });
