@@ -1684,7 +1684,7 @@ pub struct IdsRuleSet {
     empty: RuleParams,
 }
 
-static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9-]{0,63}$").unwrap());
+static ID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9-]{0,49}$").unwrap());
 
 impl IdsRuleSet {
     pub fn default_json() -> Value {
@@ -1730,7 +1730,7 @@ impl IdsRuleSet {
                 None => format!("rules[{i}]"),
             };
             let Some(id) = id.filter(|id| ID_RE.is_match(id)) else {
-                return err(format!("{path}.id: required, lowercase letters, digits and '-'"));
+                return err(format!("{path}.id: required, at most 50 lowercase letters, digits and '-'"));
             };
             if !ids.insert(id.to_string()) {
                 return err(format!("{path}.id: duplicate rule id"));
@@ -1990,7 +1990,7 @@ mod tests {
     #[test]
     fn builtin_rules_parse() {
         let s = IdsRuleSet::parse(&IdsRuleSet::default_json()).unwrap();
-        assert_eq!(s.rules.len(), 29);
+        assert_eq!(s.rules.len(), 33);
         assert!(s.connection_rules().count() >= 15);
         assert!(!s.params(rule_ids::ADDRESS_LIST).strings("patterns").is_empty());
     }

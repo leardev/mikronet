@@ -105,8 +105,10 @@
     {
       "id": "connection-flood",
       "title": "High connection count",
-      "description": "One client holds a large share of the router's connection table.",
+      "description": "One client opened a large share of the router's connection table.",
       "severity": "warning",
+      "_note": "Outbound only: a busy server has thousands of visitors. Floods from outside have their own rules.",
+      "match": { "direction": "outbound" },
       "groupBy": ["client"],
       "aggregate": { "entries": { "sum": "connections" }, "peerCount": { "countDistinct": "peer" } },
       "having": { "entries": { "gte": 1500 } },
@@ -114,6 +116,53 @@
       "flagFlows": false,
       "alertTitle": "High connection count",
       "detail": "{client} holds {entries|n:tracked connection} across {peerCount|n:peer}"
+    },
+    {
+      "id": "inbound-scan",
+      "title": "Incoming scan",
+      "description": "A host on the internet tried many ports or clients, and most didn't answer. Everything with a public address sees this, so it is only for information. What the router's firewall drops never shows up here, so a scan is only noticed when 15 or more services are open to the internet.",
+      "severity": "info",
+      "match": { "direction": "inbound", "protocol": "tcp", "peer": "public", "port": { "gte": 0 } },
+      "groupBy": ["peer"],
+      "aggregate": {
+        "targets": { "countDistinct": "flow" },
+        "clientCount": { "countDistinct": "client" },
+        "silent": { "fraction": { "any": [{ "txBytes": 0 }, { "tcpState": ["syn-sent", "syn-received", "close"] }] } }
+      },
+      "having": { "targets": { "gte": 15 }, "silent": { "gte": 0.5 } },
+      "metric": "targets",
+      "alertTitle": "Incoming scan",
+      "detail": "{host}{country|paren} tried {targets|n:service} on {clientCount|n:client}, most without an answer"
+    },
+    {
+      "id": "inbound-flood",
+      "title": "Flood of incoming connections",
+      "description": "Very many connections from the internet to one service were never completed or answered: a flood, or the service is down or overloaded.",
+      "severity": "warning",
+      "match": {
+        "direction": "inbound", "peer": "public",
+        "any": [{ "protocol": "tcp", "tcpState": ["syn-sent", "syn-received"] }, { "protocol": "udp", "txBytes": 0 }]
+      },
+      "groupBy": ["client", "protocol", "port"],
+      "aggregate": { "attempts": { "sum": "connections" }, "peerCount": { "countDistinct": "peer" } },
+      "having": { "attempts": { "gte": 500 } },
+      "metric": "attempts",
+      "flagFlows": false,
+      "alertTitle": "Flood of incoming connections",
+      "detail": "{attempts|n:unanswered connection} from {peerCount|n:internet host} to {client}:{port} ({protocol}) — a flood, or the service is down or overloaded"
+    },
+    {
+      "id": "inbound-hog",
+      "title": "Many connections from one visitor",
+      "description": "One host on the internet holds very many connections to a client: an aggressive crawler, or an attempt to use up its connections. Exclude your own proxies and monitoring.",
+      "severity": "warning",
+      "match": { "direction": "inbound", "peer": "public" },
+      "groupBy": ["client", "peer"],
+      "aggregate": { "entries": { "sum": "connections" } },
+      "having": { "entries": { "gte": 1000 } },
+      "metric": "entries",
+      "alertTitle": "Many connections from one visitor",
+      "detail": "{host}{country|paren} holds {entries|n:connection} to {client}"
     },
     {
       "id": "dns-bypass",
@@ -166,7 +215,7 @@
       "_note": "TCP only: every service in @riskyPorts runs over TCP, and the same port numbers on UDP are other things (Steam game servers use UDP 27000-27100, so UDP 27017 is not MongoDB). RDP's UDP transport always rides alongside a TCP 3389 session, which still fires.",
       "match": { "protocol": "tcp", "port": "@riskyPorts", "peer": "public" },
       "exclude": [{ "publicService": true }],
-      "groupBy": ["client", "peer", "port"],
+      "groupBy": ["client", "peer", "port", "direction"],
       "alertTitle": "{port|map:riskyPorts} over the internet",
       "detail": "{client} ↔ {host}:{port}{country|paren}",
       "cases": [
@@ -192,6 +241,21 @@
       "detail": "{client} sent {txBytes|bytes} to {peer}{asName|paren} — no DNS name was seen for it"
     },
     {
+      "id": "inbound-transfer",
+      "title": "Large transfer to a visitor",
+      "description": "A client sent a lot of data over a connection that was opened from the internet, and the service isn't marked as public.",
+      "severity": "info",
+      "match": {
+        "direction": "inbound", "peer": "public",
+        "txBytes": { "gte": "1GB" }, "uploadRatio": { "gt": 4 }
+      },
+      "exclude": [{ "publicService": true }],
+      "groupBy": ["client", "peer", "protocol", "port"],
+      "metric": "txBytes",
+      "alertTitle": "Large transfer to a visitor",
+      "detail": "{client}{port|colon} sent {txBytes|bytes} to {host}{country|paren}, which connected from the internet"
+    },
+    {
       "id": "unclassified",
       "title": "Busy unclassified flow",
       "description": "A busy flow no signature recognises. Live only, never stored.",
@@ -213,7 +277,7 @@
       "match": { "peer": "public", "intel": { "excludeCategory": ["tor-*"] } },
       "_exclude": "Every public web or mail server gets these all day. On a database or remote-access port they are still worth knowing.",
       "exclude": [{ "publicService": true, "not": { "protocol": "tcp", "port": "@riskyPorts" } }],
-      "groupBy": ["client", "peer"],
+      "groupBy": ["client", "peer", "direction"],
       "metric": "totalBytes",
       "alertTitle": "Traffic to blocklisted host",
       "detail": "{client} → {host}{port|colon} — listed by {feeds}",

@@ -186,8 +186,10 @@ pub fn plural2(n: i64, word: &str, plural_word: &str) -> String {
 
 pub use crate::format::{fmt_0_1, format_bytes};
 
+/// Also drops the characters PostgreSQL refuses; log lines and names can contain them.
 pub fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max { s.to_string() } else { s.chars().take(max - 1).collect::<String>() + "…" }
+    let s = s.replace('\0', "");
+    if s.chars().count() <= max { s } else { s.chars().take(max - 1).collect::<String>() + "…" }
 }
 
 // ---------------------------------------------------------------- IpRangeSet

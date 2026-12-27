@@ -166,3 +166,33 @@ async fn open_port_forward_incidents_keep_their_acknowledgement() {
         ["port-forward|AA:BB:CC:00:00:07|TCP|443", "port-forward|2001:db8::7|UDP|53", "port-forward|10.0.0.7|80", "port-forward|10.0.0.7|81", "risky-port|10.0.0.7|22"]
     );
 }
+
+#[tokio::test]
+async fn incidents_get_their_direction_in_the_key() {
+    const ID: &str = "20261227200000_IncidentDirection";
+    let db = TestDb::new().await;
+    sqlx::raw_sql(
+        r#"INSERT INTO "IdsIncidents" ("Key", "RuleId", "Severity", "Title", "Detail", "Inbound", "FirstSeenAt", "LastSeenAt", "HitCount")
+           VALUES ('threat-intel|AA:BB:CC:00:00:07|2001:db8::7', 'threat-intel', 2, 't', '', true, now(), now(), 1),
+                  ('threat-intel|10.0.0.7|203.0.113.5', 'threat-intel', 3, 't', '', false, now(), now(), 1),
+                  ('risky-port|10.0.0.7|203.0.113.5|3389', 'risky-port', 2, 't', '', true, now(), now(), 1),
+                  ('threat-intel|10.0.0.7|203.0.113.6', 'threat-intel', 3, 't', '', NULL, now(), now(), 1),
+                  ('port-scan|10.0.0.7|203.0.113.5', 'port-scan', 2, 't', '', false, now(), now(), 1);"#,
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query(r#"DELETE FROM "SchemaMigrations" WHERE "Id" = $1"#).bind(ID).execute(db.pool()).await.unwrap();
+    migrate(&db.conn_str()).await.unwrap();
+    let keys: Vec<String> = sqlx::query_scalar(r#"SELECT "Key" FROM "IdsIncidents" ORDER BY "Id""#).fetch_all(db.pool()).await.unwrap();
+    assert_eq!(
+        keys,
+        [
+            "threat-intel|AA:BB:CC:00:00:07|2001:db8::7|inbound",
+            "threat-intel|10.0.0.7|203.0.113.5|outbound",
+            "risky-port|10.0.0.7|203.0.113.5|3389|inbound",
+            "threat-intel|10.0.0.7|203.0.113.6",
+            "port-scan|10.0.0.7|203.0.113.5"
+        ]
+    );
+}

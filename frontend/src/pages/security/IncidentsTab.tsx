@@ -13,7 +13,8 @@ import { ClientIcon } from '../../components/ClientIcon';
 import { MdiIcon } from '../../components/MdiIcon';
 import { useUrlState, useUrlArrayState, useUrlNumberState, useSetUrlState, useDetailSelection } from '../../hooks/useUrlState';
 import { useToast } from '../../hooks/useToast';
-import { formatBytes, formatDurationBetween, formatRelative } from '../../utils';
+import { LiveTimeAgo } from '../../components/device/shared';
+import { formatBytes, formatDurationBetween } from '../../utils';
 import styles from '../SecurityPage.module.css';
 import { SeverityIcon } from './SeverityIcon';
 import { MUTE_DURATIONS, formatDateTime, PUBLIC_MARK_HINT, clientText, peerText, usePublicService, useUndo } from './shared';
@@ -40,9 +41,9 @@ function connectionsLink(i: IdsIncidentDto): string {
   return `/connections?${params.toString()}`;
 }
 
-/** The service an incident only reports as reachable: marking it as public answers the incident. */
+/** The service an incident only reports as reachable or used: marking it as public answers the incident. */
 function exposedService(i: IdsIncidentDto): ServiceKey | null {
-  const reachable = i.ruleId === 'port-forward' || (i.ruleId === 'risky-port' && i.inbound);
+  const reachable = i.ruleId === 'port-forward' || i.ruleId === 'inbound-transfer' || (i.ruleId === 'risky-port' && i.inbound);
   return reachable && i.clientKey && i.port !== null && i.protocol ? { client: i.clientKey, protocol: i.protocol, port: i.port } : null;
 }
 
@@ -98,7 +99,7 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
     refetchInterval: FALLBACK_POLL_MS,
   });
 
-  const { data: incidents, isLoading, dataUpdatedAt, error, refetch } = useQuery({
+  const { data: incidents, isLoading, error, refetch } = useQuery({
     queryKey: ['ids', 'incidents', filter, page],
     queryFn: () => api.getIdsIncidents(filter, page, PAGE_SIZE),
     refetchInterval: FALLBACK_POLL_MS,
@@ -266,7 +267,7 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
                       title={<span className={i.acknowledgedAt ? styles.ackText : undefined}>{i.title}</span>}
                       titleSuffix={i.isOpen ? <span className={styles.liveBadge}>Active</span> : undefined}
                       subtitle={<Facts items={[clientText(i), peerText(i)]} />}
-                      value={formatRelative(i.lastSeenAt)}
+                      value={<LiveTimeAgo iso={i.lastSeenAt} />}
                       subValue={`${i.hitCount.toLocaleString()} hit${i.hitCount === 1 ? '' : 's'}`}
                     />
                   ))}
@@ -280,7 +281,7 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
                       <th>Client</th>
                       <th>Peer</th>
                       <th>First seen</th>
-                      <th>Duration</th>
+                      <th>Last seen</th>
                       <th className={styles.right}>Hits</th>
                     </tr>
                   </thead>
@@ -302,7 +303,7 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
                         <td>{clientText(i) ?? '—'}</td>
                         <td className="mono">{peerText(i) ?? '—'}</td>
                         <td title={i.firstSeenAt}>{formatDateTime(i.firstSeenAt)}</td>
-                        <td>{i.isOpen ? `${formatDurationBetween(i.firstSeenAt, new Date(dataUpdatedAt).toISOString())}+` : formatDurationBetween(i.firstSeenAt, i.lastSeenAt)}</td>
+                        <td title={i.lastSeenAt}><LiveTimeAgo iso={i.lastSeenAt} /></td>
                         <td className={styles.right}>{i.hitCount.toLocaleString()}</td>
                       </tr>
                     ))}
@@ -474,7 +475,7 @@ function IncidentPanel({ id, rules, isAdmin, expanded, onToggleExpand, onClose }
           {isAdmin && exposed && !incident.servicePublic && <p className={styles.muted}>Is it meant to be public? {PUBLIC_MARK_HINT}</p>}
 
           <h4 className={styles.sectionLabel}>Evidence</h4>
-          <EvidenceTable rows={data!.evidence} />
+          <EvidenceTable rows={data!.evidence} lastSeenAt={incident.lastSeenAt} />
         </div>
       )}
       {muting && incident && <MuteDialog incident={incident} onClose={() => setMuting(false)} />}
@@ -496,11 +497,12 @@ const EVIDENCE_COLUMNS: { key: keyof IdsEvidenceDto | 'bytes'; label: string; mo
   { key: 'note', label: 'Note' },
 ];
 
-function EvidenceTable({ rows }: { rows: IdsEvidenceDto[] }) {
+function EvidenceTable({ rows, lastSeenAt }: { rows: IdsEvidenceDto[]; lastSeenAt: string }) {
   // Evidence mixes sources (flows, log lines, DNS queries); only show columns that carry data
   const columns = useMemo(() => EVIDENCE_COLUMNS.filter(c =>
     c.key === 'time' || rows.some(r => c.key === 'bytes' ? r.txBytes !== null || r.rxBytes !== null : r[c.key] !== null)), [rows]);
-  const sameTime = rows.length > 1 && rows.every(r => r.time === rows[0].time);
+  // The evidence is that of the peak, which can be hours old: only leave its time out when it is current
+  const sameTime = rows.length > 1 && rows.every(r => r.time === rows[0].time) && Date.parse(lastSeenAt) - Date.parse(rows[0].time) < 60_000;
 
   if (rows.length === 0) return <div className={styles.muted}>No evidence was captured.</div>;
   return (

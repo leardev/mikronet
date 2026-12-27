@@ -25,8 +25,8 @@ use crate::state::AppCtx;
 pub type ServiceKey = (String, String, i32);
 pub type PublicServices = HashSet<ServiceKey>;
 
-/// The rules that only ask whether a service is meant to be reachable: marking it as public answers them.
-pub const ANSWERED_RULES: [&str; 2] = ["port-forward", "risky-port"];
+/// The rules that ask whether a service is meant to be reachable, or used that much: marking it as public answers them.
+pub const ANSWERED_RULES: [&str; 3] = ["port-forward", "risky-port", "inbound-transfer"];
 
 /// A port scan that got answers can leave thousands of them.
 const MAX_SERVICES: i64 = 500;

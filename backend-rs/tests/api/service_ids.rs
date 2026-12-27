@@ -1,5 +1,5 @@
 use chrono::{DateTime, Duration, Utc};
-use mikrotik_network::ids::models::{IdsEvidence, IdsFinding, WARNING, CRITICAL, rule_ids};
+use mikrotik_network::ids::models::{CRITICAL, INFO, IdsEvidence, IdsFinding, WARNING, rule_ids};
 use mikrotik_network::polling::dto::ActiveConnectionDto;
 use uuid::Uuid;
 
@@ -24,6 +24,13 @@ fn finding(key: &str, severity: i32, metric: f64, note: &str) -> IdsFinding {
 
 fn scan() -> IdsFinding {
     finding("scan|AA|8.8.8.8", WARNING, 10.0, "a")
+}
+
+/// A finding of a connection rule about traffic from the internet.
+fn visit(severity: i32, metric: f64, note: &str) -> IdsFinding {
+    let mut f = finding("inbound-hog|AA|203.0.113.5", severity, metric, note);
+    (f.rule_id, f.inbound) = ("inbound-hog".into(), Some(true));
+    f
 }
 
 #[derive(sqlx::FromRow, Debug)]
@@ -109,21 +116,178 @@ async fn only_an_escalation_takes_back_an_acknowledgement() {
 }
 
 #[tokio::test]
-async fn quiet_incident_is_resolved_and_recurrence_opens_a_new_one() {
+async fn an_incident_about_a_visitor_is_continued_when_it_comes_back() {
     let app = TestApp::new().await;
     let ids = &app.ctx.ext.ids;
+    app.sql(
+        r#"INSERT INTO "AlertRules" ("Id","Name","EventType","Channel","CooldownMinutes","Enabled","CreatedAt") VALUES (gen_random_uuid(),'a','IdsIncident','Webhook',0,true,now())"#,
+    )
+    .await;
+    let alerts = async || {
+        app.ctx.alerts.process_queue().await.unwrap();
+        app.count("AlertNotifications").await
+    };
     let past = Utc::now() - quiet_period() - Duration::minutes(5);
-    ids.report(vec![scan()], past);
+    ids.report(vec![visit(WARNING, 10.0, "a")], past);
     ids.flush(&app.ctx).await.unwrap();
 
     let all = incidents(&app).await;
-    assert_eq!(all.len(), 1);
+    assert_eq!((all.len(), alerts().await), (1, 1));
     let resolved = all[0].resolved_at.expect("resolved");
     assert!((resolved - past).num_milliseconds().abs() < 1, "resolved at the last sighting");
 
-    ids.report(vec![scan()], Utc::now());
+    app.sql(r#"UPDATE "IdsIncidents" SET "AcknowledgedAt" = now(), "AcknowledgedBy" = 'admin'"#).await;
+    let acknowledged = async || {
+        sqlx::query_scalar::<_, bool>(r#"SELECT "AcknowledgedAt" IS NOT NULL FROM "IdsIncidents" ORDER BY "Id""#).fetch_all(&app.db).await.unwrap()
+    };
+
+    ids.report(vec![visit(WARNING, 4.0, "again")], Utc::now());
+    ids.flush(&app.ctx).await.unwrap();
+    let all = incidents(&app).await;
+    assert_eq!((all.len(), all[0].resolved_at, all[0].hit_count, all[0].peak_metric), (1, None, 2, Some(10.0)));
+    assert!(all[0].evidence_json.as_deref().unwrap().contains(r#""note":"a""#), "the evidence of the peak is kept");
+    assert_eq!((acknowledged().await, alerts().await), (vec![true], 1));
+
+    // Worse than before: needs a fresh look
+    ids.report(vec![visit(CRITICAL, 30.0, "worse")], Utc::now());
+    ids.flush(&app.ctx).await.unwrap();
+    assert_eq!((acknowledged().await, alerts().await), (vec![false], 2));
+}
+
+#[tokio::test]
+async fn an_incident_that_comes_back_much_later_is_a_new_one() {
+    let app = TestApp::new().await;
+    let ids = &app.ctx.ext.ids;
+    for (at, expected) in [(Utc::now() - Duration::hours(7), vec![(true, 1)]), (Utc::now(), vec![(true, 1), (false, 1)])] {
+        ids.report(vec![visit(WARNING, 10.0, "a")], at);
+        ids.flush(&app.ctx).await.unwrap();
+        assert_eq!(incidents(&app).await.iter().map(|i| (i.resolved_at.is_some(), i.hit_count)).collect::<Vec<_>>(), expected);
+    }
+}
+
+/// The key is the same for both directions: a client that contacts a blocklisted host, and the host connecting to it.
+fn blocklisted(inbound: bool) -> IdsFinding {
+    let mut f = finding("threat-intel|AA|8.8.8.8", if inbound { WARNING } else { CRITICAL }, 1.0, "c2");
+    (f.rule_id, f.inbound) = ("threat-intel".into(), Some(inbound));
+    f
+}
+
+/// Logins, configuration changes and what a client does itself are events of their own.
+#[tokio::test]
+async fn other_incidents_that_come_back_are_new_ones() {
+    let app = TestApp::new().await;
+    let ids = &app.ctx.ext.ids;
+    let change = |note: &str| {
+        let mut f = finding("config|admin", WARNING, 1.0, note);
+        (f.rule_id, f.metric, f.append_evidence) = (rule_ids::CONFIG_CHANGE.into(), None, true);
+        f
+    };
+    for (at, note) in [(Utc::now() - Duration::hours(1), "first"), (Utc::now(), "second")] {
+        ids.report(vec![change(note), blocklisted(false)], at);
+        ids.flush(&app.ctx).await.unwrap();
+    }
+    let all = incidents(&app).await;
+    assert_eq!(all.len(), 4);
+    let evidence: Vec<_> = all.iter().filter(|i| i.key == "config|admin").map(|i| i.evidence_json.clone().unwrap()).collect();
+    assert!(evidence[0].contains("first") && evidence[1].contains("second"), "{evidence:?}");
+}
+
+#[tokio::test]
+async fn a_visit_does_not_continue_what_the_client_did_itself() {
+    let app = TestApp::new().await;
+    let ids = &app.ctx.ext.ids;
+    let ago = |minutes| Utc::now() - Duration::minutes(minutes);
+    let acknowledged = async || {
+        sqlx::query_as::<_, (i32, bool)>(r#"SELECT "Severity", "AcknowledgedAt" IS NOT NULL FROM "IdsIncidents" ORDER BY "Id""#).fetch_all(&app.db).await.unwrap()
+    };
+    ids.report(vec![blocklisted(false)], ago(60));
+    ids.flush(&app.ctx).await.unwrap();
+    app.sql(r#"UPDATE "IdsIncidents" SET "AcknowledgedAt" = now()"#).await;
+    // The host connects to the client, and the client contacts it again
+    ids.report(vec![blocklisted(true)], ago(5));
+    ids.flush(&app.ctx).await.unwrap();
+    assert_eq!(acknowledged().await, [(CRITICAL, true), (WARNING, false)]);
+    ids.report(vec![blocklisted(false)], ago(4));
+    ids.flush(&app.ctx).await.unwrap();
+    assert_eq!(acknowledged().await, [(CRITICAL, true), (CRITICAL, false)]);
+    let inbound: Vec<Option<bool>> = sqlx::query_scalar(r#"SELECT "Inbound" FROM "IdsIncidents" ORDER BY "Id""#).fetch_all(&app.db).await.unwrap();
+    assert_eq!(inbound, [Some(false), None], "one that saw both directions isn't continued either");
+    ids.report(vec![blocklisted(true)], ago(3));
+    ids.flush(&app.ctx).await.unwrap();
+    let inbound: Vec<Option<bool>> = sqlx::query_scalar(r#"SELECT "Inbound" FROM "IdsIncidents" ORDER BY "Id""#).fetch_all(&app.db).await.unwrap();
+    assert_eq!(inbound, [Some(false), None]);
+}
+
+#[tokio::test]
+async fn text_the_database_refuses_does_not_hold_up_incidents() {
+    let app = TestApp::new().await;
+    let ids = &app.ctx.ext.ids;
+    let mut f = finding("dns|a\0b", WARNING, 1.0, "x\0y");
+    (f.detail, f.peer_domain) = ("a\0b".into(), Some("a\0b.example.org".into()));
+    ids.report(vec![f, scan()], Utc::now());
     ids.flush(&app.ctx).await.unwrap();
     assert_eq!(incidents(&app).await.len(), 2);
+
+    // Refused for another reason: given up after an hour, so the others get through
+    let mut f = finding("k", WARNING, 1.0, "x");
+    f.rule_id = "r".repeat(51);
+    ids.report(vec![f], Utc::now() - Duration::hours(2));
+    ids.report(vec![finding("other", WARNING, 1.0, "x")], Utc::now());
+    assert!(ids.flush(&app.ctx).await.is_err());
+    ids.flush(&app.ctx).await.unwrap();
+    assert_eq!(incidents(&app).await.len(), 3);
+}
+
+#[tokio::test]
+async fn a_failed_write_is_tried_again_and_still_alerts() {
+    let app = TestApp::new().await;
+    let ids = &app.ctx.ext.ids;
+    let mut events = app.ctx.hub.subscribe();
+    ids.report(vec![visit(WARNING, 10.0, "a")], Utc::now() - Duration::hours(1));
+    ids.flush(&app.ctx).await.unwrap();
+    while events.try_recv().is_ok() {}
+
+    // It comes back worse, next to another new one, while the table can't be written
+    app.sql(r#"ALTER TABLE "IdsIncidents" ADD CONSTRAINT broken CHECK ("Severity" < 0) NOT VALID"#).await;
+    ids.report(vec![visit(CRITICAL, 30.0, "worse"), scan()], Utc::now());
+    assert!(ids.flush(&app.ctx).await.is_err());
+    assert!(events.try_recv().is_err(), "nothing was stored");
+    app.sql(r#"ALTER TABLE "IdsIncidents" DROP CONSTRAINT broken"#).await;
+    ids.flush(&app.ctx).await.unwrap();
+    assert_eq!(incidents(&app).await.iter().map(|i| (i.severity, i.resolved_at.is_some())).collect::<Vec<_>>(), [(CRITICAL, false), (WARNING, false)]);
+    let mut sent = 0;
+    while let Ok(e) = events.try_recv() {
+        sent += usize::from(e.starts_with("event: IdsIncident"));
+    }
+    assert_eq!(sent, 2);
+}
+
+#[tokio::test]
+async fn traffic_from_the_internet_cannot_crowd_out_other_incidents() {
+    let app = TestApp::new().await;
+    let ids = &app.ctx.ext.ids;
+    let from_outside = |severity: i32| {
+        move |i: usize| {
+            let mut f = visit(severity, 1.0, "x");
+            f.key = format!("{severity}|{i}");
+            f
+        }
+    };
+    ids.report((0..1_200).map(from_outside(INFO)).collect(), Utc::now());
+    ids.report((0..3_000).map(from_outside(WARNING)).collect(), Utc::now());
+    // A failed login from the internet is no exception; one from the LAN, and what else happens there, is
+    let login = |key: &str, public: bool, severity| {
+        let mut f = finding(key, severity, 1.0, "x");
+        f.rule_id = rule_ids::LOGIN_FAILURE.into();
+        f.peer_ip = public.then(|| "203.0.113.9".into());
+        f
+    };
+    ids.report(vec![login("login-fail|out", true, WARNING), login("login-fail|lan", false, INFO), scan()], Utc::now());
+    ids.flush(&app.ctx).await.unwrap();
+    let all = incidents(&app).await;
+    let count = |of: i32| all.iter().filter(|i| i.severity == of).count();
+    assert_eq!((count(INFO), count(WARNING)), (1_001, 1_501));
+    assert!(all.iter().any(|i| i.key == "login-fail|lan") && !all.iter().any(|i| i.key == "login-fail|out"));
 }
 
 async fn suppress(app: &TestApp, rule_ids: &[&str], clients: &[&str], peer: Option<&str>) {

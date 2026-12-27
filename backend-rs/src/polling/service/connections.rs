@@ -276,7 +276,8 @@ impl PollingService {
                             lc.dtx += dtx;
                             lc.drx += drx;
                             lc.count += 1;
-                            if lc.tcp_state.is_none() {
+                            // A handshake state is only kept when none of the connections got further
+                            if lc.tcp_state.as_deref().is_none_or(|s| matches!(s, "syn-sent" | "syn-received")) && conn.contains_key("tcp-state") {
                                 lc.tcp_state = conn.get("tcp-state").cloned();
                             }
                             if lc.src_port != src_port {
