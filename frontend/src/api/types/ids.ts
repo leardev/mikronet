@@ -170,7 +170,7 @@ export interface IdsSuppressionSaveDto {
   acknowledgeOpen?: boolean;
 }
 
-/** A port on a client; `client` is its MAC, or its IP when no MAC is known. */
+/** A port on a client; `client` is the IP address the service answers on. */
 export interface ServiceKey {
   client: string;
   protocol: string;
@@ -200,10 +200,12 @@ export interface PortForwardDto {
 }
 
 export interface PublishedServiceDto {
+  /** The MAC of the host that has the address, or the address when none is known. */
   clientKey: string;
   clientId: number | null;
   clientName: string | null;
-  clientIp: string | null;
+  /** The address the service goes by; a range for a forward to several. */
+  clientIp: string;
   /** Null when a port forward covers TCP and UDP. */
   protocol: string | null;
   /** Null for a forwarded range nobody used yet. */

@@ -628,7 +628,7 @@ struct ServiceQ {
 impl ServiceQ {
     fn key(&self) -> Result<services::ServiceKey, ApiError> {
         services::parse_key(&self.client, &self.protocol, self.port)
-            .ok_or_else(|| ApiError::problem("Name a service by the client's MAC or IP address, TCP or UDP, and a port from 1 to 65535"))
+            .ok_or_else(|| ApiError::problem("Name a service by the client's IP address, TCP or UDP, and a port from 1 to 65535"))
     }
 }
 

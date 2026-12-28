@@ -16,7 +16,12 @@ backend. **Security → Rules** shows what is active.
 **Security → Published services** lists what hosts on the internet can reach behind the router: every
 port forward (IPv4 and IPv6, including the ones UPnP opened) and every client port that had visitors in
 the chosen time range, with the number of visitors, their countries and the traffic. A service goes by
-the port its visitors use, also when the router forwards it to a different one on the client.
+the address it answers on and the port its visitors use, also when the router forwards that to a different
+one on the client. So a Kubernetes load balancer address or a VRRP address stays the same service when another
+host takes it over, and the IPv4 and the IPv6 address of a server are listed as two.
+
+Only visitors with a public address count. Hosts of your other sites and VPN clients reach your clients
+without being on the internet.
 
 Port forwards are read from the router's destination NAT rules (chain `dstnat`) once a minute. Rules that
 only apply to traffic from the LAN are left out, and rules in chains of your own aren't followed: what they
@@ -38,7 +43,10 @@ them, because all they would report is that the service is reachable and used:
   VNC, Telnet, databases and file sharing. SSH isn't on it, and neither is remote desktop on another port.
 
 Everything else still applies, and so do all rules for the connections the client opens itself. A mark
-covers one client, protocol and port. Taking it back also takes back the acknowledgements it gave; incidents
+covers one address, protocol and port; when a server gets a new address, for example because the provider
+assigns another IPv6 prefix, mark it again. The mark stays with the address, so give a marked server a fixed
+one. What the server sends from the marked port to a port above 1023 counts as an answer to a visitor
+([why](traffic-classification.md)), so blocklisted hosts aren't reported there either. Taking it back also takes back the acknowledgements it gave; incidents
 resolved in the meantime come back with the next visitor. In your own rules, use the
 `publicService` condition.
 

@@ -140,8 +140,10 @@ async fn visit(app: &TestApp, router: uuid::Uuid, source: (Option<&str>, &str), 
     .unwrap();
 }
 
+const IP: &str = "10.0.0.7";
+
 fn service<'a>(list: &'a Value, client: &str, port: Value) -> &'a Value {
-    let of = |s: &&Value| s["clientKey"] == client && s["port"] == port;
+    let of = |s: &&Value| s["clientIp"] == client && s["port"] == port;
     list["services"].as_array().unwrap().iter().find(of).unwrap_or_else(|| panic!("no {client} {port} in {list}"))
 }
 
@@ -187,22 +189,101 @@ async fn published_services_combine_visits_port_forwards_and_marks() {
     assert_eq!((&list["unreadRouters"], &list["truncated"]), (&json!(["Backup"]), &json!(false)));
     assert_eq!(list["otherBytes"], 42);
     let https = &list["services"][0];
-    assert_eq!((&https["clientKey"], &https["clientId"], &https["clientName"], &https["protocol"]), (&json!(MAC), &json!(id), &json!("Web"), &json!("TCP")));
+    assert_eq!((&https["clientIp"], &https["clientKey"], &https["clientId"], &https["clientName"], &https["protocol"]), (&json!(IP), &json!(MAC), &json!(id), &json!("Web"), &json!("TCP")));
     assert_eq!((&https["visitors"], &https["txBytes"], &https["rxBytes"], &https["countryCount"]), (&json!(2), &json!(1100), &json!(3), &json!(2)));
     assert_eq!(https["countries"], json!([{ "countryCode": "DE", "totalBytes": 1002 }, { "countryCode": "FR", "totalBytes": 101 }]));
     assert_eq!((&https["portForwards"][0]["comment"], &https["portForwards"][0]["deviceName"], &https["public"]), (&json!("web"), &json!("Edge"), &Value::Null));
     assert_eq!(list["services"][1]["portForwards"], json!([]), "the forward is for TCP only");
     assert_eq!(list["services"][1]["countries"], json!([]));
-    assert_eq!(service(&list, "2001:db8:9::20", json!(22))["clientIp"], "2001:db8:9::20");
-    assert_eq!(service(&list, MAC, json!(25))["lastSeenAt"], Value::Null);
+    assert_eq!(service(&list, "2001:db8:9::20", json!(22))["clientKey"], "2001:db8:9::20");
+    assert_eq!((&service(&list, IP, json!(25))["lastSeenAt"], &service(&list, IP, json!(25))["clientKey"]), (&Value::Null, &json!(MAC)));
     let range = service(&list, "10.0.0.8", Value::Null)["portForwards"].as_array().unwrap();
     assert_eq!(range.iter().map(|f| &f["externalAddress"]).collect::<Vec<_>>(), [&Value::Null, &json!("198.51.100.2")], "one row for both addresses");
     assert_eq!(service(&list, "10.0.1.0/24", Value::Null)["portForwards"][0]["externalPorts"], "80", "a network is no client to mark");
 
-    let visitors = app.get_as(&format!("/api/v1/ids/services/visitors?hours=24&client={MAC}&protocol=TCP&port=443"), As::Viewer).await.ok();
+    let visitors = app.get_as(&format!("/api/v1/ids/services/visitors?hours=24&client={IP}&protocol=TCP&port=443"), As::Viewer).await.ok();
     let of: Vec<_> = visitors.as_array().unwrap().iter().map(|v| (v["ip"].as_str().unwrap(), v["totalBytes"].as_i64().unwrap(), v["countryCode"].as_str().unwrap())).collect();
     assert_eq!(of, [("203.0.113.5", 1002, "DE"), ("2001:db8::9", 101, "FR")]);
     assert_eq!(app.get("/api/v1/ids/services/visitors?client=web&protocol=TCP&port=443").await.status, 400);
+}
+
+#[tokio::test]
+async fn only_visitors_with_a_public_address_make_a_published_service() {
+    use mikrotik_network::services::net::is_private_ip;
+    let app = TestApp::new().await;
+    let router = device(&app, "Edge").await;
+    let private = [
+        "10.0.0.1", "10.255.255.255", "172.16.0.1", "172.31.255.1", "192.168.0.1", "169.254.1.1", "127.0.0.1", "100.64.0.1", "100.99.0.1", "100.127.255.1",
+        "fd00::1", "fc00::1", "FE80::1", "febf::1", "fec0::1", "::1", "::ffff:10.0.0.1",
+    ];
+    let public = [
+        "9.255.255.255", "11.0.0.1", "172.15.0.1", "172.32.0.1", "192.167.0.1", "192.169.0.1", "169.253.1.1", "100.63.0.1", "100.128.0.1", "101.64.0.1", "110.0.0.1",
+        "2001:db8::1", "2a00:1450::1", "::ffff:8.8.8.8",
+    ];
+    // Without GeoIP data no address has a country
+    let add = async |ip: &str, port: i32| {
+        visit(&app, router, (None, IP), "TCP", port, (ip, "DE"), 1).await;
+        app.sql(&format!(r#"UPDATE "TrafficEntries" SET "DestinationCountry" = NULL WHERE "Port" = {port}"#)).await;
+    };
+    for (i, ip) in private.iter().enumerate() {
+        assert!(is_private_ip(&ip.parse().unwrap()), "{ip}");
+        add(ip, 1000 + i as i32).await;
+    }
+    for (i, ip) in public.iter().enumerate() {
+        assert!(!is_private_ip(&ip.parse().unwrap()), "{ip}");
+        add(ip, 2000 + i as i32).await;
+    }
+    let list = app.get("/api/v1/ids/services").await.ok();
+    let mut ports: Vec<i64> = list["services"].as_array().unwrap().iter().map(|s| s["port"].as_i64().unwrap()).collect();
+    ports.sort();
+    assert_eq!(ports, (0..public.len() as i64).map(|i| 2000 + i).collect::<Vec<_>>());
+    // Of a service that both use, only the visitors from the internet are listed
+    add("10.0.0.1", 2000).await;
+    let visitors = app.get(&format!("/api/v1/ids/services/visitors?client={IP}&protocol=TCP&port=2000")).await.ok();
+    assert_eq!(visitors.as_array().unwrap().iter().map(|v| v["ip"].as_str().unwrap()).collect::<Vec<_>>(), ["9.255.255.255"]);
+}
+
+#[tokio::test]
+async fn services_go_by_their_address_whatever_host_has_it() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Edge").await;
+    let (node_a, node_b) = ("AA:BB:CC:00:00:0A", "AA:BB:CC:00:00:0B");
+    client(&app, NewClient { ip: Some("10.5.0.20"), display_name: Some("Node A"), ..NewClient::new(node_a) }).await;
+    client(&app, NewClient { ip: Some("10.5.0.21"), display_name: Some("Node B"), ..NewClient::new(node_b) }).await;
+    // Two load balancer addresses on node A; the first has moved to node B since. The IPv6 one is a service of its own
+    let mut at = 9;
+    let mut visit_at = async |mac, ip, bytes| {
+        visit(&app, router, (Some(mac), ip), "TCP", 443, ("203.0.113.5", "DE"), bytes).await;
+        app.sql(&format!(r#"UPDATE "TrafficEntries" SET "Timestamp" = now() - INTERVAL '{at} hours' WHERE "TxBytes" = {bytes}"#)).await;
+        at -= 1;
+    };
+    visit_at(node_a, "10.5.0.202", 1_000).await;
+    visit_at(node_a, "10.5.0.205", 100).await;
+    visit_at(node_a, "2001:db8:9::202", 10).await;
+    visit_at(node_b, "10.5.0.202", 2_000).await;
+    let forward = |to: &str, ports: Option<&str>| PortForward {
+        protocol: ports.map(|_| "TCP".into()), external_address: None, external_ports: ports.map(str::to_string), client_ip: to.into(),
+        client_ports: None, sources: None, comment: Some(to.into()), dynamic: false,
+    };
+    // Everything that arrives for the first address, and one port to an address that nobody used yet
+    app.ctx.ext.ids.observe_port_forwards(router, vec![forward("10.5.0.202", None), forward("10.5.0.207", Some("25"))]);
+    app.put("/api/v1/ids/services/public", json!({ "client": "10.5.0.202", "protocol": "TCP", "port": 443, "public": true })).await.ok();
+
+    let list = app.get("/api/v1/ids/services").await.ok();
+    let of = |s: &Value| (
+        s["clientIp"].as_str().unwrap().to_string(), s["clientName"].as_str().map(str::to_string), s["txBytes"].as_i64().unwrap(),
+        s["portForwards"].as_array().unwrap().len(), s["public"].is_object(),
+    );
+    let row = |ip: &str, name: Option<&str>, tx, forwards, public| (ip.to_string(), name.map(str::to_string), tx, forwards, public);
+    assert_eq!(
+        list["services"].as_array().unwrap().iter().map(of).collect::<Vec<_>>(),
+        [
+            row("10.5.0.202", Some("Node B"), 3_000, 1, true),
+            row("10.5.0.205", Some("Node A"), 100, 0, false),
+            row("2001:db8:9::202", Some("Node A"), 10, 0, false),
+            row("10.5.0.207", None, 0, 1, false),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -210,14 +291,14 @@ async fn marking_a_service_as_public_answers_its_open_incidents() {
     let app = TestApp::new().await;
     let incident = |key: &str, rule: &str, port: i32, inbound: bool| {
         format!(
-            r#"INSERT INTO "IdsIncidents" ("Key","RuleId","Severity","Title","Detail","ClientKey","Port","Protocol","Inbound","FirstSeenAt","LastSeenAt","HitCount")
-               VALUES ('{key}', '{rule}', 1, 't', 'd', '{MAC}', {port}, 'TCP', {inbound}, now(), now(), 1)"#
+            r#"INSERT INTO "IdsIncidents" ("Key","RuleId","Severity","Title","Detail","ClientKey","ClientIp","Port","Protocol","Inbound","FirstSeenAt","LastSeenAt","HitCount")
+               VALUES ('{key}', '{rule}', 1, 't', 'd', '{MAC}', '{IP}', {port}, 'TCP', {inbound}, now(), now(), 1)"#
         )
     };
     for i in [incident("a", "port-forward", 443, true), incident("b", "port-forward", 80, true), incident("c", "threat-intel", 443, true), incident("d", "risky-port", 443, false), incident("e", "risky-port", 443, true), incident("f", "inbound-transfer", 443, true)] {
         app.sql(&i).await;
     }
-    let body = |public: bool| json!({ "client": MAC.to_lowercase(), "protocol": "tcp", "port": 443, "public": public });
+    let body = |public: bool| json!({ "client": IP, "protocol": "tcp", "port": 443, "public": public });
     let set = |public: bool| app.put("/api/v1/ids/services/public", body(public));
 
     assert_eq!(app.request(axum::http::Method::PUT, "/api/v1/ids/services/public", Some(body(true)), As::Viewer).await.status, 403);
@@ -232,7 +313,7 @@ async fn marking_a_service_as_public_answers_its_open_incidents() {
     assert_eq!(set(true).await.ok()["changed"], false);
     assert_eq!(public_of(id_a).await, true);
     let list = app.get("/api/v1/ids/services").await.ok();
-    assert_eq!(service(&list, MAC, json!(443))["public"]["by"], "test-admin");
+    assert_eq!(service(&list, IP, json!(443))["public"]["by"], "test-admin");
     let acknowledged = || async {
         sqlx::query_scalar::<_, String>(r#"SELECT "Key" FROM "IdsIncidents" WHERE "AcknowledgedAt" IS NOT NULL ORDER BY 1"#).fetch_all(&app.db).await.unwrap()
     };
@@ -246,8 +327,9 @@ async fn marking_a_service_as_public_answers_its_open_incidents() {
     assert_eq!(app.get("/api/v1/ids/services").await.ok()["services"], json!([]));
     assert_eq!(acknowledged().await, ["b"], "only what the mark acknowledged is open again");
     let audit: Vec<String> = sqlx::query_scalar(r#"SELECT "Action" || ' ' || "EntityId" FROM "AuditLogEntries" ORDER BY "Id""#).fetch_all(&app.db).await.unwrap();
-    assert_eq!(audit, [format!("Create {MAC} TCP 443"), format!("Delete {MAC} TCP 443")], "only changes are logged");
-    assert_eq!(app.put("/api/v1/ids/services/public", json!({ "client": MAC, "protocol": "TCP", "port": 0, "public": true })).await.status, 400);
+    assert_eq!(audit, [format!("Create {IP} TCP 443"), format!("Delete {IP} TCP 443")], "only changes are logged");
+    assert_eq!(app.put("/api/v1/ids/services/public", json!({ "client": IP, "protocol": "TCP", "port": 0, "public": true })).await.status, 400);
+    assert_eq!(app.put("/api/v1/ids/services/public", json!({ "client": MAC, "protocol": "TCP", "port": 443, "public": true })).await.status, 400);
 }
 
 #[tokio::test]
@@ -255,18 +337,18 @@ async fn a_finding_about_a_service_that_was_just_marked_is_not_recorded() {
     let app = TestApp::new().await;
     let ids = &app.ctx.ext.ids;
     let finding = |port: i32| {
-        let mut f = IdsFinding::new(format!("port-forward|{MAC}|TCP|{port}"), "port-forward", 1, "exposed", String::new());
-        (f.client_key, f.protocol, f.port, f.inbound) = (Some(MAC.into()), Some("TCP".into()), Some(port), Some(true));
+        let mut f = IdsFinding::new(format!("port-forward|{IP}|TCP|{port}"), "port-forward", 1, "exposed", String::new());
+        (f.client_key, f.client_ip, f.protocol, f.port, f.inbound) = (Some(MAC.into()), Some(IP.into()), Some("TCP".into()), Some(port), Some(true));
         f
     };
     ids.report(vec![finding(443), finding(80)], chrono::Utc::now());
-    app.put("/api/v1/ids/services/public", json!({ "client": MAC, "protocol": "TCP", "port": 443, "public": true })).await.ok();
+    app.put("/api/v1/ids/services/public", json!({ "client": IP, "protocol": "TCP", "port": 443, "public": true })).await.ok();
     ids.flush(&app.ctx).await.unwrap();
     let recorded = async || sqlx::query_scalar::<_, i32>(r#"SELECT "Port" FROM "IdsIncidents" WHERE "ResolvedAt" IS NULL ORDER BY 1"#).fetch_all(&app.db).await.unwrap();
     assert_eq!(recorded().await, [80]);
     // Marked by mistake: the undo leaves the incident as it was
     for public in [true, false] {
-        app.put("/api/v1/ids/services/public", json!({ "client": MAC, "protocol": "TCP", "port": 80, "public": public })).await.ok();
+        app.put("/api/v1/ids/services/public", json!({ "client": IP, "protocol": "TCP", "port": 80, "public": public })).await.ok();
     }
     ids.flush(&app.ctx).await.unwrap();
     assert_eq!(recorded().await, [80]);

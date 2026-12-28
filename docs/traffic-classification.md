@@ -20,6 +20,11 @@ The Connections page marks these connections "Incoming" and can filter by direct
 a client's details list the hosts that opened them as visitors, apart from the destinations your own clients
 connected to. Traffic stored before the direction was recorded counts as destinations.
 
+When the router restarts, or forgets an idle connection, and the server is the next to send something, the router
+lists the connection as opened by the server. MikroNet still counts it as incoming if it is TCP and comes from a port
+the router forwards, or one that answered a visitor within the last day. Ports that UPnP opened need a visitor,
+too, and MikroNet forgets who had visitors when it restarts itself.
+
 Each poll stores the 50 busiest visitors one by one and adds up the rest per client, protocol and country as
 "Other connections". The same happens to clients' own connections beyond 500 addresses without a name. The 20
 largest of these sums keep their country; the others are added up as "country unknown". The Map's country totals

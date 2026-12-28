@@ -21,7 +21,8 @@ use crate::services::geoip::UNKNOWN_COUNTRY;
 use crate::services::net::is_private_ip;
 use crate::state::AppCtx;
 
-/// Client key (see `rules::client_key_of`), upper-case protocol and port.
+/// The address a service answers on, upper-case protocol and port. Not the MAC: one host can answer for several addresses,
+/// and an address can move to another host (Kubernetes load balancers, VRRP).
 pub type ServiceKey = (String, String, i32);
 pub type PublicServices = HashSet<ServiceKey>;
 
@@ -71,6 +72,13 @@ impl PortForward {
     /// None for all ports, and for a list the router negates (`!22`).
     fn range(&self) -> Option<(i32, i32)> {
         self.external_ports.as_deref().and_then(port_range)
+    }
+
+    /// The port on the client and the one on the router, when it forwards exactly one.
+    pub fn single_port(&self) -> Option<(i32, i32)> {
+        let single = |ports: &str| port_range(ports).filter(|(from, to)| from == to).map(|r| r.0);
+        let port = single(self.external_ports.as_deref()?)?;
+        Some((self.client_ports.as_deref().map_or(Some(port), single)?, port))
     }
 
     fn covers(&self, protocol: &str, port: i32) -> bool {
@@ -128,7 +136,7 @@ impl PortForward {
 }
 
 pub async fn load_public(db: &sqlx::PgPool) -> anyhow::Result<PublicServices> {
-    Ok(sqlx::query_as::<_, ServiceKey>(r#"SELECT "ClientKey", "Protocol", "Port" FROM "PublicServices""#).fetch_all(db).await?.into_iter().collect())
+    Ok(sqlx::query_as::<_, ServiceKey>(r#"SELECT "ClientIp", "Protocol", "Port" FROM "PublicServices""#).fetch_all(db).await?.into_iter().collect())
 }
 
 #[derive(Serialize)]
@@ -141,10 +149,12 @@ pub struct PublicMark {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceDto {
+    /// The MAC of the host that has the address, or the address when none is known.
     client_key: String,
     client_id: Option<i64>,
     client_name: Option<String>,
-    client_ip: Option<String>,
+    /// What the service goes by. A range of addresses for a forward to one.
+    client_ip: String,
     protocol: Option<String>,
     /// None for a forwarded range (or everything) nobody used yet.
     port: Option<i32>,
@@ -162,8 +172,8 @@ pub struct ServiceDto {
 
 #[derive(FromRow)]
 struct UsedRow {
-    client_key: String,
-    client_ip: Option<String>,
+    client_ip: String,
+    mac: Option<String>,
     protocol: String,
     port: i32,
     application: String,
@@ -176,47 +186,50 @@ struct UsedRow {
 }
 
 /// Visits of the services behind the router. The poller adds up the smaller ones without their port, so those have
-/// none here. Traffic of the router itself is left out.
+/// none here. Left out are traffic of the router itself and visitors with a private address: those come from another
+/// site or over a VPN, not from the internet (as `net::is_private_ip`; the country is only a quick check, for a
+/// private address has none). The added up ones have no address, so those may include some.
 const VISITS: &str = r#"visits AS NOT MATERIALIZED (
-    SELECT COALESCE(upper("SourceMac"), "SourceIp") AS client_key, "SourceIp", upper("Protocol") AS protocol, COALESCE("Port", 0) AS port,
+    SELECT "SourceIp" AS client_ip, upper("SourceMac") AS mac, upper("Protocol") AS protocol, COALESCE("Port", 0) AS port,
            "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "DestinationCountry", "TxBytes", "RxBytes", "Timestamp"
     FROM "TrafficEntries"
     WHERE "IsInbound" AND NOT "IsRouterOriginated" AND "Timestamp" >= $1 AND ($2::timestamptz IS NULL OR "Timestamp" < $2)
-      AND upper("Protocol") IN ('TCP', 'UDP') AND COALESCE("SourceMac", "SourceIp") IS NOT NULL
+      AND upper("Protocol") IN ('TCP', 'UDP') AND "SourceIp" IS NOT NULL
+      AND NOT COALESCE("DestinationCountry" IS NULL AND "DestinationIp" ~* '^((::ffff:)?(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)|::1$|f[cd]|fe[89a-f])', false)
 )"#;
 
 /// Every service that was used in the time range, has a port forward or is marked as public; the busiest first.
 pub async fn list(ctx: &AppCtx, since: Ts, until: Option<Ts>) -> anyhow::Result<Value> {
     let used: Vec<UsedRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"WITH {VISITS}, totals AS MATERIALIZED (
-               SELECT client_key, protocol, port, "DestinationCountry" AS country, "Application" AS application,
-                      max("SourceIp") AS client_ip, SUM("TxBytes") AS tx, SUM("RxBytes") AS rx, MAX("Timestamp") AS last_seen
+               SELECT client_ip, protocol, port, "DestinationCountry" AS country, "Application" AS application,
+                      last(mac, "Timestamp") AS mac, SUM("TxBytes") AS tx, SUM("RxBytes") AS rx, MAX("Timestamp") AS last_seen
                FROM visits WHERE port > 0 GROUP BY 1, 2, 3, 4, 5
            ), visitors AS (
                -- Counted by hash: sorting a week of names is several times slower
-               SELECT client_key, protocol, port, COUNT(DISTINCT hashtextextended(COALESCE("DestinationDomain", "DestinationIp"), 0)) AS visitors
+               SELECT client_ip, protocol, port, COUNT(DISTINCT hashtextextended(COALESCE("DestinationDomain", "DestinationIp"), 0)) AS visitors
                FROM visits WHERE port > 0 GROUP BY 1, 2, 3
            ), by_country AS (
-               SELECT client_key, protocol, port, country, SUM(tx + rx) AS bytes,
-                      ROW_NUMBER() OVER (PARTITION BY client_key, protocol, port ORDER BY SUM(tx + rx) DESC) AS rank
+               SELECT client_ip, protocol, port, country, SUM(tx + rx) AS bytes,
+                      ROW_NUMBER() OVER (PARTITION BY client_ip, protocol, port ORDER BY SUM(tx + rx) DESC) AS rank
                FROM totals WHERE country <> $3 GROUP BY 1, 2, 3, 4
            ), countries AS (
-               SELECT client_key, protocol, port, COUNT(*) AS country_count,
+               SELECT client_ip, protocol, port, COUNT(*) AS country_count,
                       jsonb_agg(jsonb_build_object('countryCode', country, 'totalBytes', bytes) ORDER BY rank) FILTER (WHERE rank <= $4) AS countries
                FROM by_country GROUP BY 1, 2, 3
            ), applications AS (
-               SELECT DISTINCT ON (client_key, protocol, port) client_key, protocol, port, application
+               SELECT DISTINCT ON (client_ip, protocol, port) client_ip, protocol, port, application
                FROM totals GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, SUM(tx + rx) DESC
            ), services AS (
-               SELECT client_key, protocol, port, max(client_ip) AS client_ip,
+               SELECT client_ip, protocol, port, last(mac, last_seen) AS mac,
                       SUM(tx)::bigint AS tx, SUM(rx)::bigint AS rx, MAX(last_seen) AS last_seen
                FROM totals t GROUP BY 1, 2, 3
-               ORDER BY EXISTS (SELECT 1 FROM "PublicServices" p WHERE p."ClientKey" = t.client_key AND p."Protocol" = t.protocol AND p."Port" = t.port) DESC,
+               ORDER BY EXISTS (SELECT 1 FROM "PublicServices" p WHERE p."ClientIp" = t.client_ip AND p."Protocol" = t.protocol AND p."Port" = t.port) DESC,
                         SUM(tx + rx) DESC LIMIT $5
            )
            SELECT s.*, a.application, v.visitors, COALESCE(c.countries, '[]') AS countries, COALESCE(c.country_count, 0) AS country_count
-           FROM services s JOIN applications a USING (client_key, protocol, port) JOIN visitors v USING (client_key, protocol, port)
-                LEFT JOIN countries c USING (client_key, protocol, port)
+           FROM services s JOIN applications a USING (client_ip, protocol, port) JOIN visitors v USING (client_ip, protocol, port)
+                LEFT JOIN countries c USING (client_ip, protocol, port)
            ORDER BY s.tx + s.rx DESC"#
     )))
     .bind(since)
@@ -235,7 +248,7 @@ pub async fn list(ctx: &AppCtx, since: Ts, until: Option<Ts>) -> anyhow::Result<
     .await?;
     let truncated = used.len() as i64 == MAX_SERVICES;
     let marks: Vec<(String, String, i32, Option<String>, Ts)> =
-        sqlx::query_as(r#"SELECT "ClientKey", "Protocol", "Port", "MarkedBy", "MarkedAt" FROM "PublicServices""#).fetch_all(&ctx.db).await?;
+        sqlx::query_as(r#"SELECT "ClientIp", "Protocol", "Port", "MarkedBy", "MarkedAt" FROM "PublicServices""#).fetch_all(&ctx.db).await?;
 
     let clients = ctx.clients.get().await;
     let mut services: Vec<ServiceDto> = used
@@ -248,12 +261,12 @@ pub async fn list(ctx: &AppCtx, since: Ts, until: Option<Ts>) -> anyhow::Result<
             last_seen_at: Some(u.last_seen),
             countries: u.countries.0,
             country_count: u.country_count,
-            ..unused(&clients, u.client_key, u.client_ip, Some(u.protocol), Some(u.port))
+            ..unused(&clients, u.client_ip, u.mac.as_deref(), Some(u.protocol), Some(u.port))
         })
         .collect();
-    for (key, protocol, port, by, at) in marks {
-        let i = services.iter().position(|s| s.is(&key, &protocol, port)).unwrap_or_else(|| {
-            services.push(unused(&clients, key, None, Some(protocol), Some(port)));
+    for (ip, protocol, port, by, at) in marks {
+        let i = services.iter().position(|s| s.is(&ip, &protocol, port)).unwrap_or_else(|| {
+            services.push(unused(&clients, ip, None, Some(protocol), Some(port)));
             services.len() - 1
         });
         services[i].public = Some(PublicMark { by, at });
@@ -264,17 +277,16 @@ pub async fn list(ctx: &AppCtx, since: Ts, until: Option<Ts>) -> anyhow::Result<
     let unread: Vec<&str> = routers.iter().filter(|(id, _)| !read.iter().any(|(d, _)| d == id)).map(|(_, name)| name.as_str()).collect();
     for (device, forwards) in read {
         for f in forwards.iter() {
-            let key = clients.find_ip(Some(&f.client_ip)).map_or_else(|| f.client_ip.clone(), |c| c.mac.clone());
             let mut dto = json!(f);
             dto["deviceName"] = json!(routers.iter().find(|n| n.0 == device).map(|n| &n.1));
-            let covered = |s: &ServiceDto| (s.client_key == key || s.client_ip.as_deref() == Some(&f.client_ip)) && s.protocol.as_deref().zip(s.port).is_some_and(|(protocol, port)| f.covers(protocol, port));
+            let covered = |s: &ServiceDto| s.client_ip == f.client_ip && s.protocol.as_deref().zip(s.port).is_some_and(|(protocol, port)| f.covers(protocol, port));
             if services.iter().any(covered) {
                 services.iter_mut().filter(|s| covered(s)).for_each(|s| s.port_forwards.push(dto.clone()));
                 continue;
             }
-            // The same ports opened on another address, or for the client's other address family
+            // The same ports opened on another address of the router
             let same = |s: &&mut ServiceDto| {
-                s.client_key == key && s.protocol == f.protocol && s.visitors == 0 && s.port_forwards.first().is_some_and(|o| o["externalPorts"] == dto["externalPorts"])
+                s.client_ip == f.client_ip && s.protocol == f.protocol && s.visitors == 0 && s.port_forwards.first().is_some_and(|o| o["externalPorts"] == dto["externalPorts"])
             };
             if let Some(s) = services.iter_mut().find(same) {
                 s.port_forwards.push(dto);
@@ -282,7 +294,7 @@ pub async fn list(ctx: &AppCtx, since: Ts, until: Option<Ts>) -> anyhow::Result<
             }
             // A range of addresses is no client that a mark could be for
             let port = f.range().filter(|(from, to)| from == to && f.client_ip.parse::<IpAddr>().is_ok()).map(|r| r.0);
-            let mut s = unused(&clients, key, Some(f.client_ip.clone()), f.protocol.clone(), port);
+            let mut s = unused(&clients, f.client_ip.clone(), None, f.protocol.clone(), port);
             s.port_forwards.push(dto);
             services.push(s);
         }
@@ -290,13 +302,13 @@ pub async fn list(ctx: &AppCtx, since: Ts, until: Option<Ts>) -> anyhow::Result<
     Ok(json!({ "services": services, "otherBytes": other, "truncated": truncated, "unreadRouters": unread }))
 }
 
-fn unused(clients: &ClientDirectorySnapshot, client_key: String, client_ip: Option<String>, protocol: Option<String>, port: Option<i32>) -> ServiceDto {
-    let client = clients.resolve(Some(&client_key), client_ip.as_deref());
+fn unused(clients: &ClientDirectorySnapshot, client_ip: String, mac: Option<&str>, protocol: Option<String>, port: Option<i32>) -> ServiceDto {
+    let client = clients.resolve(mac, Some(&client_ip));
     ServiceDto {
+        client_key: mac.or(client.as_ref().map(|c| c.mac.as_str())).unwrap_or(&client_ip).to_string(),
         client_id: client.as_ref().map(|c| c.id),
         client_name: client.filter(|c| c.has_name).map(|c| c.name.clone()),
-        client_ip: client_ip.or_else(|| client_key.parse::<IpAddr>().is_ok().then(|| client_key.clone())),
-        client_key,
+        client_ip,
         protocol,
         port,
         application: None,
@@ -312,8 +324,8 @@ fn unused(clients: &ClientDirectorySnapshot, client_key: String, client_ip: Opti
 }
 
 impl ServiceDto {
-    fn is(&self, key: &str, protocol: &str, port: i32) -> bool {
-        self.client_key == key && self.protocol.as_deref() == Some(protocol) && self.port == Some(port)
+    fn is(&self, ip: &str, protocol: &str, port: i32) -> bool {
+        self.client_ip == ip && self.protocol.as_deref() == Some(protocol) && self.port == Some(port)
     }
 }
 
@@ -331,18 +343,18 @@ struct VisitorRow {
 }
 
 /// The largest visitors of one service.
-pub async fn visitors(ctx: &AppCtx, (key, protocol, port): &ServiceKey, since: Ts, until: Option<Ts>) -> anyhow::Result<Value> {
+pub async fn visitors(ctx: &AppCtx, (ip, protocol, port): &ServiceKey, since: Ts, until: Option<Ts>) -> anyhow::Result<Value> {
     let rows: Vec<VisitorRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"WITH {VISITS}
            SELECT "DestinationDomain" AS domain, max("DestinationIp") AS ip, max("DestinationAsn") AS asn, max(NULLIF("DestinationCountry", $6)) AS country_code,
                   SUM("TxBytes")::bigint AS tx_bytes, SUM("RxBytes")::bigint AS rx_bytes, SUM("TxBytes" + "RxBytes")::bigint AS total_bytes, MAX("Timestamp") AS last_seen_at
-           FROM visits WHERE client_key = $3 AND protocol = $4 AND port = $5
+           FROM visits WHERE client_ip = $3 AND protocol = $4 AND port = $5
            GROUP BY "DestinationDomain", CASE WHEN "DestinationDomain" IS NULL THEN "DestinationIp" END
            ORDER BY total_bytes DESC LIMIT $7"#
     )))
     .bind(since)
     .bind(until)
-    .bind(key)
+    .bind(ip)
     .bind(protocol)
     .bind(port)
     .bind(UNKNOWN_COUNTRY)
@@ -354,9 +366,7 @@ pub async fn visitors(ctx: &AppCtx, (key, protocol, port): &ServiceKey, since: T
 
 /// A service named in a request, in the form the marks are stored in.
 pub fn parse_key(client: &str, protocol: &str, port: i32) -> Option<ServiceKey> {
-    let mac = client.split(':').collect::<Vec<_>>();
-    let is_mac = mac.len() == 6 && mac.iter().all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit()));
-    let client = if is_mac { client.to_uppercase() } else { client.parse::<IpAddr>().ok()?.to_string() };
+    let client = client.parse::<IpAddr>().ok()?.to_string();
     let protocol = protocol.to_uppercase();
     (matches!(protocol.as_str(), "TCP" | "UDP") && (1..=65535).contains(&port)).then_some((client, protocol, port))
 }
@@ -368,7 +378,7 @@ pub async fn set_public(ctx: &AppCtx, user: &Principal, key: &ServiceKey, public
     let mut tx = ctx.db.begin().await?;
     let changed_at: Option<Ts> = if public {
         sqlx::query_scalar(
-            r#"INSERT INTO "PublicServices" ("ClientKey", "Protocol", "Port", "MarkedBy", "MarkedAt") VALUES ($1, $2, $3, $4, $5)
+            r#"INSERT INTO "PublicServices" ("ClientIp", "Protocol", "Port", "MarkedBy", "MarkedAt") VALUES ($1, $2, $3, $4, $5)
                ON CONFLICT DO NOTHING RETURNING "MarkedAt""#,
         )
         .bind(client)
@@ -379,7 +389,7 @@ pub async fn set_public(ctx: &AppCtx, user: &Principal, key: &ServiceKey, public
         .fetch_optional(&mut *tx)
         .await?
     } else {
-        sqlx::query_scalar(r#"DELETE FROM "PublicServices" WHERE "ClientKey" = $1 AND "Protocol" = $2 AND "Port" = $3 RETURNING "MarkedAt""#)
+        sqlx::query_scalar(r#"DELETE FROM "PublicServices" WHERE "ClientIp" = $1 AND "Protocol" = $2 AND "Port" = $3 RETURNING "MarkedAt""#)
             .bind(client)
             .bind(protocol)
             .bind(port)
@@ -390,7 +400,7 @@ pub async fn set_public(ctx: &AppCtx, user: &Principal, key: &ServiceKey, public
     sqlx::query(
         r#"UPDATE "IdsIncidents" SET "AcknowledgedAt" = CASE WHEN $2 THEN $1 END, "AcknowledgedBy" = CASE WHEN $2 THEN $3 END
            WHERE CASE WHEN $2 THEN "ResolvedAt" IS NULL AND "AcknowledgedAt" IS NULL ELSE "AcknowledgedAt" = $1 END
-             AND "Inbound" AND "ClientKey" = $4 AND upper("Protocol") = $5 AND "Port" = $6 AND "RuleId" = ANY($7)"#,
+             AND "Inbound" AND "ClientIp" = $4 AND upper("Protocol") = $5 AND "Port" = $6 AND "RuleId" = ANY($7)"#,
     )
     .bind(marked_at)
     .bind(public)
@@ -441,6 +451,16 @@ mod tests {
     }
 
     #[test]
+    fn a_forward_of_one_port_knows_it_on_both_sides() {
+        let port = |fields: &[(&str, &str)]| parse(fields)[0].single_port();
+        assert_eq!(port(&[]), Some((443, 443)));
+        assert_eq!(port(&[("to-ports", "8443")]), Some((8443, 443)));
+        for several in [("dst-port", "6000-6010"), ("dst-port", ""), ("dst-port", "!22"), ("to-ports", "8443-8445")] {
+            assert_eq!(port(&[several]), None, "{several:?}");
+        }
+    }
+
+    #[test]
     fn only_rules_that_publish_something_are_forwards() {
         let same = |fields: &[(&str, &str)]| assert_eq!(parse(fields).len(), 1, "{fields:?}");
         let none = |fields: &[(&str, &str)]| assert_eq!(parse(fields), [], "{fields:?}");
@@ -483,9 +503,9 @@ mod tests {
     #[test]
     fn service_keys_are_normalized() {
         let key = |c, p, n| parse_key(c, p, n).map(|k| (k.0, k.1));
-        assert_eq!(key("aa:bb:cc:00:00:01", "tcp", 443), Some(("AA:BB:CC:00:00:01".into(), "TCP".into())));
+        assert_eq!(key("10.0.0.5", "tcp", 443), Some(("10.0.0.5".into(), "TCP".into())));
         assert_eq!(key("2001:DB8:0::5", "UDP", 53), Some(("2001:db8::5".into(), "UDP".into())));
-        for (c, p, n) in [("nas", "tcp", 443), ("aa:bb:cc:00:00", "tcp", 443), ("10.0.0.1", "icmp", 1), ("10.0.0.1", "tcp", 0), ("10.0.0.1", "tcp", 65536)] {
+        for (c, p, n) in [("nas", "tcp", 443), ("aa:bb:cc:00:00:01", "tcp", 443), ("10.0.0.1", "icmp", 1), ("10.0.0.1", "tcp", 0), ("10.0.0.1", "tcp", 65536)] {
             assert_eq!(key(c, p, n), None, "{c} {p} {n}");
         }
     }

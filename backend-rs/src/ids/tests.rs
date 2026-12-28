@@ -1093,7 +1093,7 @@ fn services_marked_as_public_raise_no_findings_about_being_reachable() {
         ids
     };
     assert_eq!(rules(&PublicServices::new(), &rows), ["port-forward", "risky-port", "threat-intel", "tor", "vpn-tunnel"]);
-    let service = |protocol: &str, port| ("AA:BB:CC:00:00:01".to_string(), protocol.to_string(), port);
+    let service = |protocol: &str, port| ("192.168.1.10".to_string(), protocol.to_string(), port);
     let public = PublicServices::from([service("TCP", 443), service("TCP", 3389), service("TCP", 1194)]);
     assert_eq!(rules(&public, &rows), [""; 0]);
     // A blocklisted host at a database or remote-access port is still worth knowing
@@ -1102,11 +1102,46 @@ fn services_marked_as_public_raise_no_findings_about_being_reachable() {
     let quic = C { proto: "UDP", inbound: true, ..c("8.8.4.4", Some(443)) }.dto();
     let both = [rows[0].clone(), quic];
     assert_eq!(rules(&PublicServices::new(), &both), ["port-forward", "port-forward"]);
-    // The PublicServices migration writes such keys
+    // The ServicesByAddress migration writes such keys
     let keys: Vec<String> = evaluate_connection_rules(&set, &intel, &PublicServices::new(), &both, now(), &label, &|_| None).into_iter().map(|f| f.key).collect();
-    assert_eq!(keys, ["port-forward|AA:BB:CC:00:00:01|TCP|443", "port-forward|AA:BB:CC:00:00:01|UDP|443"]);
+    assert_eq!(keys, ["port-forward|192.168.1.10|TCP|443", "port-forward|192.168.1.10|UDP|443"]);
     assert_eq!(rules(&PublicServices::from([service("TCP", 443)]), &both), ["port-forward"]);
     assert_eq!(rules(&public, &[flow(443, "45.9.148.50", "HTTPS", false)]), ["threat-intel"]);
+}
+
+#[test]
+fn a_mark_is_for_one_address_of_a_host_and_follows_it_to_another() {
+    let set = defaults();
+    let label = |c: &ActiveConnectionDto| c.client_ip.clone();
+    // Kubernetes nodes answer for load balancer addresses with their own MAC
+    let (node_a, node_b) = ("AA:BB:CC:00:00:0A", "AA:BB:CC:00:00:0B");
+    let visit = |client: &'static str, mac| C { client, mac: Some(mac), inbound: true, ..c("8.8.4.4", Some(443)) }.dto();
+    let exposed = |public: &PublicServices, rows: &[ActiveConnectionDto]| -> Vec<_> {
+        evaluate_connection_rules(&set, &NoThreatIntel, public, rows, now(), &label, &|_| None).into_iter().map(|f| (f.key, f.client_ip.unwrap())).collect()
+    };
+    let of = |ip: &str| (format!("port-forward|{ip}|TCP|443"), ip.to_string());
+    let on_a = [visit("10.5.0.202", node_a), visit("10.5.0.205", node_a), visit("2001:db8:9::202", node_a)];
+    let mut all = exposed(&PublicServices::new(), &on_a);
+    all.sort();
+    assert_eq!(all, [of("10.5.0.202"), of("10.5.0.205"), of("2001:db8:9::202")], "one incident for each service");
+    let public = PublicServices::from([("10.5.0.202".into(), "TCP".into(), 443), ("2001:db8:9::202".into(), "TCP".into(), 443)]);
+    assert_eq!(exposed(&public, &on_a), [of("10.5.0.205")], "the other service of the host still counts");
+    assert_eq!(exposed(&public, &[visit("10.5.0.202", node_b), visit("2001:db8:9::202", node_b)]), [], "the mark moves along");
+    // The same visitor at both: the mark of one doesn't answer the incident of the other
+    let transfer = |client, port| C { client, mac: Some(node_a), inbound: true, tx: 2 << 30, ..c("8.8.4.4", Some(port)) }.dto();
+    for (port, rule) in [(8443, "inbound-transfer"), (3389, "risky-port")] {
+        let keys = |public: &PublicServices| -> Vec<_> {
+            let rows = [transfer("10.5.0.202", port), transfer("10.5.0.205", port)];
+            let mut found: Vec<_> = evaluate_connection_rules(&set, &NoThreatIntel, public, &rows, now(), &label, &|_| None)
+                .into_iter().filter(|f| f.rule_id == rule).map(|f| f.client_ip.unwrap()).collect();
+            found.sort();
+            found
+        };
+        assert_eq!(keys(&PublicServices::new()), ["10.5.0.202", "10.5.0.205"], "{rule}");
+        assert_eq!(keys(&PublicServices::from([("10.5.0.202".into(), "TCP".into(), port)])), ["10.5.0.205"], "{rule}");
+    }
+    // Without a mark, the move is no news either
+    assert_eq!(exposed(&PublicServices::new(), &[visit("10.5.0.205", node_b)]), [of("10.5.0.205")]);
 }
 
 fn visits(n: usize, change: impl Fn(usize, &mut ActiveConnectionDto)) -> Vec<ActiveConnectionDto> {
@@ -1183,16 +1218,16 @@ fn large_transfers_to_visitors_count_unless_the_service_is_public() {
     };
     assert_eq!(detail(Some(443)), "192.168.1.10:443 sent 1 GB to 203.0.113.5, which connected from the internet");
     assert_eq!(detail(None), "192.168.1.10 sent 1 GB to 203.0.113.5, which connected from the internet");
-    assert!(!found(&PublicServices::from([("AA:BB:CC:00:00:01".into(), "TCP".into(), 443)]), 1 << 30));
+    assert!(!found(&PublicServices::from([("192.168.1.10".into(), "TCP".into(), 443)]), 1 << 30));
 }
 
 #[test]
 fn incoming_and_outgoing_connections_are_incidents_of_their_own() {
-    // The IncidentDirection migration writes such keys
+    // The IncidentDirection and ServicesByAddress migrations write such keys
     let rows = [true, false].map(|inbound| C { inbound, ..c("203.0.113.5", Some(3389)) }.dto());
     let mut keys: Vec<String> = evaluate(&rows).into_iter().filter(|f| f.rule_id == "risky-port").map(|f| f.key).collect();
     keys.sort();
-    assert_eq!(keys, ["risky-port|AA:BB:CC:00:00:01|203.0.113.5|3389|inbound", "risky-port|AA:BB:CC:00:00:01|203.0.113.5|3389|outbound"]);
+    assert_eq!(keys, ["risky-port|192.168.1.10|203.0.113.5|3389|inbound", "risky-port|192.168.1.10|203.0.113.5|3389|outbound"]);
 }
 
 #[test]

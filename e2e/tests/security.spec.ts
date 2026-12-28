@@ -106,8 +106,38 @@ test('published services: says which router was not read, and who a port forward
   await expect(page.getByTestId('detail-panel')).toContainText('Only open to friends');
 });
 
+test('published services: tells the addresses of one host apart, down to their live flows', async ({ page }) => {
+  // As a Kubernetes node that also answers for a load balancer address
+  await page.route('**/api/v1/ids/services?*', async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const https = body.services.find((s: { clientIp: string; port: number }) => s.clientIp === '192.168.1.110' && s.port === 443);
+    await route.fulfill({ response, json: { ...body, services: [...body.services, { ...https, clientIp: '192.168.1.202', portForwards: [], public: null }] } });
+  });
+  await selectTab(page, 'Published services');
+  const rows = tableRows(page).filter({ hasText: 'TCP 443' }).filter({ hasText: 'NAS Server' });
+  await expect(rows).toHaveCount(2);
+  const panel = page.getByTestId('detail-panel');
+  for (const ip of ['192.168.1.202', '192.168.1.110']) {
+    await rows.filter({ hasText: ip }).getByRole('button', { name: 'TCP 443' }).click();
+    await expect(panel).toContainText(`TCP 443 on NAS Server (${ip})`);
+  }
+  // The live flows are those of the address, not of the whole host
+  await panel.getByRole('link', { name: 'Show live flows' }).click();
+  await expect(page).toHaveURL(/client=192\.168\.1\.110&/);
+  const visitor = tableRows(page).filter({ hasText: 'dsl-24.example.net' });
+  await expect(visitor).toHaveCount(1);
+  await page.goto(page.url().replace('192.168.1.110', '192.168.1.202'));
+  await expect(page.getByText('No matching connections')).toBeVisible();
+  // The client's name in a row takes the filter by address back
+  await page.goBack();
+  await visitor.getByRole('button', { name: 'NAS Server' }).click();
+  await expect(page).not.toHaveURL(/client=/);
+});
+
 test('an incident that came back shows how old its evidence is, and a large transfer can be marked as public', async ({ page }) => {
   let evidenceAge = 2 * 60 * 60 * 1000;
+  let ruleId = 'inbound-transfer';
   await page.route(/\/api\/v1\/ids\/incidents\/\d+$/, async route => {
     const response = await route.fetch();
     const { incident, evidence } = await response.json();
@@ -115,7 +145,7 @@ test('an incident that came back shows how old its evidence is, and a large tran
     await route.fulfill({
       response,
       json: {
-        incident: { ...incident, ruleId: 'inbound-transfer', inbound: true, protocol: 'TCP', port: 8443, isOpen: true, servicePublic: false },
+        incident: { ...incident, ruleId, inbound: true, protocol: 'TCP', port: 8443, isOpen: true, servicePublic: false },
         evidence: [0, 1].map(() => ({ ...evidence[0], time })),
       },
     });
@@ -125,12 +155,20 @@ test('an incident that came back shows how old its evidence is, and a large tran
   const panel = page.getByTestId('detail-panel');
   await expect(panel.getByRole('button', { name: 'Mark service as public' })).toBeVisible();
   await expect(panel.getByRole('columnheader', { name: 'Time' })).toBeVisible();
+  // About one address of the client, so the flows are those of the address
+  const flows = panel.getByRole('link', { name: 'Show live flows' });
+  await expect(flows).toHaveAttribute('href', /client=192\.168\.1\.\d+&/);
 
   evidenceAge = 0;
   await page.reload();
   await expect(panel.getByRole('button', { name: 'Mark service as public' })).toBeVisible();
   await expect(panel.getByRole('columnheader', { name: 'Peer' })).toBeVisible();
   await expect(panel.getByRole('columnheader', { name: 'Time' })).toHaveCount(0);
+
+  // About the client with all of its addresses
+  ruleId = 'threat-intel';
+  await page.reload();
+  await expect(flows).toHaveAttribute('href', /client=([0-9A-F]{2}%3A){5}[0-9A-F]{2}&/);
 });
 
 test('mute from an incident: cancel, then mute and remove it again', async ({ page }) => {
@@ -218,9 +256,9 @@ test('published services: visitors, port forwards, and marking one as public wit
   await page.getByRole('columnheader', { name: 'Client' }).click();
   await expect(page.locator('main table').first().locator('tbody tr').first()).toContainText('Gaming PC');
 
-  const mark = https.getByRole('switch', { name: 'TCP 443 on NAS Server is public' });
+  const mark = https.getByRole('switch', { name: 'TCP 443 on NAS Server (192.168.1.110) is public' });
   await mark.click();
-  await expect(page.getByText('TCP 443 on NAS Server marked as public')).toBeVisible();
+  await expect(page.getByText('TCP 443 on NAS Server (192.168.1.110) marked as public')).toBeVisible();
   await expect(mark).toBeChecked();
   await expect(panel).toContainText(/Marked .* by/);
   await page.getByRole('radio', { name: 'Not marked as public' }).click();
@@ -245,7 +283,7 @@ test('an incident about an exposed service can mark it as public', async ({ page
   await expect(page.getByTestId('detail-panel')).toContainText(/Acknowledged.*by/);
   await page.getByRole('link', { name: 'Service is marked as public' }).click();
   await expect(page.getByTestId('detail-panel')).toContainText('TCP 443 on NAS Server');
-  const toggle = page.getByRole('switch', { name: 'TCP 443 on NAS Server is public' });
+  const toggle = page.getByRole('switch', { name: 'TCP 443 on NAS Server (192.168.1.110) is public' });
   await expect(toggle).toBeChecked();
   await toggle.click();
   await expect(toggle).not.toBeChecked();

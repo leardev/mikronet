@@ -11685,7 +11685,7 @@
         "properties": {
           "clientKey": {
             "type": "string",
-            "description": "The client's MAC address, or its IP address when no MAC is known."
+            "description": "The MAC address of the host that has the address, or the address when none is known."
           },
           "clientId": {
             "type": [
@@ -11701,10 +11701,8 @@
             ]
           },
           "clientIp": {
-            "type": [
-              "null",
-              "string"
-            ]
+            "type": "string",
+            "description": "The address the service goes by; a range for a forward to several."
           },
           "protocol": {
             "type": [
@@ -11938,7 +11936,7 @@
         "properties": {
           "client": {
             "type": "string",
-            "description": "MAC or IP address"
+            "description": "The IP address the service answers on"
           },
           "protocol": {
             "type": "string",

@@ -168,6 +168,48 @@ async fn open_port_forward_incidents_keep_their_acknowledgement() {
 }
 
 #[tokio::test]
+async fn services_marked_by_mac_keep_their_mark_and_their_incidents() {
+    const ID: &str = "20261228120000_ServicesByAddress";
+    let db = TestDb::new().await;
+    sqlx::raw_sql(
+        r#"ALTER TABLE "PublicServices" RENAME COLUMN "ClientIp" TO "ClientKey";
+           INSERT INTO "Clients" ("MacAddress", "IpAddress", "Icon", "Source", "TxRate", "RxRate", "TxBytes", "RxBytes", "PrevTxBytes", "PrevRxBytes", "FirstSeenAt", "LastSeenAt")
+           VALUES ('AA:BB:CC:00:00:07', '10.0.0.7', '', 'ARP', 0, 0, 0, 0, 0, 0, now(), now()), ('AA:BB:CC:00:00:08', NULL, '', 'ARP', 0, 0, 0, 0, 0, 0, now(), now());
+           INSERT INTO "PublicServices" ("ClientKey", "Protocol", "Port", "MarkedBy", "MarkedAt")
+           VALUES ('AA:BB:CC:00:00:07', 'TCP', 443, 'me', now()), ('AA:BB:CC:00:00:07', 'TCP', 80, 'me', now()), ('10.0.0.7', 'TCP', 80, 'you', now()),
+                  ('AA:BB:CC:00:00:08', 'TCP', 443, 'me', now()), ('2001:db8::7', 'UDP', 443, 'me', now());
+           INSERT INTO "IdsIncidents" ("Key", "RuleId", "Severity", "Title", "Detail", "ClientKey", "ClientIp", "Protocol", "Port", "FirstSeenAt", "LastSeenAt", "ResolvedAt", "HitCount")
+           VALUES ('port-forward|AA:BB:CC:00:00:07|TCP|443', 'port-forward', 1, 't', '', 'AA:BB:CC:00:00:07', '10.0.0.7', 'tcp', 443, now(), now(), NULL, 1),
+                  ('port-forward|AA:BB:CC:00:00:07|TCP|80', 'port-forward', 1, 't', '', 'AA:BB:CC:00:00:07', '10.0.0.7', 'TCP', 80, now(), now(), now(), 1),
+                  ('port-forward|AA:BB:CC:00:00:07|TCP|81', 'port-forward', 1, 't', '', 'AA:BB:CC:00:00:07', NULL, 'TCP', 81, now(), now(), NULL, 1),
+                  ('risky-port|AA:BB:CC:00:00:07|203.0.113.5|22|inbound', 'risky-port', 1, 't', '', 'AA:BB:CC:00:00:07', '10.0.0.7', 'TCP', 22, now(), now(), NULL, 1),
+                  ('inbound-transfer|AA:BB:CC:00:00:07|2001:db8::9|TCP|443', 'inbound-transfer', 1, 't', '', 'AA:BB:CC:00:00:07', '2001:db8::7', 'TCP', 443, now(), now(), NULL, 1),
+                  ('port-forward|10.0.0.9|TCP|443', 'port-forward', 1, 't', '', '10.0.0.9', '10.0.0.9', 'TCP', 443, now(), now(), NULL, 1),
+                  ('threat-intel|AA:BB:CC:00:00:07|203.0.113.5|inbound', 'threat-intel', 1, 't', '', 'AA:BB:CC:00:00:07', '10.0.0.7', 'TCP', 443, now(), now(), NULL, 1);"#,
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query(r#"DELETE FROM "SchemaMigrations" WHERE "Id" = $1"#).bind(ID).execute(db.pool()).await.unwrap();
+    migrate(&db.conn_str()).await.unwrap();
+    let marks: Vec<(String, i32, String)> = sqlx::query_as(r#"SELECT "ClientIp", "Port", "MarkedBy" FROM "PublicServices" ORDER BY 1, 2"#).fetch_all(db.pool()).await.unwrap();
+    assert_eq!(marks, [("10.0.0.7".into(), 80, "you".into()), ("10.0.0.7".into(), 443, "me".into()), ("2001:db8::7".into(), 443, "me".into())]);
+    let keys: Vec<String> = sqlx::query_scalar(r#"SELECT "Key" FROM "IdsIncidents" ORDER BY "Id""#).fetch_all(db.pool()).await.unwrap();
+    assert_eq!(
+        keys,
+        [
+            "port-forward|10.0.0.7|TCP|443",
+            "port-forward|10.0.0.7|TCP|80",
+            "port-forward|AA:BB:CC:00:00:07|TCP|81",
+            "risky-port|10.0.0.7|203.0.113.5|22|inbound",
+            "inbound-transfer|2001:db8::7|2001:db8::9|TCP|443",
+            "port-forward|10.0.0.9|TCP|443",
+            "threat-intel|AA:BB:CC:00:00:07|203.0.113.5|inbound"
+        ]
+    );
+}
+
+#[tokio::test]
 async fn incidents_get_their_direction_in_the_key() {
     const ID: &str = "20261227200000_IncidentDirection";
     let db = TestDb::new().await;
