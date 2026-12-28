@@ -40,6 +40,8 @@ services:
       DPAPI_KEYS_PATH: /data/dpkeys
       Ids__RulesFile: /data/ids/rules.json
       TRUSTED_PROXIES: 172.16.0.0/12
+      EXPORT_SECRETS_WITHOUT_SIGN_IN: ${EXPORT_SECRETS_WITHOUT_SIGN_IN:-false}
+      METRICS_ENABLED: ${METRICS_ENABLED:-false}
     ports:
       - "5354:5353/udp"   # DNS syslog from your router (optional)
     volumes:
@@ -69,8 +71,7 @@ volumes:
 Next to it, create a `.env` with a random database password, then start it:
 
 ```bash
-echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
-chmod 600 .env
+(umask 077; echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env)
 docker compose up -d
 ```
 

@@ -124,20 +124,105 @@ your devices is enough for monitoring.
 
 Requirements: Docker with Docker Compose, or a Kubernetes cluster with Helm.
 
-The fastest way runs the prebuilt images: copy the compose file or the `docker run` commands from
-[docs/installation.md](docs/installation.md#quick-start).
+Pick one of these three ways to install.
 
-On Kubernetes, install the [Helm chart](charts/mikronet/README.md) (`<version>` is a release
-without the `v`, such as `1.1.0`):
+> **Security:** until sign-in is on (add a user or turn on single sign-on under **Settings → Authentication**),
+> everyone who can reach the app is an administrator. Keep it on a trusted network until then, and serve it
+> over HTTPS. See [Authentication](docs/authentication.md).
+
+### Docker Compose
+
+The fastest way runs the prebuilt images. Create a folder with this `docker-compose.yml`:
+
+```yaml
+services:
+  postgres:
+    image: timescale/timescaledb:latest-pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mikrotik_network
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  backend:
+    image: ghcr.io/leardev/mikronet/backend:latest
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=mikrotik_network;Username=postgres;Password=${POSTGRES_PASSWORD}"
+      GeoIp__Token: ${IPINFO_TOKEN:-}
+      Ids__AbuseChAuthKey: ${ABUSECH_AUTH_KEY:-}
+      DPAPI_KEYS_PATH: /data/dpkeys
+      Ids__RulesFile: /data/ids/rules.json
+      TRUSTED_PROXIES: 172.16.0.0/12
+      EXPORT_SECRETS_WITHOUT_SIGN_IN: ${EXPORT_SECRETS_WITHOUT_SIGN_IN:-false}
+      METRICS_ENABLED: ${METRICS_ENABLED:-false}
+    ports:
+      - "5354:5353/udp"   # DNS syslog from your router (optional)
+    volumes:
+      - dpkeys:/data/dpkeys
+      - geoip_data:/data/geoip
+      - ids_rules:/data/ids
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    image: ghcr.io/leardev/mikronet/frontend:latest
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
+  dpkeys:
+  geoip_data:
+  ids_rules:
+```
+
+Next to it, create a `.env` with a random database password, then start it. Run the `echo` line once and
+keep `.env`: upgrades need the same password.
+
+```bash
+(umask 077; echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env)
+docker compose up -d
+```
+
+Open **`http://<server>:8080`** (or **http://localhost:8080** on the same machine). The database schema is
+migrated automatically on startup. Add `IPINFO_TOKEN=<your token>` to `.env` for the world map
+([GeoIP](docs/geoip.md)), then run `docker compose up -d` again. Set `METRICS_ENABLED=true` in `.env` to serve [Prometheus metrics](#prometheus-metrics).
+Without Compose, see [docs/installation.md](docs/installation.md#with-docker-run) for the `docker run`
+commands. Upgrading is described in [docs/installation.md](docs/installation.md#upgrading).
+
+### Kubernetes
+
+Install the [Helm chart](charts/mikronet/README.md) (`<version>` is a release without the `v`, such as
+`1.1.0`):
 
 ```bash
 helm install mikronet oci://ghcr.io/leardev/mikronet/charts/mikronet --version <version> \
-  --namespace mikronet --create-namespace
+  --namespace mikronet --create-namespace --wait
 ```
 
-Or build from source with Docker Compose:
+Then open a port forward and browse to **http://localhost:8080** while it runs:
 
-### 1. Clone and configure
+```bash
+kubectl port-forward --namespace mikronet service/mikronet-frontend 8080:80
+```
+
+### Build from source with Docker
+
+#### 1. Clone and configure
 
 ```bash
 git clone https://github.com/leardev/mikronet.git
@@ -161,7 +246,7 @@ Edit `.env` and set your values ([all settings](docs/installation.md)):
 | `EXPORT_SECRETS_WITHOUT_SIGN_IN` | No | `true` lets a settings backup include device passwords and alert secrets while sign-in is off (default: `false`, because without sign-in anyone on your network can export) |
 | `METRICS_ENABLED` | No | `true` serves [Prometheus metrics](#prometheus-metrics) at `/metrics` (default: `false`) |
 
-### 2. Start it
+#### 2. Start it
 
 ```bash
 scripts/compose.sh up -d --build   # docker compose, with the commit for the update check
@@ -177,11 +262,7 @@ This starts three containers:
 
 Open **http://localhost:8080** in your browser. The database schema is migrated automatically on startup.
 
-> **Security:** until sign-in is on (add a user or turn on single sign-on under **Settings → Authentication**),
-> everyone who can reach the app is an administrator. Keep it on a trusted network until then, and serve it
-> over HTTPS. See [Authentication](docs/authentication.md).
-
-### 3. First run: the guided setup
+### First run: the guided setup
 
 The first time an administrator opens MikroNet with no devices, a guided setup takes over the dashboard.
 It walks through adding your first device (with a connection test that says what to fix on the router),
@@ -189,7 +270,7 @@ the optional IPinfo token for the world map, and where to set up alerts. Choose 
 it; it stays away until you start it again from **Settings → General → Run setup again**. Viewers see a
 note that an administrator has to set MikroNet up first.
 
-### 4. Add more MikroTik devices
+### Add more MikroTik devices
 
 Go to **Devices → Add Device** and enter the device's IP, API port (`8728`, or `8729` for API-SSL)
 and credentials. A read-only RouterOS user is enough, and **Prepare router for MikroNet…** in the dialog
