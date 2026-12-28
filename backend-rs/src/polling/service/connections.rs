@@ -10,7 +10,10 @@ use crate::services::geoip::{GeoIpResult, UNKNOWN_COUNTRY};
 /// How long a service is remembered after it last answered a visitor.
 const VISITED_SERVICE_RETENTION: chrono::Duration = chrono::Duration::days(1);
 /// Hosts pick the source ports of their own connections from here on: Linux from 32768, others from 49152.
+/// Services can be there, too.
 const FIRST_EPHEMERAL_PORT: i32 = 32_768;
+
+const HANDSHAKE: &[&str] = &["syn-sent", "syn-received"];
 
 /// Traffic of one poll is stored per application, client, peer name (or address, when it has no name) and direction.
 /// Visits also by protocol and port: that is what a service goes by, and several can share an application (mail).
@@ -137,26 +140,57 @@ fn classify_flow(proto: &str, port: Option<i32>, src_port: Option<i32>, inbound:
     )
 }
 
-/// The TCP services of a router's clients: address and port on which they answer, the port visitors use, and when that
-/// was last seen.
+/// A service of a router's client: the port visitors use, and when it was last seen to answer one.
+struct VisitedService {
+    port: i32,
+    seen: Ts,
+    /// When a connection was last opened from the service's port. Peer-to-peer clients do that, servers don't.
+    dialed: Option<Ts>,
+}
+
+/// By the address, protocol and port on which the client answers.
 #[derive(Default)]
-pub(super) struct VisitedServices(HashMap<(String, i32), (i32, Ts)>);
+pub(super) struct VisitedServices(HashMap<(String, &'static str, i32), VisitedService>);
 
 impl VisitedServices {
-    fn note(&mut self, ip: String, client_port: i32, port: i32, now: Ts) {
-        self.0.insert((ip, client_port), (port, now));
+    fn note(&mut self, ip: String, protocol: &'static str, client_port: i32, port: i32, now: Ts) {
+        let s = self.0.entry((ip, protocol, client_port)).or_insert(VisitedService { port, seen: now, dialed: None });
+        (s.port, s.seen) = (port, now);
+    }
+
+    /// A service that is only known by the port visitors use, most likely the same as the client's.
+    fn assume(&mut self, ip: String, protocol: &'static str, port: i32, seen: Ts) {
+        self.0.entry((ip, protocol, port)).or_insert(VisitedService { port, seen, dialed: None });
+    }
+
+    fn note_dialed(&mut self, ip: String, client_port: i32, now: Ts) {
+        if let Some(s) = self.0.get_mut(&(ip, "TCP", client_port)) {
+            s.dialed = Some(now);
+        }
     }
 
     fn forget_unused(&mut self, now: Ts) {
-        self.0.retain(|_, (_, seen)| now - *seen <= VISITED_SERVICE_RETENTION);
+        self.0.retain(|_, s| now - s.seen.max(s.dialed.unwrap_or(s.seen)) <= VISITED_SERVICE_RETENTION);
     }
 
     /// The port visitors use, for a service that is answering one now.
-    fn answers(&mut self, ip: &str, client_port: i32, now: Ts) -> Option<i32> {
-        let (port, seen) = self.0.get_mut(&(ip.to_string(), client_port))?;
-        *seen = now;
-        Some(*port)
+    fn answers(&mut self, ip: &str, protocol: &'static str, client_port: i32, now: Ts) -> Option<i32> {
+        let s = self.0.get_mut(&(ip.to_string(), protocol, client_port))?;
+        if s.dialed.is_some_and(|at| now - at <= VISITED_SERVICE_RETENTION) {
+            return None;
+        }
+        s.seen = now;
+        Some(s.port)
     }
+}
+
+/// The protocol, if it is one with ports that services use.
+fn transport(protocol: &str) -> Option<&'static str> {
+    ["TCP", "UDP"].into_iter().find(|p| protocol.eq_ignore_ascii_case(p))
+}
+
+fn is_tcp_state(conn: &Row, states: &[&str]) -> bool {
+    conn.get("tcp-state").is_some_and(|s| states.contains(&s.as_str()))
 }
 
 /// The host behind the router (or the router itself) that answers a connection opened from outside.
@@ -169,51 +203,96 @@ fn port_of(conn: &Row, port: &str, address: &str) -> Option<i32> {
     conn.get(port).and_then(|v| v.parse().ok()).or_else(|| parse_address(conn.get(address)?).1)
 }
 
+/// The TCP services that answered visitors lately, by address and the port visitors use, and when that was. The source
+/// ports of visitors aren't stored, so a high port needs two of them: a single one may be a server that answered the
+/// client late.
+async fn stored_services(db: &sqlx::PgPool, device: Uuid, now: Ts) -> sqlx::Result<Vec<(String, i32, Ts)>> {
+    sqlx::query_as(
+        r#"SELECT "SourceIp", "Port", max("Timestamp") FROM "TrafficEntries"
+           WHERE "DeviceId" = $1 AND "Timestamp" > $2 AND "IsInbound" AND "Protocol" = 'TCP' AND "Port" > 0 AND "SourceIp" IS NOT NULL
+           GROUP BY 1, 2 HAVING sum("TxBytes") > 0 AND ("Port" < $3 OR count(DISTINCT "DestinationIp") > 1)"#,
+    )
+    .bind(device)
+    .bind(now - VISITED_SERVICE_RETENTION)
+    .bind(FIRST_EPHEMERAL_PORT)
+    .fetch_all(db)
+    .await
+}
+
 impl PollingService {
-    /// Remembers which TCP services there are: single forwarded ports, and ports that answered a visitor.
-    fn note_visited_services(&self, ctx: &AppCtx, device: Uuid, conns: &[Row], subnets: &Subnets, own: &CiSet, now: Ts) {
+    /// Remembers which services there are: single forwarded ports, those marked as public, and TCP ports that answered a
+    /// visitor.
+    async fn note_visited_services(&self, ctx: &AppCtx, device: Uuid, conns: &[Row], subnets: &Subnets, own: &CiSet, now: Ts) -> sqlx::Result<()> {
+        // The first poll after a start knows them from the stored traffic
+        let stored = if self.visited_services.contains_key(&device) { vec![] } else { stored_services(&ctx.db, device, now).await? };
+        let ids = &ctx.ext.ids;
         let mut services = self.visited_services.entry(device).or_default();
         services.forget_unused(now);
-        for (_, forwards) in ctx.ext.ids.port_forwards().into_iter().filter(|(d, _)| *d == device) {
+        // Ports the client doesn't answer on itself: the router forwards them to another one
+        let mut translated: HashSet<(String, &str, i32)> = HashSet::new();
+        for (_, forwards) in ids.port_forwards().into_iter().filter(|(d, _)| *d == device) {
             // Any device in the LAN can add one with UPnP, so those count once somebody used them
-            for f in forwards.iter().filter(|f| !f.dynamic && f.protocol.as_deref() != Some("UDP")) {
-                if let Some((client_port, port)) = f.single_port() {
-                    services.note(f.client_ip.clone(), client_port, port, now);
+            for f in forwards.iter().filter(|f| !f.dynamic) {
+                let Some((client_port, port)) = f.single_port() else { continue };
+                for protocol in ["TCP", "UDP"].into_iter().filter(|p| f.protocol.as_deref().is_none_or(|of| of == *p)) {
+                    services.note(f.client_ip.clone(), protocol, client_port, port, now);
+                    if client_port != port {
+                        translated.insert((f.client_ip.clone(), protocol, port));
+                    }
                 }
             }
         }
+        let marked = ids.public_services();
+        let marked = marked.iter().filter_map(|(ip, of, port)| Some((ip.clone(), transport(of)?, *port, now)));
+        for (ip, protocol, port, seen) in stored.into_iter().map(|(ip, port, seen)| (ip, "TCP", port, seen)).chain(marked) {
+            if !translated.contains(&(ip.clone(), protocol, port)) {
+                services.assume(ip, protocol, port, seen);
+            }
+        }
         for conn in conns {
-            // A closed port answers too, with a reset
-            let refused = conn.get("tcp-state").is_some_and(|s| matches!(s.as_str(), "syn-received" | "close"));
-            if refused || conn.get("repl-bytes").is_none_or(|b| b == "0") || !conn.get("protocol").is_some_and(|p| p.eq_ignore_ascii_case("tcp")) {
+            if is_tcp_state(conn, &["syn-received", "close"]) || conn.get("repl-bytes").is_none_or(|b| b == "0") {
                 continue;
             }
-            let Some(src) = conn.get("src-address").and_then(|a| parse_address(a).0) else { continue };
+            let (Some(protocol), Some((Some(src), _))) = (conn.get("protocol").and_then(|p| transport(p)), conn.get("src-address").map(|a| parse_address(a))) else { continue };
             if is_in_local_subnet(&src, subnets) || own.contains(&src) {
                 continue;
             }
             let (Some(ip), Some(client_port), Some(port)) = (answering_host(conn, subnets, own), port_of(conn, "reply-src-port", "reply-src-address"), port_of(conn, "dst-port", "dst-address")) else { continue };
-            services.note(ip, client_port, port, now);
+            // Not a visitor, but a server that answers the client late
+            if client_port >= FIRST_EPHEMERAL_PORT && port_of(conn, "src-port", "src-address").is_none_or(|p| p < 1024) {
+                continue;
+            }
+            if protocol == "TCP" || ids.is_marked_public(&ip, protocol, port) {
+                services.note(ip, protocol, client_port, port, now);
+            }
         }
+        for conn in conns.iter().filter(|c| is_tcp_state(c, HANDSHAKE)) {
+            if let (Some(ip), Some(port)) = (conn.get("src-address").and_then(|a| parse_address(a).0), port_of(conn, "src-port", "src-address")) {
+                services.note_dialed(ip, port, now);
+            }
+        }
+        Ok(())
     }
 
     /// The port visitors use, if this connection is a service's answer to one of them. After a restart of the router, or
-    /// once it forgot an idle connection, the next packet makes it look as if the service had opened the connection. Only
-    /// TCP: over UDP a host also contacts others from the port it is reached at (peer-to-peer, VPN).
-    fn answered_visit(&self, device: Uuid, conn: &Row, src_ip: &str, subnets: &Subnets, own: &CiSet, now: Ts) -> Option<i32> {
+    /// once it forgot an idle connection, the next packet makes it look as if the service had opened the connection. Over
+    /// UDP a host also contacts others from the port it is reached at (peer-to-peer, VPN), so there it takes a mark.
+    #[allow(clippy::too_many_arguments)]
+    fn answered_visit(&self, ctx: &AppCtx, device: Uuid, conn: &Row, src_ip: &str, subnets: &Subnets, own: &CiSet, now: Ts) -> Option<i32> {
+        let protocol = transport(conn.get("protocol")?)?;
         // A connection of its own starts with a handshake
-        let handshake = conn.get("tcp-state").is_some_and(|s| matches!(s.as_str(), "syn-sent" | "syn-received"));
-        if handshake || !conn.get("protocol")?.eq_ignore_ascii_case("tcp") {
+        if is_tcp_state(conn, HANDSHAKE) {
             return None;
         }
-        let from = port_of(conn, "src-port", "src-address").filter(|p| *p < FIRST_EPHEMERAL_PORT)?;
+        let from = port_of(conn, "src-port", "src-address")?;
         port_of(conn, "dst-port", "dst-address").filter(|p| *p >= 1024)?;
         // Clients of other local networks use the service, too, and are no visitors
         let to = parse_address(conn.get("dst-address")?).0?;
         if is_in_local_subnet(&to, subnets) || own.contains(&to) {
             return None;
         }
-        self.visited_services.get_mut(&device)?.answers(src_ip, from, now)
+        let port = self.visited_services.get_mut(&device)?.answers(src_ip, protocol, from, now)?;
+        (protocol == "TCP" || ctx.ext.ids.is_marked_public(src_ip, protocol, port)).then_some(port)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -272,7 +351,7 @@ impl PollingService {
             // A lost reply left a read empty or partial: flows would count as closed and clients as idle
             c.ensure_usable()?;
             let now = Utc::now();
-            self.note_visited_services(ctx, device.id, &all, &subnets, own, now);
+            self.note_visited_services(ctx, device.id, &all, &subnets, own, now).await?;
             let bucket = now.with_minute(0).and_then(|t| t.with_second(0)).and_then(|t| t.with_nanosecond(0)).unwrap_or(now);
 
             #[derive(Clone)]
@@ -349,7 +428,7 @@ impl PollingService {
                     std::mem::swap(&mut total_tx, &mut total_rx);
                     answered_by = Some(ip);
                 }
-                let visited = if answered_by.is_none() { self.answered_visit(device.id, conn, &src_ip, &subnets, own, now) } else { None };
+                let visited = if answered_by.is_none() { self.answered_visit(ctx, device.id, conn, &src_ip, &subnets, own, now) } else { None };
                 let inbound = answered_by.is_some() || visited.is_some();
                 let mut dst_port = dst_port_str.and_then(|v| v.parse::<i32>().ok());
                 let mut dst_ip = Some(dst_raw.clone());
@@ -412,7 +491,7 @@ impl PollingService {
                             lc.drx += drx;
                             lc.count += 1;
                             // A handshake state is only kept when none of the connections got further
-                            if lc.tcp_state.as_deref().is_none_or(|s| matches!(s, "syn-sent" | "syn-received")) && conn.contains_key("tcp-state") {
+                            if lc.tcp_state.as_deref().is_none_or(|s| HANDSHAKE.contains(&s)) && conn.contains_key("tcp-state") {
                                 lc.tcp_state = conn.get("tcp-state").cloned();
                             }
                             if lc.src_port != src_port {
@@ -457,7 +536,7 @@ impl PollingService {
                 }
                 // Nobody answered a visitor, or it never completed the handshake: a scan or a flood, not traffic of a
                 // client. One-way UDP to a known client (syslog, media) is, but a ping always asks for an answer.
-                let half_open = conn.get("tcp-state").is_some_and(|s| s == "syn-received");
+                let half_open = is_tcp_state(conn, &["syn-received"]);
                 if inbound && (half_open || total_tx == 0 && (proto.eq_ignore_ascii_case("tcp") || is_diagnostic(&proto.to_uppercase()) || !ip_to_mac.contains_key(&client_ip))) {
                     continue;
                 }
@@ -825,17 +904,44 @@ mod tests {
     fn a_service_is_forgotten_a_day_after_it_last_answered() {
         let (mut services, start) = (VisitedServices::default(), Utc::now());
         let after = |hours| start + chrono::Duration::hours(hours);
-        services.note("10.9.0.20".into(), 8443, 443, start);
-        services.note("10.9.0.20".into(), 22, 2222, start);
+        services.note("10.9.0.20".into(), "TCP", 8443, 443, start);
+        services.note("10.9.0.20".into(), "TCP", 22, 2222, start);
         services.forget_unused(after(24));
-        assert_eq!(services.answers("10.9.0.20", 8443, after(24)), Some(443));
-        assert_eq!(services.answers("10.9.0.20", 443, after(24)), None, "it goes by its port on the client");
+        assert_eq!(services.answers("10.9.0.20", "TCP", 8443, after(24)), Some(443));
+        assert_eq!(services.answers("10.9.0.20", "TCP", 443, after(24)), None, "it goes by its port on the client");
         services.forget_unused(after(25));
-        assert_eq!(services.answers("10.9.0.20", 22, after(25)), None);
+        assert_eq!(services.answers("10.9.0.20", "TCP", 22, after(25)), None);
         // An answer that goes on for days keeps it
-        assert_eq!(services.answers("10.9.0.20", 8443, after(47)), Some(443));
+        assert_eq!(services.answers("10.9.0.20", "TCP", 8443, after(47)), Some(443));
         services.forget_unused(after(70));
-        assert_eq!(services.answers("10.9.0.20", 8443, after(70)), Some(443));
+        assert_eq!(services.answers("10.9.0.20", "TCP", 8443, after(70)), Some(443));
+    }
+
+    #[test]
+    fn a_port_that_connections_are_opened_from_does_not_answer_visitors_for_a_day() {
+        let (mut services, start) = (VisitedServices::default(), Utc::now());
+        let after = |hours| start + chrono::Duration::hours(hours);
+        services.note_dialed("10.9.0.20".into(), 6881, start);
+        assert_eq!(services.answers("10.9.0.20", "TCP", 6881, start), None, "no service");
+        services.note("10.9.0.20".into(), "TCP", 6881, 6881, start);
+        assert_eq!(services.answers("10.9.0.20", "TCP", 6881, start), Some(6881));
+        services.note_dialed("10.9.0.20".into(), 6881, start);
+        services.note("10.9.0.20".into(), "TCP", 6881, 6881, after(20));
+        assert_eq!(services.answers("10.9.0.20", "TCP", 6881, after(24)), None, "another visitor changes nothing");
+        assert_eq!(services.answers("10.9.0.20", "TCP", 6881, after(25)), Some(6881));
+        // Nor does it if nobody visits it any more
+        services.note_dialed("10.9.0.20".into(), 6881, after(40));
+        services.forget_unused(after(60));
+        services.assume("10.9.0.20".into(), "TCP", 6881, after(60));
+        assert_eq!(services.answers("10.9.0.20", "TCP", 6881, after(60)), None);
+        services.forget_unused(after(65));
+        assert_eq!(services.answers("10.9.0.20", "TCP", 6881, after(65)), None, "forgotten");
+        // What was only assumed gives way to what was seen
+        services.assume("10.9.0.20".into(), "UDP", 53, start);
+        services.assume("10.9.0.20".into(), "TCP", 6881, start);
+        services.note("10.9.0.20".into(), "UDP", 53, 5353, after(1));
+        services.assume("10.9.0.20".into(), "UDP", 53, after(2));
+        assert_eq!(services.answers("10.9.0.20", "UDP", 53, after(2)), Some(5353));
     }
 
     #[test]

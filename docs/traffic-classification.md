@@ -29,9 +29,17 @@ A client that uses one of your services by the router's public address (hairpin 
 as the other end, so this traffic counts as local, not as traffic to your provider.
 
 When the router restarts, or forgets an idle connection, and the server is the next to send something, the router
-lists the connection as opened by the server. MikroNet still counts it as incoming if it is TCP and comes from a port
-the router forwards, or one that answered a visitor within the last day. Ports that UPnP opened need a visitor,
-too, and MikroNet forgets who had visitors when it restarts itself.
+lists the connection as opened by the server. MikroNet still counts it as incoming if it comes from a TCP port that
+has a port forward of its own (not as part of a range), that is marked as public, or that answered a visitor within the
+last day. Ports that UPnP opened need a visitor, too. After a restart, MikroNet knows the visitors from the stored
+traffic, so only if it stores any (the Traffic, Map or Reports module is on). A port from 32768 up needs two different
+ones for that.
+
+Peer-to-peer programs also open connections from the port they are reached at. Once MikroNet sees one do that from such
+a port, what comes from it counts as outgoing for a day, or until MikroNet restarts.
+
+Over UDP nothing tells the two apart, so there only ports [marked as public](intrusion-detection.md#published-services)
+count. Without a mark, a game or voice server that goes on sending to a visitor the router forgot shows up as outgoing.
 
 The Connections page lists up to 2,000 open flows per router. When there are more, flows that transfer something come
 first, then the largest, and a service gets at most 500 places for its visitors while others need them. The page says

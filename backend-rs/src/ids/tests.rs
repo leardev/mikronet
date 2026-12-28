@@ -389,6 +389,16 @@ fn risky_port_inbound_is_reported_as_exposure() {
 }
 
 #[test]
+fn a_port_that_never_answered_the_internet_is_not_exposed() {
+    let probe = |port, proto, app, inbound| evaluate(&[C { inbound, proto, app, tx: 0, ..c("8.8.8.8", Some(port)) }.dto()]);
+    assert!(!fires(&probe(3389, "TCP", "RDP", true), rule_ids::RISKY_PORT));
+    assert!(!fires(&probe(1194, "UDP", "OpenVPN", true), "vpn-tunnel"));
+    // The client's own attempts count, answered or not
+    assert!(fires(&probe(3389, "TCP", "RDP", false), rule_ids::RISKY_PORT));
+    assert!(fires(&probe(1194, "UDP", "OpenVPN", false), "vpn-tunnel"));
+}
+
+#[test]
 fn risky_port_udp_is_ignored_but_inbound_udp_is_still_a_port_forward() {
     // Steam game traffic on UDP 27017 is not MongoDB (which is TCP only)
     let findings = evaluate(&[

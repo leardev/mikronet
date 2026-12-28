@@ -22,7 +22,7 @@ host takes it over, and the IPv4 and the IPv6 address of a server are listed as 
 
 Only visitors with a public address count. Hosts of your other sites and VPN clients reach your clients
 without being on the internet. A port that never sent anything was only probed: it is listed only if it has
-a port forward of its own or a mark, not as part of a forwarded range, and it raises no incident either.
+a port forward of its own or a mark, not as part of a forwarded range, and it isn't reported as exposed either.
 
 Without NAT, as usual for IPv6, a service is opened by a filter rule, which MikroNet doesn't read. It is listed
 after its first visitor.
@@ -52,7 +52,8 @@ Everything else still applies, and so do all rules for the connections the clien
 covers one address, protocol and port; when a server gets a new address, for example because the provider
 assigns another IPv6 prefix, mark it again. The mark stays with the address, so give a marked server a fixed
 one. What the server sends from the marked port to a port above 1023 counts as an answer to a visitor
-([why](traffic-classification.md)), so blocklisted hosts aren't reported there either. Taking it back also takes back the acknowledgements it gave; incidents
+([why](traffic-classification.md)), so blocklisted hosts aren't reported there either. The exception is a TCP port that
+the server also opens connections from. Taking the mark back also takes back the acknowledgements it gave; incidents
 resolved in the meantime come back with the next visitor. In your own rules, use the
 `publicService` condition.
 
