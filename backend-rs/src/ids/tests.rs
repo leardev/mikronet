@@ -348,7 +348,7 @@ fn by_mac(mac: &str) -> ClientRef {
 fn detector_params_reach_the_analyzers() {
     let set = with_override(r#"{ "rules": [ { "id": "arp-multi-ip", "params": { "threshold": 2 }, "severity": "critical" } ] }"#).unwrap();
     let findings =
-        ArpAnalyzer::default().observe(&set, Uuid::new_v4(), &[arp("AA:BB:CC:00:00:09", &["192.168.1.5", "192.168.1.6"])], &HashSet::new(), &by_mac, now());
+        ArpAnalyzer::default().observe(&set, Uuid::new_v4(), &[arp("AA:BB:CC:00:00:09", &["192.168.1.5", "192.168.1.6"])], &HashSet::new(), &by_mac, &|_| false, now());
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].severity, CRITICAL);
 }
@@ -837,13 +837,14 @@ fn split_endpoints() {
 #[test]
 fn arp_ip_moving_while_old_mac_stays_present_is_a_conflict() {
     let (set, analyzer, device) = (defaults(), ArpAnalyzer::default(), Uuid::new_v4());
-    analyzer.observe(&set, device, &[arp("AA:00:00:00:00:01", &["192.168.1.10"]), arp("AA:00:00:00:00:02", &["192.168.1.20"])], &HashSet::new(), &by_mac, now());
+    analyzer.observe(&set, device, &[arp("AA:00:00:00:00:01", &["192.168.1.10"]), arp("AA:00:00:00:00:02", &["192.168.1.20"])], &HashSet::new(), &by_mac, &|_| false, now());
     let findings = analyzer.observe(
         &set,
         device,
         &[arp("AA:00:00:00:00:02", &["192.168.1.10", "192.168.1.20"]), arp("AA:00:00:00:00:01", &["192.168.1.11"])],
         &HashSet::from(["192.168.1.10".to_string()]),
         &by_mac,
+        &|_| false,
         now() + Duration::seconds(5),
     );
     assert_eq!(only(&findings, rule_ids::ARP_CONFLICT).severity, CRITICAL);
@@ -852,16 +853,48 @@ fn arp_ip_moving_while_old_mac_stays_present_is_a_conflict() {
 #[test]
 fn arp_dhcp_reassignment_is_not_a_conflict() {
     let (set, analyzer, device) = (defaults(), ArpAnalyzer::default(), Uuid::new_v4());
-    analyzer.observe(&set, device, &[arp("AA:00:00:00:00:01", &["192.168.1.10"])], &HashSet::new(), &by_mac, now());
-    let findings = analyzer.observe(&set, device, &[arp("AA:00:00:00:00:02", &["192.168.1.10"])], &HashSet::new(), &by_mac, now() + Duration::minutes(1));
+    analyzer.observe(&set, device, &[arp("AA:00:00:00:00:01", &["192.168.1.10"])], &HashSet::new(), &by_mac, &|_| false, now());
+    let findings = analyzer.observe(&set, device, &[arp("AA:00:00:00:00:02", &["192.168.1.10"])], &HashSet::new(), &by_mac, &|_| false, now() + Duration::minutes(1));
     assert!(findings.is_empty());
 }
 
 #[test]
 fn arp_one_mac_many_ips() {
     let entry = arp("AA:00:00:00:00:01", &["192.168.1.10", "192.168.1.11", "192.168.1.12", "192.168.1.13", "192.168.1.14"]);
-    let findings = ArpAnalyzer::default().observe(&defaults(), Uuid::new_v4(), &[entry], &HashSet::new(), &by_mac, now());
+    let findings = ArpAnalyzer::default().observe(&defaults(), Uuid::new_v4(), &[entry], &HashSet::new(), &by_mac, &|_| false, now());
     only(&findings, rule_ids::ARP_MULTI_IP);
+}
+
+#[test]
+fn arp_addresses_an_admin_expects_do_not_count() {
+    let addresses: Vec<String> = (10..15).chain(200..210).map(|i| format!("192.168.1.{i}")).collect();
+    let node = |own: usize| arp("AA:00:00:00:00:01", &addresses[5 - own..].iter().map(String::as_str).collect::<Vec<_>>());
+    let load_balancers = |ip: &str| ip.starts_with("192.168.1.20");
+    let observe = |own| ArpAnalyzer::default().observe(&defaults(), Uuid::new_v4(), &[node(own)], &HashSet::new(), &by_mac, &load_balancers, now());
+    assert!(observe(4).is_empty());
+    let f = observe(5);
+    let f = only(&f, rule_ids::ARP_MULTI_IP);
+    assert_eq!((f.metric, f.evidence.len()), (Some(5.0), 5), "only the others are evidence");
+}
+
+#[test]
+fn mute_by_client_address_range() {
+    let mut f = finding();
+    for (client, ip, expected) in [
+        ("192.168.1.192/27", "192.168.1.200", true),
+        ("192.168.1.192/27", "192.168.1.10", false),
+        ("192.168.1.9-192.168.1.11", "192.168.1.10", true),
+        ("192.168.1.9-192.168.1.11", "192.168.1.12", false),
+        ("2001:db8:9::/64", "2001:db8:9::202", true),
+        ("2001:db8:9::/64", "192.168.1.10", false),
+        ("::/0", "192.168.1.10", false),
+    ] {
+        f.client_ip = Some(ip.into());
+        assert_eq!(matches(IdsSuppression { clients: vec![client.into()], ..mute() }, &f), expected, "{client} {ip}");
+    }
+    // A client without a known MAC goes by its address
+    (f.client_key, f.client_ip) = (Some("192.168.1.10".into()), None);
+    assert!(matches(IdsSuppression { clients: vec!["192.168.1.0/24".into()], ..mute() }, &f));
 }
 
 #[test]

@@ -20,13 +20,22 @@ The Connections page marks these connections "Incoming" and can filter by direct
 a client's details list the hosts that opened them as visitors, apart from the destinations your own clients
 connected to. Traffic stored before the direction was recorded counts as destinations.
 
+Your clients are the hosts in the networks of the router's LAN interfaces, hosts at the other end of a point-to-point
+address there (`203.0.113.1/32` with `network=203.0.113.10`, as hosting providers assign them), and the networks that
+an active static route leads to through a LAN interface. Networks learned over OSPF or BGP aren't read. If hosts
+behind another router are missing, set the **LAN / WAN Interface List** of the device.
+
 When the router restarts, or forgets an idle connection, and the server is the next to send something, the router
 lists the connection as opened by the server. MikroNet still counts it as incoming if it is TCP and comes from a port
 the router forwards, or one that answered a visitor within the last day. Ports that UPnP opened need a visitor,
 too, and MikroNet forgets who had visitors when it restarts itself.
 
-Each poll stores the 50 busiest visitors one by one and adds up the rest per client, protocol and country as
-"Other connections". The same happens to clients' own connections beyond 500 addresses without a name. The 20
+The Connections page lists up to 2,000 open flows per router. When there are more, flows that transfer something come
+first, then the largest, and a service gets at most 500 places for its visitors while others need them. The page says
+how many flows it leaves out. Traffic, incidents and the Map always use all of them.
+
+Each poll stores the 50 busiest visitors one by one, separately for each port they use, and adds up the rest per client, protocol and country as
+"Other connections". Those of a service marked as public are added up on their own, with its port. The same happens to clients' own connections beyond 500 addresses without a name. The 20
 largest of these sums keep their country; the others are added up as "country unknown". The Map's country totals
 include all of them, but a country's details leave out what was added up without it.
 

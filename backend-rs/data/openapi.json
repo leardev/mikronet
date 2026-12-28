@@ -1652,6 +1652,14 @@
         "responses": {
           "200": {
             "description": "OK",
+            "headers": {
+              "X-Unlisted-Connections": {
+                "description": "How many open flows of the chosen clients are left out, because there are more than the limit or than the server keeps (2,000 per router). Those the server doesn't keep are counted whatever the other filters are",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "text/plain": {
                 "schema": {

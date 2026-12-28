@@ -4,6 +4,12 @@
   gap: 24px;
 }
 
+.limitNote {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
 /* ── Filters ── */
 .filters {
   display: flex;

@@ -6,11 +6,18 @@ ip addr add 203.0.113.5/32 dev cable
 ip addr add 2001:db8:ffff::2/64 dev cable nodad
 ip addr add 2001:db8:5::7/128 dev cable nodad
 ip route add 10.9.0.0/24 via 198.51.100.1
+ip route add 10.9.70.0/24 via 198.51.100.1
+ip route add 198.51.100.129/32 via 198.51.100.1
+ip route add 2001:db8:70::/64 via 2001:db8:ffff::1
 ip route add 2001:db8:9::/64 via 2001:db8:ffff::1
 # The published service, through the port forward and with IPv6
 again 1 talk TCP4:198.51.100.1:443,bind=203.0.113.5
 again 1 talk "TCP6:[2001:db8:9::20]:8443,bind=[2001:db8:5::7]"
 again 1 socat -u "TCP6:[2001:db8:9::20]:8444,bind=[2001:db8:5::7]" /dev/null
+# Hosts that no address of the router has in its network
+again 1 talk TCP4:198.51.100.129:8445,bind=203.0.113.5
+again 1 talk TCP4:10.9.70.5:8445,bind=203.0.113.5
+again 1 talk "TCP6:[2001:db8:70::5]:8445,bind=[2001:db8:5::7]"
 # A handshake that is never completed: the SYN from port 4000 names an address nobody has, so the answer goes nowhere
 syn() {
   printf '\017\240\001\273\000\000\000\001\000\000\000\000\120\002\372\360\075\036\000\000' |

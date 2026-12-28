@@ -23,6 +23,7 @@ use crate::ids::threat_intel::{ABUSECH_AUTH_KEY_SETTING, FEEDS, setting_key};
 use crate::ids::{IdsService, deserialize_evidence, services};
 use crate::models::{IdsIncident, IdsSuppression};
 use crate::services::client_directory::ClientDirectorySnapshot;
+use crate::services::net::address_range;
 use crate::state::AppCtx;
 
 pub fn routes() -> Router<AppCtx> {
@@ -404,6 +405,10 @@ fn blank(s: &Option<String>) -> Option<String> {
     s.as_ref().filter(|v| !v.trim().is_empty()).map(|v| v.trim().to_string())
 }
 
+fn is_mac(s: &str) -> bool {
+    s.len() == 17 && s.split(':').count() == 6 && s.split(':').all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 fn apply(ctx: &AppCtx, s: &mut IdsSuppression, d: &SaveDto, now: chrono::DateTime<Utc>) -> Result<(), String> {
     let mut rule_ids: Vec<String> = vec![];
     for r in d.rule_ids.clone().unwrap_or_default().iter().filter_map(|r| blank(&Some(r.clone()))) {
@@ -413,7 +418,7 @@ fn apply(ctx: &AppCtx, s: &mut IdsSuppression, d: &SaveDto, now: chrono::DateTim
     }
     let mut clients: Vec<String> = vec![];
     for c in d.clients.clone().unwrap_or_default().iter().filter_map(|c| blank(&Some(c.clone()))) {
-        let c = if c.contains(':') && c.chars().count() == 17 { c.to_uppercase() } else { c };
+        let c = if is_mac(&c) { c.to_uppercase() } else { c };
         if !clients.iter().any(|x| x.eq_ignore_ascii_case(&c)) {
             clients.push(c);
         }
@@ -428,12 +433,15 @@ fn apply(ctx: &AppCtx, s: &mut IdsSuppression, d: &SaveDto, now: chrono::DateTim
     if let Some(u) = rule_ids.iter().find(|r| set.find(r).is_none()) {
         return Err(format!("Unknown rule '{u}'"));
     }
-    if clients.iter().any(|c| c.chars().count() > 45)
-        || peer.as_ref().is_some_and(|p| p.chars().count() > 255)
+    if peer.as_ref().is_some_and(|p| p.chars().count() > 255)
         || name.as_ref().is_some_and(|n| n.chars().count() > 100)
         || reason.as_ref().is_some_and(|r| r.chars().count() > 500)
     {
         return Err("Value too long".into());
+    }
+    if let Some(c) = clients.iter().find(|c| !is_mac(c) && address_range(c).is_none()) {
+        let c: String = c.chars().take(100).collect();
+        return Err(format!("Client addresses: '{c}' is not an address, a network like 10.0.0.0/24 or a range like 10.0.0.5-10.0.0.9"));
     }
     let ports = normalize_ports(d.ports.as_deref()).map_err(|e| format!("Destination port: {e}"))?;
     let sports = normalize_ports(d.source_ports.as_deref()).map_err(|e| format!("Source port: {e}"))?;

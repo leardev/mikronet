@@ -24,6 +24,36 @@ function portSpecError(spec: string): string | undefined {
   return undefined;
 }
 
+const MAC = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
+
+const splitList = (list: string) => list.split(',').map(p => p.trim()).filter(Boolean);
+
+/** The address as 8 (IPv4) or 32 (IPv6) hex digits, so that addresses of one family sort like their text. */
+function addressDigits(address: string): string | undefined {
+  if (/^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(address)) {
+    const bytes = address.split('.').map(Number);
+    return bytes.every(b => b <= 255) ? bytes.map(b => b.toString(16).padStart(2, '0')).join('') : undefined;
+  }
+  if (!/^[0-9a-f:.]*:[0-9a-f:.]*$/i.test(address) || !URL.canParse(`http://[${address}]`)) return undefined;
+  const [head, tail = ''] = new URL(`http://[${address}]`).hostname.slice(1, -1).split('::')
+    .map(part => part.split(':').filter(Boolean).map(group => group.padStart(4, '0')).join(''));
+  return head + tail.padStart(32 - head.length, '0');
+}
+
+function isAddressSpec(spec: string): boolean {
+  const [, first, prefix, last] = /^([^\s/-]+)(?:\/(\d{1,3})|\s*-\s*([^\s/-]+))?$/.exec(spec) ?? [];
+  const from = first && addressDigits(first);
+  if (!from) return false;
+  if (prefix) return Number(prefix) <= from.length * 4;
+  const to = last ? addressDigits(last) : from;
+  return to?.length === from.length && from <= to;
+}
+
+function addressesError(list: string): string | undefined {
+  const wrong = splitList(list).find(a => !isAddressSpec(a));
+  return wrong && `${wrong} is not an address, a network like 10.0.0.0/24 or a range like 10.0.0.5-10.0.0.9`;
+}
+
 function toSaveDto(s: IdsSuppressionDto): IdsSuppressionSaveDto {
   return {
     name: s.name, enabled: s.enabled, ruleIds: s.ruleIds, clients: s.clients, peer: s.peer, ports: s.ports,
@@ -205,7 +235,8 @@ function MuteEditor({ mute, rules, clients, onClose }: {
   const [name, setName] = useState(mute?.name ?? '');
   const [enabled, setEnabled] = useState(mute?.enabled ?? true);
   const [ruleIds, setRuleIds] = useState(() => new Set(mute?.ruleIds ?? []));
-  const [clientKeys, setClientKeys] = useState(() => new Set(mute?.clients ?? []));
+  const [clientKeys, setClientKeys] = useState(() => new Set(mute?.clients.filter(c => MAC.test(c)) ?? []));
+  const [addresses, setAddresses] = useState(() => mute?.clients.filter(c => !MAC.test(c)).join(', ') ?? '');
   const [peer, setPeer] = useState(mute?.peer ?? '');
   const [ports, setPorts] = useState(mute?.ports ?? '');
   const [sourcePorts, setSourcePorts] = useState(mute?.sourcePorts ?? '');
@@ -225,15 +256,16 @@ function MuteEditor({ mute, rules, clients, onClose }: {
       sublabel: [c.ipAddress, c.macAddress].filter(Boolean).join(' · '),
       icon: <ClientIcon client={c} size={14} />,
     }));
-    // Keys saved earlier (an IP, a client since removed) stay selectable
+    // A client since removed stays selectable
     for (const key of mute?.clients ?? [])
-      if (!clientsByKey.has(key.toUpperCase())) options.push({ value: key, label: key, sublabel: '' });
+      if (MAC.test(key) && !clientsByKey.has(key.toUpperCase())) options.push({ value: key, label: key, sublabel: '' });
     return options;
   }, [clients, clientsByKey, mute]);
 
   const portsError = portSpecError(ports);
   const sourcePortsError = portSpecError(sourcePorts);
-  const hasCriteria = ruleIds.size > 0 || clientKeys.size > 0 || !!peer.trim() || !!ports.trim() || !!sourcePorts.trim()
+  const addressError = addressesError(addresses);
+  const hasCriteria = ruleIds.size > 0 || clientKeys.size > 0 || splitList(addresses).length > 0 || !!peer.trim() || !!ports.trim() || !!sourcePorts.trim()
     || !!protocol || !!direction || !!maxSeverity;
 
   const save = useMutation({
@@ -242,7 +274,7 @@ function MuteEditor({ mute, rules, clients, onClose }: {
         name: name.trim() || null,
         enabled,
         ruleIds: [...ruleIds],
-        clients: [...clientKeys],
+        clients: [...clientKeys, ...splitList(addresses)],
         peer: peer.trim() || null,
         ports: ports.trim() || null,
         sourcePorts: sourcePorts.trim() || null,
@@ -285,7 +317,7 @@ function MuteEditor({ mute, rules, clients, onClose }: {
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button disabled={save.isPending || !hasCriteria || !!portsError || !!sourcePortsError} onClick={() => save.mutate()}>
+          <Button disabled={save.isPending || !hasCriteria || !!addressError || !!portsError || !!sourcePortsError} onClick={() => save.mutate()}>
             {mute ? 'Save' : 'Add mute'}
           </Button>
         </>
@@ -317,10 +349,14 @@ function MuteEditor({ mute, rules, clients, onClose }: {
             <SelectedChips
               values={clientKeys}
               label={key => clientLabel(key, clientsByKey)}
-              emptyText="Any client"
+              emptyText={splitList(addresses).length > 0 ? 'Only the addresses below' : 'Any client'}
               onRemove={key => setClientKeys(without(clientKeys, key))}
             />
           </div>
+        </Field>
+
+        <Field label="Client addresses" hint={addressError ? undefined : 'Single ones, networks and ranges like 10.0.0.50-10.0.0.69, for addresses that move between hosts, such as those of a load balancer. Combined with Clients, either may match.'} wide>
+          <Input value={addresses} onChange={e => setAddresses(e.target.value)} placeholder="e.g. 10.0.0.5, 2001:db8::/64" aria-label="Client addresses" error={addressError} />
         </Field>
 
         <Field label="Peer" hint="IP address or hostname; a hostname also covers its subdomains" wide>

@@ -474,6 +474,23 @@ async fn a_flood_of_visitors_is_stored_in_a_limited_number_of_rows() {
 }
 
 #[tokio::test]
+async fn small_visitors_of_a_public_service_are_added_up_apart_from_others() {
+    let hosting = Hosting::new().await;
+    hosting.app.put("/api/v1/ids/services/public", json!({ "client": "10.9.0.20", "protocol": "UDP", "port": 123, "public": true })).await.ok();
+    hosting.poll(vec![]).await;
+    let visits = |port: i32, n: usize, sent| (0..n).map(move |i| (V4, conn("udp", &format!("198.19.{}.{}:4000", i / 250, i % 250), &format!("198.51.100.1:{port}"), &format!("10.9.0.20:{port}"), 1, sent)));
+    // Those stored one by one are others
+    hosting.poll(visits(443, 50, 9_000).chain(visits(123, 300, 5)).chain(visits(5000, 200, 7)).collect()).await;
+    let sums: Vec<(i32, i64)> =
+        sqlx::query_as(r#"SELECT "Port","TxBytes" FROM "TrafficEntries" WHERE "Application" = 'Other connections' ORDER BY 1"#).fetch_all(&hosting.app.db).await.unwrap();
+    assert_eq!(sums, [(0, 1_400), (123, 1_500)]);
+    // The list of services counts them as before
+    let list = hosting.app.get("/api/v1/ids/services").await.ok();
+    assert_eq!(list["otherBytes"], 1_600 + 1_800);
+    assert!(list["services"].as_array().unwrap().iter().all(|s| s["application"] != "Other connections"), "{list}");
+}
+
+#[tokio::test]
 async fn own_connections_to_many_unnamed_addresses_are_limited_but_named_ones_never() {
     let hosting = Hosting::new().await;
     for i in 0..20 {
@@ -876,4 +893,177 @@ async fn port_forwards_are_matched_with_the_visitors_that_used_them() {
     let router = ids.port_forwards()[0].0;
     ids.forget_device(router);
     assert!(ids.port_forwards().is_empty());
+}
+
+#[tokio::test]
+async fn ports_that_were_only_probed_are_no_exposed_services() {
+    const NAT: &str = "/ip/firewall/nat/print";
+    let hosting = Hosting::new().await;
+    let forward = |ports: &str| (NAT, ["!re", "=action=dst-nat", "=protocol=udp", "=to-addresses=10.9.0.20"].map(String::from).into_iter().chain([format!("=dst-port={ports}")]).collect());
+    let known = |ip: &str, mac: &str| ("/ip/arp/print", ["!re", "=interface=servers", "=complete=true"].map(String::from).into_iter().chain([format!("=address={ip}"), format!("=mac-address={mac}")]).collect());
+    let to_range = || (NAT, ["!re", "=action=dst-nat", "=protocol=udp", "=to-addresses=10.9.0.30-10.9.0.39", "=dst-port=2055"].map(String::from).to_vec());
+    let setup = || vec![forward("49152-65535"), forward("514"), to_range(), known("10.9.0.33", "AA:BB:CC:00:00:33"), known("10.9.0.20", "AA:BB:CC:00:00:20"), known("2001:db8:9::20", "AA:BB:CC:00:00:20")];
+    hosting.poll(setup()).await;
+    let udp = |port: i32, answered| (V4, conn("udp", "203.0.113.5:4000", &format!("198.51.100.1:{port}"), &format!("10.9.0.20:{port}"), 60, answered));
+    let probes = (0..20).map(|i| udp(50_000 + i, 0));
+    let probe_v6 = (V6, conn("udp", "[2001:db8:5::7]:4000", "[2001:db8:9::20]:161", "[2001:db8:9::20]:161", 60, 0));
+    let netflow = (V4, conn("udp", "203.0.113.5:4000", "198.51.100.1:2055", "10.9.0.33:2055", 60, 0));
+    // Answered ones, in the open range and beside it. A syslog server never answers, but it has a forward of its own
+    let rows = hosting.poll(setup().into_iter().chain(probes).chain([probe_v6, udp(50_100, 80), udp(3478, 80), udp(514, 0), netflow]).collect()).await;
+    assert_eq!(rows.len(), 25, "all of it is traffic");
+    let exposed: Vec<_> = incidents(&hosting.app).await.into_iter().filter(|i| i.0 == "port-forward").map(|i| (i.1.unwrap(), i.3)).collect();
+    assert_eq!(exposed, [("10.9.0.20".to_string(), Some(3478)), ("10.9.0.20".to_string(), Some(50_100))]);
+    let (mut listed, _) = services(&hosting.app).await;
+    listed.sort();
+    let row = |port, forwards| ("10.9.0.20".to_string(), Some(port), 1, forwards);
+    assert_eq!(listed, [row(514, 1), row(3478, 0), row(50_100, 1), ("10.9.0.33".to_string(), Some(2055), 1, 1)]);
+    // Marked as public, one is listed whatever it sent
+    hosting.app.put("/api/v1/ids/services/public", json!({ "client": "10.9.0.20", "protocol": "UDP", "port": 50_007, "public": true })).await.ok();
+    assert!(services(&hosting.app).await.0.contains(&row(50_007, 1)));
+}
+
+#[tokio::test]
+async fn a_visitor_of_several_ports_is_recorded_for_each() {
+    let hosting = Hosting::new().await;
+    hosting.poll(vec![]).await;
+    let visit = |port: i32, sent| (V4, conn("tcp", &format!("203.0.113.5:4{port:04}"), &format!("198.51.100.1:{port}"), &format!("10.9.0.20:{port}"), sent, 10 * sent));
+    let own = |port: i32| (V4, conn("tcp", &format!("10.9.0.20:4{port:04}"), &format!("203.0.113.9:{port}"), &format!("203.0.113.9:{port}"), 7, 1));
+    let mail = || vec![visit(25, 1), visit(465, 20), visit(587, 300), own(465), own(587)];
+    let mut rows = hosting.poll(mail()).await;
+    rows.sort_by_key(|r| (r.1.clone(), r.2));
+    let visits = [25, 465, 587].into_iter().zip([1, 20, 300]).map(|(port, sent)| traffic("10.9.0.20", "203.0.113.5", port, 10 * sent, sent, false)).collect::<Vec<_>>();
+    assert_eq!(rows[..3], visits);
+    assert_eq!((rows.len(), rows[3].3, rows[3].4), (4, 14, 2), "what the server itself opens is still one row per application");
+    assert_eq!(hosting.applications().await, ["Email (SMTP)"; 4]);
+    // Also under a name that is only known after the first look
+    let name = DnsName { name: "mail.example".into(), cname_target: None, from_ptr: true };
+    hosting.app.ctx.ext.polling.dns_reverse_map.insert("203.0.113.5".into(), name);
+    hosting.poll(vec![]).await;
+    assert_eq!(hosting.poll(mail()).await.len(), 4);
+}
+
+#[tokio::test]
+async fn flows_beyond_the_limit_of_the_live_list_are_left_out_but_not_closed() {
+    let hosting = Hosting::new().await;
+    hosting.poll(vec![]).await;
+    // Visitors of a time server: one request each, and the router remembers them for minutes
+    let visitor = |i: usize| (V4, conn("udp", &format!("198.18.{}.{}:4000", i / 250, i % 250), "198.51.100.1:123", "10.9.0.20:123", 1_000, 1_000));
+    let idle = (V4, conn("tcp", "10.9.0.21:5000", "203.0.113.9:443", "203.0.113.9:443", 10, 10));
+    let login = (V4, conn("tcp", "203.0.113.5:4000", "198.51.100.1:22", "10.9.0.20:22", 5, 5));
+    let flood = |n: usize| (0..n).map(visitor).chain([idle.clone()]).collect::<Vec<_>>();
+    let list = async |query: &str| {
+        let r = hosting.app.get(&format!("/api/v1/connections/active?limit=2000&{query}")).await;
+        let left_out: usize = r.headers["x-unlisted-connections"].to_str().unwrap().parse().unwrap();
+        let rows: Vec<(String, i64, bool)> = r.json().as_array().unwrap().iter().map(|c| (c["clientIp"].as_str().unwrap().into(), c["port"].as_i64().unwrap(), c["isOpen"].as_bool().unwrap())).collect();
+        (rows, left_out)
+    };
+    hosting.poll(flood(1_500)).await;
+    let (rows, left_out) = list("").await;
+    assert_eq!((rows.len(), left_out), (1_501, 0));
+
+    hosting.poll(flood(2_100)).await;
+    hosting.poll(flood(2_100).into_iter().chain([login.clone()]).collect()).await;
+    let (rows, left_out) = list("").await;
+    assert_eq!((rows.len(), left_out), (2_000, 102));
+    assert!(rows.iter().all(|r| r.2), "none of them closed");
+    for small in [("10.9.0.21".to_string(), 443, true), ("10.9.0.20".to_string(), 22, true)] {
+        assert!(rows.contains(&small), "{small:?} is crowded out");
+    }
+    // Only those of the chosen client count
+    assert_eq!(list("client=10.9.0.21").await, (vec![("10.9.0.21".into(), 443, true)], 0));
+    assert_eq!(list("client=10.9.0.20").await.1, 102);
+
+    // The visitors that are really gone did close
+    hosting.poll(flood(100)).await;
+    let (rows, left_out) = list("maxClosedSeconds=60&client=10.9.0.20").await;
+    let open = rows.iter().filter(|r| r.2).count();
+    assert_eq!((open, left_out), (100, 0));
+    assert!(rows.len() > 1_000, "{}", rows.len());
+    let first_ten = hosting.app.get("/api/v1/connections/active?limit=10&client=10.9.0.20").await;
+    assert_eq!((first_ten.json().as_array().unwrap().len(), first_ten.headers["x-unlisted-connections"].to_str().unwrap()), (10, "90"));
+}
+
+#[tokio::test]
+async fn a_short_live_list_keeps_a_quarter_for_flows_with_a_detection() {
+    let hosting = Hosting::new().await;
+    hosting.poll(vec![]).await;
+    // Nobody marked the service as public, so all of its visitors have one
+    let visits = (0..20).map(|i| (V4, conn("udp", &format!("198.18.0.{i}:4000"), "198.51.100.1:123", "10.9.0.20:123", 10, 10)));
+    let own = (0..20).map(|i| (V4, conn("tcp", "10.9.0.21:5000", &format!("203.0.113.{i}:443"), &format!("203.0.113.{i}:443"), 9_000, 9_000)));
+    hosting.poll(visits.chain(own).collect()).await;
+    let app = &hosting.app;
+    let r = app.request_with_headers(axum::http::Method::GET, "/api/v1/connections/active?limit=8", None, Some(&app.admin_token), &[("origin", "http://localhost:5173")]).await;
+    assert_eq!(r.headers["x-unlisted-connections"], "32");
+    assert_eq!(r.headers["access-control-expose-headers"], "x-unlisted-connections");
+    let rows = r.json();
+    let incoming = rows.as_array().unwrap().iter().filter(|c| c["isInbound"] == true).count();
+    assert_eq!((rows.as_array().unwrap().len(), incoming), (8, 2));
+}
+
+#[tokio::test]
+async fn hosts_behind_a_point_to_point_address_or_another_router_are_clients() {
+    let hosting = Hosting::new().await;
+    let re = |words: &[&str]| ["!re"].iter().chain(words).map(|w| w.to_string()).collect::<Vec<_>>();
+    let setup = || {
+        vec![
+            ("/ip/address/print", re(&["=address=198.51.100.128/32", "=network=198.51.100.129", "=interface=servers"])),
+            ("/ip/address/print", re(&["=address=10.66.0.1/24", "=network=10.66.0.0", "=interface=servers", "=disabled=true"])),
+            ("/ip/route/print", re(&["=dst-address=0.0.0.0/0", "=gateway=198.51.100.2", "=immediate-gw=198.51.100.2%wan", "=active=true"])),
+            ("/ip/route/print", re(&["=dst-address=10.70.0.0/24", "=gateway=10.9.0.2", "=immediate-gw=10.9.0.2%servers", "=active=true"])),
+            ("/ip/route/print", re(&["=dst-address=10.77.0.0/24", "=gateway=wireguard1", "=immediate-gw=wireguard1", "=active=true"])),
+            ("/ipv6/route/print", re(&["=dst-address=2001:db8:70::/64", "=gateway=fe80::2%servers", "=immediate-gw=fe80::2%servers", "=active=true"])),
+        ]
+    };
+    hosting.poll(setup()).await;
+    let visit = |ip: &str| match ip.contains(':') {
+        true => (V6, conn("tcp", "[2001:db8:5::7]:4000", &format!("[{ip}]:443"), &format!("[{ip}]:443"), 3, 7)),
+        false => (V4, conn("tcp", "203.0.113.5:4000", &format!("{ip}:443"), &format!("{ip}:443"), 3, 7)),
+    };
+    let visits = ["198.51.100.129", "10.70.0.5", "2001:db8:70::5", "10.66.0.5", "10.77.0.5"].map(visit);
+    // The other way, a host behind the other router was no client either
+    let own = (V4, conn("tcp", "10.70.0.6:5000", "203.0.113.9:443", "203.0.113.9:443", 7, 3));
+    let rows = hosting.poll(setup().into_iter().chain(visits).chain([own]).collect()).await;
+    assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["10.70.0.5", "10.70.0.6", "198.51.100.129", "2001:db8:70::5"]);
+    let (mut listed, _) = services(&hosting.app).await;
+    listed.sort();
+    assert_eq!(listed.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["10.70.0.5", "198.51.100.129", "2001:db8:70::5"]);
+}
+
+#[tokio::test]
+async fn load_balancer_addresses_an_admin_muted_are_no_arp_spoofing() {
+    let hosting = Hosting::new().await;
+    let app = &hosting.app;
+    let arp = |ip: String, node: &str| ("/ip/arp/print", ["!re", "=interface=servers", "=complete=true"].map(String::from).into_iter().chain([format!("=address={ip}"), format!("=mac-address=AA:BB:CC:00:00:{node}")]).collect());
+    // Six load balancer addresses on node A, some of which move to node B
+    let nodes = |moved: i32| {
+        let pool = (200..206).map(move |i| arp(format!("10.9.0.{i}"), if i < 200 + moved { "0B" } else { "0A" }));
+        pool.chain([arp("10.9.0.20".into(), "0A"), arp("10.9.0.21".into(), "0B")]).collect::<Vec<_>>()
+    };
+    let found = async || incidents(app).await.into_iter().filter(|i| i.0.starts_with("arp-")).map(|i| (i.0, i.1)).collect::<Vec<_>>();
+    let pool = json!({ "ruleIds": ["arp-conflict", "arp-multi-ip"], "clients": ["10.9.0.200/29"] });
+    let mute = app.post("/api/v1/ids/suppressions", pool).await.json();
+    hosting.poll(nodes(0)).await;
+    hosting.poll(nodes(2)).await;
+    assert_eq!(found().await, []);
+
+    // An address of another host is still reported, and without the mute all of it
+    let taken = |rows: Vec<(&'static str, Vec<String>)>| rows.into_iter().chain([arp("10.9.0.30".into(), "0B"), arp("10.9.0.31".into(), "0C")]).collect::<Vec<_>>();
+    hosting.poll(taken(nodes(2))).await;
+    hosting.poll(nodes(2).into_iter().chain([arp("10.9.0.30".into(), "0C"), arp("10.9.0.31".into(), "0C")]).collect()).await;
+    assert_eq!(found().await, [("arp-conflict".to_string(), Some("10.9.0.30".to_string()))]);
+    assert_eq!(app.delete(&format!("/api/v1/ids/suppressions/{}", mute["id"].as_str().unwrap())).await.status, 204);
+    hosting.poll(nodes(0)).await;
+    let rules: Vec<_> = found().await.into_iter().map(|i| i.0).collect();
+    assert!(rules.contains(&"arp-multi-ip".to_string()) && rules.iter().filter(|r| *r == "arp-conflict").count() == 3, "{rules:?}");
+}
+
+#[tokio::test]
+async fn a_mute_for_lesser_findings_does_not_hide_arp_spoofing() {
+    for mute in [json!({ "maxSeverity": "info" }), json!({ "maxSeverity": "info", "clients": ["10.9.0.0/24"] })] {
+        let hosting = Hosting::new().await;
+        assert_eq!(hosting.app.post("/api/v1/ids/suppressions", mute.clone()).await.status, 201);
+        let taken = (100..106).map(|i| ("/ip/arp/print", ["!re", "=interface=servers", "=complete=true", "=mac-address=AA:BB:CC:00:00:0A"].map(String::from).into_iter().chain([format!("=address=10.9.0.{i}")]).collect()));
+        hosting.poll(taken.collect()).await;
+        assert!(incidents(&hosting.app).await.iter().any(|i| i.0 == "arp-multi-ip"), "{mute}");
+    }
 }

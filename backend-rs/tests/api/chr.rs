@@ -50,6 +50,10 @@ const NETWORK: &str = r#"
 /ip dhcp-server add name=guests interface=guests address-pool=static-only disabled=no
 /ipv6 address add address=2001:db8:ffff::1/64 interface=ether2 advertise=no
 /ipv6 address add address=2001:db8:9::1/64 interface=bridge advertise=no
+/ip address add address=198.51.100.128/32 network=198.51.100.129 interface=bridge
+/ip address add address=10.9.80.1/24 interface=bridge disabled=yes
+/ip route add dst-address=10.9.70.0/24 gateway=10.9.0.20
+/ipv6 route add dst-address=2001:db8:70::/64 gateway=2001:db8:9::20
 /ip route add dst-address=0.0.0.0/0 gateway=198.51.100.2
 /ip route add dst-address=0.0.0.0/0 gateway=192.0.2.9 distance=2
 /ipv6 route add dst-address=::/0 gateway=2001:db8:ffff::2
@@ -66,6 +70,9 @@ const NETWORK: &str = r#"
 /ipv6 firewall nat add chain=dstnat action=dst-nat in-interface-list=WAN protocol=tcp dst-port=443 to-address=2001:db8:9::20/128 to-ports=8443
 /ipv6 firewall filter add chain=forward action=accept
 "#;
+
+/// The ports of the connections that have a test of their own.
+const ELSEWHERE: [Option<i32>; 2] = [Some(8444), Some(8445)];
 
 /// The router's host name, once it is set up.
 async fn router() -> &'static str {
@@ -200,11 +207,11 @@ async fn port_forwards_and_their_visitors_are_listed_as_services() {
     let (app, _) = app().await;
     let ready = |list: &Value| {
         let services = list["services"].as_array().unwrap();
-        (services.iter().filter(|s| s["port"] != 8444 && s["visitors"] == 1).count() == 2).then(|| list.clone())
+        (services.iter().filter(|s| s["port"] != 8444 && s["port"] != 8445 && s["visitors"] == 1).count() == 2).then(|| list.clone())
     };
     let list = poll_until(&app, "/api/v1/ids/services", ready).await;
     assert_eq!(list["unreadRouters"], json!([]));
-    let mut services: Vec<_> = list["services"].as_array().unwrap().iter().filter(|s| s["port"] != 8444).map(|s| {
+    let mut services: Vec<_> = list["services"].as_array().unwrap().iter().filter(|s| s["port"] != 8444 && s["port"] != 8445).map(|s| {
         let mut to: Vec<String> = s["portForwards"].as_array().unwrap().iter().map(|f| format!("{} {}", f["clientIp"].as_str().unwrap(), f["clientPorts"])).collect();
         to.sort();
         (s["port"].as_i64().unwrap(), s["clientIp"].as_str().unwrap(), s["visitors"].as_i64().unwrap(), to)
@@ -246,7 +253,7 @@ async fn connections_are_told_apart_as_the_router_reports_them() {
     let connections = loop {
         poll(&app).await;
         // Without this container's own connections to the API, and those of the test below
-        let all = app.ctx.ext.polling.active_connections().into_iter().filter(|c| c.is_open && !c.is_router_originated && c.port != Some(8444) && c.source_port != Some(8444));
+        let all = app.ctx.ext.polling.active_connections().into_iter().filter(|c| c.is_open && !c.is_router_originated && !ELSEWHERE.contains(&c.port) && !ELSEWHERE.contains(&c.source_port));
         let mut found: Vec<_> = all.map(|c| (c.client_ip, c.peer_ip, c.protocol, c.port, c.connection_count, c.is_inbound, c.tcp_state)).collect();
         found.sort();
         let pings = found.iter().filter(|c| c.2.starts_with("ICMP")).map(|c| c.4).sum::<i32>();
@@ -279,7 +286,7 @@ async fn connections_are_told_apart_as_the_router_reports_them() {
     // other end has a random port
     poll(&app).await;
     let stored: Vec<(String, String, i32, bool)> = sqlx::query_as(
-        r#"SELECT DISTINCT "SourceIp","DestinationIp","Port","IsInbound" FROM "TrafficEntries" WHERE NOT "IsRouterOriginated" AND "Port" <= 9000 AND "Port" <> 8444 ORDER BY 1,3"#,
+        r#"SELECT DISTINCT "SourceIp","DestinationIp","Port","IsInbound" FROM "TrafficEntries" WHERE NOT "IsRouterOriginated" AND "Port" <= 9000 AND "Port" NOT IN (8444, 8445) ORDER BY 1,3"#,
     )
     .fetch_all(&app.db)
     .await
@@ -321,4 +328,16 @@ async fn a_server_that_goes_on_talking_after_the_router_forgot_its_visitor_did_n
     poll(&app).await;
     let flow = flow().expect("listed under the port the visitor used");
     assert_eq!((flow.client_ip.as_str(), flow.peer_ip.as_str(), flow.is_inbound), ("2001:db8:9::20", "2001:db8:5::7", true));
+}
+
+#[tokio::test]
+#[ignore = "needs a router: build.sh chr"]
+async fn hosts_with_an_address_of_their_own_or_behind_another_router_are_clients() {
+    let (app, _) = app().await;
+    let ready = |list: &Value| {
+        let mut ips: Vec<String> = list["services"].as_array().unwrap().iter().filter(|s| s["port"] == 8445).map(|s| s["clientIp"].as_str().unwrap().to_string()).collect();
+        ips.sort();
+        (ips.len() == 3).then_some(ips)
+    };
+    assert_eq!(poll_until(&app, "/api/v1/ids/services", ready).await, ["10.9.70.5", "198.51.100.129", "2001:db8:70::5"]);
 }

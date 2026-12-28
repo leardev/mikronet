@@ -1,4 +1,4 @@
-import { test, expect, listRows, navigateTo } from './fixtures';
+import { test, expect, expectNoHorizontalOverflow, listRows, navigateTo } from './fixtures';
 
 test('active filters show as chips that clear them; an excluded value reads as "not"', async ({ page }) => {
   await navigateTo(page, '/connections?protocol=!UDP');
@@ -27,4 +27,14 @@ test('incoming connections are marked, and the direction filter shows as a chip'
   await expect(rows.first().getByText('Incoming', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Remove filter Direction: Incoming' }).click();
   await expect.poll(() => rows.count()).toBeGreaterThan(1);
+});
+
+test('says how many flows are missing when there are too many', async ({ page }) => {
+  await page.route('**/api/v1/connections/active*', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), 'x-unlisted-connections': '1234' } });
+  });
+  await navigateTo(page, '/connections');
+  await expect(page.getByText("1,234 more open flows aren't listed")).toBeVisible();
+  await expectNoHorizontalOverflow(page);
 });

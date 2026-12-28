@@ -321,6 +321,18 @@ test('an inbound connection is explained without the visitor\'s provider', async
   await expect(popover).not.toContainText('Telekom');
 });
 
+test('says how many flows are missing when there are too many', async ({ page }) => {
+  const note = page.getByText(/more open flows? (isn|aren)'t listed/);
+  await expect(tableRows(page).first()).toBeVisible();
+  await expect(note).toHaveCount(0);
+  await page.route('**/api/v1/connections/active*', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), 'x-unlisted-connections': '1234' } });
+  });
+  await page.reload();
+  await expect(note).toContainText("1,234 more open flows aren't listed");
+});
+
 test('insights tab: ranking metric, breakdown filters and detections', async ({ page }) => {
   await page.getByRole('tab', { name: /^Insights/ }).click();
   await expect(page).toHaveURL(/view=insights/);

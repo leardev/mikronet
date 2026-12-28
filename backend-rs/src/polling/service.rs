@@ -17,7 +17,7 @@ use uuid::Uuid;
 use super::dns_names::{CnameAliases, DnsName};
 use super::dns_schedule::DnsCacheSchedule;
 use super::dto::{ActiveConnectionDto, ActiveGeoCountryDto};
-use super::routeros::{RouterOsPoller, fetch_lan_side};
+use super::routeros::{RouterOsPoller, fetch_lan_side, interface_from_gateway};
 use super::routeros_client::{RouterOsClient, Row, read_age};
 use super::routeros_tls::{CertificateChanged, TlsFailure, TlsHandshakeFailed, VERIFY_PINNED};
 use super::tplink::TpLinkPoller;
@@ -55,7 +55,10 @@ const PTR_LOOKUP_TIMEOUT: StdDuration = StdDuration::from_secs(5);
 const PTR_HEAD_START: StdDuration = StdDuration::from_secs(1);
 const PING_MISSES_FOR_OFFLINE: i32 = 3;
 const MAX_LIVE_CONNECTIONS: usize = 2000;
-const MAX_FLAGGED_BEYOND_CAP: usize = 500;
+/// Of these places, so many go to flows with a detection first.
+const LIVE_PLACES_FOR_FLAGGED: usize = 500;
+/// Visitors of one service, while there are more flows than that.
+const MAX_LIVE_PER_SERVICE: usize = 500;
 const SYNTHETIC_MAC_PREFIX: &str = "02:00:";
 const CONNECTION_PROPLIST: &str = "=.proplist=protocol,src-address,dst-address,src-port,dst-port,reply-src-address,reply-src-port,orig-bytes,repl-bytes,orig-fasttrack-bytes,repl-fasttrack-bytes,tcp-state,timeout,icmp-id";
 /// A router lists its connections one by one and gives up when one closes in between.
@@ -167,6 +170,14 @@ struct WanCache {
 
 type Subnets = Vec<(Vec<u8>, u32)>;
 
+/// A router's open and recently closed flows.
+struct LiveConnections {
+    at: Ts,
+    rows: Arc<Vec<ActiveConnectionDto>>,
+    /// Open flows left out of `rows`, by client address, with its MAC.
+    unlisted: HashMap<String, (Option<String>, usize)>,
+}
+
 /// Bytes of every entry of a router's connection tables when they were last read.
 #[derive(Default)]
 struct ConnectionBytes {
@@ -194,7 +205,7 @@ pub struct PollingService {
     /// Per device, with the time until which it counts as live
     active_geo: DashMap<Uuid, (Ts, Vec<ActiveGeoCountryDto>)>,
     last_metric: DashMap<Uuid, Instant>,
-    active_connections: DashMap<Uuid, (Ts, Arc<Vec<ActiveConnectionDto>>)>,
+    active_connections: DashMap<Uuid, LiveConnections>,
     conn_last_active: DashMap<Uuid, HashMap<String, Ts>>,
     closed_connections: DashMap<Uuid, HashMap<String, (Ts, ActiveConnectionDto)>>,
     visited_services: DashMap<Uuid, connections::VisitedServices>,
@@ -253,7 +264,14 @@ impl PollingService {
 
     /// Replaces a device's live connection snapshot (demo mode feeds this instead of a router).
     pub fn publish_connections(&self, device: Uuid, rows: Vec<ActiveConnectionDto>) {
-        self.active_connections.insert(device, (Utc::now(), Arc::new(rows)));
+        self.active_connections.insert(device, LiveConnections { at: Utc::now(), rows: Arc::new(rows), unlisted: HashMap::new() });
+    }
+
+    /// The address and MAC of clients with open flows that [`Self::active_connections`] has no room for, and how many.
+    pub fn unlisted_connections(&self) -> Vec<(String, Option<String>, usize)> {
+        let cutoff = Utc::now() - connection_snapshot_max_age();
+        let of_device = |l: &LiveConnections| l.unlisted.iter().map(|(ip, (mac, n))| (ip.clone(), mac.clone(), *n)).collect::<Vec<_>>();
+        self.active_connections.iter().filter(|e| e.at >= cutoff).flat_map(|e| of_device(&e)).collect()
     }
 
     pub fn active_connections(&self) -> Vec<ActiveConnectionDto> {
@@ -261,8 +279,8 @@ impl PollingService {
         let mut all: Vec<ActiveConnectionDto> = self
             .active_connections
             .iter()
-            .filter(|e| e.value().0 >= cutoff)
-            .flat_map(|e| e.value().1.iter().cloned().collect::<Vec<_>>())
+            .filter(|e| e.at >= cutoff)
+            .flat_map(|e| e.rows.iter().cloned().collect::<Vec<_>>())
             .collect();
         all.sort_by_key(|a| std::cmp::Reverse(a.total_bytes));
         all
@@ -1120,6 +1138,7 @@ fn session_traffic(c: &Client, per: &ClientBytes, router: (i64, i64), router_mac
     (tx, rx)
 }
 
+/// The networks behind the router's LAN interfaces: its own, and those that static routes lead to.
 async fn fetch_local_subnets(c: &mut RouterOsClient, lan: &CiSet) -> Subnets {
     let mut out = vec![];
     for cmd in ["/ip/address/print", "/ipv6/address/print"] {
@@ -1128,13 +1147,46 @@ async fn fetch_local_subnets(c: &mut RouterOsClient, lan: &CiSet) -> Subnets {
                 if !lan.is_empty() && a.get("interface").is_some_and(|i| !lan.contains(i)) {
                     continue;
                 }
-                if let Some(s) = parse_subnet(a.get("address").map(String::as_str)) {
-                    out.push(s);
-                }
+                out.extend(address_subnets(a));
+            }
+        }
+    }
+    // Without knowing the LAN's interfaces, a route could as well lead to another site
+    if !lan.is_empty() {
+        for cmd in ["/ip/route/print", "/ipv6/route/print"] {
+            if let Ok(rows) = c.execute_cached(cmd, read_age::DYNAMIC, STATIC_ROUTES).await {
+                out.extend(rows.iter().filter_map(|r| routed_subnet(r, lan)));
             }
         }
     }
     out
+}
+
+/// Not all routes: a router can have the whole internet's from BGP.
+const STATIC_ROUTES: &[&str] = &["?static=true", "?active=true", "=.proplist=dst-address,gateway,immediate-gw,gateway-status,active"];
+/// Shorter ones are a way to the internet (`0.0.0.0/1`, `2000::/3`), not a network.
+const MIN_ROUTED_PREFIX: u32 = 8;
+
+/// The network an address of the router is in and, when it is a point-to-point one (`203.0.113.1/32 network=203.0.113.10`),
+/// the host at the other end.
+fn address_subnets(address: &Row) -> impl Iterator<Item = (Vec<u8>, u32)> {
+    let off = |k: &str| address.get(k).is_some_and(|v| v == "true" || v == "yes");
+    let own = if off("disabled") || off("invalid") { None } else { parse_subnet(address.get("address").map(String::as_str)) };
+    let peer = own.as_ref().filter(|(net, prefix)| *prefix as usize == net.len() * 8).and_then(|_| address.get("network")?.parse::<IpAddr>().ok());
+    own.into_iter().chain(peer.map(|ip| (ip_bytes(&ip), if ip.is_ipv4() { 32 } else { 128 })))
+}
+
+/// The network behind another router in the LAN.
+fn routed_subnet(route: &Row, lan: &CiSet) -> Option<(Vec<u8>, u32)> {
+    route.get("active").filter(|a| *a == "true" || *a == "yes")?;
+    let get = |k: &str| route.get(k).filter(|v| !v.is_empty());
+    // RouterOS 6 has `10.0.0.2 reachable via  bridge` instead of `10.0.0.2%bridge`
+    let hops = get("immediate-gw").or_else(|| get("gateway-status")).or_else(|| get("gateway"))?;
+    let in_lan = |hop: &str| {
+        let interface = hop.split_once(" via ").map_or_else(|| interface_from_gateway(Some(&hop.to_string())), |(_, i)| Some(i.trim().to_string()));
+        interface.is_some_and(|i| lan.contains(&i))
+    };
+    parse_subnet(get("dst-address").map(String::as_str)).filter(|(_, prefix)| *prefix >= MIN_ROUTED_PREFIX && hops.split(',').all(in_lan))
 }
 
 fn ip_bytes(ip: &IpAddr) -> Vec<u8> {
@@ -1335,6 +1387,50 @@ mod tests {
         let s = vec![parse_subnet(Some("192.168.1.1/24")).unwrap()];
         assert!(is_in_local_subnet("192.168.1.77", &s));
         assert!(!is_in_local_subnet("192.168.2.1", &s));
+    }
+
+    fn row(fields: &[(&str, &str)]) -> Row {
+        fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn addresses_that_are_off_have_no_network_and_point_to_point_ones_have_a_peer() {
+        let local = |fields: &[(&str, &str)], ip: &str| is_in_local_subnet(ip, &address_subnets(&row(fields)).collect());
+        let host = [("address", "203.0.113.1/32"), ("network", "203.0.113.10")];
+        assert!(local(&host, "203.0.113.10") && local(&host, "203.0.113.1") && !local(&host, "203.0.113.11"));
+        assert!(local(&[("address", "2001:db8::1/128"), ("network", "2001:db8::10")], "2001:db8::10"));
+        let network = [("address", "10.0.0.1/24"), ("network", "10.0.0.0"), ("disabled", "false"), ("invalid", "false")];
+        assert!(local(&network, "10.0.0.7"));
+        for off in ["disabled", "invalid"] {
+            assert!(!local(&[("address", "10.0.0.1/24"), (off, "true")], "10.0.0.7"), "{off}");
+            assert!(!local(&[host[0], host[1], (off, "true")], "203.0.113.10"), "{off}");
+        }
+    }
+
+    #[test]
+    fn networks_behind_a_router_in_the_lan_are_local() {
+        let mut lan = CiSet::new();
+        lan.insert("bridge");
+        let is_local = |fields: &[(&str, &str)]| {
+            let base = [("dst-address", "10.70.0.0/16"), ("gateway", "10.0.0.2"), ("active", "true")];
+            routed_subnet(&row(&[&base[..], fields].concat()), &lan).is_some()
+        };
+        assert!(is_local(&[("immediate-gw", "10.0.0.2%bridge")]));
+        assert!(is_local(&[("dst-address", "2001:db8:70::/64"), ("gateway", "fe80::2%bridge")]));
+        // RouterOS 6
+        assert!(is_local(&[("gateway-status", "10.0.0.2 reachable via  bridge")]));
+        assert!(!is_local(&[("gateway-status", "10.0.0.2 reachable via  ether1")]));
+        for (why, fields) in [
+            ("another site", ("immediate-gw", "10.255.0.2%wireguard1")),
+            ("one of two ways leads to another site", ("immediate-gw", "10.0.0.2%bridge,10.255.0.2%wireguard1")),
+            ("no interface given", ("immediate-gw", "10.0.0.2")),
+            ("not in use", ("active", "false")),
+        ] {
+            assert!(!is_local(&[("immediate-gw", "10.0.0.2%bridge"), fields]), "{why}");
+        }
+        for internet in ["0.0.0.0/0", "0.0.0.0/1", "::/0", "2000::/3"] {
+            assert!(!is_local(&[("immediate-gw", "10.0.0.2%bridge"), ("dst-address", internet)]), "{internet}");
+        }
     }
 
     #[test]

@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 
 use axum::Router;
 use axum::extract::{Path, State};
+use axum::http::HeaderName;
 use axum::response::Response;
 use axum::routing::{delete, get};
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,7 @@ use crate::api::{Body, Q, audit};
 use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, created, no_content, ok};
 use crate::models::{MonitoredHost, Ts};
+use crate::services::client_directory::ClientIdentity;
 use crate::services::routeros_version;
 use crate::state::AppCtx;
 
@@ -223,11 +225,27 @@ struct ActiveQ {
     limit: Option<i64>,
 }
 
+/// How many open flows of the chosen clients the answer leaves out, because there are too many.
+pub const UNLISTED_HEADER: HeaderName = HeaderName::from_static("x-unlisted-connections");
+
 async fn active_connections(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<ActiveQ>) -> ApiResult<Response> {
     let conns = ctx.ext.polling.active_connections();
     let tokens: Vec<String> = q.client.map(|c| c.split(',').map(str::trim).filter(|x| !x.is_empty()).map(str::to_string).collect()).unwrap_or_default();
     let max_closed = q.max_closed_seconds.unwrap_or(30.0);
     let dir = ctx.clients.get().await;
+    let is_chosen = |mac: Option<&str>, ip: &str, client: Option<&ClientIdentity>| {
+        let name = client.map(|x| x.name.to_lowercase());
+        tokens.is_empty()
+            || tokens.iter().any(|t| {
+                mac.is_some_and(|mac| mac.eq_ignore_ascii_case(t)) || ip.eq_ignore_ascii_case(t) || name.as_ref().is_some_and(|n| n.contains(&t.to_lowercase()))
+            })
+    };
+    let mut unlisted = 0;
+    for (ip, mac, n) in ctx.ext.polling.unlisted_connections() {
+        if is_chosen(mac.as_deref(), &ip, dir.resolve(mac.as_deref(), Some(&ip)).as_deref()) {
+            unlisted += n;
+        }
+    }
     let mut result = Vec::with_capacity(conns.len());
     for mut c in conns {
         if !c.is_open && (max_closed <= 0.0 || c.closed_seconds.is_none_or(|s| s > max_closed)) {
@@ -248,16 +266,8 @@ async fn active_connections(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<Activ
             continue;
         }
         let m = dir.resolve(c.client_mac.as_deref(), Some(&c.client_ip));
-        if !tokens.is_empty() {
-            let name = m.as_ref().map(|x| x.name.to_lowercase());
-            let hit = tokens.iter().any(|t| {
-                c.client_mac.as_ref().is_some_and(|mac| mac.eq_ignore_ascii_case(t))
-                    || c.client_ip.eq_ignore_ascii_case(t)
-                    || name.as_ref().is_some_and(|n| n.contains(&t.to_lowercase()))
-            });
-            if !hit {
-                continue;
-            }
+        if !is_chosen(c.client_mac.as_deref(), &c.client_ip, m.as_deref()) {
+            continue;
         }
         if let Some(m) = m {
             c.client_name = Some(m.name.clone());
@@ -269,13 +279,24 @@ async fn active_connections(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<Activ
     let cap = q.limit.unwrap_or(500).clamp(1, 2000) as usize;
     let flagged = ctx.ext.ids.get_live_flow_ids();
     let rate_cmp = |a: &crate::polling::dto::ActiveConnectionDto, b: &crate::polling::dto::ActiveConnectionDto| {
-        (b.tx_rate + b.rx_rate).cmp(&(a.tx_rate + a.rx_rate)).then(b.total_bytes.cmp(&a.total_bytes))
+        (b.tx_rate + b.rx_rate).cmp(&(a.tx_rate + a.rx_rate)).then(b.is_open.cmp(&a.is_open)).then(b.total_bytes.cmp(&a.total_bytes))
     };
-    let mut evidence: Vec<_> = result.iter().filter(|c| flagged.contains(&c.id)).take(cap).cloned().collect();
-    let mut rest: Vec<_> = result.into_iter().filter(|c| !flagged.contains(&c.id)).collect();
-    rest.sort_by(rate_cmp);
-    rest.truncate(cap - evidence.len());
-    evidence.extend(rest);
-    evidence.sort_by(rate_cmp);
-    ok(evidence)
+    result.sort_by(rate_cmp);
+    if result.len() > cap {
+        // Flows with a detection first, but every visitor of a service that isn't marked as public has one
+        let mut places = cap / 4;
+        let (mut listed, rest): (Vec<_>, Vec<_>) = result.into_iter().partition(|c| {
+            let first = places > 0 && c.is_open && flagged.contains(&c.id);
+            places -= first as usize;
+            first
+        });
+        let free = cap - listed.len();
+        unlisted += rest.iter().skip(free).filter(|c| c.is_open).count();
+        listed.extend(rest.into_iter().take(free));
+        listed.sort_by(rate_cmp);
+        result = listed;
+    }
+    let mut response = ok(result)?;
+    response.headers_mut().insert(UNLISTED_HEADER, unlisted.into());
+    Ok(response)
 }

@@ -592,6 +592,8 @@ pub struct ArpAnalyzer {
 }
 
 impl ArpAnalyzer {
+    /// `is_expected`: an address that may move between hosts, such as a load balancer's.
+    #[allow(clippy::too_many_arguments)]
     pub fn observe(
         &self,
         set: &IdsRuleSet,
@@ -599,6 +601,7 @@ impl ArpAnalyzer {
         entries: &[PolledArpEntry],
         infra: &HashSet<String>,
         resolve_mac: &dyn Fn(&str) -> ClientRef,
+        is_expected: &dyn Fn(&str) -> bool,
         now: Ts,
     ) -> Vec<IdsFinding> {
         let threshold = set.params(rule_ids::ARP_MULTI_IP).int("threshold", 5);
@@ -629,6 +632,10 @@ impl ArpAnalyzer {
             if (ips.len() as i64) < threshold {
                 continue;
             }
+            let ips: Vec<&String> = ips.iter().filter(|ip| !is_expected(ip)).collect();
+            if (ips.len() as i64) < threshold {
+                continue;
+            }
             let c = resolve_mac(mac);
             let mut f = IdsFinding::new(
                 format!("arpmulti|{mac}"),
@@ -636,7 +643,7 @@ impl ArpAnalyzer {
                 set.severity_of(rule_ids::ARP_MULTI_IP, WARNING),
                 "One MAC answers for many IPs",
                 format!(
-                    "{} ({mac}) answers ARP for {} — ARP spoofing, or a range extender in MAC-NAT mode",
+                    "{} ({mac}) answers ARP for {} — ARP spoofing, a range extender in MAC-NAT mode, or a host with many addresses (Kubernetes, load balancer)",
                     c.label,
                     plural2(ips.len() as i64, "IPv4 address", "IPv4 addresses")
                 ),
@@ -645,7 +652,7 @@ impl ArpAnalyzer {
             f.client_key = Some(mac.clone());
             f.client_mac = Some(mac.clone());
             f.metric = Some(ips.len() as f64);
-            let mut sorted = ips.clone();
+            let mut sorted: Vec<String> = ips.into_iter().cloned().collect();
             sorted.sort();
             f.evidence = sorted
                 .into_iter()
@@ -673,7 +680,7 @@ impl ArpAnalyzer {
                     rule_ids::ARP_CONFLICT,
                     if is_infra { CRITICAL } else { WARNING },
                     if is_infra { "ARP takeover of a network device" } else { "ARP conflict" },
-                    format!("{ip} moved from {} ({pm}) to {} ({mac}) while the old MAC is still on the network", oc.label, nc.label),
+                    format!("{ip} moved from {} ({pm}) to {} ({mac}) while the old MAC is still on the network — ARP spoofing, an address conflict, or a load balancer or failover address (Kubernetes, VRRP)", oc.label, nc.label),
                 );
                 f.device_id = Some(device);
                 f.client_key = Some(mac.clone());

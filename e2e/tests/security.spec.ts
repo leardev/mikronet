@@ -194,6 +194,27 @@ test('mute from an incident: cancel, then mute and remove it again', async ({ pa
   await expect(row).toHaveCount(0);
 });
 
+test('an address that moved to another host can be muted by itself', async ({ page }) => {
+  await page.route(/\/api\/v1\/ids\/incidents\/\d+$/, async route => {
+    const response = await route.fetch();
+    const { incident, evidence } = await response.json();
+    await route.fulfill({ response, json: { incident: { ...incident, ruleId: 'arp-conflict', ruleTitle: 'ARP conflict', clientIp: '192.168.1.202' }, evidence } });
+  });
+  let saved: { ruleIds: string[]; clients: string[] } | undefined;
+  await page.route('**/api/v1/ids/suppressions', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    saved = route.request().postDataJSON();
+    await route.fulfill({ status: 201, json: {} });
+  });
+  await tableRows(page).first().click();
+  await page.getByRole('button', { name: 'Mute…' }).click();
+  const mute = dialog(page, 'Mute detections');
+  await expect(mute.getByRole('radio', { name: '"ARP conflict" for the address 192.168.1.202' })).toBeChecked();
+  await mute.getByRole('button', { name: 'Mute', exact: true }).click();
+  await expect(mute).toHaveCount(0);
+  expect(saved).toMatchObject({ ruleIds: ['arp-conflict'], clients: ['192.168.1.202'] });
+});
+
 test('mutes: add with every criterion, validate, disable, edit and remove', async ({ page }) => {
   await selectTab(page, 'Mutes');
   await page.getByRole('button', { name: 'Add mute' }).click();
@@ -205,6 +226,15 @@ test('mutes: add with every criterion, validate, disable, edit and remove', asyn
   await editor.locator('label').filter({ hasText: 'Port scan' }).first().click();
   await editor.getByPlaceholder('e.g. Backup server SSH').click();
   await expect(editor.locator('button[title="Remove"]').filter({ hasText: /port scan/i })).toBeVisible();
+  const addresses = editor.getByRole('textbox', { name: 'Client addresses' });
+  await expect(editor.getByText('Any client', { exact: true })).toBeVisible();
+  for (const wrong of ['nas', '10.0.0', '10.0.0.300', '10.0.0.0/33', '10.0.0.9-10.0.0.5', '10.0.0.5-2001:db8::1', '2001:db8::1::2', '2001:db8::/129', '2001:db8::ff-2001:db8::1', 'AA:BB:CC:00:00:01']) {
+    await addresses.fill(`10.0.0.5, ${wrong}`);
+    await expect(editor.getByText(`${wrong} is not an address`)).toBeVisible();
+    await expect(editor.getByRole('button', { name: 'Add mute' })).toBeDisabled();
+  }
+  await addresses.fill('10.0.0.5, 10.0.0.192/27, 2001:db8:9::/64, 10.0.0.50-10.0.0.69, 2001:db8:1234:5678::9-2001:db8:1234:5678::10');
+  await expect(editor.getByText('Only the addresses below')).toBeVisible();
   await editor.getByPlaceholder('Any, e.g. 22, 6000-6100').fill('not a port');
   await expect(editor.getByRole('button', { name: 'Add mute' })).toBeDisabled();
   await editor.getByPlaceholder('Any, e.g. 22, 6000-6100').fill('22, 6000-6100');
@@ -219,12 +249,14 @@ test('mutes: add with every criterion, validate, disable, edit and remove', asyn
   const row = tableRows(page).filter({ hasText: name });
   await expect(row).toContainText(/port scan/i);
   await expect(row).toContainText('Up to warning');
+  await expect(row).toContainText('10.0.0.192/27');
   await row.getByRole('switch', { name: 'Disable mute' }).click();
   await expect(row.getByRole('switch', { name: 'Enable mute' })).toBeVisible();
   await row.getByRole('switch', { name: 'Enable mute' }).click();
 
   await row.getByRole('button', { name: 'Edit mute' }).click();
   const edit = dialog(page, 'Edit mute');
+  await expect(edit.getByRole('textbox', { name: 'Client addresses' })).toHaveValue('10.0.0.5, 10.0.0.192/27, 2001:db8:9::/64, 10.0.0.50-10.0.0.69, 2001:db8:1234:5678::9-2001:db8:1234:5678::10');
   await edit.getByPlaceholder('e.g. Backup server SSH').fill(`${name} edited`);
   await edit.getByRole('button', { name: 'Save', exact: true }).click();
   const edited = tableRows(page).filter({ hasText: `${name} edited` });

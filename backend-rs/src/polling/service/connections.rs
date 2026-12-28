@@ -12,6 +12,7 @@ const VISITED_SERVICE_RETENTION: chrono::Duration = chrono::Duration::days(1);
 const FIRST_EPHEMERAL_PORT: i32 = 32_768;
 
 /// Traffic of one poll is stored per application, client, peer name (or address, when it has no name) and direction.
+/// Visits also by protocol and port: that is what a service goes by, and several can share an application (mail).
 #[derive(PartialEq, Eq, Hash)]
 struct TrafficKey {
     app: String,
@@ -19,12 +20,14 @@ struct TrafficKey {
     domain: Option<String>,
     unnamed_peer: Option<String>,
     inbound: bool,
+    service: Option<(String, i32)>,
 }
 
 impl TrafficKey {
-    fn new(app: String, client_ip: String, domain: Option<String>, peer_ip: &str, inbound: bool) -> Self {
+    fn new(app: String, client_ip: String, domain: Option<String>, peer_ip: &str, (protocol, port): (&str, i32), inbound: bool) -> Self {
         let unnamed_peer = domain.is_none().then(|| peer_ip.to_string());
-        TrafficKey { app, client_ip, domain, unnamed_peer, inbound }
+        let service = inbound.then(|| (protocol.to_uppercase(), port));
+        TrafficKey { app, client_ip, domain, unnamed_peer, inbound, service }
     }
 }
 
@@ -42,9 +45,10 @@ struct Agg {
     router_own: bool,
 }
 
-/// Adds up traffic that is not stored in detail, as rows without a peer.
-fn sum_up(rows: Vec<(TrafficKey, Agg)>) -> impl Iterator<Item = (TrafficKey, Agg)> {
-    type Sums = HashMap<(String, String, Option<String>, bool, bool), (i64, i64)>;
+/// Adds up traffic that is not stored in detail, as rows without a peer. Only services marked as public keep their port:
+/// what those send is expected, while the rest may be somebody taking data out.
+fn sum_up(rows: Vec<(TrafficKey, Agg)>, is_public: impl Fn(&str, &str, i32) -> bool) -> impl Iterator<Item = (TrafficKey, Agg)> {
+    type Sums = HashMap<(String, String, Option<String>, bool, bool, i32), (i64, i64)>;
     let add = |sums: &mut Sums, key, tx, rx| {
         let e = sums.entry(key).or_default();
         e.0 += tx;
@@ -52,7 +56,8 @@ fn sum_up(rows: Vec<(TrafficKey, Agg)>) -> impl Iterator<Item = (TrafficKey, Agg
     };
     let mut by_country = Sums::new();
     for (k, d) in rows {
-        add(&mut by_country, (k.client_ip, d.protocol, d.country, k.inbound, d.router_own), d.tx, d.rx);
+        let port = if k.inbound && is_public(&k.client_ip, &d.protocol, d.port) { d.port } else { 0 };
+        add(&mut by_country, (k.client_ip, d.protocol, d.country, k.inbound, d.router_own, port), d.tx, d.rx);
     }
     let mut by_country: Vec<_> = by_country.into_iter().collect();
     by_country.sort_by_key(|(_, (tx, rx))| std::cmp::Reverse(tx + rx));
@@ -64,10 +69,35 @@ fn sum_up(rows: Vec<(TrafficKey, Agg)>) -> impl Iterator<Item = (TrafficKey, Agg
         }
         add(&mut sums, key, tx, rx);
     }
-    sums.into_iter().map(|((client_ip, protocol, country, inbound, router_own), (tx, rx))| {
-        let key = TrafficKey { app: OTHER_CONNECTIONS.into(), client_ip, domain: None, unnamed_peer: None, inbound };
-        (key, Agg { protocol, port: 0, src_port: 0, peer_ip: None, country, dst_asn: None, tx, rx, router_own })
+    sums.into_iter().map(|((client_ip, protocol, country, inbound, router_own, port), (tx, rx))| {
+        let key = TrafficKey { app: OTHER_CONNECTIONS.into(), client_ip, domain: None, unnamed_peer: None, inbound, service: None };
+        (key, Agg { protocol, port, src_port: 0, peer_ip: None, country, dst_asn: None, tx, rx, router_own })
     })
+}
+
+/// The open flows to show when there are more than [`MAX_LIVE_CONNECTIONS`], and the others. Those that transfer something
+/// come first, then the largest. The many visitors of one service (a time server's stay for minutes after a single
+/// request) don't displace everything else.
+fn choose_live(mut open: Vec<ActiveConnectionDto>, flagged: &HashSet<String>) -> (Vec<ActiveConnectionDto>, Vec<ActiveConnectionDto>) {
+    if open.len() <= MAX_LIVE_CONNECTIONS {
+        return (open, vec![]);
+    }
+    open.sort_by_key(|c| (!c.is_active, std::cmp::Reverse(c.total_bytes)));
+    let mut visitors: HashMap<(String, String, Option<i32>), usize> = HashMap::new();
+    let (mut shown, surplus): (Vec<_>, Vec<_>) = open.into_iter().partition(|c| {
+        !c.is_inbound || {
+            let n = visitors.entry((c.client_ip.clone(), c.protocol.clone(), c.port)).or_default();
+            *n += 1;
+            *n <= MAX_LIVE_PER_SERVICE
+        }
+    });
+    // Before the surplus: every visitor of a service that isn't marked as public is flagged
+    if shown.len() > MAX_LIVE_CONNECTIONS {
+        shown[MAX_LIVE_CONNECTIONS - LIVE_PLACES_FOR_FLAGGED..].sort_by_key(|c| !flagged.contains(&c.id));
+    }
+    shown.extend(surplus);
+    let unlisted = shown.split_off(MAX_LIVE_CONNECTIONS);
+    (shown, unlisted)
 }
 
 /// An inbound flow uses a service of our own, so only its protocol and port name it: the peer's network and
@@ -421,7 +451,7 @@ impl PollingService {
                     e.1 += drx;
                 }
                 if write_traffic {
-                    let k = TrafficKey::new(app, client_ip, dst_domain, &peer_ip, inbound);
+                    let k = TrafficKey::new(app, client_ip, dst_domain, &peer_ip, (&proto, dst_port.unwrap_or(0)), inbound);
                     let a = traffic.entry(k).or_insert_with(|| Agg {
                         protocol: proto.to_uppercase(),
                         port: dst_port.unwrap_or(0),
@@ -557,17 +587,15 @@ impl PollingService {
                 let flagged: HashSet<String> =
                     if modules.security() { ctx.ext.ids.evaluate_connections(ctx, device.id, &open, snap) } else { HashSet::new() };
                 if modules.connections() {
-                    let published: Vec<ActiveConnectionDto> = if open.len() <= MAX_LIVE_CONNECTIONS {
-                        open
-                    } else {
-                        let mut p: Vec<ActiveConnectionDto> = open[..MAX_LIVE_CONNECTIONS].to_vec();
-                        p.extend(open[MAX_LIVE_CONNECTIONS..].iter().filter(|c| flagged.contains(&c.id)).take(MAX_FLAGGED_BEYOND_CAP).cloned());
-                        p
-                    };
-                    let closed = self.track_closed(device.id, &published, snap);
-                    let mut all_items = published;
-                    all_items.extend(closed);
-                    self.active_connections.insert(device.id, (snap, Arc::new(all_items)));
+                    // One that is no longer listed is still open
+                    let closed = self.track_closed(device.id, &open.iter().map(|c| c.id.as_str()).collect(), snap);
+                    let (mut rows, left_out) = choose_live(open, &flagged);
+                    rows.extend(closed);
+                    let mut unlisted: HashMap<String, (Option<String>, usize)> = HashMap::new();
+                    for c in left_out {
+                        unlisted.entry(c.client_ip).or_insert((c.client_mac, 0)).1 += 1;
+                    }
+                    self.active_connections.insert(device.id, LiveConnections { at: snap, rows: Arc::new(rows), unlisted });
                 }
                 let live_keys: HashSet<String> = live.iter().map(|((a, b, c, d), _)| format!("{a}|{b}|{c}|{d}")).collect();
                 last_active.retain(|k, _| live_keys.contains(k));
@@ -580,7 +608,7 @@ impl PollingService {
                     Some((peer_ip, dns)) => {
                         let geo = ctx.geo.lookup(peer_ip);
                         let app = classify_flow(&data.protocol, Some(data.port), Some(data.src_port), k.inbound, geo.as_deref(), Some(&dns));
-                        TrafficKey::new(app, k.client_ip, Some(dns.name), peer_ip, k.inbound)
+                        TrafficKey::new(app, k.client_ip, Some(dns.name), peer_ip, (&data.protocol, data.port), k.inbound)
                     }
                     None => k,
                 };
@@ -610,7 +638,7 @@ impl PollingService {
             for (mut group, limit) in [(inbound, MAX_INBOUND_ROWS_PER_POLL), (unnamed, MAX_UNNAMED_ROWS_PER_POLL)] {
                 if group.len() > limit {
                     group.sort_by_key(|(_, d)| std::cmp::Reverse(d.tx + d.rx));
-                    rows.extend(sum_up(group.split_off(limit)));
+                    rows.extend(sum_up(group.split_off(limit), |ip, protocol, port| ctx.ext.ids.is_marked_public(ip, protocol, port)));
                 }
                 rows.extend(group);
             }
@@ -741,11 +769,10 @@ impl PollingService {
         }))
     }
 
-    fn track_closed(&self, device: Uuid, open: &[ActiveConnectionDto], now: Ts) -> Vec<ActiveConnectionDto> {
-        let open_ids: HashSet<&str> = open.iter().map(|c| c.id.as_str()).collect();
+    fn track_closed(&self, device: Uuid, open_ids: &HashSet<&str>, now: Ts) -> Vec<ActiveConnectionDto> {
         let mut store = self.closed_connections.entry(device).or_default();
         if let Some(prev) = self.active_connections.get(&device) {
-            for c in prev.1.iter() {
+            for c in prev.rows.iter() {
                 if c.is_open && !open_ids.contains(c.id.as_str()) {
                     store.entry(c.id.clone()).or_insert((now, c.clone()));
                 }
@@ -862,15 +889,48 @@ mod tests {
         assert_eq!(peers(), ["192.0.2.2", "192.0.2.1"]);
     }
 
+    fn own_flow(id: usize, total_bytes: i64, is_active: bool) -> ActiveConnectionDto {
+        ActiveConnectionDto { id: format!("own{id}"), client_ip: "10.9.0.21".into(), protocol: "TCP".into(), port: Some(443), total_bytes, is_active, ..Default::default() }
+    }
+
+    fn visit(id: usize) -> ActiveConnectionDto {
+        ActiveConnectionDto { id: format!("visit{id}"), client_ip: "10.9.0.20".into(), protocol: "UDP".into(), port: Some(123), total_bytes: 1_000_000, is_inbound: true, ..Default::default() }
+    }
+
+    #[test]
+    fn a_full_live_list_prefers_active_flows_and_keeps_places_for_flagged_ones() {
+        let idle = (0..2_600).map(|i| own_flow(i, 1_000 + i as i64, false));
+        let open: Vec<_> = idle.chain([own_flow(9_000, 1, true)]).collect();
+        // The smallest are flagged, more than there are places for
+        let flagged: HashSet<String> = (0..600).map(|i| format!("own{i}")).collect();
+        let (shown, unlisted) = choose_live(open, &flagged);
+        assert_eq!((shown.len(), unlisted.len()), (2_000, 601));
+        assert!(shown.iter().any(|c| c.id == "own9000"), "it transfers something");
+        assert_eq!(shown.iter().filter(|c| flagged.contains(&c.id)).count(), LIVE_PLACES_FOR_FLAGGED);
+        assert!(unlisted.iter().any(|c| c.id == "own0") && shown.iter().any(|c| c.id == "own599"), "the largest of them");
+    }
+
+    #[test]
+    fn a_services_visitors_get_more_places_only_while_nobody_else_needs_them() {
+        // Every visitor of a service that isn't marked as public is flagged
+        let flagged: HashSet<String> = (0..3_000).map(|i| format!("visit{i}")).collect();
+        for (own, visits) in [(1_800, 500), (1_400, 600), (10, 1_990)] {
+            let (shown, unlisted) = choose_live((0..3_000).map(visit).chain((0..own).map(|i| own_flow(i, 1, false))).collect(), &flagged);
+            assert_eq!(shown.len(), 2_000);
+            assert_eq!(shown.iter().filter(|c| c.is_inbound).count(), visits, "beside {own} others");
+            assert_eq!(unlisted.len(), 1_000 + own);
+        }
+    }
+
     #[test]
     fn only_the_largest_sums_keep_their_country() {
         let row = |peer: String, country: Option<String>, tx| {
-            let key = TrafficKey::new("NTP".into(), "10.9.0.20".into(), None, &peer, true);
+            let key = TrafficKey::new("NTP".into(), "10.9.0.20".into(), None, &peer, ("udp", 123), true);
             (key, Agg { protocol: "UDP".into(), port: 123, src_port: 0, peer_ip: Some(peer), country, dst_asn: None, tx, rx: 1, router_own: false })
         };
         // 100 countries with two visitors each, and one without a country (no GeoIP data)
         let rows = (0..200).map(|i| row(format!("198.18.0.{i}"), Some(format!("{:02}", i % 100)), 10 + i % 100)).chain([row("192.0.2.1".into(), None, 1)]).collect();
-        let mut sums: Vec<_> = sum_up(rows).map(|(k, d)| (k.app, d.country, d.tx, d.rx)).collect();
+        let mut sums: Vec<_> = sum_up(rows, |_, _, _| false).map(|(k, d)| (k.app, d.country, d.tx, d.rx)).collect();
         sums.sort_by_key(|(_, _, tx, _)| std::cmp::Reverse(*tx));
         let sum = |country: Option<&str>, tx, rx| (OTHER_CONNECTIONS.to_string(), country.map(String::from), tx, rx);
         assert_eq!(sums.len(), 22);

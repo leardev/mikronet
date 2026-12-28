@@ -18,7 +18,7 @@ use crate::polling::routeros_client::Row;
 use crate::polling::types::CiSet;
 use crate::services::client_directory::ClientDirectorySnapshot;
 use crate::services::geoip::UNKNOWN_COUNTRY;
-use crate::services::net::is_private_ip;
+use crate::services::net::{address_range, is_in_range, is_private_ip};
 use crate::state::AppCtx;
 
 /// The address a service answers on, upper-case protocol and port. Not the MAC: one host can answer for several addresses,
@@ -79,6 +79,11 @@ impl PortForward {
         let single = |ports: &str| port_range(ports).filter(|(from, to)| from == to).map(|r| r.0);
         let port = single(self.external_ports.as_deref()?)?;
         Some((self.client_ports.as_deref().map_or(Some(port), single)?, port))
+    }
+
+    /// Whether it leads to this address, which can be one of several.
+    fn leads_to(&self, ip: &str) -> bool {
+        self.client_ip == ip || ip.parse().is_ok_and(|ip| address_range(&self.client_ip).is_some_and(|range| is_in_range(&ip, &range)))
     }
 
     fn covers(&self, protocol: &str, port: i32) -> bool {
@@ -185,12 +190,12 @@ struct UsedRow {
     country_count: i64,
 }
 
-/// Visits of the services behind the router. The poller adds up the smaller ones without their port, so those have
-/// none here. Left out are traffic of the router itself and visitors with a private address: those come from another
+/// Visits of the services behind the router. The poller adds up the smaller ones, which have no port here (it stores that of
+/// marked services for the upload alert). Left out are traffic of the router itself and visitors with a private address: those come from another
 /// site or over a VPN, not from the internet (as `net::is_private_ip`; the country is only a quick check, for a
 /// private address has none). The added up ones have no address, so those may include some.
 const VISITS: &str = r#"visits AS NOT MATERIALIZED (
-    SELECT "SourceIp" AS client_ip, upper("SourceMac") AS mac, upper("Protocol") AS protocol, COALESCE("Port", 0) AS port,
+    SELECT "SourceIp" AS client_ip, upper("SourceMac") AS mac, upper("Protocol") AS protocol, CASE WHEN "Application" = 'Other connections' THEN 0 ELSE COALESCE("Port", 0) END AS port,
            "Application", "DestinationDomain", "DestinationIp", "DestinationAsn", "DestinationCountry", "TxBytes", "RxBytes", "Timestamp"
     FROM "TrafficEntries"
     WHERE "IsInbound" AND NOT "IsRouterOriginated" AND "Timestamp" >= $1 AND ($2::timestamptz IS NULL OR "Timestamp" < $2)
@@ -198,8 +203,22 @@ const VISITS: &str = r#"visits AS NOT MATERIALIZED (
       AND NOT COALESCE("DestinationCountry" IS NULL AND "DestinationIp" ~* '^((::ffff:)?(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)|::1$|f[cd]|fe[89a-f])', false)
 )"#;
 
-/// Every service that was used in the time range, has a port forward or is marked as public; the busiest first.
+/// Every service that was used in the time range, has a port forward or is marked as public; the busiest first. A port
+/// that never sent anything was only probed. It is listed if a mark or a forward of just that port says there is a
+/// service (syslog has no answers), but not as part of a forwarded range: a scan would fill the list with it.
 pub async fn list(ctx: &AppCtx, since: Ts, until: Option<Ts>) -> anyhow::Result<Value> {
+    let forwards = ctx.ext.ids.port_forwards();
+    let (mut first_ips, mut last_ips, mut protocols, mut ports) = (vec![], vec![], vec![], vec![]);
+    for f in forwards.iter().flat_map(|(_, forwards)| forwards.iter()) {
+        let Some((port, _)) = f.range().filter(|(from, to)| from == to) else { continue };
+        let Some((first, last)) = address_range(&f.client_ip) else { continue };
+        for protocol in ["TCP", "UDP"].into_iter().filter(|p| f.protocol.as_deref().is_none_or(|of| of == *p)) {
+            first_ips.push(first.to_string());
+            last_ips.push(last.to_string());
+            protocols.push(protocol);
+            ports.push(port);
+        }
+    }
     let used: Vec<UsedRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"WITH {VISITS}, totals AS MATERIALIZED (
                SELECT client_ip, protocol, port, "DestinationCountry" AS country, "Application" AS application,
@@ -224,6 +243,10 @@ pub async fn list(ctx: &AppCtx, since: Ts, until: Option<Ts>) -> anyhow::Result<
                SELECT client_ip, protocol, port, last(mac, last_seen) AS mac,
                       SUM(tx)::bigint AS tx, SUM(rx)::bigint AS rx, MAX(last_seen) AS last_seen
                FROM totals t GROUP BY 1, 2, 3
+               HAVING SUM(tx) > 0
+                      OR EXISTS (SELECT 1 FROM "PublicServices" p WHERE p."ClientIp" = t.client_ip AND p."Protocol" = t.protocol AND p."Port" = t.port)
+                      OR EXISTS (SELECT 1 FROM unnest($6::text[], $7::text[], $8::text[], $9::int[]) f (first, last, protocol, port)
+                                 WHERE f.port = t.port AND f.protocol = t.protocol AND t.client_ip::inet BETWEEN f.first::inet AND f.last::inet)
                ORDER BY EXISTS (SELECT 1 FROM "PublicServices" p WHERE p."ClientIp" = t.client_ip AND p."Protocol" = t.protocol AND p."Port" = t.port) DESC,
                         SUM(tx + rx) DESC LIMIT $5
            )
@@ -237,6 +260,10 @@ pub async fn list(ctx: &AppCtx, since: Ts, until: Option<Ts>) -> anyhow::Result<
     .bind(UNKNOWN_COUNTRY)
     .bind(COUNTRIES_LISTED)
     .bind(MAX_SERVICES)
+    .bind(first_ips)
+    .bind(last_ips)
+    .bind(protocols)
+    .bind(ports)
     .fetch_all(&ctx.db)
     .await?;
     let other: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -273,13 +300,12 @@ pub async fn list(ctx: &AppCtx, since: Ts, until: Option<Ts>) -> anyhow::Result<
     }
     let routers: Vec<(uuid::Uuid, String)> =
         sqlx::query_as(r#"SELECT "Id", "Name" FROM "Devices" WHERE "DeviceType" = 'RouterOsRouter' ORDER BY "Name""#).fetch_all(&ctx.db).await?;
-    let read = ctx.ext.ids.port_forwards();
-    let unread: Vec<&str> = routers.iter().filter(|(id, _)| !read.iter().any(|(d, _)| d == id)).map(|(_, name)| name.as_str()).collect();
-    for (device, forwards) in read {
-        for f in forwards.iter() {
+    let unread: Vec<&str> = routers.iter().filter(|(id, _)| !forwards.iter().any(|(d, _)| d == id)).map(|(_, name)| name.as_str()).collect();
+    for (device, of_router) in &forwards {
+        for f in of_router.iter() {
             let mut dto = json!(f);
-            dto["deviceName"] = json!(routers.iter().find(|n| n.0 == device).map(|n| &n.1));
-            let covered = |s: &ServiceDto| s.client_ip == f.client_ip && s.protocol.as_deref().zip(s.port).is_some_and(|(protocol, port)| f.covers(protocol, port));
+            dto["deviceName"] = json!(routers.iter().find(|n| n.0 == *device).map(|n| &n.1));
+            let covered = |s: &ServiceDto| f.leads_to(&s.client_ip) && s.protocol.as_deref().zip(s.port).is_some_and(|(protocol, port)| f.covers(protocol, port));
             if services.iter().any(covered) {
                 services.iter_mut().filter(|s| covered(s)).for_each(|s| s.port_forwards.push(dto.clone()));
                 continue;
