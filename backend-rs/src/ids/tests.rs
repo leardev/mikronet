@@ -888,6 +888,7 @@ fn mute_by_client_address_range() {
         ("2001:db8:9::/64", "2001:db8:9::202", true),
         ("2001:db8:9::/64", "192.168.1.10", false),
         ("::/0", "192.168.1.10", false),
+        ("2001:0db8:9:0::202", "2001:db8:9::202", true),
     ] {
         f.client_ip = Some(ip.into());
         assert_eq!(matches(IdsSuppression { clients: vec![client.into()], ..mute() }, &f), expected, "{client} {ip}");

@@ -25,6 +25,9 @@ address there (`203.0.113.1/32` with `network=203.0.113.10`, as hosting provider
 an active static route leads to through a LAN interface. Networks learned over OSPF or BGP aren't read. If hosts
 behind another router are missing, set the **LAN / WAN Interface List** of the device.
 
+A client that uses one of your services by the router's public address (hairpin NAT) is listed with the server behind it
+as the other end, so this traffic counts as local, not as traffic to your provider.
+
 When the router restarts, or forgets an idle connection, and the server is the next to send something, the router
 lists the connection as opened by the server. MikroNet still counts it as incoming if it is TCP and comes from a port
 the router forwards, or one that answered a visitor within the last day. Ports that UPnP opened need a visitor,

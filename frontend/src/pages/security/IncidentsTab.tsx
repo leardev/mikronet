@@ -538,10 +538,14 @@ function MuteDialog({ incident, onClose }: { incident: IdsIncidentDto; onClose: 
   const toast = useToast();
   const client = incident.clientKey ?? incident.clientIp;
   const peer = incident.peerDomain ?? incident.peerIp;
+  // Its hosts change, and it may be a load balancer's. That of a network device is the one worth watching
+  const address = incident.ruleId === 'arp-conflict' && incident.clientIp
+    && { id: 'rule-address', label: `"${incident.ruleTitle}" for the address ${incident.clientIp}` };
+  const takeover = incident.severity === 'critical';
   const scopes = ([
-    // Its hosts change, and it may be a load balancer's
-    incident.ruleId === 'arp-conflict' && incident.clientIp && { id: 'rule-address', label: `"${incident.ruleTitle}" for the address ${incident.clientIp}` },
+    !takeover && address,
     client && { id: 'rule-client', label: `"${incident.ruleTitle}" for ${clientText(incident)}` },
+    takeover && address,
     peer && { id: 'rule-peer', label: `"${incident.ruleTitle}" for ${peer}` },
     client && { id: 'client', label: `Every rule for ${clientText(incident)}` },
     peer && { id: 'peer', label: `Every rule for ${peer}` },

@@ -519,12 +519,19 @@ async fn unanswered_scans_leave_no_traffic_and_no_clients() {
         .poll(vec![
             (V4, conn("tcp", "203.0.113.5:4000", "10.9.0.77:22", "10.9.0.77:22", 60, 0)),
             (V4, conn("udp", "203.0.113.5:4000", "10.9.0.78:161", "10.9.0.78:161", 60, 0)),
+            // Pings a known host doesn't answer
+            (V4, conn("icmp", "203.0.113.5", "10.9.0.20", "10.9.0.20", 60, 0)),
+            (V6, conn("icmpv6", "2001:db8:5::7", "2001:db8:9::20", "2001:db8:9::20", 60, 0)),
+            ("/ipv6/neighbor/print", ["!re", "=address=2001:db8:9::20", "=mac-address=AA:BB:CC:00:00:20", "=interface=servers"].map(String::from).to_vec()),
             ("/ip/arp/print", ["!re", "=address=10.9.0.20", "=mac-address=AA:BB:CC:00:00:20", "=interface=servers", "=complete=true"].map(String::from).to_vec()),
             // Syslog has no answers
             (V4, conn("udp", "203.0.113.5:4000", "10.9.0.20:514", "10.9.0.20:514", 60, 0)),
         ])
         .await;
     assert_eq!(rows, [traffic("10.9.0.20", "203.0.113.5", 514, 0, 60, false)]);
+    // An answered ping is traffic, and so are a client's own pings that nobody answers
+    let pings = vec![(V4, conn("icmp", "203.0.113.6", "10.9.0.20", "10.9.0.20", 60, 50)), (V4, conn("icmp", "10.9.0.20", "203.0.113.7", "203.0.113.7", 40, 0))];
+    assert_eq!(hosting.poll(pings).await, [traffic("10.9.0.20", "203.0.113.6", 0, 50, 60, false), traffic("10.9.0.20", "203.0.113.7", 0, 40, 0, false)]);
     let clients: i64 = sqlx::query_scalar(r#"SELECT count(*) FROM "Clients" WHERE "IpAddress" IN ('10.9.0.77','10.9.0.78')"#).fetch_one(&hosting.app.db).await.unwrap();
     assert_eq!(clients, 0);
 }
@@ -574,6 +581,61 @@ async fn pings_between_the_same_two_hosts_are_counted_apart() {
     hosting.poll(vec![]).await;
     assert_eq!(hosting.poll(pings(1_000, 50)).await, expected(1_050));
     assert_eq!(hosting.poll(pings(1_010, 60)).await, expected(20));
+}
+
+#[tokio::test]
+async fn servers_that_connect_to_each_other_have_a_flow_for_each_direction() {
+    let hosting = Hosting::new().await;
+    hosting.poll(vec![]).await;
+    // Mail in both directions, over both families
+    let mail = |sent| {
+        vec![
+            (V4, conn("tcp", "203.0.113.5:4000", "198.51.100.1:25", "10.9.0.20:25", sent, 1)),
+            (V4, conn("tcp", "10.9.0.20:5000", "203.0.113.5:25", "203.0.113.5:25", 100 * sent, 2)),
+            (V6, conn("tcp", "[2001:db8:9::20]:5000", "[2001:db8:5::7]:25", "[2001:db8:5::7]:25", 100 * sent, 2)),
+            (V6, conn("tcp", "[2001:db8:5::7]:4000", "[2001:db8:9::20]:25", "[2001:db8:9::20]:25", sent, 1)),
+        ]
+    };
+    hosting.poll(mail(10)).await;
+    let mut flows = hosting.app.ctx.ext.polling.active_connections();
+    flows.sort_by_key(|c| (c.client_ip.clone(), c.is_inbound));
+    let seen: Vec<_> = flows.iter().map(|c| (c.client_ip.as_str(), c.is_inbound, c.tx_bytes, c.rx_bytes, c.connection_count)).collect();
+    let expected = |ip| [(ip, false, 1_000, 2, 1), (ip, true, 1, 10, 1)];
+    assert_eq!(seen, [expected("10.9.0.20"), expected("2001:db8:9::20")].concat());
+    let ids: std::collections::HashSet<_> = flows.iter().map(|c| &c.id).collect();
+    assert_eq!(ids.len(), 4);
+
+    // One direction ends, and only that one is closed
+    hosting.poll(mail(10).into_iter().step_by(2).collect()).await;
+    let mut open: Vec<_> = hosting.app.ctx.ext.polling.active_connections().into_iter().map(|c| (c.client_ip, c.is_inbound, c.is_open)).collect();
+    open.sort();
+    let of = |ip: &str, inbound, open| (ip.to_string(), inbound, open);
+    assert_eq!(open, [of("10.9.0.20", false, false), of("10.9.0.20", true, true), of("2001:db8:9::20", false, true), of("2001:db8:9::20", true, false)]);
+}
+
+#[tokio::test]
+async fn a_client_that_uses_the_sites_public_address_talks_to_the_server_behind_it() {
+    let hosting = Hosting::new().await;
+    hosting.poll(vec![]).await;
+    let rows = hosting
+        .poll(vec![
+            (V4, conn("tcp", "10.9.0.21:5000", "198.51.100.1:443", "10.9.0.20:8443", 10, 20)),
+            (V6, conn("tcp", "[2001:db8:9::21]:5000", "[2001:db8:ffff::1]:443", "[2001:db8:9::20]:8443", 10, 20)),
+            // What the router answers itself, and what leads to the internet
+            (V4, conn("udp", "10.9.0.21:5000", "10.9.0.1:53", "10.9.0.1:53", 10, 20)),
+            (V4, conn("tcp", "10.9.0.21:5000", "203.0.113.5:443", "203.0.113.5:443", 10, 20)),
+        ])
+        .await;
+    assert_eq!(
+        rows,
+        [
+            traffic("10.9.0.21", "10.9.0.1", 53, 10, 20, false),
+            traffic("10.9.0.21", "10.9.0.20", 443, 10, 20, false),
+            traffic("10.9.0.21", "203.0.113.5", 443, 10, 20, false),
+            traffic("2001:db8:9::21", "2001:db8:9::20", 443, 10, 20, false),
+        ]
+    );
+    assert!(hosting.app.ctx.ext.polling.active_connections().iter().all(|c| !c.is_inbound));
 }
 
 /// A DNS server that answers every question with one host name after a while.

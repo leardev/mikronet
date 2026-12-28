@@ -333,13 +333,8 @@ pub struct IdsMute {
     pub row: IdsSuppression,
     ports: Vec<(i32, i32)>,
     source_ports: Vec<(i32, i32)>,
-    /// The networks and address ranges among the clients
+    /// The addresses, networks and address ranges among the clients
     client_ranges: Vec<(IpAddr, IpAddr)>,
-}
-
-/// A mute's client that stands for several addresses, unlike a MAC or a single one.
-pub fn is_address_range(client: &str) -> bool {
-    client.contains(['/', '-'])
 }
 
 pub fn has_criteria(s: &IdsSuppression) -> bool {
@@ -404,7 +399,7 @@ impl IdsMute {
     pub fn compile(row: IdsSuppression) -> Self {
         let ports = parse_ports(row.ports.as_deref()).ok().flatten().unwrap_or_default();
         let source_ports = parse_ports(row.source_ports.as_deref()).ok().flatten().unwrap_or_default();
-        let client_ranges = row.clients.iter().filter(|c| is_address_range(c)).filter_map(|c| address_range(c)).collect();
+        let client_ranges = row.clients.iter().filter_map(|c| address_range(c)).collect();
         IdsMute { row, ports, source_ports, client_ranges }
     }
 

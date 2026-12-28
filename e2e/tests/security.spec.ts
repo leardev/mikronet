@@ -194,26 +194,31 @@ test('mute from an incident: cancel, then mute and remove it again', async ({ pa
   await expect(row).toHaveCount(0);
 });
 
-test('an address that moved to another host can be muted by itself', async ({ page }) => {
-  await page.route(/\/api\/v1\/ids\/incidents\/\d+$/, async route => {
-    const response = await route.fetch();
-    const { incident, evidence } = await response.json();
-    await route.fulfill({ response, json: { incident: { ...incident, ruleId: 'arp-conflict', ruleTitle: 'ARP conflict', clientIp: '192.168.1.202' }, evidence } });
+for (const severity of ['warning', 'critical']) {
+  test(`an address that moved to another host can be muted by itself: ${severity}`, async ({ page }) => {
+    await page.route(/\/api\/v1\/ids\/incidents\/\d+$/, async route => {
+      const response = await route.fetch();
+      const { incident, evidence } = await response.json();
+      await route.fulfill({ response, json: { incident: { ...incident, ruleId: 'arp-conflict', ruleTitle: 'ARP conflict', severity, clientIp: '192.168.1.202' }, evidence } });
+    });
+    let saved: { ruleIds: string[]; clients: string[] } | undefined;
+    await page.route('**/api/v1/ids/suppressions', async route => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      saved = route.request().postDataJSON();
+      await route.fulfill({ status: 201, json: {} });
+    });
+    await tableRows(page).first().click();
+    await page.getByRole('button', { name: 'Mute…' }).click();
+    const mute = dialog(page, 'Mute detections');
+    const address = mute.getByRole('radio', { name: '"ARP conflict" for the address 192.168.1.202' });
+    // Muting that of a network device by default would hide the next takeover, too
+    await expect(address).toBeChecked({ checked: severity === 'warning' });
+    await address.check();
+    await mute.getByRole('button', { name: 'Mute', exact: true }).click();
+    await expect(mute).toHaveCount(0);
+    expect(saved).toMatchObject({ ruleIds: ['arp-conflict'], clients: ['192.168.1.202'] });
   });
-  let saved: { ruleIds: string[]; clients: string[] } | undefined;
-  await page.route('**/api/v1/ids/suppressions', async route => {
-    if (route.request().method() !== 'POST') return route.fallback();
-    saved = route.request().postDataJSON();
-    await route.fulfill({ status: 201, json: {} });
-  });
-  await tableRows(page).first().click();
-  await page.getByRole('button', { name: 'Mute…' }).click();
-  const mute = dialog(page, 'Mute detections');
-  await expect(mute.getByRole('radio', { name: '"ARP conflict" for the address 192.168.1.202' })).toBeChecked();
-  await mute.getByRole('button', { name: 'Mute', exact: true }).click();
-  await expect(mute).toHaveCount(0);
-  expect(saved).toMatchObject({ ruleIds: ['arp-conflict'], clients: ['192.168.1.202'] });
-});
+}
 
 test('mutes: add with every criterion, validate, disable, edit and remove', async ({ page }) => {
   await selectTab(page, 'Mutes');
