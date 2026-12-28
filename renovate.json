@@ -55,6 +55,18 @@
             "datasourceTemplate": "docker"
         },
         {
+            "description": "cargo-llvm-cov, which measures the coverage of the backend tests",
+            "customType": "regex",
+            "managerFilePatterns": [
+                "/^backend-rs/coverage\\.sh$/"
+            ],
+            "matchStrings": [
+                "LLVM_COV_VERSION=(?<currentValue>\\S+)"
+            ],
+            "depNameTemplate": "cargo-llvm-cov",
+            "datasourceTemplate": "crate"
+        },
+        {
             "description": "Rust toolchain and database images used by the backend tests in .github/workflows/ci.yml",
             "customType": "regex",
             "managerFilePatterns": [

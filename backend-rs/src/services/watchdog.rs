@@ -423,8 +423,8 @@ mod tests {
     #[test]
     fn parse_dns_splits_families_and_addresses() {
         assert_eq!(
-            records(Some("A: 1.2.3.4, 5.6.7.8 | AAAA: 2a00:6020:4ea7:2900::1")),
-            [rec("A", "1.2.3.4"), rec("A", "5.6.7.8"), rec("AAAA", "2a00:6020:4ea7:2900::1")]
+            records(Some("A: 1.2.3.4, 5.6.7.8 | AAAA: 2001:db8:4ea7:2900::1")),
+            [rec("A", "1.2.3.4"), rec("A", "5.6.7.8"), rec("AAAA", "2001:db8:4ea7:2900::1")]
         );
     }
 
@@ -436,8 +436,8 @@ mod tests {
 
     #[test]
     fn render_marks_only_changed_records() {
-        let diff = render_diff("Dns", Some("A: 94.31.109.130 | AAAA: 2a00:6020:4ea7:2900::1"), Some("A: 94.31.109.130"));
-        assert_eq!(diff, "- AAAA  2a00:6020:4ea7:2900::1\n  A     94.31.109.130");
+        let diff = render_diff("Dns", Some("A: 192.0.2.130 | AAAA: 2001:db8:4ea7:2900::1"), Some("A: 192.0.2.130"));
+        assert_eq!(diff, "- AAAA  2001:db8:4ea7:2900::1\n  A     192.0.2.130");
     }
 
     #[test]
@@ -464,35 +464,35 @@ mod tests {
         FamilyResult { addresses: vec![], conclusive: false, error: Some(error.into()) }
     }
 
-    const BOTH: &str = "A: 94.31.109.130 | AAAA: 2a00:6020:4ea7:2900::1";
+    const BOTH: &str = "A: 192.0.2.130 | AAAA: 2001:db8:4ea7:2900::1";
 
     #[test]
     fn merge_both_answered_renders_canonical_value() {
-        let (ok, value, _) = merge(None, &answered(&["94.31.109.130"]), &answered(&["2a00:6020:4ea7:2900::1"]));
+        let (ok, value, _) = merge(None, &answered(&["192.0.2.130"]), &answered(&["2001:db8:4ea7:2900::1"]));
         assert!(ok);
         assert_eq!(value.as_deref(), Some(BOTH));
     }
 
     #[test]
     fn merge_lost_lookup_keeps_previous_records_of_that_family() {
-        let (ok, value, _) = merge(Some(BOTH), &answered(&["94.31.109.130"]), &lost("timeout"));
+        let (ok, value, _) = merge(Some(BOTH), &answered(&["192.0.2.130"]), &lost("timeout"));
         assert!(ok);
         assert_eq!(value.as_deref(), Some(BOTH));
-        let (ok, value, _) = merge(Some(BOTH), &lost("timeout"), &answered(&["2a00:6020:4ea7:2900::1"]));
+        let (ok, value, _) = merge(Some(BOTH), &lost("timeout"), &answered(&["2001:db8:4ea7:2900::1"]));
         assert!(ok);
         assert_eq!(value.as_deref(), Some(BOTH));
     }
 
     #[test]
     fn merge_aaaa_answered_empty_drops_the_record() {
-        let (ok, value, _) = merge(Some(BOTH), &answered(&["94.31.109.130"]), &answered(&[]));
+        let (ok, value, _) = merge(Some(BOTH), &answered(&["192.0.2.130"]), &answered(&[]));
         assert!(ok);
-        assert_eq!(value.as_deref(), Some("A: 94.31.109.130"));
+        assert_eq!(value.as_deref(), Some("A: 192.0.2.130"));
     }
 
     #[test]
     fn merge_failures() {
-        assert_eq!(merge(Some("A: 94.31.109.130"), &lost("SERVFAIL"), &lost("timeout")), (false, None, Some("SERVFAIL".into())));
+        assert_eq!(merge(Some("A: 192.0.2.130"), &lost("SERVFAIL"), &lost("timeout")), (false, None, Some("SERVFAIL".into())));
         assert_eq!(merge(None, &answered(&[]), &answered(&[])), (false, None, Some("No A or AAAA records".into())));
         // A lost lookup without a baseline does not invent records
         assert_eq!(merge(None, &answered(&[]), &lost("timeout")), (false, None, Some("timeout".into())));
