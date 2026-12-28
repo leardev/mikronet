@@ -232,7 +232,7 @@
 }
 
 /* Cells that can hold more than one line */
-.table tbody td:is(.titleCell, .wrapCell, .noteCell) {
+.table tbody td:is(.titleCell, .wrapCell, .noteCell, .clientCell) {
   padding-block: 6px;
 }
 
@@ -272,6 +272,18 @@
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* An IPv6 address has no spaces to wrap at */
+.panelTitle {
+  overflow-wrap: anywhere;
+}
+
+.clientAddress {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-tertiary);
+  font-size: 12px;
 }
 
 .toggleCell > * {

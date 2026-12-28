@@ -14,7 +14,7 @@ import { useIsMobile } from '../../hooks/useIsMobile';
 import { useTableSort } from '../../hooks/useTableSort';
 import { compareSortValues, destinationLabel, formatBytes, formatRelative, plural } from '../../utils';
 import styles from '../SecurityPage.module.css';
-import { PUBLIC_MARK_HINT, formatDateTime, usePublicService } from './shared';
+import { PUBLIC_MARK_HINT, clientLabel, formatDateTime, usePublicService } from './shared';
 
 type Show = 'all' | 'unmarked';
 
@@ -31,14 +31,16 @@ const NOT_USED = 'Not in this time range';
 
 /** Identifies a row, also for forwards of a range that nobody used yet. */
 function rowId(s: PublishedServiceDto): string {
-  return [s.clientKey, s.protocol, s.port ?? s.portForwards[0]?.externalPorts].join('|');
+  return [s.clientIp, s.protocol, s.port ?? s.portForwards[0]?.externalPorts].join('|');
 }
 
 function serviceKey(s: PublishedServiceDto): ServiceKey | null {
-  return s.protocol !== null && s.port !== null ? { client: s.clientKey, protocol: s.protocol, port: s.port } : null;
+  return s.protocol !== null && s.port !== null ? { client: s.clientIp, protocol: s.protocol, port: s.port } : null;
 }
 
-const hostName = (s: PublishedServiceDto) => s.clientName ?? s.clientIp ?? s.clientKey;
+const hostName = (s: PublishedServiceDto) => s.clientName ?? s.clientIp;
+/** One host can have the same service on several addresses. */
+const hostLabel = (s: PublishedServiceDto) => clientLabel(s)!;
 
 function serviceName(s: PublishedServiceDto): string {
   return `${s.protocol ?? 'TCP/UDP'} ${s.port ?? s.portForwards[0]?.externalPorts ?? 'all ports'}`;
@@ -102,7 +104,7 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
     return (data?.services ?? [])
       .filter(s => show !== 'unmarked' || !s.public)
       .filter(s => !q || [hostName(s), s.clientIp, serviceName(s), s.application, ...s.portForwards.map(f => f.comment)].some(v => v?.toLowerCase().includes(q)))
-      .sort((a, b) => compareSortValues(sortValue(a, sortKey), sortValue(b, sortKey), sortDir) || hostName(a).localeCompare(hostName(b)));
+      .sort((a, b) => compareSortValues(sortValue(a, sortKey), sortValue(b, sortKey), sortDir) || hostLabel(a).localeCompare(hostLabel(b)));
   }, [data, show, search, sortKey, sortDir]);
   const unread = data?.unreadRouters ?? [];
   const header = (label: string, id: SortKey, align?: 'right') => (
@@ -154,7 +156,7 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
                   leading={<ClientIcon mac={s.clientKey} ip={s.clientIp} hostname={s.clientName} size={18} />}
                   title={serviceName(s)}
                   titleSuffix={s.public && <PublicBadge />}
-                  subtitle={<Facts items={[hostName(s), plural(s.visitors, 'visitor')]} />}
+                  subtitle={<Facts items={[plural(s.visitors, 'visitor'), hostName(s), s.clientName && s.clientIp]} />}
                   value={formatBytes(totalBytes(s))}
                   subValue={s.lastSeenAt ? formatRelative(s.lastSeenAt) : undefined}
                 />
@@ -188,7 +190,10 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
                             {s.application && <span className={styles.muted}>{s.application}</span>}
                           </div>
                         </td>
-                        <td className={styles.clientCell} title={hostName(s)}>{hostName(s)}</td>
+                        <td className={styles.clientCell} title={hostLabel(s)}>
+                          {hostName(s)}
+                          {s.clientName && <div className={`mono ${styles.clientAddress}`}>{s.clientIp}</div>}
+                        </td>
                         <td title={s.portForwards.map(forwardText).join(', ') || undefined}>
                           {s.portForwards.length === 0 ? '—' : forwardText(s.portForwards[0])}
                           {s.portForwards.length > 1 && <span className={styles.muted}> +{s.portForwards.length - 1}</span>}
@@ -203,8 +208,8 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
                             <Toggle
                               checked={!!s.public}
                               disabled={isSaving(setPublic, key)}
-                              aria-label={`${serviceName(s)} on ${hostName(s)} is public`}
-                              onChange={isPublic => setPublic.mutate({ ...key, host: hostName(s), public: isPublic })}
+                              aria-label={`${serviceName(s)} on ${hostLabel(s)} is public`}
+                              onChange={isPublic => setPublic.mutate({ ...key, host: hostLabel(s), public: isPublic })}
                             />
                           ) : s.public ? <PublicBadge /> : '—'}
                         </td>
@@ -264,14 +269,14 @@ function ServicePanel({ service: s, forwardsRead, hours, isAdmin, expanded, onTo
   });
 
   return (
-    <DetailPanel title={`${serviceName(s)} on ${hostName(s)}`} expanded={expanded} onToggleExpand={onToggleExpand} onClose={onClose}>
+    <DetailPanel title={<span className={styles.panelTitle}>{serviceName(s)} on {hostLabel(s)}</span>} expanded={expanded} onToggleExpand={onToggleExpand} onClose={onClose}>
       <div className={styles.panelBody}>
         <dl className={styles.facts}>
           <dt>Client</dt>
           <dd className={styles.clientValue}>
             <ClientIcon mac={s.clientKey} ip={s.clientIp} hostname={s.clientName} size={14} />
             {s.clientId !== null ? <Link to={`/clients?client=${s.clientId}`}>{hostName(s)}</Link> : hostName(s)}
-            {s.clientIp && s.clientName && <span className={`mono ${styles.muted}`}> {s.clientIp}</span>}
+            {s.clientName && <span className={`mono ${styles.muted}`}> {s.clientIp}</span>}
           </dd>
           {s.portForwards.map((f, i) => (
             <PortForwardFacts key={i} forward={f} />
@@ -291,12 +296,12 @@ function ServicePanel({ service: s, forwardsRead, hours, isAdmin, expanded, onTo
         </dl>
         <div className={styles.panelActions}>
           {s.port !== null && (
-            <Link to={`/connections?${new URLSearchParams({ client: s.clientKey, dstPort: String(s.port), direction: 'in', hideIdle: '0' })}`} className={styles.actionLink}>
+            <Link to={`/connections?${new URLSearchParams({ client: s.clientIp, dstPort: String(s.port), direction: 'in', hideIdle: '0' })}`} className={styles.actionLink}>
               <MdiIcon path={mdiSwapHorizontal} size={14} /> Show live flows
             </Link>
           )}
           {isAdmin && key && (
-            <Button size="small" variant="secondary" disabled={isSaving(setPublic, key)} onClick={() => setPublic.mutate({ ...key, host: hostName(s), public: !s.public })}>
+            <Button size="small" variant="secondary" disabled={isSaving(setPublic, key)} onClick={() => setPublic.mutate({ ...key, host: hostLabel(s), public: !s.public })}>
               {s.public ? 'Remove public mark' : <><MdiIcon path={mdiCheck} size={14} /> Mark as public</>}
             </Button>
           )}

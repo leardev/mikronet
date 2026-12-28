@@ -299,16 +299,16 @@ impl IdsService {
     }
 
     fn is_answered(&self, i: &OpenIncident) -> bool {
-        services::ANSWERED_RULES.contains(&i.rule_id.as_str()) && self.uses_public_service(i.inbound, &i.client_key, &i.protocol, i.port)
+        services::ANSWERED_RULES.contains(&i.rule_id.as_str()) && self.uses_public_service(i.inbound, &i.client_ip, &i.protocol, i.port)
     }
 
     pub fn is_public_service(&self, i: &IdsIncident) -> bool {
-        self.uses_public_service(i.inbound, &i.client_key, &i.protocol, i.port)
+        self.uses_public_service(i.inbound, &i.client_ip, &i.protocol, i.port)
     }
 
-    fn uses_public_service(&self, inbound: Option<bool>, client: &Option<String>, protocol: &Option<String>, port: Option<i32>) -> bool {
-        let (Some(true), Some(client), Some(protocol), Some(port)) = (inbound, client, protocol, port) else { return false };
-        self.public_services.load().contains(&(client.clone(), protocol.to_uppercase(), port))
+    fn uses_public_service(&self, inbound: Option<bool>, client_ip: &Option<String>, protocol: &Option<String>, port: Option<i32>) -> bool {
+        let (Some(true), Some(ip), Some(protocol), Some(port)) = (inbound, client_ip, protocol, port) else { return false };
+        self.public_services.load().contains(&(ip.clone(), protocol.to_uppercase(), port))
     }
 
     pub fn live_findings(&self) -> Vec<LiveFinding> {

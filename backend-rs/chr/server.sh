@@ -10,4 +10,6 @@ again 1 talk TCP4:203.0.113.5:9000
 again 1 ping -s 100 203.0.113.5
 again 1 ping -s 200 203.0.113.5
 again 1 ping 2001:db8:5::7
+# Sends all the time, and its visitors never say anything
+socat TCP6-LISTEN:8444,fork,reuseaddr SYSTEM:"while echo hello; do sleep 1; done" &
 exec socat TCP6-LISTEN:8443,fork,reuseaddr,ipv6only=0 PIPE

@@ -200,11 +200,11 @@ async fn port_forwards_and_their_visitors_are_listed_as_services() {
     let (app, _) = app().await;
     let ready = |list: &Value| {
         let services = list["services"].as_array().unwrap();
-        (services.iter().filter(|s| s["visitors"] == 1).count() == 2).then(|| list.clone())
+        (services.iter().filter(|s| s["port"] != 8444 && s["visitors"] == 1).count() == 2).then(|| list.clone())
     };
     let list = poll_until(&app, "/api/v1/ids/services", ready).await;
     assert_eq!(list["unreadRouters"], json!([]));
-    let mut services: Vec<_> = list["services"].as_array().unwrap().iter().map(|s| {
+    let mut services: Vec<_> = list["services"].as_array().unwrap().iter().filter(|s| s["port"] != 8444).map(|s| {
         let mut to: Vec<String> = s["portForwards"].as_array().unwrap().iter().map(|f| format!("{} {}", f["clientIp"].as_str().unwrap(), f["clientPorts"])).collect();
         to.sort();
         (s["port"].as_i64().unwrap(), s["clientIp"].as_str().unwrap(), s["visitors"].as_i64().unwrap(), to)
@@ -214,7 +214,8 @@ async fn port_forwards_and_their_visitors_are_listed_as_services() {
     assert_eq!(
         services,
         [
-            (443, "10.9.0.20", 1, vec![r#"10.9.0.20 "8443""#.into(), r#"2001:db8:9::20 "8443""#.into()]),
+            (443, "10.9.0.20", 1, vec![r#"10.9.0.20 "8443""#.into()]),
+            (443, "2001:db8:9::20", 0, vec![r#"2001:db8:9::20 "8443""#.into()]),
             (2222, "10.9.0.99", 0, vec![r#"10.9.0.99 "22""#.into()]),
             (3390, "10.9.0.20", 0, vec!["10.9.0.20 null".into()]),
             (4001, "10.9.0.20", 0, vec!["10.9.0.20 null".into()]),
@@ -234,7 +235,7 @@ async fn port_forwards_and_their_visitors_are_listed_as_services() {
     };
     let ports = poll_until(&app, "/api/v1/ids/services", forwards).await;
     assert_eq!(run(&mut admin, "/interface enable standby").await, "");
-    assert_eq!(ports, [443, 2222, 3390, 4001, 5301, 5302, 5303]);
+    assert_eq!(ports, [443, 443, 2222, 3390, 4001, 5301, 5302, 5303]);
 }
 
 #[tokio::test]
@@ -244,14 +245,14 @@ async fn connections_are_told_apart_as_the_router_reports_them() {
     let started = Instant::now();
     let connections = loop {
         poll(&app).await;
-        // Without this container's own connections to the API
-        let all = app.ctx.ext.polling.active_connections().into_iter().filter(|c| c.is_open && !c.is_router_originated);
+        // Without this container's own connections to the API, and those of the test below
+        let all = app.ctx.ext.polling.active_connections().into_iter().filter(|c| c.is_open && !c.is_router_originated && c.port != Some(8444) && c.source_port != Some(8444));
         let mut found: Vec<_> = all.map(|c| (c.client_ip, c.peer_ip, c.protocol, c.port, c.connection_count, c.is_inbound, c.tcp_state)).collect();
         found.sort();
         let pings = found.iter().filter(|c| c.2.starts_with("ICMP")).map(|c| c.4).sum::<i32>();
         // Two tries to reach the host that is gone can overlap
         found.iter_mut().filter(|c| c.0 == "10.9.0.99").for_each(|c| c.4 = 1);
-        if (found.len() == 6 && pings == 3) || started.elapsed() > Duration::from_secs(60) {
+        if (found.len() == 7 && pings == 3) || started.elapsed() > Duration::from_secs(60) {
             break found;
         }
     };
@@ -266,16 +267,19 @@ async fn connections_are_told_apart_as_the_router_reports_them() {
             row("10.9.0.20", "203.0.113.5", "ICMP", None, 2, false, None),
             row("10.9.0.20", "203.0.113.5", "TCP", Some(443), 1, true, established),
             row("10.9.0.20", "203.0.113.5", "TCP", Some(9000), 1, false, established),
+            // The server answered, and the visitor never came back
+            row("10.9.0.20", "203.0.113.66", "TCP", Some(443), 1, true, Some("syn-received")),
             // The router sent the handshake on, and nobody answered
             row("10.9.0.99", "203.0.113.5", "TCP", Some(2222), 1, true, Some("syn-sent")),
             row("2001:db8:9::20", "2001:db8:5::7", "ICMPV6", None, 1, false, None),
             row("2001:db8:9::20", "2001:db8:5::7", "TCP", Some(8443), 1, true, established),
         ]
     );
-    // What came since then is stored, but only of connections somebody answered
+    // What came since then is stored, but only of connections somebody answered. Without those of the test below, whose
+    // other end has a random port
     poll(&app).await;
     let stored: Vec<(String, String, i32, bool)> = sqlx::query_as(
-        r#"SELECT DISTINCT "SourceIp","DestinationIp","Port","IsInbound" FROM "TrafficEntries" WHERE NOT "IsRouterOriginated" ORDER BY 1,3"#,
+        r#"SELECT DISTINCT "SourceIp","DestinationIp","Port","IsInbound" FROM "TrafficEntries" WHERE NOT "IsRouterOriginated" AND "Port" <= 9000 AND "Port" <> 8444 ORDER BY 1,3"#,
     )
     .fetch_all(&app.db)
     .await
@@ -291,4 +295,30 @@ async fn connections_are_told_apart_as_the_router_reports_them() {
             of("2001:db8:9::20", "2001:db8:5::7", 8443, true),
         ]
     );
+}
+
+#[tokio::test]
+#[ignore = "needs a router: build.sh chr"]
+async fn a_server_that_goes_on_talking_after_the_router_forgot_its_visitor_did_not_open_the_connection() {
+    let (app, _) = app().await;
+    let flow = || app.ctx.ext.polling.active_connections().into_iter().find(|c| c.is_open && c.port == Some(8444));
+    let started = Instant::now();
+    while flow().is_none() {
+        assert!(started.elapsed() < Duration::from_secs(60), "the visitor never came");
+        poll(&app).await;
+    }
+    // As after a restart. The server's next line is the first packet the router sees
+    let mut admin = admin(router().await).await;
+    assert_eq!(run(&mut admin, r#"/ipv6 firewall connection remove [find dst-port=8444]"#).await, "");
+    let from_the_server = async |admin: &mut RouterOsClient| {
+        let rows = admin.execute("/ipv6/firewall/connection/print", &[]).await.unwrap();
+        rows.iter().any(|r| r.get("src-address").is_some_and(|a| a.contains("2001:db8:9::20")) && format!("{r:?}").contains("8444"))
+    };
+    while !from_the_server(&mut admin).await {
+        assert!(started.elapsed() < Duration::from_secs(90), "the router doesn't have the connection the other way round");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    poll(&app).await;
+    let flow = flow().expect("listed under the port the visitor used");
+    assert_eq!((flow.client_ip.as_str(), flow.peer_ip.as_str(), flow.is_inbound), ("2001:db8:9::20", "2001:db8:5::7", true));
 }

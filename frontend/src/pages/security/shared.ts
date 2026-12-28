@@ -25,6 +25,11 @@ export function clientText(i: Pick<IdsIncidentDto, 'clientName' | 'clientIp' | '
   return i.clientName ?? i.clientIp ?? i.clientKey;
 }
 
+/** "NAS (192.168.1.10)": which of a client's addresses is meant. */
+export function clientLabel(i: Pick<IdsIncidentDto, 'clientName' | 'clientIp'>): string | null {
+  return i.clientName && i.clientIp ? `${i.clientName} (${i.clientIp})` : i.clientName ?? i.clientIp;
+}
+
 export function peerText(i: Pick<IdsIncidentDto, 'peerDomain' | 'peerIp' | 'port'>): string | null {
   const host = i.peerDomain ?? i.peerIp;
   if (!host) return i.port !== null ? `port ${i.port}` : null;

@@ -558,7 +558,7 @@ impl<'a> FlowFacts<'a> {
     fn public_service(&self) -> bool {
         self.conn.is_inbound
             && !self.ctx.public.is_empty()
-            && self.conn.port.is_some_and(|p| self.ctx.public.contains(&(self.client_key.clone(), self.conn.protocol.to_uppercase(), p)))
+            && self.conn.port.is_some_and(|p| self.ctx.public.contains(&(self.conn.client_ip.clone(), self.conn.protocol.to_uppercase(), p)))
     }
     pub fn intel(&self) -> Arc<Vec<ThreatMatch>> {
         self.intel.get_or_init(|| if self.public_peer() { self.ctx.intel_for(self.conn) } else { Arc::new(vec![]) }).clone()
@@ -584,11 +584,12 @@ fn number_field(name: &str) -> Option<NumField> {
 }
 
 const NUMBER_FIELDS: &[&str] = &["port", "txBytes", "rxBytes", "totalBytes", "rate", "connections", "age", "ageHours", "uploadRatio"];
-const TEXT_FIELDS: &[&str] = &["client", "peer", "port", "domain", "host", "protocol", "direction", "application", "flow"];
+const TEXT_FIELDS: &[&str] = &["client", "clientIp", "peer", "port", "domain", "host", "protocol", "direction", "application", "flow"];
 
 fn text_field(name: &str) -> Option<TextField> {
     Some(match name {
         "client" => |f| Some(f.client_key.clone()),
+        "clientIp" => |f| Some(f.conn.client_ip.clone()),
         "peer" => |f| Some(f.conn.peer_ip.clone()),
         "port" => |f| f.conn.port.map(|p| p.to_string()),
         "domain" => |f| f.conn.domain.clone(),

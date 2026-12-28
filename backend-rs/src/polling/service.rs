@@ -57,7 +57,7 @@ const PING_MISSES_FOR_OFFLINE: i32 = 3;
 const MAX_LIVE_CONNECTIONS: usize = 2000;
 const MAX_FLAGGED_BEYOND_CAP: usize = 500;
 const SYNTHETIC_MAC_PREFIX: &str = "02:00:";
-const CONNECTION_PROPLIST: &str = "=.proplist=protocol,src-address,dst-address,src-port,dst-port,reply-src-address,orig-bytes,repl-bytes,orig-fasttrack-bytes,repl-fasttrack-bytes,tcp-state,timeout,icmp-id";
+const CONNECTION_PROPLIST: &str = "=.proplist=protocol,src-address,dst-address,src-port,dst-port,reply-src-address,reply-src-port,orig-bytes,repl-bytes,orig-fasttrack-bytes,repl-fasttrack-bytes,tcp-state,timeout,icmp-id";
 /// A router lists its connections one by one and gives up when one closes in between.
 const CONNECTION_READ_ATTEMPTS: usize = 3;
 /// Visitors a poll stores in detail, busiest first. Anyone on the internet can open connections to a published
@@ -197,6 +197,7 @@ pub struct PollingService {
     active_connections: DashMap<Uuid, (Ts, Arc<Vec<ActiveConnectionDto>>)>,
     conn_last_active: DashMap<Uuid, HashMap<String, Ts>>,
     closed_connections: DashMap<Uuid, HashMap<String, (Ts, ActiveConnectionDto)>>,
+    visited_services: DashMap<Uuid, connections::VisitedServices>,
     last_address_list_poll: DashMap<Uuid, Ts>,
     dns_schedule: DnsCacheSchedule,
     /// What UniFi last reported as connected, and when
@@ -401,6 +402,7 @@ impl PollingService {
         self.active_connections.retain(|k, _| known.contains(k));
         self.closed_connections.retain(|k, _| known.contains(k));
         self.conn_last_active.retain(|k, _| known.contains(k));
+        self.visited_services.retain(|k, _| known.contains(k));
         self.prev_connection_bytes.retain(|k, _| known.contains(k));
         self.last_poll_time.retain(|k, _| known.contains(k));
         self.last_metric.retain(|k, _| known.contains(k));
@@ -646,10 +648,16 @@ impl PollingService {
             let read_dns = dns_enrichment && (modules.needs_flow_details() || modules.clients());
             {
                 let mut c = shared.lock().await;
+                let read_security = device.device_type == DeviceType::RouterOsRouter && modules.security();
+                // After a start, the port forwards come first: they tell late answers of a service from its own connections
+                if read_security && !me.last_address_list_poll.contains_key(&device.id) {
+                    me.poll_security_config(ctx, &mut c, device).await;
+                    c.ensure_usable()?;
+                }
                 (per_client, subnets, router_own) =
                     me.poll_connections(ctx, &mut c, device, &result.lan_interfaces, &result.own_ip_addresses, &ip_to_mac, elapsed, &modules, read_dns).await;
                 c.ensure_usable()?;
-                if device.device_type == DeviceType::RouterOsRouter && modules.security() {
+                if read_security {
                     me.poll_security_config(ctx, &mut c, device).await;
                     c.ensure_usable()?;
                 }
@@ -1173,7 +1181,14 @@ async fn read_connections(c: &mut RouterOsClient, command: &str) -> anyhow::Resu
     loop {
         match c.execute_words(command, &[CONNECTION_PROPLIST]).await {
             Err(e) if is_vanished_item(&e) && attempt < CONNECTION_READ_ATTEMPTS => attempt += 1,
-            result => return result,
+            Err(e) => return Err(e),
+            Ok(mut rows) => {
+                // The API shortens this one state; everything after this uses the name in MikroTik's documentation
+                for state in rows.iter_mut().filter_map(|r| r.get_mut("tcp-state")).filter(|s| *s == "syn-recv") {
+                    *state = "syn-received".into();
+                }
+                return Ok(rows);
+            }
         }
     }
 }

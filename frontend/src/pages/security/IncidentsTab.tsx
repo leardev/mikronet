@@ -17,7 +17,7 @@ import { LiveTimeAgo } from '../../components/device/shared';
 import { formatBytes, formatDurationBetween } from '../../utils';
 import styles from '../SecurityPage.module.css';
 import { SeverityIcon } from './SeverityIcon';
-import { MUTE_DURATIONS, formatDateTime, PUBLIC_MARK_HINT, clientText, peerText, usePublicService, useUndo } from './shared';
+import { MUTE_DURATIONS, formatDateTime, PUBLIC_MARK_HINT, clientLabel, clientText, peerText, usePublicService, useUndo } from './shared';
 
 type StatusFilter = 'all' | 'open' | 'resolved';
 
@@ -33,7 +33,9 @@ const SERIES = { critical: 'var(--color-error)', warning: 'var(--color-warning)'
 /** Same filter the Connections page builds from a live detection, for jumping back to the flows. */
 function connectionsLink(i: IdsIncidentDto): string {
   const params = new URLSearchParams();
-  if (i.clientKey) params.set('client', i.clientKey);
+  // A service is one address of a host; the other incidents are about all of its addresses
+  const client = exposedService(i)?.client ?? i.clientKey;
+  if (client) params.set('client', client);
   if (i.port !== null) params.set('dstPort', String(i.port));
   if (i.peerIp) params.set('destination', i.peerIp);
   // The flows behind an incident are usually idle or closed by now
@@ -44,7 +46,7 @@ function connectionsLink(i: IdsIncidentDto): string {
 /** The service an incident only reports as reachable or used: marking it as public answers the incident. */
 function exposedService(i: IdsIncidentDto): ServiceKey | null {
   const reachable = i.ruleId === 'port-forward' || i.ruleId === 'inbound-transfer' || (i.ruleId === 'risky-port' && i.inbound);
-  return reachable && i.clientKey && i.port !== null && i.protocol ? { client: i.clientKey, protocol: i.protocol, port: i.port } : null;
+  return reachable && i.clientIp && i.port !== null && i.protocol ? { client: i.clientIp, protocol: i.protocol, port: i.port } : null;
 }
 
 export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boolean }) {
@@ -266,7 +268,7 @@ export function IncidentsTab({ hours, isAdmin }: { hours: number; isAdmin: boole
                       leading={<SeverityIcon severity={i.severity} size={18} />}
                       title={<span className={i.acknowledgedAt ? styles.ackText : undefined}>{i.title}</span>}
                       titleSuffix={i.isOpen ? <span className={styles.liveBadge}>Active</span> : undefined}
-                      subtitle={<Facts items={[clientText(i), peerText(i)]} />}
+                      subtitle={<Facts items={[clientText(i), peerText(i), i.inbound && i.clientName && i.clientIp]} />}
                       value={<LiveTimeAgo iso={i.lastSeenAt} />}
                       subValue={`${i.hitCount.toLocaleString()} hit${i.hitCount === 1 ? '' : 's'}`}
                     />
@@ -461,7 +463,7 @@ function IncidentPanel({ id, rules, isAdmin, expanded, onToggleExpand, onClose }
               </Link>
             )}
             {isAdmin && exposed && !incident.servicePublic && (
-              <Button size="small" variant="secondary" disabled={setPublic.isPending} onClick={() => setPublic.mutate({ ...exposed, host: clientText(incident)!, public: true })}>
+              <Button size="small" variant="secondary" disabled={setPublic.isPending} onClick={() => setPublic.mutate({ ...exposed, host: clientLabel(incident)!, public: true })}>
                 <MdiIcon path={mdiWeb} size={14} /> Mark service as public
               </Button>
             )}

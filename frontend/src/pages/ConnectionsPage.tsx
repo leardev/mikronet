@@ -306,11 +306,20 @@ export function ConnectionsPage() {
     for (const key of mentionedValues(clientFilter)) {
       if (!map.has(key)) {
         const known = clientLookup.find({ mac: key, ip: key });
-        options.push({ value: key, label: known ? clientDisplayName(known) : key, sublabel: known ? key : undefined });
+        const name = known && clientDisplayName(known);
+        // By address, as a link to a service does: the client may have others, which are not shown
+        const oneAddress = name && known.macAddress.toUpperCase() !== key;
+        options.push({ value: key, label: oneAddress ? `${name} (${key})` : name ?? key, sublabel: known && !oneAddress ? key : undefined });
       }
     }
     return options.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
   }, [connections, clientsList, clientFilter, clientLookup]);
+
+  /** The clients the filter includes, also those it names by one of their addresses. */
+  const filteredClients = useMemo(
+    () => new Set([...clientFilter, ...connections.filter(c => clientFilter.has(c.clientIp)).map(clientKey)]),
+    [clientFilter, connections],
+  );
 
   const protocols = useMemo(
     () => [...new Set(connections.map(c => c.protocol))].sort((a, b) => a.localeCompare(b)).map(p => ({ value: p, label: p })),
@@ -366,7 +375,8 @@ export function ConnectionsPage() {
       if (dstPort !== null && !Number.isNaN(dstPort) && c.port !== dstPort) return false;
       if (destination && !`${c.domain ?? ''} ${c.peerIp}`.toLowerCase().includes(destination)) return false;
       if (!asnOk(c.asName)) return false;
-      if (!clientOk(clientKey(c))) return false;
+      // Links from the Security page name one address of a client
+      if (!clientOk(clientKey(c)) && !clientFilter.has(c.clientIp)) return false;
       if (!countryOk(c.countryCode)) return false;
       if (onlyNew && !isNewFlow(tracking, c.id, now)) return false;
       if (onlyFlagged && !flagsById.has(c.id)) return false;
@@ -423,6 +433,12 @@ export function ConnectionsPage() {
   // Includes the value, or takes it out again; an excluded value becomes included
   function toggleIn(current: Set<string>, value: string, set: (next: Set<string>) => void) {
     set(withFilterState(current, value, current.has(value) ? 'none' : 'include'));
+  }
+
+  function toggleClient(key: string) {
+    if (!filteredClients.has(key)) return toggleIn(clientFilter, key, setClientFilter);
+    const addresses = connections.filter(c => clientKey(c) === key).map(c => c.clientIp);
+    setClientFilter([key, ...addresses].reduce((next, v) => next.has(v) ? withFilterState(next, v, 'none') : next, clientFilter));
   }
 
   const tableRef = useRef<HTMLDivElement>(null);
@@ -638,9 +654,9 @@ export function ConnectionsPage() {
         detections={detections}
         newFlowCount={newFlowCount}
         trendScope={`${clientFilterParam.length === 0 ? 'all clients' : clientFilterParam.length === 1 ? '1 client' : `${clientFilterParam.length} clients`}${externalOnly ? ', internet only' : ''}`}
-        selected={{ applications: applicationFilter, clients: clientFilter, countries: countryFilter, asns: asnFilter }}
+        selected={{ applications: applicationFilter, clients: filteredClients, countries: countryFilter, asns: asnFilter }}
         onToggleApplication={app => toggleIn(applicationFilter, app, setApplicationFilter)}
-        onToggleClient={key => toggleIn(clientFilter, key, setClientFilter)}
+        onToggleClient={toggleClient}
         onToggleCountry={code => toggleIn(countryFilter, code, setCountryFilter)}
         onToggleAsn={asn => toggleIn(asnFilter, asn, setAsnFilter)}
         onSelectDetection={selectDetection}
@@ -717,10 +733,10 @@ export function ConnectionsPage() {
                     key={c.id}
                     conn={c}
                     columns={columns}
-                    isClientFiltered={clientFilter.has(clientKey(c))}
+                    isClientFiltered={filteredClients.has(clientKey(c))}
                     isNew={isNewFlow(tracking, c.id, now)}
                     flag={flagsById.get(c.id)}
-                    onSelectClient={key => toggleIn(clientFilter, key, setClientFilter)}
+                    onSelectClient={toggleClient}
                   />
                 ))}
               </tbody>
