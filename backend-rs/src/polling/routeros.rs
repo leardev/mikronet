@@ -347,6 +347,89 @@ pub fn detect_wan_interfaces(routes: &[Row], routes6: &[Row], dhcp_clients: &[Ro
     wan
 }
 
+/// Tells rules for the LAN's own traffic apart from port forwards.
+pub struct LanSide {
+    pub interfaces: CiSet,
+    pub lists: Vec<String>,
+    pub wan_lists: Vec<String>,
+}
+
+/// Unlike [`fetch_lan_interfaces`], which takes everything for the LAN that no WAN was found on, this only has what is the
+/// LAN's beyond doubt: a line that is down or on standby must not hide what it publishes.
+pub(super) async fn fetch_lan_side(c: &mut RouterOsClient, device: &Device) -> LanSide {
+    let detected = detect_wan_interfaces_remote(c).await;
+    let interfaces = c.execute_cached("/interface/print", read_age::CONFIG, &[]).await.unwrap_or_default();
+    let mut outside = None;
+    if let Ok(routes) = c.execute_cached("/ip/route/print", read_age::DYNAMIC, &[DEFAULT_ROUTE4_QUERY]).await {
+        let routes6 = c.execute_cached("/ipv6/route/print", read_age::DYNAMIC, &[DEFAULT_ROUTE6_QUERY]).await.unwrap_or_default();
+        outside = possible_wan_interfaces(detected, routes.iter().chain(routes6.iter()), &interfaces);
+    }
+    let lists = c.execute_cached("/interface/list/print", read_age::CONFIG, &[]).await.unwrap_or_default();
+    let members = c.execute_cached("/interface/list/member/print", read_age::CONFIG, &[]).await.unwrap_or_default();
+    let dhcp_servers = c.execute_cached("/ip/dhcp-server/print", read_age::DYNAMIC, &[]).await.unwrap_or_default();
+    let configured = |lists: &Option<String>| lists.as_deref().map(split_csv).unwrap_or_default();
+    let configured = (configured(&device.lan_interface_list), configured(&device.wan_interface_list));
+    lan_side(configured, &lists, &members, outside, &interfaces, &dhcp_servers)
+}
+
+/// The detected WANs and the interface of every other default route, whatever its state and table. None while there is no
+/// WAN, or one the router doesn't name the interface of: that is how a static route looks while its line is down. Its
+/// gateway can then be an address with a routing table (`192.0.2.1@vrf1`).
+fn possible_wan_interfaces<'a>(detected: CiSet, default_routes: impl Iterator<Item = &'a Row>, interfaces: &[Row]) -> Option<CiSet> {
+    let mut wan = detected;
+    for r in default_routes {
+        // A route without a gateway leads nowhere
+        let Some(gateway) = get(r, "gateway") else { continue };
+        for hop in get(r, "immediate-gw").unwrap_or(gateway).split(',') {
+            let interface = interface_from_gateway(Some(&hop.to_string()))?;
+            interfaces.iter().find(|i| get(i, "name") == Some(&interface))?;
+            wan.insert(&interface);
+        }
+    }
+    (!wan.is_empty()).then_some(wan)
+}
+
+/// The LAN's are the interfaces a DHCP server is on and, if all WANs are known (`outside`), the other bridges. The lists set
+/// for the device decide (`lan_lists`, `wan_lists`); without them a list is the LAN's if all its members are, and the WAN's
+/// if it is the only one without any of them and holds all WANs. Lists made of other lists are neither: `members` doesn't
+/// have what they include.
+fn lan_side((lan_lists, wan_lists): (Vec<String>, Vec<String>), lists: &[Row], members: &[Row], outside: Option<CiSet>, interfaces: &[Row], dhcp_servers: &[Row]) -> LanSide {
+    let mut by_list: BTreeMap<String, CiSet> = BTreeMap::new();
+    for m in members.iter().filter(|m| !is_true(m, "disabled")) {
+        if let (Some(list), Some(interface)) = (get(m, "list"), get(m, "interface")) {
+            by_list.entry(list.to_lowercase()).or_default().insert(interface);
+        }
+    }
+    let of = |lists: &[String]| {
+        let mut all = CiSet::new();
+        lists.iter().filter_map(|l| by_list.get(&l.to_lowercase())).for_each(|set| all.extend(set.iter()));
+        all
+    };
+    let mut lan = of(&lan_lists);
+    let serving = dhcp_servers.iter().filter(|s| !is_true(s, "disabled")).filter_map(|s| s.get("interface"));
+    lan.extend(serving);
+    if let Some(outside) = &outside {
+        let bridges = interfaces.iter().filter(|i| get(i, "type") == Some("bridge")).filter_map(|i| i.get("name"));
+        lan.extend(bridges.filter(|b| !outside.contains(b)));
+    }
+    lan.except_with(&of(&wan_lists));
+
+    let plain: CiSet = lists.iter().filter(|l| get(l, "include").or(get(l, "exclude")).is_none()).filter_map(|l| l.get("name")).collect();
+    by_list.retain(|list, _| plain.contains(list));
+    let found = |lists: Vec<String>, detect: &dyn Fn() -> Vec<String>| if lists.is_empty() { detect() } else { lists };
+    LanSide {
+        lists: found(lan_lists, &|| by_list.iter().filter(|(_, set)| set.iter().all(|i| lan.contains(i))).map(|(l, _)| l.clone()).collect()),
+        wan_lists: found(wan_lists, &|| {
+            let mut others = by_list.iter().filter(|(_, set)| !set.iter().any(|i| lan.contains(i)));
+            match (others.next(), others.next(), &outside) {
+                (Some((list, set)), None, Some(outside)) if outside.iter().all(|i| lan.contains(i) || set.contains(i)) => vec![list.clone()],
+                _ => vec![],
+            }
+        }),
+        interfaces: lan,
+    }
+}
+
 /// The router's own addresses and the networks they sit on.
 #[derive(Default)]
 struct OwnAddresses {
@@ -1372,5 +1455,116 @@ mod tests {
         let routes = vec![row(&[("dst-address", "0.0.0.0/0"), ("active", "true"), ("immediate-gw", "10.32.0.1%bridge")])];
         let servers = vec![row(&[("interface", "bridge"), ("name", "lan")])];
         assert!(detect_wan_interfaces(&routes, &[], &[], &[], &servers).is_empty());
+    }
+
+    // ── What is the LAN's beyond doubt ──
+
+    const DOWN: &[(&str, &str)] = &[("gateway", "192.0.2.1"), ("immediate-gw", "")];
+
+    /// A router with two bridges, DHCP on vlan10, and these lists and default routes (interface, None while it is down; active).
+    fn side(lists: &[(&str, &str)], routes: &[(Option<&str>, bool)]) -> LanSide {
+        let routes: Vec<Row> = routes
+            .iter()
+            .map(|(i, active)| {
+                let hop = i.map(|i| format!("192.0.2.1%{i}")).unwrap_or_default();
+                row(&[("dst-address", "0.0.0.0/0"), ("gateway", "192.0.2.1"), ("immediate-gw", &hop), ("active", if *active { "true" } else { "" })])
+            })
+            .chain([row(&[("dst-address", "0.0.0.0/0"), ("blackhole", ""), ("immediate-gw", "")])])
+            .collect();
+        side_of(lists, routes)
+    }
+
+    fn side_of(lists: &[(&str, &str)], routes: Vec<Row>) -> LanSide {
+        let mut members: Vec<Row> = lists.iter().map(|(l, i)| row(&[("list", l), ("interface", i)])).collect();
+        members.push(row(&[("list", "LAN"), ("interface", "ether1"), ("disabled", "true")]));
+        let names: Vec<Row> = lists.iter().map(|(l, _)| row(&[("name", l), ("include", ""), ("exclude", "")])).collect();
+        let types = [("bridge", "bridge"), ("br-wan", "bridge"), ("ether1", "ether"), ("ether2", "ether"), ("vlan10", "vlan"), ("vlan20", "vlan"), ("pppoe-out1", "pppoe-out")];
+        let interfaces = types.map(|(name, t)| row(&[("name", name), ("type", t)]));
+        let servers = [row(&[("interface", "vlan10")]), row(&[("interface", "ether9"), ("disabled", "true")])];
+        let outside = possible_wan_interfaces(detect_wan_interfaces(&routes, &[], &[], &[], &servers), routes.iter(), &interfaces);
+        lan_side(Default::default(), &names, &members, outside, &interfaces, &servers)
+    }
+
+    #[test]
+    fn interface_lists_are_told_apart_by_their_members() {
+        let lists = [("LAN", "bridge"), ("LAN", "vlan10"), ("WAN", "ether1"), ("trusted", "bridge"), ("trusted", "wireguard1")];
+        let s = side(&lists, &[(Some("ether1"), true)]);
+        assert_eq!((s.lists, s.wan_lists), (vec!["lan".into()], vec!["wan".into()]));
+        // An access point can have its default route where it serves DHCP
+        assert!(side(&[], &[(Some("vlan10"), true)]).interfaces.contains("vlan10"));
+        // Nothing says that vlan20 is the LAN's
+        assert_eq!(set(&side(&[], &[(Some("br-wan"), true)]).interfaces), ["bridge", "vlan10"]);
+    }
+
+    #[test]
+    fn a_list_that_includes_others_is_nobodys() {
+        let members = [("Both", "bridge"), ("LAN", "bridge"), ("WAN", "ether1")].map(|(l, i)| row(&[("list", l), ("interface", i)]));
+        let interfaces = [row(&[("name", "bridge"), ("type", "bridge")])];
+        let of = |lists: &[Row]| {
+            let s = lan_side(Default::default(), lists, &members, Some(["ether1"].iter().collect()), &interfaces, &[]);
+            (s.lists, s.wan_lists)
+        };
+        let both = |key: &str| row(&[("name", "Both"), (key, "WAN")]);
+        let plain = ["LAN", "WAN"].map(|l| row(&[("name", l), ("include", "")]));
+        for key in ["include", "exclude"] {
+            assert_eq!(of(&[&plain[..], &[both(key)]].concat()), (vec!["lan".into()], vec!["wan".into()]));
+        }
+        assert_eq!(of(&[]), (vec![], vec![]), "the lists couldn't be read");
+    }
+
+    #[test]
+    fn a_line_that_is_down_or_on_standby_is_not_the_lans() {
+        let lists = [("LAN", "bridge"), ("WAN", "ether1"), ("WAN2", "br-wan")];
+        let s = side(&lists, &[(Some("ether1"), true), (Some("br-wan"), false)]);
+        assert_eq!((s.lists, s.wan_lists), (vec!["lan".into()], vec![]));
+        // Down: the router doesn't know the way to the gateway
+        for routes in [&[(None, false)][..], &[(Some("ether1"), true), (None, false)], &[]] {
+            let s = side(&lists, routes);
+            assert_eq!((set(&s.interfaces), s.lists, s.wan_lists), (vec!["vlan10".to_string()], vec![], vec![]), "{routes:?}");
+        }
+    }
+
+    #[test]
+    fn every_kind_of_default_route_counts() {
+        let lan = |dst: &str, route: &[(&str, &str)]| {
+            let first = row(&[("dst-address", "0.0.0.0/0"), ("immediate-gw", "192.0.2.1%ether1"), ("gateway", "192.0.2.1"), ("active", "true")]);
+            set(&side_of(&[], vec![first, row(&[&[("dst-address", dst)], route].concat())]).interfaces)
+        };
+        assert_eq!(lan("0.0.0.0/0", &[("gateway", "pppoe-out1"), ("immediate-gw", "pppoe-out1")]), ["br-wan", "bridge", "vlan10"]);
+        // Only for IPv6, one of several gateways, or switched off by a failover script
+        assert_eq!(lan("::/0", &[("gateway", "2001:db8::1"), ("immediate-gw", "2001:db8::1%br-wan")]), ["bridge", "vlan10"]);
+        assert_eq!(lan("::/0", &[("gateway", "fe80::1%br-wan"), ("immediate-gw", "")]), ["bridge", "vlan10"]);
+        assert_eq!(lan("0.0.0.0/0", &[("gateway", "192.0.2.5"), ("immediate-gw", "192.0.2.5%ether2,192.0.2.9%br-wan")]), ["bridge", "vlan10"]);
+        assert_eq!(lan("0.0.0.0/0", &[DOWN, &[("disabled", "true")]].concat()), ["vlan10"]);
+        // Down, so its interface isn't known
+        assert_eq!(lan("0.0.0.0/0", DOWN), ["vlan10"]);
+        assert_eq!(lan("::/0", &[("gateway", "2001:db8::1"), ("immediate-gw", "")]), ["vlan10"]);
+        for gateway in ["192.0.2.1@vrf1", "fe80::1%br-wan@vrf1", "pppoe-gone"] {
+            assert_eq!(lan("0.0.0.0/0", &[("gateway", gateway), ("immediate-gw", "")]), ["vlan10"], "{gateway}");
+        }
+    }
+
+    #[test]
+    fn a_list_without_every_wan_is_not_the_wans() {
+        let vpn = [("LAN", "bridge"), ("VPN", "wireguard1")];
+        assert_eq!(side(&vpn, &[(Some("ether1"), true)]).wan_lists, [""; 0]);
+        let one_of_two = [("LAN", "bridge"), ("WAN", "ether1")];
+        assert_eq!(side(&one_of_two, &[(Some("ether1"), true), (Some("ether2"), false)]).wan_lists, [""; 0]);
+    }
+
+    #[test]
+    fn the_lists_set_for_the_device_decide() {
+        let members = [("Inside", "ether5"), ("Up", "br-wan"), ("LAN", "bridge")].map(|(l, i)| row(&[("list", l), ("interface", i)]));
+        let interfaces = [row(&[("name", "br-wan"), ("type", "bridge")])];
+        let of = |lan: &[&str], wan: &[&str]| {
+            let set_for_it = (lan.iter().map(|l| l.to_string()).collect(), wan.iter().map(|l| l.to_string()).collect());
+            let lists = ["Inside", "Up", "LAN"].map(|l| row(&[("name", l)]));
+            let s = lan_side(set_for_it, &lists, &members, Some(["ether1"].iter().collect()), &interfaces, &[]);
+            (set(&s.interfaces).join(" "), s.lists.join(" "), s.wan_lists.join(" "))
+        };
+        let expected = |interfaces: &str, lists: &str, wan_lists: &str| (interfaces.to_string(), lists.to_string(), wan_lists.to_string());
+        assert_eq!(of(&["inside"], &["up"]), expected("ether5", "inside", "up"));
+        assert_eq!(of(&["inside"], &[]), expected("br-wan ether5", "inside", ""));
+        assert_eq!(of(&[], &["up"]), expected("", "", "up"));
     }
 }

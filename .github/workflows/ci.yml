@@ -141,6 +141,17 @@ jobs:
       - id: deploy
         uses: actions/deploy-pages@v5.0.1
 
+  # The tests against a real RouterOS (backend-rs/tests/api/chr.rs) in a virtual machine: the runners have KVM. Downloads
+  # the router from MikroTik, so no release waits for it.
+  routeros-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: backend-rs/build.sh chr
+
   # The Playwright suite (e2e/) against the images built above: e2e/run.sh starts TimescaleDB, the
   # backend with demo data, the frontend and the test runner with Docker Compose. "destructive" runs
   # on a stack of its own: it depends on every other project, so a shard holding one of its tests

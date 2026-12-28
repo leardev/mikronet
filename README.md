@@ -275,6 +275,7 @@ Backend (see [`backend-rs/README.md`](backend-rs/README.md)):
 ```bash
 backend-rs/build.sh test     # unit + API/database tests (starts a throwaway TimescaleDB)
 backend-rs/build.sh coverage # the same tests, and how much of the code they reach
+backend-rs/build.sh chr      # tests against a real RouterOS (MikroTik's CHR) in a virtual machine
 backend-rs/build.sh clippy
 docker compose up -d --build backend   # rebuild and restart the backend container
 ```

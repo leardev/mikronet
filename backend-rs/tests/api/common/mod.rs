@@ -124,13 +124,16 @@ async fn template() -> &'static str {
                 // TimescaleDB's scheduler keeps a connection to every database with the extension, which
                 // blocks copying it; a template that refuses connections gets none
                 exec(&mut c, &format!(r#"ALTER DATABASE "{building}" WITH ALLOW_CONNECTIONS false"#)).await.unwrap();
-                exec(
-                    &mut c,
-                    &format!("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{building}' AND pid <> pg_backend_pid()"),
-                )
-                .await
-                .unwrap();
-                exec(&mut c, &format!(r#"ALTER DATABASE "{building}" RENAME TO "{name}""#)).await.unwrap();
+                let end_sessions = format!("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{building}' AND pid <> pg_backend_pid()");
+                let rename = format!(r#"ALTER DATABASE "{building}" RENAME TO "{name}""#);
+                exec(&mut c, &end_sessions).await.unwrap();
+                // A scheduler that was just starting can turn up once more
+                let mut attempts = 1;
+                while let Err(e) = exec(&mut c, &rename).await {
+                    assert!(attempts < 5, "rename the template database: {e}");
+                    attempts += 1;
+                    exec(&mut c, &end_sessions).await.unwrap();
+                }
                 exec(&mut c, &format!(r#"ALTER DATABASE "{name}" IS_TEMPLATE true"#)).await.unwrap();
             }
             let _ = exec(&mut c, "SELECT pg_advisory_unlock(7234002)").await;

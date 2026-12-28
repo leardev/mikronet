@@ -20,6 +20,7 @@ Builds and tests never use a local Rust or Node toolchain. Never run `cargo`, `n
 | -------------------------------------- | ------------------------------------------ |
 | Backend type-check / lint              | `backend-rs/build.sh check` / `backend-rs/build.sh clippy` |
 | Backend tests (unit + API, own DB)     | `backend-rs/build.sh test [filter]`        |
+| Backend tests against a real RouterOS (virtual, isolated) | `backend-rs/build.sh chr [filter]` — after changes to what is read from routers |
 | Backend test coverage (aim: 80%)      | `backend-rs/build.sh coverage` — see [Coverage](backend-rs/README.md#coverage) |
 | Frontend lint + type-check             | `frontend/check.sh` (`lint`, `types`, `build`, `audit`) |
 | End-to-end tests                       | `e2e/run.sh [playwright args]` — one run per checkout at a time |

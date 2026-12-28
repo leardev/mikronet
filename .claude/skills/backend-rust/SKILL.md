@@ -12,6 +12,7 @@ description: "How to build, test and change the Rust backend (backend-rs/, axum 
 | `backend-rs/build.sh check`               | `cargo check --all-targets`                                                   |
 | `backend-rs/build.sh clippy`              | `cargo clippy --all-targets`                                                  |
 | `backend-rs/build.sh test [args]`         | throwaway TimescaleDB + unit tests + `tests/api`; e.g. `test api_devices`     |
+| `backend-rs/build.sh chr [filter]`        | `tests/api/chr.rs` against a real RouterOS in an isolated virtual machine     |
 | `backend-rs/build.sh build`               | release build                                                                 |
 | `backend-rs/build.sh bench`               | classifier benchmarks (`--features bench`)                                    |
 

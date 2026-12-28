@@ -8,6 +8,16 @@ use crate::models::Device;
 #[derive(Default, Clone, Debug)]
 pub struct CiSet(HashMap<String, String>);
 
+impl<S: AsRef<str>> FromIterator<S> for CiSet {
+    fn from_iter<I: IntoIterator<Item = S>>(items: I) -> Self {
+        let mut set = Self::default();
+        items.into_iter().for_each(|i| {
+            set.insert(i.as_ref());
+        });
+        set
+    }
+}
+
 impl CiSet {
     pub fn new() -> Self {
         Self::default()

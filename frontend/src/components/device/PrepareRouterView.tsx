@@ -59,7 +59,7 @@ export function buildScript(o: PrepareOptions, host: string, today = new Date())
     const h = host.trim();
     const san = h ? `subject-alt-name=${isIp(h) ? 'IP' : 'DNS'}:${h} ` : '';
     lines.push('# 2) Certificate for API-SSL');
-    lines.push(`/certificate add name=${o.certName} common-name=${h || 'mikronet-api'} ${san}key-size=2048 days-valid=3650 key-usage=digital-signature,key-encipherment,tls-server`);
+    lines.push(`/certificate add name=${o.certName} common-name=${h || 'mikronet-api'} ${san}key-size=2048 days-valid=3650 key-usage=digital-signature,key-encipherment,key-cert-sign,tls-server`);
     lines.push(`/certificate sign ${o.certName}`);
     lines.push(`/ip service set api-ssl certificate=${o.certName} tls-version=only-1.2 disabled=no`);
     lines.push('# Fingerprint to compare with MikroNet:');
@@ -133,7 +133,17 @@ export function PrepareRouterView({ options, onChange, host, onBack }: {
 
       <pre className={styles.script} aria-label="RouterOS script" tabIndex={0}>{script}</pre>
       <p className={styles.help}>The password appears only here. MikroNet stores it encrypted once you save the device.</p>
-      <p className={styles.help}>Already ran this before? RouterOS will report "already exists" for those lines. That's fine.</p>
+      <p className={styles.help}>Already ran this before? RouterOS will report "CA not found" and that names already exist. That's fine.</p>
+      {options.user && (
+        <p className={styles.help}>
+          A user that already exists keeps its old password. To use the one above, run <code>/user set {options.username} password="{'<password>'}"</code>.
+        </p>
+      )}
+      {options.cert && (
+        <p className={styles.help}>
+          If the <code>api-ssl</code> line fails with "input does not match any value of certificate", the certificate from an earlier script can't be used. Run <code>/certificate remove {options.certName}</code>, then the script again.
+        </p>
+      )}
     </div>
   );
 }

@@ -29,6 +29,7 @@ mod api_unifi;
 mod api_updates;
 mod api_watchdog;
 
+mod chr;
 mod db_migrate;
 
 mod service_alerts;
