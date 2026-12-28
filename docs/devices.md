@@ -30,13 +30,21 @@ If you'd rather do it by hand, this is what it generates:
 /user group add name=mikronet-read policy=read,api,test comment="MikroNet read-only"
 /user add name=mikronet group=mikronet-read password="<long random password>" address=10.0.0.5 comment="MikroNet monitoring"
 
-/certificate add name=mikronet-api common-name=192.168.88.1 subject-alt-name=IP:192.168.88.1 key-size=2048 days-valid=3650 key-usage=digital-signature,key-encipherment,tls-server
+/certificate add name=mikronet-api common-name=192.168.88.1 subject-alt-name=IP:192.168.88.1 key-size=2048 days-valid=3650 key-usage=digital-signature,key-encipherment,key-cert-sign,tls-server
 /certificate sign mikronet-api
 /ip service set api-ssl certificate=mikronet-api tls-version=only-1.2 disabled=no
 
 # Optional: turn off the unencrypted API
 /ip service set api disabled=yes
 ```
+
+If the `api-ssl` line fails with "input does not match any value of certificate", the certificate wasn't
+signed: scripts from earlier versions of MikroNet created one that RouterOS (7.24 and 7.25 at least) refuses
+to sign. Run `/certificate remove mikronet-api`, then the three certificate commands again.
+
+You can run the script again: RouterOS then reports "CA not found" and that names already exist, which is
+fine. The user keeps its old password, though. To use the new one, run
+`/user set mikronet password="<new password>"`.
 
 Replace `10.0.0.5` with the address of the MikroNet server (or leave out `address=`), and
 `192.168.88.1` with the router's address. If the router's firewall filters input traffic, allow

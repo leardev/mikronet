@@ -22,6 +22,11 @@ Port forwards are read from the router's destination NAT rules (chain `dstnat`) 
 only apply to traffic from the LAN are left out, and rules in chains of your own aren't followed: what they
 publish shows up with its first visitor.
 
+MikroNet leaves a rule out only when it is sure that the rule is for the LAN. These count as the LAN:
+interfaces with a DHCP server, bridges that no default route goes through, and interface lists that hold
+only such interfaces and don't include other lists. If a rule for the LAN is listed anyway, such as one that
+redirects DNS, set the **LAN / WAN Interface List** of the device.
+
 Mark the services that are meant to be public. From then on, these rules skip incoming connections to
 them, because all they would report is that the service is reachable and used:
 

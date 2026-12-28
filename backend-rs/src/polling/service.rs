@@ -17,7 +17,7 @@ use uuid::Uuid;
 use super::dns_names::{CnameAliases, DnsName};
 use super::dns_schedule::DnsCacheSchedule;
 use super::dto::{ActiveConnectionDto, ActiveGeoCountryDto};
-use super::routeros::{RouterOsPoller, split_csv};
+use super::routeros::{RouterOsPoller, fetch_lan_side};
 use super::routeros_client::{RouterOsClient, Row, read_age};
 use super::routeros_tls::{CertificateChanged, TlsFailure, TlsHandshakeFailed, VERIFY_PINNED};
 use super::tplink::TpLinkPoller;
@@ -650,7 +650,7 @@ impl PollingService {
                     me.poll_connections(ctx, &mut c, device, &result.lan_interfaces, &result.own_ip_addresses, &ip_to_mac, elapsed, &modules, read_dns).await;
                 c.ensure_usable()?;
                 if device.device_type == DeviceType::RouterOsRouter && modules.security() {
-                    me.poll_security_config(ctx, &mut c, device, &result.lan_interfaces).await;
+                    me.poll_security_config(ctx, &mut c, device).await;
                     c.ensure_usable()?;
                 }
             }
@@ -771,13 +771,13 @@ impl PollingService {
         }
     }
 
-    async fn poll_security_config(&self, ctx: &AppCtx, c: &mut RouterOsClient, device: &Device, lan: &CiSet) {
+    async fn poll_security_config(&self, ctx: &AppCtx, c: &mut RouterOsClient, device: &Device) {
         let now = Utc::now();
         if self.last_address_list_poll.get(&device.id).is_some_and(|l| now - *l < address_list_poll_interval()) {
             return;
         }
         self.last_address_list_poll.insert(device.id, now);
-        self.poll_port_forwards(ctx, c, device, lan).await;
+        self.poll_port_forwards(ctx, c, device).await;
         self.poll_address_lists(ctx, c, device, now).await;
     }
 
@@ -803,7 +803,7 @@ impl PollingService {
         ctx.ext.ids.observe_router_config(device.id, &device.name, &tables, now);
     }
 
-    async fn poll_port_forwards(&self, ctx: &AppCtx, c: &mut RouterOsClient, device: &Device, lan: &CiSet) {
+    async fn poll_port_forwards(&self, ctx: &AppCtx, c: &mut RouterOsClient, device: &Device) {
         let (mut rules, mut failed) = (vec![], false);
         for path in NAT_PATHS {
             match c.execute_optional(path, NAT_WORDS).await {
@@ -817,8 +817,8 @@ impl PollingService {
             }
         }
         if !failed {
-            let lists = |l: &Option<String>| l.as_deref().map(split_csv).unwrap_or_default();
-            let forwards = PortForward::parse(&rules, lan, &lists(&device.lan_interface_list), &lists(&device.wan_interface_list));
+            let lan = fetch_lan_side(c, device).await;
+            let forwards = PortForward::parse(&rules, &lan.interfaces, &lan.lists, &lan.wan_lists);
             let at_limit = forwards.len() == MAX_FORWARDS;
             let before = ctx.ext.ids.observe_port_forwards(device.id, forwards);
             if at_limit && before.is_none_or(|b| b.len() < MAX_FORWARDS) {

@@ -86,8 +86,12 @@ test('prepare router helper builds the script', async ({ page }) => {
   const script = helper.getByLabel('RouterOS script');
   await expect(script).toContainText('/user group add name=mikronet-read policy=read,api,test');
   await expect(script).toContainText('subject-alt-name=IP:192.0.2.1');
+  // RouterOS refuses to sign it with less (backend-rs/tests/api/chr.rs)
+  await expect(script).toContainText('key-usage=digital-signature,key-encipherment,key-cert-sign,tls-server');
   await expect(script).toContainText('/ip service set api-ssl certificate=mikronet-api tls-version=only-1.2 disabled=no');
   await expect(script).not.toContainText('/ip service set api disabled=yes');
+  await expect(helper.getByText('/certificate remove mikronet-api')).toBeVisible();
+  await expect(helper.getByText('/user set mikronet password=')).toBeVisible();
   await helper.getByLabel('Turn off the unencrypted API (port 8728)').check();
   await expect(script).toContainText('/ip service set api disabled=yes');
   await helper.getByLabel('Only allow logins from (optional)').fill('10.0.0.5');
@@ -98,8 +102,10 @@ test('prepare router helper builds the script', async ({ page }) => {
   await expect(helper.getByLabel('Password')).not.toHaveValue(password);
   await helper.getByLabel('Create a read-only user for MikroNet').uncheck();
   await expect(script).not.toContainText('/user add');
+  await expect(helper.getByText('/user set')).toHaveCount(0);
   await helper.getByLabel('Create a certificate and turn on API-SSL').uncheck();
   await expect(helper.getByRole('button', { name: 'Copy script' })).toBeDisabled();
+  await expect(helper.getByText('/certificate remove')).toHaveCount(0);
   await helper.getByLabel('Create a read-only user for MikroNet').check();
   await helper.getByRole('button', { name: 'Use these credentials' }).click();
   const back = dialog(page, 'Add RouterOS Device');

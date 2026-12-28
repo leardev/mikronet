@@ -676,6 +676,25 @@ async fn port_forwards_are_matched_with_the_visitors_that_used_them() {
     refused.app.ctx.ext.ids.observe_port_forwards(id, known);
     refused.poll(vec![(NAT, trap("not enough permissions"))]).await;
     assert_eq!(services(&refused.app).await, (vec![("10.9.0.20".into(), Some(2222), 0, 1)], 0));
+    // Without lists set for the device, the router's own tell what the LAN is, if it says where the internet is
+    for (routes_refused, forwards) in [(false, 1), (true, 2)] {
+        let hosting = Hosting::new().await;
+        hosting.app.sql(r#"UPDATE "Devices" SET "LanInterfaceList" = NULL"#).await;
+        let re = |words: &[&str]| ["!re"].iter().chain(words).map(|w| w.to_string()).collect::<Vec<_>>();
+        let mut tables = vec![
+            (NAT, rule("10.9.0.20", &[])),
+            (NAT, rule("10.9.0.21", &["=in-interface-list=LAN"])),
+            ("/interface/list/print", re(&["=name=LAN", "=include=", "=exclude="])),
+            ("/interface/print", re(&["=name=servers", "=type=bridge"])),
+            ("/interface/print", re(&["=name=wan", "=type=ether"])),
+            ("/ip/route/print", re(&["=dst-address=0.0.0.0/0", "=gateway=198.51.100.2", "=immediate-gw=198.51.100.2%wan", "=active=true"])),
+        ];
+        if routes_refused {
+            tables.extend(vec![("/ip/route/print", trap("not enough permissions")); 20]);
+        }
+        hosting.poll(tables).await;
+        assert_eq!(services(&hosting.app).await.0.len(), forwards, "routes refused: {routes_refused}");
+    }
     // A removed router takes its forwards along
     let ids = &hosting.app.ctx.ext.ids;
     let router = ids.port_forwards()[0].0;

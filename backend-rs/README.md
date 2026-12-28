@@ -14,6 +14,7 @@ No local Rust toolchain is needed. Everything runs in the Rust image pinned in `
 ./build.sh test         # all tests (starts a throwaway TimescaleDB for tests/api)
 ./build.sh test --lib   # unit tests only; extra arguments go to cargo test
 ./build.sh test --test api api_traffic   # one area of the API tests
+./build.sh chr          # tests against a real RouterOS
 ./build.sh clippy
 ./build.sh bench        # criterion micro-benchmarks (classifier; the `bench` feature keeps criterion out of test builds)
 ./build.sh build        # release binary in the cached target volume
@@ -42,6 +43,12 @@ per-checkout names and no longer used: the volumes `mnrs-cargo-registry`, `mnrs-
   never see each other's rows. They need `TEST_DATABASE_URL` (a connection string without a database,
   e.g. `Host=localhost;Username=postgres;Password=postgres`); `./build.sh test` and the CI job start a
   throwaway server, but a long-running one works too and saves the start-up.
+- **Router tests** in `tests/api/chr.rs` poll a real RouterOS: MikroTik's Cloud Hosted Router (CHR) in a virtual
+  machine, set up with the commands from the docs, with a visitor on its internet side and a server on its LAN side
+  (`chr/`). The other tests simulate routers, so what RouterOS really answers belongs here. `./build.sh chr` starts all
+  of it on a network without a way out and removes it afterwards. It takes about a minute, also without KVM. The
+  first run downloads the router (45 MB) from MikroTik; its version is in `chr/Dockerfile`, and a newer one needs its
+  checksum there, too.
 - The classifier timing budgets are `#[ignore]`d because shared runners measure noise; run them on an
   idle machine with `./build.sh test --release --lib -- --ignored`.
 
