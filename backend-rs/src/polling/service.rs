@@ -70,6 +70,7 @@ const MAX_INBOUND_ROWS_PER_POLL: usize = 50;
 /// The same for clients' own connections to peers without a name. Those with a name are always stored.
 const MAX_UNNAMED_ROWS_PER_POLL: usize = 500;
 /// The application of the traffic beyond that, one row per client, protocol, country and direction.
+/// Also named in `VISITS` (ids/services.rs).
 const OTHER_CONNECTIONS: &str = "Other connections";
 /// The largest of those rows, for visitors and for own connections. The rest are added up without their
 /// country: spoofed senders can come from all of them at once.

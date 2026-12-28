@@ -4,6 +4,7 @@
 use std::collections::hash_map::Entry;
 
 use super::*;
+use crate::services::classifier::is_diagnostic;
 use crate::services::geoip::{GeoIpResult, UNKNOWN_COUNTRY};
 
 /// How long a service is remembered after it last answered a visitor.
@@ -28,6 +29,24 @@ impl TrafficKey {
         let unnamed_peer = domain.is_none().then(|| peer_ip.to_string());
         let service = inbound.then(|| (protocol.to_uppercase(), port));
         TrafficKey { app, client_ip, domain, unnamed_peer, inbound, service }
+    }
+}
+
+/// Connections with the same key are shown as one flow. Two servers that connect to each other on the same port have one
+/// for each direction.
+#[derive(PartialEq, Eq, Hash, Clone)]
+struct FlowKey {
+    client_ip: String,
+    peer_ip: String,
+    port: i32,
+    protocol: String,
+    inbound: bool,
+}
+
+impl FlowKey {
+    fn id(&self) -> String {
+        let FlowKey { client_ip, peer_ip, port, protocol, inbound } = self;
+        format!("{client_ip}|{peer_ip}|{port}|{protocol}{}", if *inbound { "|in" } else { "" })
     }
 }
 
@@ -276,12 +295,11 @@ impl PollingService {
                 src_port: Option<i32>,
                 has_new: bool,
                 timeout: Option<f64>,
-                inbound: bool,
             }
             let mut traffic: HashMap<TrafficKey, Agg> = HashMap::new();
             let mut geo_agg: Vec<(String, (Option<String>, i64, i64, i64))> = vec![];
-            let mut live: Vec<((String, String, i32, String), Live)> = vec![];
-            let mut live_idx: HashMap<(String, String, i32, String), usize> = HashMap::new();
+            let mut live: Vec<(FlowKey, Live)> = vec![];
+            let mut live_idx: HashMap<FlowKey, usize> = HashMap::new();
             let mut active_keys: HashSet<String> = HashSet::with_capacity(all.len());
             // Without a last read there is no telling how much of a connection's bytes are new
             let ipv4_baseline = self.prev_connection_bytes.contains_key(&device.id);
@@ -354,6 +372,8 @@ impl PollingService {
                 }
                 let (client_ip, peer_ip) = match answered_by {
                     Some(ip) => (ip, src_ip),
+                    // A service of our own, used by the public address (hairpin NAT)
+                    None if own.contains(&dst_ip) => (src_ip, answering_host(conn, &subnets, own).unwrap_or(dst_ip)),
                     None => (src_ip, dst_ip),
                 };
                 let is_router_own = own.contains(&client_ip);
@@ -367,7 +387,7 @@ impl PollingService {
                     dst_domain = dns.as_ref().map(|d| d.name.clone());
                     let cname_target = dns.as_ref().and_then(|d| d.cname_target.clone());
                     app = classify_flow(&proto, dst_port, src_port, inbound, geo.as_deref(), dns.as_ref());
-                    let lkey = (client_ip.clone(), peer_ip.clone(), dst_port.unwrap_or(0), proto.to_uppercase());
+                    let lkey = FlowKey { client_ip: client_ip.clone(), peer_ip: peer_ip.clone(), port: dst_port.unwrap_or(0), protocol: proto.to_uppercase(), inbound };
                     let client_mac = ip_to_mac.get(&client_ip).cloned();
                     let timeout = conn.get("timeout").and_then(|t| parse_routeros_duration(Some(t)));
                     match live_idx.get(&lkey) {
@@ -426,7 +446,6 @@ impl PollingService {
                                     src_port,
                                     has_new: is_new,
                                     timeout,
-                                    inbound,
                                 },
                             ));
                         }
@@ -437,9 +456,9 @@ impl PollingService {
                     continue;
                 }
                 // Nobody answered a visitor, or it never completed the handshake: a scan or a flood, not traffic of a
-                // client. One-way UDP to a known client (syslog, media) is.
+                // client. One-way UDP to a known client (syslog, media) is, but a ping always asks for an answer.
                 let half_open = conn.get("tcp-state").is_some_and(|s| s == "syn-received");
-                if inbound && (half_open || total_tx == 0 && (proto.eq_ignore_ascii_case("tcp") || !ip_to_mac.contains_key(&client_ip))) {
+                if inbound && (half_open || total_tx == 0 && (proto.eq_ignore_ascii_case("tcp") || is_diagnostic(&proto.to_uppercase()) || !ip_to_mac.contains_key(&client_ip))) {
                     continue;
                 }
                 if is_router_own {
@@ -485,14 +504,14 @@ impl PollingService {
             prev.by_key.retain(|k, _| active_keys.contains(k) || (!ipv6_read && k.starts_with('6')));
             drop(prev);
 
-            let unnamed = self.peers_to_look_up(live.iter().map(|((_, peer, _, _), l)| (peer.as_str(), l.inbound, l.tx + l.rx)));
+            let unnamed = self.peers_to_look_up(live.iter().map(|(k, l)| (k.peer_ip.as_str(), k.inbound, l.tx + l.rx)));
             if !unnamed.is_empty()
                 && let Some(batch) = self.start_ptr_lookups(ctx, unnamed)
             {
                 let _ = tokio::time::timeout(PTR_HEAD_START, batch).await;
             }
 
-            for ((_, peer, port, proto), lc) in live.iter_mut() {
+            for (FlowKey { peer_ip: peer, port, protocol: proto, inbound, .. }, lc) in live.iter_mut() {
                 let Some(dns) = self.dns_name(peer) else { continue };
                 if Some(&dns.name) == lc.domain.as_ref() && dns.cname_target == lc.cname_target {
                     continue;
@@ -500,7 +519,7 @@ impl PollingService {
                 let geo = ctx.geo.lookup(peer);
                 lc.domain = Some(dns.name.clone());
                 lc.cname_target = dns.cname_target.clone();
-                lc.app = classify_flow(proto, (*port != 0).then_some(*port), lc.src_port, lc.inbound, geo.as_deref(), Some(&dns));
+                lc.app = classify_flow(proto, (*port != 0).then_some(*port), lc.src_port, *inbound, geo.as_deref(), Some(&dns));
             }
 
             if modules.map() {
@@ -539,8 +558,9 @@ impl PollingService {
                 let mut last_active = self.conn_last_active.entry(device.id).or_default();
                 let mut open: Vec<ActiveConnectionDto> = live
                     .iter()
-                    .map(|((cip, pip, port, proto), l)| {
-                        let key = format!("{cip}|{pip}|{port}|{proto}");
+                    .map(|(flow, l)| {
+                        let FlowKey { client_ip: cip, peer_ip: pip, port, protocol: proto, inbound } = flow;
+                        let key = flow.id();
                         let active = l.dtx + l.drx > 0 || l.has_new;
                         if active || !last_active.contains_key(&key) {
                             last_active.insert(key.clone(), snap);
@@ -579,7 +599,7 @@ impl PollingService {
                             is_open: true,
                             closed_seconds: None,
                             timeout_seconds: l.timeout,
-                            is_inbound: l.inbound,
+                            is_inbound: *inbound,
                         }
                     })
                     .collect();
@@ -597,7 +617,7 @@ impl PollingService {
                     }
                     self.active_connections.insert(device.id, LiveConnections { at: snap, rows: Arc::new(rows), unlisted });
                 }
-                let live_keys: HashSet<String> = live.iter().map(|((a, b, c, d), _)| format!("{a}|{b}|{c}|{d}")).collect();
+                let live_keys: HashSet<String> = live.iter().map(|(flow, _)| flow.id()).collect();
                 last_active.retain(|k, _| live_keys.contains(k));
             }
 

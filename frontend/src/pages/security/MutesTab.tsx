@@ -355,7 +355,7 @@ function MuteEditor({ mute, rules, clients, onClose }: {
           </div>
         </Field>
 
-        <Field label="Client addresses" hint={addressError ? undefined : 'Single ones, networks and ranges like 10.0.0.50-10.0.0.69, for addresses that move between hosts, such as those of a load balancer. Combined with Clients, either may match.'} wide>
+        <Field label="Client addresses" hint={addressError ? undefined : "Addresses, networks or ranges (10.0.0.50-10.0.0.69), such as a load balancer's. Either these or Clients may match."} wide>
           <Input value={addresses} onChange={e => setAddresses(e.target.value)} placeholder="e.g. 10.0.0.5, 2001:db8::/64" aria-label="Client addresses" error={addressError} />
         </Field>
 

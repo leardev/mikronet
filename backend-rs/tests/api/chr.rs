@@ -72,7 +72,7 @@ const NETWORK: &str = r#"
 "#;
 
 /// The ports of the connections that have a test of their own.
-const ELSEWHERE: [Option<i32>; 2] = [Some(8444), Some(8445)];
+const ELSEWHERE: [Option<i32>; 3] = [Some(4001), Some(8444), Some(8445)];
 
 /// The router's host name, once it is set up.
 async fn router() -> &'static str {
@@ -286,7 +286,7 @@ async fn connections_are_told_apart_as_the_router_reports_them() {
     // other end has a random port
     poll(&app).await;
     let stored: Vec<(String, String, i32, bool)> = sqlx::query_as(
-        r#"SELECT DISTINCT "SourceIp","DestinationIp","Port","IsInbound" FROM "TrafficEntries" WHERE NOT "IsRouterOriginated" AND "Port" <= 9000 AND "Port" NOT IN (8444, 8445) ORDER BY 1,3"#,
+        r#"SELECT DISTINCT "SourceIp","DestinationIp","Port","IsInbound" FROM "TrafficEntries" WHERE NOT "IsRouterOriginated" AND "Port" <= 9000 AND "Port" NOT IN (4001, 8444, 8445) ORDER BY 1,3"#,
     )
     .fetch_all(&app.db)
     .await
@@ -340,4 +340,19 @@ async fn hosts_with_an_address_of_their_own_or_behind_another_router_are_clients
         (ips.len() == 3).then_some(ips)
     };
     assert_eq!(poll_until(&app, "/api/v1/ids/services", ready).await, ["10.9.70.5", "198.51.100.129", "2001:db8:70::5"]);
+}
+
+#[tokio::test]
+#[ignore = "needs a router: build.sh chr"]
+async fn a_host_that_uses_the_public_address_of_the_site_reaches_the_server_behind_it() {
+    let (app, _) = app().await;
+    let started = Instant::now();
+    let flow = loop {
+        poll(&app).await;
+        if let Some(flow) = app.ctx.ext.polling.active_connections().into_iter().find(|c| c.port == Some(4001)) {
+            break flow;
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "the connection never came");
+    };
+    assert_eq!((flow.client_ip.as_str(), flow.peer_ip.as_str(), flow.is_inbound), ("10.9.70.5", "10.9.0.20", false));
 }

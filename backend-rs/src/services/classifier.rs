@@ -807,7 +807,8 @@ impl Classifier {
     }
 }
 
-fn is_diagnostic(proto: &str) -> bool {
+/// Pings and the like, by the protocol's name in upper case.
+pub(crate) fn is_diagnostic(proto: &str) -> bool {
     matches!(proto, "ICMP" | "ICMPV6" | "IPV6-ICMP")
 }
 
