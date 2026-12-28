@@ -301,6 +301,10 @@ impl IdsService {
         self.port_forwards.lock().iter().map(|(d, f)| (*d, f.clone())).collect()
     }
 
+    pub fn public_services(&self) -> Arc<PublicServices> {
+        self.public_services.load_full()
+    }
+
     pub async fn reload_public_services(&self, db: &sqlx::PgPool) -> anyhow::Result<()> {
         self.public_services.store(Arc::new(services::load_public(db).await?));
         Ok(())

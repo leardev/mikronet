@@ -210,6 +210,39 @@ async fn services_marked_by_mac_keep_their_mark_and_their_incidents() {
 }
 
 #[tokio::test]
+async fn all_port_forward_incidents_get_their_protocol_in_the_key() {
+    const ID: &str = "20261228200000_ServiceIncidentProtocol";
+    let db = TestDb::new().await;
+    sqlx::raw_sql(
+        r#"INSERT INTO "IdsIncidents" ("Key", "RuleId", "Severity", "Title", "Detail", "Protocol", "EvidenceJson", "FirstSeenAt", "LastSeenAt", "ResolvedAt", "HitCount")
+           VALUES ('port-forward|10.0.0.7|443', 'port-forward', 1, 't', '', 'tcp', NULL, now(), now(), now(), 1),
+                  ('port-forward|2001:db8::7|443', 'port-forward', 1, 't', '', NULL, '[{"peerIp":"203.0.113.5","protocol":"UDP"},{"protocol":"TCP"}]', now(), now(), NULL, 1),
+                  ('port-forward|AA:BB:CC:00:00:07|80', 'port-forward', 1, 't', '', NULL, 'cut off "protocol":"TCP","por', now(), now(), now(), 1),
+                  ('port-forward|10.0.0.7|81', 'port-forward', 1, 't', '', NULL, NULL, now(), now(), now(), 1),
+                  ('port-forward|10.0.0.7|UDP|53', 'port-forward', 1, 't', '', 'UDP', NULL, now(), now(), NULL, 1),
+                  ('port-scan|10.0.0.7|203.0.113.5', 'port-scan', 1, 't', '', 'TCP', NULL, now(), now(), NULL, 1);"#,
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query(r#"DELETE FROM "SchemaMigrations" WHERE "Id" = $1"#).bind(ID).execute(db.pool()).await.unwrap();
+    migrate(&db.conn_str()).await.unwrap();
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(r#"SELECT "Key", "Protocol" FROM "IdsIncidents" ORDER BY "Id""#).fetch_all(db.pool()).await.unwrap();
+    let of = |key: &str, protocol: Option<&str>| (key.to_string(), protocol.map(str::to_string));
+    assert_eq!(
+        rows,
+        [
+            of("port-forward|10.0.0.7|TCP|443", Some("TCP")),
+            of("port-forward|2001:db8::7|UDP|443", Some("UDP")),
+            of("port-forward|AA:BB:CC:00:00:07|TCP|80", Some("TCP")),
+            of("port-forward|10.0.0.7|81", None),
+            of("port-forward|10.0.0.7|UDP|53", Some("UDP")),
+            of("port-scan|10.0.0.7|203.0.113.5", Some("TCP")),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn incidents_get_their_direction_in_the_key() {
     const ID: &str = "20261227200000_IncidentDirection";
     let db = TestDb::new().await;

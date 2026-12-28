@@ -26,5 +26,8 @@ syn() {
 again 1 syn
 # A port forward to a host that is gone
 again 1 socat -u /dev/null TCP4:198.51.100.1:2222,bind=203.0.113.5,connect-timeout=20
+# Ports the server refuses
+again 1 socat -u /dev/null TCP4:198.51.100.129:8446,bind=203.0.113.5
+again 1 socat -u /dev/null "TCP6:[2001:db8:9::20]:8446,bind=[2001:db8:5::7]"
 # Where the server connects to
 exec socat TCP4-LISTEN:9000,fork,reuseaddr PIPE

@@ -363,6 +363,11 @@ impl Hosting {
     /// Polls with these connection tables and returns the traffic this poll stored.
     async fn poll(&self, tables: Vec<(&'static str, Vec<String>)>) -> Vec<Traffic> {
         self.app.sql(r#"DELETE FROM "TrafficEntries""#).await;
+        self.poll_after(tables).await
+    }
+
+    /// The same with what is stored already, for the first poll after a start.
+    async fn poll_after(&self, tables: Vec<(&'static str, Vec<String>)>) -> Vec<Traffic> {
         let address = |c, address: &str, interface: &str| (c, vec!["!re".into(), format!("=address={address}"), format!("=interface={interface}")]);
         let mut rows = vec![
             ("/interface/list/member/print", vec!["!re".into(), "=list=LAN".into(), "=interface=servers".into()]),
@@ -841,6 +846,168 @@ async fn port_forwards_tell_late_answers_from_the_first_poll_on() {
     assert_eq!(flows(), [(Some(443), Some(22404), true)]);
 }
 
+/// Port, whether it is incoming, and peer of the open flows.
+fn open_flows(hosting: &Hosting) -> Vec<(i32, bool, String)> {
+    let live = hosting.app.ctx.ext.polling.active_connections();
+    let mut open: Vec<_> = live.into_iter().filter(|c| c.is_open).map(|c| (c.port.unwrap(), c.is_inbound, c.peer_ip)).collect();
+    open.sort();
+    open
+}
+
+/// The first packet the router sees is the server's.
+fn late(proto: &str, src: &str, dst: &str) -> (&'static str, Vec<String>) {
+    let row = (if src.starts_with('[') { V6 } else { V4 }, conn(proto, src, dst, dst, 900, 0));
+    if proto == "tcp" { with_state(row, "established") } else { row }
+}
+
+#[tokio::test]
+async fn services_on_high_ports_answer_late_as_well() {
+    const NAT: &str = "/ip/firewall/nat/print";
+    let hosting = Hosting::new().await;
+    let forward = || (NAT, ["!re", "=action=dst-nat", "=protocol=tcp", "=dst-port=40800", "=to-addresses=10.9.0.20"].map(String::from).to_vec());
+    let visit = |table, src: &str, dst: &str| with_state((table, conn("tcp", src, dst, dst, 300, 700)), "established");
+    let setup = || {
+        vec![
+            forward(),
+            visit(V6, "[2001:db8:5::7]:40001", "[2001:db8:9::20]:50000"),
+            // A server that answers the client late looks like a visitor of the port the client chose
+            visit(V6, "[2001:db8:5::8]:443", "[2001:db8:9::20]:50001"),
+        ]
+    };
+    hosting.poll(setup()).await;
+    let answers = (0..20).map(|i| late("tcp", "10.9.0.20:40800", &format!("203.0.113.5:{}", 51_000 + i)));
+    let others = [
+        late("tcp", "[2001:db8:9::20]:50000", "[2001:db8:5::9]:51000"),
+        late("tcp", "[2001:db8:9::20]:50001", "[2001:db8:5::10]:9001"),
+        late("tcp", "10.9.0.20:40801", "203.0.113.6:9001"),
+    ];
+    hosting.poll([forward()].into_iter().chain(answers).chain(others).collect()).await;
+    assert_eq!(
+        open_flows(&hosting),
+        [
+            (9001, false, "2001:db8:5::10".to_string()),
+            (9001, false, "203.0.113.6".into()),
+            (40800, true, "203.0.113.5".into()),
+            (50000, true, "2001:db8:5::9".into()),
+        ]
+    );
+    let found = incidents(&hosting.app).await;
+    assert!(found.iter().all(|i| i.0 == "port-forward"), "twenty answered visitors are no port scan: {found:?}");
+}
+
+#[tokio::test]
+async fn a_udp_service_answers_late_only_if_it_is_marked_as_public() {
+    let hosting = Hosting::new().await;
+    let forward = || ("/ip/firewall/nat/print", ["!re", "=action=dst-nat", "=protocol=udp", "=dst-port=3478", "=to-ports=13478", "=to-addresses=10.9.0.20"].map(String::from).to_vec());
+    let answers = || {
+        vec![
+            forward(),
+            late("udp", "10.9.0.20:13478", "203.0.113.5:51000"),
+            late("udp", "[2001:db8:9::20]:9987", "[2001:db8:5::7]:51001"),
+            // Not the port the client has
+            late("udp", "10.9.0.20:3478", "203.0.113.6:51002"),
+            // A time server asks others from its own port
+            late("udp", "[2001:db8:9::20]:9987", "[2001:db8:5::8]:123"),
+        ]
+    };
+    let peers = |flows: Vec<(i32, bool, String)>| flows.into_iter().filter(|f| f.1).map(|f| (f.0, f.2)).collect::<Vec<_>>();
+    hosting.poll(vec![forward()]).await;
+    hosting.poll(answers()).await;
+    assert_eq!(peers(open_flows(&hosting)), [], "a peer-to-peer client would do the same");
+    let mark = async |client: &str, port: i32, public: bool| {
+        hosting.app.put("/api/v1/ids/services/public", json!({ "client": client, "protocol": "UDP", "port": port, "public": public })).await.ok();
+    };
+    mark("10.9.0.20", 3478, true).await;
+    mark("2001:db8:9::20", 9987, true).await;
+    hosting.poll(answers()).await;
+    assert_eq!(peers(open_flows(&hosting)), [(3478, "203.0.113.5".to_string()), (9987, "2001:db8:5::7".into())]);
+    mark("2001:db8:9::20", 9987, false).await;
+    hosting.poll(answers()).await;
+    assert_eq!(peers(open_flows(&hosting)), [(3478, "203.0.113.5".to_string())]);
+}
+
+#[tokio::test]
+async fn a_service_marked_as_public_answers_late_before_its_first_visitor() {
+    let hosting = Hosting::new().await;
+    let answers = || vec![late("tcp", "10.9.0.20:8443", "203.0.113.5:51000"), late("tcp", "[2001:db8:9::20]:50000", "[2001:db8:5::7]:51000")];
+    hosting.poll(answers()).await;
+    assert!(open_flows(&hosting).iter().all(|f| !f.1));
+    for (client, port) in [("10.9.0.20", 8443), ("2001:db8:9::20", 50_000)] {
+        hosting.app.put("/api/v1/ids/services/public", json!({ "client": client, "protocol": "TCP", "port": port, "public": true })).await.ok();
+    }
+    hosting.poll(answers()).await;
+    assert_eq!(open_flows(&hosting), [(8443, true, "203.0.113.5".to_string()), (50_000, true, "2001:db8:5::7".into())]);
+}
+
+#[tokio::test]
+async fn services_are_known_from_the_stored_traffic_after_a_start() {
+    let hosting = Hosting::new().await;
+    let app = &hosting.app;
+    let stored_from = async |peer: &str, client: &str, port: i32, sent: i32, inbound: bool, hours: i32| {
+        app.sql(&format!(
+            r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","SourceIp","DestinationIp","IsRouterOriginated","IsInbound")
+               SELECT "Id", now() - interval '{hours} hours', 'x', 'TCP', {port}, {sent}, 50, '{client}', '{peer}', false, {inbound} FROM "Devices""#
+        ))
+        .await;
+    };
+    let stored = async |client: &str, port, sent, inbound, hours| stored_from("203.0.113.99", client, port, sent, inbound, hours).await;
+    stored("2001:db8:9::20", 443, 100, true, 23).await;
+    // Two visitors of a high port. A single one may be a server that answered the client late
+    for peer in ["2001:db8:5::98", "2001:db8:5::99"] {
+        stored_from(peer, "2001:db8:9::20", 50_000, 100, true, 1).await;
+    }
+    stored_from("2001:db8:5::99", "2001:db8:9::20", 50_001, 100, true, 1).await;
+    stored("10.9.0.20", 8080, 100, true, 1).await;
+    // Forwarded to another port of the client
+    stored("10.9.0.20", 2222, 100, true, 1).await;
+    // Too long ago, never answered, and a connection of its own
+    stored("10.9.0.21", 443, 100, true, 25).await;
+    stored("10.9.0.22", 443, 0, true, 1).await;
+    stored("10.9.0.23", 443, 100, false, 1).await;
+    let forward = ("/ip/firewall/nat/print", ["!re", "=action=dst-nat", "=protocol=tcp", "=dst-port=2222", "=to-ports=22", "=to-addresses=10.9.0.20"].map(String::from).to_vec());
+    let v4 = ["10.9.0.20:8080", "10.9.0.20:22", "10.9.0.20:2222", "10.9.0.21:443", "10.9.0.22:443", "10.9.0.23:443"];
+    let answers = v4.iter().enumerate().map(|(i, src)| late("tcp", src, &format!("203.0.113.{i}:51000")));
+    let v6 = [(443, 7), (50_000, 8), (50_001, 9)].map(|(port, peer)| late("tcp", &format!("[2001:db8:9::20]:{port}"), &format!("[2001:db8:5::{peer}]:51000")));
+    hosting.poll_after([forward].into_iter().chain(v6).chain(answers).collect()).await;
+    let of = |port, inbound, peer: &str| (port, inbound, peer.to_string());
+    assert_eq!(
+        open_flows(&hosting),
+        [
+            of(443, true, "2001:db8:5::7"),
+            of(2222, true, "203.0.113.1"),
+            of(8080, true, "203.0.113.0"),
+            of(50000, true, "2001:db8:5::8"),
+            of(51000, false, "2001:db8:5::9"),
+            of(51000, false, "203.0.113.2"),
+            of(51000, false, "203.0.113.3"),
+            of(51000, false, "203.0.113.4"),
+            of(51000, false, "203.0.113.5"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_client_that_opens_connections_from_the_port_it_is_reached_at_has_no_late_answers() {
+    let hosting = Hosting::new().await;
+    // A peer-to-peer client: others reach it on 6881, and it connects to them from there
+    let visit = || {
+        [
+            with_state((V4, conn("tcp", "203.0.113.5:40001", "198.51.100.1:6881", "10.9.0.20:6881", 300, 700)), "established"),
+            with_state((V6, conn("tcp", "[2001:db8:5::5]:40001", "[2001:db8:9::20]:6881", "[2001:db8:9::20]:6881", 300, 700)), "established"),
+        ]
+    };
+    hosting.poll(visit().to_vec()).await;
+    let to = |last: i32, state: &str| {
+        let own = |table, src: &str, dst: String| with_state((table, conn("tcp", src, &dst, &dst, 500, 500)), state);
+        [own(V4, "10.9.0.20:6881", format!("203.0.113.{last}:6882")), own(V6, "[2001:db8:9::20]:6881", format!("[2001:db8:5::{last}]:6882"))]
+    };
+    hosting.poll(visit().into_iter().chain(to(6, "syn-sent")).chain(to(7, "established")).collect()).await;
+    // The first one gets further
+    hosting.poll(visit().into_iter().chain(to(6, "established")).chain(to(8, "established")).collect()).await;
+    let outgoing: Vec<_> = open_flows(&hosting).into_iter().filter(|f| f.0 == 6882).map(|f| (f.1, f.2)).collect();
+    assert_eq!(outgoing, ["2001:db8:5::6", "2001:db8:5::8", "203.0.113.6", "203.0.113.8"].map(|p| (false, p.to_string())));
+}
+
 #[tokio::test]
 async fn a_client_that_scans_from_an_unknown_port_is_still_reported() {
     let hosting = Hosting::new().await;
@@ -982,6 +1149,46 @@ async fn ports_that_were_only_probed_are_no_exposed_services() {
     // Marked as public, one is listed whatever it sent
     hosting.app.put("/api/v1/ids/services/public", json!({ "client": "10.9.0.20", "protocol": "UDP", "port": 50_007, "public": true })).await.ok();
     assert!(services(&hosting.app).await.0.contains(&row(50_007, 1)));
+}
+
+#[tokio::test]
+async fn risky_ports_and_vpns_that_never_answered_are_not_exposed() {
+    let hosting = Hosting::new().await;
+    hosting.poll(vec![]).await;
+    let v4 = |proto: &str, port: i32, sent| (V4, conn(proto, "203.0.113.5:4000", &format!("198.51.100.1:{port}"), &format!("10.9.0.20:{port}"), 44, sent));
+    let v6 = |proto: &str, port: i32, sent| {
+        let service = format!("[2001:db8:9::20]:{port}");
+        (V6, conn(proto, "[2001:db8:5::7]:4000", &service, &service, 64, sent))
+    };
+    let attempts = |sent, state: &str| {
+        let tcp = [v4("tcp", 3389, sent), v6("tcp", 445, sent)].map(|row| with_state(row, state));
+        tcp.into_iter().chain([v4("udp", 1194, sent), v6("udp", 1194, sent)]).collect::<Vec<_>>()
+    };
+    hosting.poll(attempts(0, "syn-sent")).await;
+    assert_eq!(incidents(&hosting.app).await, []);
+    hosting.poll(attempts(700, "established")).await;
+    let exposed: Vec<_> = incidents(&hosting.app).await.into_iter().map(|i| (i.0, i.1.unwrap(), i.3)).collect();
+    let of = |rule: &str, ip: &str, port| (rule.to_string(), ip.to_string(), Some(port));
+    assert_eq!(exposed, [of("risky-port", "10.9.0.20", 3389), of("risky-port", "2001:db8:9::20", 445), of("vpn-tunnel", "10.9.0.20", 1194), of("vpn-tunnel", "2001:db8:9::20", 1194)]);
+}
+
+#[tokio::test]
+async fn an_incident_from_before_the_upgrade_goes_on_with_the_next_visitor() {
+    let hosting = Hosting::new().await;
+    let app = &hosting.app;
+    // As the ServicesByAddress migration leaves an incident of 1.1.4
+    app.sql(
+        r#"INSERT INTO "IdsIncidents" ("Key","RuleId","Severity","Title","Detail","ClientIp","Protocol","Port","Inbound","FirstSeenAt","LastSeenAt","ResolvedAt","HitCount","AcknowledgedAt","AcknowledgedBy")
+           VALUES ('port-forward|10.9.0.20|443', 'port-forward', 1, 't', '', '10.9.0.20', 'TCP', 443, true, now() - interval '3 hours', now() - interval '2 hours', now() - interval '2 hours', 5, now(), 'me')"#,
+    )
+    .await;
+    sqlx::raw_sql(include_str!("../../migrations/20261228200000_ServiceIncidentProtocol.sql")).execute(&app.db).await.unwrap();
+    hosting.poll(vec![]).await;
+    hosting.poll(vec![(V4, conn("tcp", "203.0.113.5:4000", "198.51.100.1:443", "10.9.0.20:443", 300, 700))]).await;
+    assert_eq!(incidents(app).await.len(), 1);
+    let of: (String, bool, Option<String>) =
+        sqlx::query_as(r#"SELECT "Key", "ResolvedAt" IS NULL, "AcknowledgedBy" FROM "IdsIncidents""#).fetch_one(&app.db).await.unwrap();
+    assert_eq!(of, ("port-forward|10.9.0.20|TCP|443".into(), true, Some("me".into())));
 }
 
 #[tokio::test]

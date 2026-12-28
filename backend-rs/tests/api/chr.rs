@@ -72,7 +72,7 @@ const NETWORK: &str = r#"
 "#;
 
 /// The ports of the connections that have a test of their own.
-const ELSEWHERE: [Option<i32>; 3] = [Some(4001), Some(8444), Some(8445)];
+const ELSEWHERE: [Option<i32>; 4] = [Some(4001), Some(8444), Some(8445), Some(8446)];
 
 /// The router's host name, once it is set up.
 async fn router() -> &'static str {
@@ -286,7 +286,7 @@ async fn connections_are_told_apart_as_the_router_reports_them() {
     // other end has a random port
     poll(&app).await;
     let stored: Vec<(String, String, i32, bool)> = sqlx::query_as(
-        r#"SELECT DISTINCT "SourceIp","DestinationIp","Port","IsInbound" FROM "TrafficEntries" WHERE NOT "IsRouterOriginated" AND "Port" <= 9000 AND "Port" NOT IN (4001, 8444, 8445) ORDER BY 1,3"#,
+        r#"SELECT DISTINCT "SourceIp","DestinationIp","Port","IsInbound" FROM "TrafficEntries" WHERE NOT "IsRouterOriginated" AND "Port" <= 9000 AND "Port" NOT IN (4001, 8444, 8445, 8446) ORDER BY 1,3"#,
     )
     .fetch_all(&app.db)
     .await
@@ -328,6 +328,33 @@ async fn a_server_that_goes_on_talking_after_the_router_forgot_its_visitor_did_n
     poll(&app).await;
     let flow = flow().expect("listed under the port the visitor used");
     assert_eq!((flow.client_ip.as_str(), flow.peer_ip.as_str(), flow.is_inbound), ("2001:db8:9::20", "2001:db8:5::7", true));
+}
+
+/// Why nothing looks for connections that a closed port refused: with bytes sent back, they would pass for visits.
+#[tokio::test]
+#[ignore = "needs a router: build.sh chr"]
+async fn the_router_forgets_a_connection_that_is_refused() {
+    let mut admin = admin(router().await).await;
+    for family in ["ip", "ipv6"] {
+        let count = format!("/{family} firewall mangle add chain=forward action=passthrough protocol=tcp src-port=8446 tcp-flags=rst");
+        assert_eq!(run(&mut admin, &count).await, "");
+    }
+    for family in ["ip", "ipv6"] {
+        let started = Instant::now();
+        loop {
+            // The table first: what is refused in between is counted, too
+            let table = admin.execute(&format!("/{family}/firewall/connection/print"), &[]).await.unwrap();
+            let answered: Vec<_> = table.iter().filter(|r| r.get("dst-port").is_some_and(|p| p == "8446") && r.get("repl-bytes").is_some_and(|b| b != "0")).collect();
+            assert!(answered.is_empty(), "{answered:?}");
+            let counters = admin.execute(&format!("/{family}/firewall/mangle/print"), &[("stats", "")]).await.unwrap();
+            let refused = counters.iter().filter_map(|r| r.get("packets")?.parse::<i64>().ok()).max().unwrap_or(0);
+            if refused >= 10 {
+                break;
+            }
+            assert!(started.elapsed() < Duration::from_secs(90), "only {refused} visitors were refused: {counters:?}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
 }
 
 #[tokio::test]
