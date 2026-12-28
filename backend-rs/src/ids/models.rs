@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::models::{IdsIncident, IdsSuppression, Ts};
-use crate::services::net::is_public_ip;
+use crate::services::net::{address_range, is_in_range, is_public_ip};
 
 pub const INFO: i32 = 1;
 pub const WARNING: i32 = 2;
@@ -333,6 +333,13 @@ pub struct IdsMute {
     pub row: IdsSuppression,
     ports: Vec<(i32, i32)>,
     source_ports: Vec<(i32, i32)>,
+    /// The networks and address ranges among the clients
+    client_ranges: Vec<(IpAddr, IpAddr)>,
+}
+
+/// A mute's client that stands for several addresses, unlike a MAC or a single one.
+pub fn is_address_range(client: &str) -> bool {
+    client.contains(['/', '-'])
 }
 
 pub fn has_criteria(s: &IdsSuppression) -> bool {
@@ -397,7 +404,13 @@ impl IdsMute {
     pub fn compile(row: IdsSuppression) -> Self {
         let ports = parse_ports(row.ports.as_deref()).ok().flatten().unwrap_or_default();
         let source_ports = parse_ports(row.source_ports.as_deref()).ok().flatten().unwrap_or_default();
-        IdsMute { row, ports, source_ports }
+        let client_ranges = row.clients.iter().filter(|c| is_address_range(c)).filter_map(|c| address_range(c)).collect();
+        IdsMute { row, ports, source_ports, client_ranges }
+    }
+
+    fn covers_address(&self, t: &MuteTarget) -> bool {
+        let ip = t.client_ip.as_ref().or(t.client_key.as_ref()).and_then(|ip| ip.parse().ok());
+        ip.is_some_and(|ip| self.client_ranges.iter().any(|range| is_in_range(&ip, range)))
     }
 
     pub fn matches(&self, t: &MuteTarget, now: Ts) -> bool {
@@ -416,6 +429,7 @@ impl IdsMute {
         }
         if !s.clients.is_empty()
             && !s.clients.iter().any(|c| same(c, t.client_key.as_ref()) || same(c, t.client_ip.as_ref()) || same(c, t.client_mac.as_ref()))
+            && !self.covers_address(t)
         {
             return false;
         }

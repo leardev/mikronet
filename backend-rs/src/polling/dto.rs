@@ -13,7 +13,7 @@ pub struct ActiveGeoCountryDto {
     pub rx_bytes: i64,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ActiveConnectionDto {
     pub id: String,

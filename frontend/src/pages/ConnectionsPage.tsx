@@ -207,13 +207,14 @@ export function ConnectionsPage() {
   // Only included clients narrow the server's query; excluded ones are dropped from what it returns
   const clientFilterParam = useMemo(() => includedValues(clientFilter).sort(), [clientFilter]);
 
-  const { data, isLoading, isFetching, isPlaceholderData, dataUpdatedAt, error, refetch } = useQuery({
+  const { data: list, isLoading, isFetching, isPlaceholderData, dataUpdatedAt, error, refetch } = useQuery({
     queryKey: ['connections-active', closedLimit, clientFilterParam],
     queryFn: () => api.getActiveConnections(2000, Number(closedLimit ?? DEFAULT_CLOSED_LIMIT), false, clientFilterParam),
     refetchInterval: paused ? false : REFRESH_SECONDS * 1000,
     refetchOnWindowFocus: !paused,
     placeholderData: keepPreviousData,
   });
+  const data = list?.connections;
 
   // Real client roster (same source the Clients page uses) so filter/row icons match exactly.
   const clientLookup = useClientDirectory();
@@ -622,6 +623,12 @@ export function ConnectionsPage() {
             </button>
           ))}
         </div>
+      )}
+
+      {!!list?.unlisted && (
+        <p className={styles.limitNote}>
+          {list.unlisted === 1 ? "1 more open flow isn't listed" : `${list.unlisted.toLocaleString()} more open flows aren't listed`} because the list holds up to 2,000. Idle flows are left out first, and the totals don't include them.
+        </p>
       )}
 
       {!focused && isLoading && <SkeletonStatRow count={5} className={`${styles.stats} stat-strip`} />}

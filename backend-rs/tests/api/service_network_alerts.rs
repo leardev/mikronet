@@ -277,6 +277,48 @@ async fn a_client_uploading_far_more_than_usual_raises_upload_anomaly() {
 }
 
 #[tokio::test]
+async fn what_visitors_of_a_public_service_download_is_no_unusual_upload() {
+    let app = TestApp::new().await;
+    rule(&app, "UploadAnomaly").await;
+    let d = device(&app, "gw").await;
+    let mac = |i: usize| format!("AA:AA:AA:AA:AA:0{i}");
+    // Two gigabytes in the last hour: address, port, application and whether a visitor opened the connection
+    let spikes = [
+        ("10.9.0.1", 443, "HTTPS", true),
+        ("2001:db8:9::1", 443, "HTTPS", true),
+        // The small visitors of the marked service, added up
+        ("10.9.0.1", 443, "Other connections", true),
+        // Taken out through a forward nobody marked, from the marked server's other port, and sent by the server itself
+        ("10.9.0.3", 443, "HTTPS", true),
+        ("10.9.0.1", 8443, "HTTPS", true),
+        ("10.9.0.1", 443, "HTTPS", false),
+        // Added up, so nobody knows which service that isn't marked
+        ("10.9.0.1", 0, "Other connections", true),
+    ];
+    for (i, (ip, port, application, inbound)) in spikes.into_iter().enumerate() {
+        app.sql(&format!(
+            r#"INSERT INTO "ClientUploadHours" ("MacAddress","Hour","TxBytes")
+               SELECT '{}', date_trunc('hour', now()) - make_interval(hours => h), 10485760 FROM generate_series(3, 50) h"#,
+            mac(i)
+        ))
+        .await;
+        let of = Traffic { source_mac: Some(&mac(i)), source_ip: Some(ip), port: Some(port), minutes_ago: 20, ..Traffic::new(d, application, 2048 * upload::MB, 1000) };
+        traffic(&app, of).await;
+        app.sql(&format!(r#"UPDATE "TrafficEntries" SET "IsInbound" = {inbound} WHERE "SourceMac" = '{}'"#, mac(i))).await;
+    }
+    for ip in ["10.9.0.1", "2001:db8:9::1"] {
+        app.put("/api/v1/ids/services/public", json!({ "client": ip, "protocol": "TCP", "port": 443, "public": true })).await.ok();
+    }
+    assert_eq!(upload::check(&app.ctx, Utc::now(), &mut HashMap::new()).await.unwrap(), 4);
+    let mut sent: Vec<String> = alerts(&app, "UploadAnomaly").await.iter().map(|m| m[..17].to_string()).collect();
+    sent.sort();
+    assert_eq!(sent, [mac(3), mac(4), mac(5), mac(6)]);
+    let hours: Vec<String> =
+        sqlx::query_scalar(r#"SELECT DISTINCT "MacAddress" FROM "ClientUploadHours" WHERE "TxBytes" > 1e9 ORDER BY 1"#).fetch_all(&app.db).await.unwrap();
+    assert_eq!(hours, [mac(3), mac(4), mac(5), mac(6)], "nor does it count as usual");
+}
+
+#[tokio::test]
 async fn upload_rules_without_a_threshold_start_at_1000_mb() {
     let app = TestApp::new().await;
     rule(&app, "UploadAnomaly").await;

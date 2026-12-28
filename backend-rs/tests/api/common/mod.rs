@@ -309,7 +309,7 @@ pub struct TestApp {
     pub ctx: AppCtx,
     pub db: PgPool,
     router: Router,
-    admin_token: String,
+    pub admin_token: String,
     viewer_token: String,
     // Last, so the database outlives the pools above when dropped
     _test_db: TestDb,

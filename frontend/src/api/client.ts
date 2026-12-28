@@ -265,8 +265,11 @@ export const api = {
     asDomain?: string | null;
   }) => fetchJson<ClassificationExplainDto>(`/traffic/classify${qs(params)}`),
 
-  getActiveConnections: (limit?: number, maxClosedSeconds?: number, activeOnly?: boolean, clients?: string[]) =>
-    fetchJson<ActiveConnectionDto[]>(`/connections/active${qs({ limit, maxClosedSeconds, activeOnly, client: clients })}`),
+  /** `unlisted` is how many open flows of these clients are left out, because there are too many. */
+  getActiveConnections: async (limit?: number, maxClosedSeconds?: number, activeOnly?: boolean, clients?: string[]) => {
+    const res = await request('GET', `/connections/active${qs({ limit, maxClosedSeconds, activeOnly, client: clients })}`);
+    return { connections: await parseJsonBody<ActiveConnectionDto[]>(res), unlisted: Number(res.headers.get('X-Unlisted-Connections') ?? 0) };
+  },
 
   getTrafficTimeline: (hours?: number, topN?: number, deviceId?: string, externalOnly?: boolean) =>
     fetchJson<TrafficTimelineDto>(`/traffic/timeseries${qs({ hours, topN, deviceId, externalOnly })}`),

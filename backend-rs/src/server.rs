@@ -175,6 +175,7 @@ pub fn build_router(state: AppCtx) -> Router {
         .allow_origin(AllowOrigin::list(origins))
         .allow_headers(AllowHeaders::mirror_request())
         .allow_methods(AllowMethods::mirror_request())
+        .expose_headers([crate::api::misc::UNLISTED_HEADER])
         .allow_credentials(true);
     let _ = Method::GET;
 

@@ -361,7 +361,7 @@
       "description": "A LAN host answers TCP/UDP connections from the internet through a port forward (including ones UPnP opened without asking) or an IPv6 firewall rule. Risky ports and VPN servers have their own rules.",
       "severity": "info",
       "_note": "TCP/UDP only: ICMP has no port, and inbound ICMPv6 (Packet Too Big, unreachable, echo) must be allowed for IPv6 to work (RFC 4890).",
-      "match": { "direction": "inbound", "peer": "public", "protocol": ["tcp", "udp"] },
+      "match": { "direction": "inbound", "peer": "public", "protocol": ["tcp", "udp"], "txBytes": { "gt": 0 } },
       "exclude": [{ "protocol": "tcp", "port": "@riskyPorts" }, { "application": "@vpnApplications" }, { "publicService": true }],
       "groupBy": ["clientIp", "protocol", "port"],
       "aggregate": { "peerCount": { "countDistinct": "peer" } },
@@ -503,7 +503,7 @@
       "id": "arp-conflict",
       "title": "ARP conflict",
       "source": "ARP",
-      "description": "An IP moved to another MAC while the old one is still present (spoofing or conflict).",
+      "description": "An IP moved to another MAC while the old one is still present (spoofing or conflict). Load balancer and failover addresses (Kubernetes, VRRP) move like this in normal operation: mute their addresses under Mutes.",
       "severity": "warning",
       "detector": true,
       "params": { "memoryMinutes": 30 }
@@ -512,7 +512,7 @@
       "id": "arp-multi-ip",
       "title": "One MAC, many IPs",
       "source": "ARP",
-      "description": "One MAC answers for many IPv4 addresses (ARP spoofing or a repeater in MAC-NAT mode).",
+      "description": "One MAC answers for many IPv4 addresses (ARP spoofing, a repeater in MAC-NAT mode, or a host with many addresses such as a Kubernetes node). Muted client addresses don't count.",
       "severity": "warning",
       "detector": true,
       "params": { "threshold": 5 }

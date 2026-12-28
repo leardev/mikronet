@@ -531,7 +531,7 @@ function EvidenceTable({ rows, lastSeenAt }: { rows: IdsEvidenceDto[]; lastSeenA
   );
 }
 
-type MuteScope = 'rule-client' | 'rule-peer' | 'client' | 'peer' | 'rule';
+type MuteScope = 'rule-address' | 'rule-client' | 'rule-peer' | 'client' | 'peer' | 'rule';
 
 function MuteDialog({ incident, onClose }: { incident: IdsIncidentDto; onClose: () => void }) {
   const queryClient = useQueryClient();
@@ -539,6 +539,8 @@ function MuteDialog({ incident, onClose }: { incident: IdsIncidentDto; onClose: 
   const client = incident.clientKey ?? incident.clientIp;
   const peer = incident.peerDomain ?? incident.peerIp;
   const scopes = ([
+    // Its hosts change, and it may be a load balancer's
+    incident.ruleId === 'arp-conflict' && incident.clientIp && { id: 'rule-address', label: `"${incident.ruleTitle}" for the address ${incident.clientIp}` },
     client && { id: 'rule-client', label: `"${incident.ruleTitle}" for ${clientText(incident)}` },
     peer && { id: 'rule-peer', label: `"${incident.ruleTitle}" for ${peer}` },
     client && { id: 'client', label: `Every rule for ${clientText(incident)}` },
@@ -553,7 +555,7 @@ function MuteDialog({ incident, onClose }: { incident: IdsIncidentDto; onClose: 
     mutationFn: () => {
       const dto: IdsSuppressionSaveDto = {
         ruleIds: scope.startsWith('rule') ? [incident.ruleId] : [],
-        clients: (scope === 'rule-client' || scope === 'client') && client ? [client] : [],
+        clients: scope === 'rule-address' && incident.clientIp ? [incident.clientIp] : (scope === 'rule-client' || scope === 'client') && client ? [client] : [],
         peer: scope === 'rule-peer' || scope === 'peer' ? peer : null,
         reason: reason.trim() || null,
         durationHours: duration,

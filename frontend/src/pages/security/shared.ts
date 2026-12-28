@@ -51,7 +51,7 @@ export function useUndo(): (reverse: () => Promise<unknown>) => void {
 }
 
 /** What marking a service as public does, shown wherever it can be marked. */
-export const PUBLIC_MARK_HINT = 'A public service no longer raises incidents for being reachable, for large transfers to visitors, or for blocklisted hosts and Tor exits that connect to it. On the standard ports of remote desktop, databases and file sharing, blocklisted hosts are still reported.';
+export const PUBLIC_MARK_HINT = "A public service no longer raises incidents for being reachable, for large transfers to visitors, or for blocklisted hosts and Tor exits that connect to it, and what its visitors download doesn't count as unusual upload. On the standard ports of remote desktop, databases and file sharing, blocklisted hosts are still reported.";
 
 /** Marks a service as public on purpose, or takes the mark back. `host` names the client in the messages. */
 export function usePublicService() {

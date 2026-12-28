@@ -73,6 +73,22 @@ pub fn normalize_ip(raw: &str) -> Option<String> {
     })
 }
 
+/// The first and last address of a network (`10.0.0.0/24`), a range (`10.0.0.5-10.0.0.9`) or a single address.
+pub fn address_range(spec: &str) -> Option<(IpAddr, IpAddr)> {
+    let (first, last) = match spec.split_once('-') {
+        Some((a, b)) => (a.trim().parse().ok()?, b.trim().parse().ok()?),
+        None => match spec.trim().parse::<ipnet::IpNet>() {
+            Ok(net) => (net.network(), net.broadcast()),
+            Err(_) => spec.trim().parse().map(|ip| (ip, ip)).ok()?,
+        },
+    };
+    (first.is_ipv4() == last.is_ipv4() && first <= last).then_some((first, last))
+}
+
+pub fn is_in_range(ip: &IpAddr, (first, last): &(IpAddr, IpAddr)) -> bool {
+    ip.is_ipv4() == first.is_ipv4() && first <= ip && ip <= last
+}
+
 /// LAN-side address: loopback, RFC 1918, CGNAT (100.64/10), link-local, IPv6 ULA (fc00::/7) or site-local.
 pub fn is_private_ip(ip: &IpAddr) -> bool {
     let ip = match ip {
@@ -180,6 +196,19 @@ pub fn first_ptr(lookup: &hickory_resolver::lookup::Lookup) -> Option<&hickory_p
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn address_ranges() {
+        let ends = |spec: &str| address_range(spec).map(|(a, b)| (a.to_string(), b.to_string()));
+        let of = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+        assert_eq!(ends("10.0.0.5/24"), of("10.0.0.0", "10.0.0.255"));
+        assert_eq!(ends("10.0.0.5 - 10.0.0.9"), of("10.0.0.5", "10.0.0.9"));
+        assert_eq!(ends("2001:db8::7"), of("2001:db8::7", "2001:db8::7"));
+        assert_eq!(ends("2001:db8::/126"), of("2001:db8::", "2001:db8::3"));
+        for wrong in ["10.0.0.0/33", "10.0.0.9-10.0.0.5", "10.0.0.5-2001:db8::7", "nas", "AA-BB-CC-00-00-01", ""] {
+            assert_eq!(ends(wrong), None, "{wrong}");
+        }
+    }
+
     #[test]
     fn public() {
         assert!(is_public_ip_str("8.8.8.8"));

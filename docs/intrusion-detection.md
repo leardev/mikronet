@@ -21,7 +21,11 @@ one on the client. So a Kubernetes load balancer address or a VRRP address stays
 host takes it over, and the IPv4 and the IPv6 address of a server are listed as two.
 
 Only visitors with a public address count. Hosts of your other sites and VPN clients reach your clients
-without being on the internet.
+without being on the internet. A port that never sent anything was only probed: it is listed only if it has
+a port forward of its own or a mark, not as part of a forwarded range, and it raises no incident either.
+
+Without NAT, as usual for IPv6, a service is opened by a filter rule, which MikroNet doesn't read. It is listed
+after its first visitor.
 
 Port forwards are read from the router's destination NAT rules (chain `dstnat`) once a minute. Rules that
 only apply to traffic from the LAN are left out, and rules in chains of your own aren't followed: what they
@@ -41,6 +45,8 @@ them, because all they would report is that the service is reachable and used:
 - blocklisted hosts and Tor exit nodes that connect to it: every public server gets these all day.
   They are still reported on the ports of the `@riskyPorts` list: the standard ports of remote desktop,
   VNC, Telnet, databases and file sharing. SSH isn't on it, and neither is remote desktop on another port.
+
+The [unusual upload alert](alerts.md) doesn't count what their visitors download, either.
 
 Everything else still applies, and so do all rules for the connections the client opens itself. A mark
 covers one address, protocol and port; when a server gets a new address, for example because the provider
@@ -70,6 +76,15 @@ that open and close between two polls. A scan is only noticed when 15 or more se
 internet.
 
 If your own monitoring, reverse proxy or CDN triggers one of these rules, exclude its address as shown below.
+
+## Load balancers and failover addresses
+
+Two rules watch the ARP table for spoofing: an address that moves to another MAC while the old one is still there
+(`arp-conflict`), and one MAC that answers for five or more addresses (`arp-multi-ip`). Hosts that share addresses look
+the same in normal operation: Kubernetes load balancers, VRRP and other failover setups. Add a mute under
+**Security → Mutes** with both rules, and enter the addresses under **Client addresses**: single ones, networks
+(`10.0.0.192/27`) or ranges (`10.0.0.50-10.0.0.69`). Both rules then ignore these addresses, whichever host has them,
+and go on watching all others.
 
 ## Incidents that come back
 

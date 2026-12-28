@@ -287,6 +287,38 @@ async fn services_go_by_their_address_whatever_host_has_it() {
 }
 
 #[tokio::test]
+async fn a_forward_is_matched_with_whichever_address_it_leads_to() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Edge").await;
+    let node = "AA:BB:CC:00:00:0A";
+    client(&app, NewClient { ip: Some("10.5.0.20"), display_name: Some("Node"), ..NewClient::new(node) }).await;
+    // The node serves on its own address, and on another one over both families
+    for ip in ["10.5.0.20", "10.5.0.202", "2001:db8:9::202", "10.5.0.60"] {
+        visit(&app, router, (Some(node), ip), "TCP", 443, ("203.0.113.5", "DE"), 100).await;
+    }
+    let forward = |to: &str, ports: Option<&str>| PortForward {
+        protocol: None, external_address: None, external_ports: ports.map(str::to_string), client_ip: to.into(),
+        client_ports: None, sources: None, comment: Some(to.into()), dynamic: false,
+    };
+    app.ctx.ext.ids.observe_port_forwards(router, vec![forward("10.5.0.202", None), forward("10.5.0.50-10.5.0.69", Some("443")), forward("2001:db8:9::200/120", None), forward("10.5.1.0/24", None)]);
+    let list = app.get("/api/v1/ids/services").await.ok();
+    let mut of: Vec<_> = list["services"].as_array().unwrap().iter().map(|s| {
+        (s["clientIp"].as_str().unwrap(), s["visitors"].as_i64().unwrap(), s["portForwards"].as_array().unwrap().iter().map(|f| f["comment"].as_str().unwrap()).collect::<Vec<_>>())
+    }).collect();
+    of.sort();
+    assert_eq!(
+        of,
+        [
+            ("10.5.0.20", 1, vec![]),
+            ("10.5.0.202", 1, vec!["10.5.0.202"]),
+            ("10.5.0.60", 1, vec!["10.5.0.50-10.5.0.69"]),
+            ("10.5.1.0/24", 0, vec!["10.5.1.0/24"]),
+            ("2001:db8:9::202", 1, vec!["2001:db8:9::200/120"]),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn marking_a_service_as_public_answers_its_open_incidents() {
     let app = TestApp::new().await;
     let incident = |key: &str, rule: &str, port: i32, inbound: bool| {
@@ -401,10 +433,11 @@ async fn a_mute_is_saved_normalized_acknowledges_what_it_matches_and_can_be_remo
 
     // Editing keeps the expiry when asked to, and applies to what is open now
     let path = format!("/api/v1/ids/suppressions/{}", mute["id"].as_str().unwrap());
-    let edited = json!({ "ruleIds": ["port-scan"], "clients": ["aa:bb:cc:00:00:01", "AA:BB:CC:00:00:01"], "ports": "22, 80-90", "protocol": "tcp", "direction": "Inbound", "keepExpiry": true });
+    const RANGE: &str = "2001:db8:1234:5678::100-2001:db8:1234:5678::1ff";
+    let edited = json!({ "ruleIds": ["port-scan"], "clients": ["aa:bb:cc:00:00:01", "AA:BB:CC:00:00:01", RANGE], "ports": "22, 80-90", "protocol": "tcp", "direction": "Inbound", "keepExpiry": true });
     let saved = app.put(&path, edited).await.ok();
     assert_eq!(micros(&saved["expiresAt"]), micros(&mute["expiresAt"]));
-    assert_eq!((&saved["clients"], &saved["protocol"], &saved["direction"]), (&json!(["AA:BB:CC:00:00:01"]), &json!("TCP"), &json!("inbound")));
+    assert_eq!((&saved["clients"], &saved["protocol"], &saved["direction"]), (&json!(["AA:BB:CC:00:00:01", RANGE]), &json!("TCP"), &json!("inbound")));
     assert_eq!(app.get("/api/v1/ids/suppressions").await.ok()[0]["ports"], "22,80-90");
 
     let muted = async || {
@@ -437,6 +470,11 @@ async fn a_mute_that_says_nothing_or_nonsense_is_refused() {
         (json!({ "direction": "up" }), "Direction must be"),
         (json!({ "maxSeverity": "bad" }), "Severity must be"),
         (json!({ "peer": "203.0.113.5", "durationHours": 0 }), "Duration out of range"),
+        (json!({ "clients": ["10.0.0.0/33"] }), "Client addresses: '10.0.0.0/33' is not an address"),
+        (json!({ "clients": ["10.0.0.9-10.0.0.5"] }), "Client addresses: '10.0.0.9-10.0.0.5' is not an address"),
+        (json!({ "clients": ["AA:BB:CC:00:00:01", "10.0.0"] }), "Client addresses: '10.0.0' is not an address"),
+        (json!({ "clients": ["10.0.0.300"] }), "Client addresses: '10.0.0.300' is not an address"),
+        (json!({ "clients": ["nas"] }), "Client addresses: 'nas' is not an address"),
         (json!({ "clients": (0..101).map(|i| format!("10.0.0.{i}")).collect::<Vec<_>>() }), "At most 100"),
     ] {
         let r = app.post("/api/v1/ids/suppressions", body.clone()).await;

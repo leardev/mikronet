@@ -9,6 +9,9 @@
 //! volume that is worth an alert. A client alerts once per hour of unusual upload; that is remembered in
 //! memory only, so a restart can repeat an alert within the hour (the rule's cooldown still applies).
 //!
+//! What a server sends to the visitors of a service that is marked as public is no upload of its own
+//! ([`VISIT_OF_PUBLIC_SERVICE`]). Of any other service it is: somebody may be taking data out through a port forward.
+//!
 //! The check runs only while the traffic module is on. The hourly totals are traffic data: they are kept
 //! no longer than the traffic itself ([`prune`], also from the hourly retention job), and are deleted
 //! when the traffic module is switched off or all data is purged ([`clear`]).
@@ -33,6 +36,11 @@ pub const FLOOR_BYTES: i64 = 100 * MB;
 pub const MB: i64 = 1024 * 1024;
 /// Rule threshold when the rule has none (MB in the last hour).
 pub const DEFAULT_THRESHOLD_MB: f64 = 1000.0;
+
+/// Condition for `TrafficEntries` t. The small visitors the poller adds up have a port only if their service was marked
+/// then, so the sums for other services count.
+const VISIT_OF_PUBLIC_SERVICE: &str = r#"(t."IsInbound" IS TRUE AND EXISTS (
+    SELECT 1 FROM "PublicServices" p WHERE p."ClientIp" = t."SourceIp" AND p."Protocol" = upper(t."Protocol") AND p."Port" = t."Port"))"#;
 
 /// Whether `last_hour` bytes are unusual for a client whose hours with traffic have the median `median`
 /// over `hours` hours.
@@ -63,27 +71,28 @@ pub async fn check_if_enabled(ctx: &AppCtx, now: Ts, alerted: &mut HashMap<Strin
 /// remembers when each client (upper-case MAC) last alerted. Returns the number of alerts.
 pub async fn check(ctx: &AppCtx, now: Ts, alerted: &mut HashMap<String, Ts>) -> anyhow::Result<usize> {
     // The current and the previous hour: the previous one may still have grown since the last pass
-    sqlx::query(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"INSERT INTO "ClientUploadHours" ("MacAddress","Hour","TxBytes")
            SELECT upper("SourceMac"), date_trunc('hour', "Timestamp"), SUM("TxBytes")::bigint
-           FROM "TrafficEntries"
+           FROM "TrafficEntries" t
            WHERE "Timestamp" >= date_trunc('hour', $1::timestamptz) - interval '1 hour' AND "Timestamp" <= $1
-             AND NOT "IsRouterOriginated" AND "SourceMac" IS NOT NULL
+             AND NOT "IsRouterOriginated" AND "SourceMac" IS NOT NULL AND NOT {VISIT_OF_PUBLIC_SERVICE}
            GROUP BY 1, 2
-           ON CONFLICT ("MacAddress","Hour") DO UPDATE SET "TxBytes" = EXCLUDED."TxBytes""#,
-    )
+           ON CONFLICT ("MacAddress","Hour") DO UPDATE SET "TxBytes" = EXCLUDED."TxBytes""#
+    )))
     .bind(now)
     .execute(&ctx.db)
     .await?;
     prune(&ctx.db, crate::services::retention::TRAFFIC.load_days(&ctx.db).await, now).await?;
 
     // Per client and router: the alert goes to the router that saw most of it (maintenance windows)
-    let recent: Vec<(Uuid, String, i64)> = sqlx::query_as(
+    let recent: Vec<(Uuid, String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         r#"SELECT "DeviceId", upper("SourceMac"), SUM("TxBytes")::bigint
-           FROM "TrafficEntries"
+           FROM "TrafficEntries" t
            WHERE "Timestamp" > $1 - interval '1 hour' AND "Timestamp" <= $1 AND NOT "IsRouterOriginated" AND "SourceMac" IS NOT NULL
-           GROUP BY 1, 2"#,
-    )
+             AND NOT {VISIT_OF_PUBLIC_SERVICE}
+           GROUP BY 1, 2"#
+    )))
     .bind(now)
     .fetch_all(&ctx.db)
     .await?;

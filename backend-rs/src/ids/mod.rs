@@ -258,8 +258,16 @@ impl IdsService {
     pub fn observe_arp(&self, ctx: &AppCtx, device: Uuid, entries: &[PolledArpEntry], now: Ts) {
         let set = self.rules.current();
         let roster = self.roster.load();
-        let f = self.arp.observe(&set, device, entries, &roster.infrastructure_ips, &|m| Self::resolve_mac(ctx, m), now);
+        let severity = set.severity_of(rule_ids::ARP_MULTI_IP, WARNING);
+        let f = self.arp.observe(&set, device, entries, &roster.infrastructure_ips, &|m| Self::resolve_mac(ctx, m), &|ip| self.is_address_muted(rule_ids::ARP_MULTI_IP, severity, ip, now), now);
         self.report(f, now);
+    }
+
+    /// Whether a mute covers what this rule finds about a client address, whichever host has it.
+    fn is_address_muted(&self, rule: &str, severity: i32, ip: &str, now: Ts) -> bool {
+        let mut f = IdsFinding::new(String::new(), rule, severity, "", "");
+        f.client_ip = Some(ip.to_string());
+        self.is_suppressed(&f, now)
     }
 
     pub fn observe_address_lists(&self, ctx: &AppCtx, device: Uuid, rows: &[Row], now: Ts) {
@@ -308,7 +316,11 @@ impl IdsService {
 
     fn uses_public_service(&self, inbound: Option<bool>, client_ip: &Option<String>, protocol: &Option<String>, port: Option<i32>) -> bool {
         let (Some(true), Some(ip), Some(protocol), Some(port)) = (inbound, client_ip, protocol, port) else { return false };
-        self.public_services.load().contains(&(ip.clone(), protocol.to_uppercase(), port))
+        self.is_marked_public(ip, protocol, port)
+    }
+
+    pub fn is_marked_public(&self, client_ip: &str, protocol: &str, port: i32) -> bool {
+        self.public_services.load().contains(&(client_ip.to_string(), protocol.to_uppercase(), port))
     }
 
     pub fn live_findings(&self) -> Vec<LiveFinding> {

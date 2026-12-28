@@ -1,4 +1,4 @@
-import { test, expect, expectNoHorizontalOverflow, listRows, navigateTo, sheet } from './fixtures';
+import { test, expect, dialog, expectFitsViewport, expectNoHorizontalOverflow, listRows, navigateTo, sheet } from './fixtures';
 
 test('published services: a list, with the details and visitors in a sheet', async ({ page }) => {
   await navigateTo(page, '/security?tab=services');
@@ -34,4 +34,18 @@ test('incidents: one about a visited client names the address that was visited',
 test('connections: a filter by address says which one it is', async ({ page }) => {
   await navigateTo(page, '/connections?client=192.168.1.110&direction=in&hideIdle=0');
   await expect(page.getByRole('button', { name: /NAS Server \(192\.168\.1\.110\)/ })).toBeVisible();
+});
+
+test('mutes: client addresses can be entered', async ({ page }) => {
+  await navigateTo(page, '/security?tab=mutes');
+  await page.getByRole('button', { name: 'Add mute' }).tap();
+  const editor = dialog(page, 'Add mute');
+  const addresses = editor.getByRole('textbox', { name: 'Client addresses' });
+  await addresses.fill('10.0.0.5, nas');
+  await expect(editor.getByText('nas is not an address')).toBeVisible();
+  await expectFitsViewport(page, addresses, 'Client addresses');
+  await addresses.fill('2001:db8:1234:5678::9-2001:db8:1234:5678::10');
+  await expect(editor.getByText('Only the addresses below')).toBeVisible();
+  await expect(editor.getByRole('button', { name: 'Add mute' })).toBeEnabled();
+  await expectNoHorizontalOverflow(page);
 });
