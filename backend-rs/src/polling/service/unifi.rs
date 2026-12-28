@@ -4,7 +4,7 @@ use super::*;
 use super::clients::{client_eq, idle_after, insert_client, update_client};
 
 impl PollingService {
-    pub(super) async fn poll_unifi(ctx: &AppCtx) {
+    pub async fn poll_unifi(ctx: &AppCtx) {
         // Demo mode (E2E): the seeded console keeps its state, there is none behind it
         if ctx.config.seed_demo_data {
             return;

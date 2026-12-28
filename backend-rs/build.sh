@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds/tests inside Docker only (no local Rust toolchain needed).
-#   ./build.sh check | build | test [cargo test args] | clippy | bench
+#   ./build.sh check | build | test [cargo test args] | coverage [cargo test args] | clippy | bench
 # `test` also starts a throwaway TimescaleDB for the API/database tests (tests/api) and removes it afterwards.
+# `coverage` runs the same tests, prints how much of src/ they reach and writes a report to target-coverage/.
 # target/ is a Docker volume per checkout (mnrs-target-<checkout id>), so clones and git worktrees can build
 # at the same time without reusing each other's builds. The cargo home (registry, git checkouts and the
 # package-cache lock that keeps concurrent downloads apart) is one shared volume, mnrs-cargo-home.
@@ -29,7 +30,7 @@ case "$cmd" in
   build)  run "$IMAGE" cargo build --release "$@" ;;
   clippy) run "$IMAGE" sh -c 'rustup component add clippy >/dev/null 2>&1; exec cargo clippy --all-targets "$@"' sh "$@" ;;
   bench)  run "$IMAGE" cargo bench --features bench "$@" ;;
-  test)
+  test|coverage)
     net=mnrs-test-$$
     db=mnrs-test-db-$$
     cleanup() {
@@ -44,6 +45,11 @@ case "$cmd" in
     docker run -d --name "$db" --network "$net" --tmpfs /var/lib/postgresql \
       -e POSTGRES_PASSWORD=postgres -e POSTGRES_HOST_AUTH_METHOD=trust -e NO_TS_TUNE=true "$DB_IMAGE" \
       -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500 >/dev/null
+    if [ "$cmd" = coverage ]; then
+      run --network "$net" -e TEST_DATABASE_URL="Host=$db;Username=postgres;Password=postgres" -e OWNER="$(id -u):$(id -g)" \
+        "$IMAGE" sh -c './coverage.sh "$@"; rc=$?; [ ! -d target-coverage ] || chown -R "$OWNER" target-coverage; exit $rc' sh "$@"
+      exit
+    fi
     # Compile while the database starts (cargo options only: everything before a `--`)
     build_args=()
     for a in "$@"; do [ "$a" = "--" ] && break; build_args+=("$a"); done

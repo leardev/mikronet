@@ -14,6 +14,7 @@ No local Rust toolchain is needed. Everything runs in the Rust image pinned in `
 ./build.sh test         # all tests (starts a throwaway TimescaleDB for tests/api)
 ./build.sh test --lib   # unit tests only; extra arguments go to cargo test
 ./build.sh test --test api api_traffic   # one area of the API tests
+./build.sh coverage     # all tests, and how much of src/ they reach
 ./build.sh clippy
 ./build.sh bench        # criterion micro-benchmarks (classifier; the `bench` feature keeps criterion out of test builds)
 ./build.sh build        # release binary in the cached target volume
@@ -44,6 +45,18 @@ per-checkout names and no longer used: the volumes `mnrs-cargo-registry`, `mnrs-
   throwaway server, but a long-running one works too and saves the start-up.
 - The classifier timing budgets are `#[ignore]`d because shared runners measure noise; run them on an
   idle machine with `./build.sh test --release --lib -- --ignored`.
+
+### Coverage
+
+`./build.sh coverage` runs the unit and API tests with [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov), prints
+the files with the most lines no test reaches, and writes the report to `target-coverage/index.html`. CI does the same on
+every pull request (the number is in the job's summary) and publishes `main` at
+<https://leardev.github.io/mikronet/coverage/>, where the badge in the main README gets its number: this needs GitHub
+Pages with the source **GitHub Actions** (repository settings, **Pages**). The aim is 80%; nothing fails below it.
+
+The badge counts the lines of `src/` without the `mod tests` in them. The report counts those too, so its total is a few
+points higher. The Playwright suite isn't measured: neither what it reaches in the backend nor the frontend, which has
+no tests of its own besides it.
 
 The runtime image:
 

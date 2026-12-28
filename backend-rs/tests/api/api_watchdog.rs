@@ -1,4 +1,8 @@
+use std::sync::Arc;
+
 use axum::http::StatusCode;
+use mikrotik_network::services::watchdog;
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -194,4 +198,51 @@ async fn checks_in_range_ordered_by_time() {
     let points = app.get(&format!("/api/v1/watchdog/targets/{id}/checks?hours=1")).await.ok();
     let latencies: Vec<f64> = points.as_array().unwrap().iter().map(|p| p["latencyMs"].as_f64().unwrap()).collect();
     assert_eq!(latencies, [20.0, 30.0]);
+}
+
+/// A DNS server whose one name has the address in `address`, or no answer while that is empty.
+async fn dns_server(address: Arc<Mutex<&'static str>>) -> u16 {
+    use hickory_proto::op::{Message, OpCode};
+    use hickory_proto::rr::{RData, Record, RecordType};
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let port = socket.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let mut buf = [0u8; 1024];
+        while let Ok((len, from)) = socket.recv_from(&mut buf).await {
+            let query = Message::from_vec(&buf[..len]).unwrap();
+            let mut answer = Message::response(query.metadata.id, OpCode::Query);
+            let question = query.queries[0].clone();
+            let ip = *address.lock();
+            if ip.is_empty() {
+                answer.metadata.response_code = hickory_proto::op::ResponseCode::ServFail;
+            } else if question.query_type() == RecordType::A {
+                answer.add_answer(Record::from_rdata(question.name().clone(), 60, RData::A(ip.parse::<std::net::Ipv4Addr>().unwrap().into())));
+            }
+            answer.add_query(question);
+            socket.send_to(&answer.to_vec().unwrap(), from).await.unwrap();
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn a_dns_target_reports_changes_outages_and_recoveries() {
+    let app = TestApp::new().await;
+    let address = Arc::new(Mutex::new("192.0.2.1"));
+    let server = format!("127.0.0.1:{}", dns_server(address.clone()).await);
+    let t = created(&app, json!({ "label": "Web", "hostname": "web.example", "checkType": "Dns", "dnsServer": server })).await;
+    let id: Uuid = t["id"].as_str().unwrap().parse().unwrap();
+
+    let mut kinds = vec![];
+    for (now, expected) in [("192.0.2.1", "Baseline"), ("192.0.2.1", "Baseline"), ("192.0.2.2", "DnsChanged"), ("", "Unreachable"), ("192.0.2.2", "Recovered")] {
+        *address.lock() = now;
+        assert!(watchdog::run_single(&app.ctx, id).await.unwrap());
+        kinds = sqlx::query_scalar::<_, String>(r#"SELECT "Kind" FROM "WatchdogEvents" ORDER BY "Timestamp""#).fetch_all(&app.db).await.unwrap();
+        assert_eq!(kinds.last().unwrap(), expected, "{now}: {kinds:?}");
+    }
+    assert_eq!(kinds.len(), 4, "nothing new is no event: {kinds:?}");
+    assert_eq!(app.count("WatchdogChecks").await, 5);
+    let (value, up): (String, bool) = sqlx::query_as(r#"SELECT "LastValue","LastSuccess" FROM "WatchdogTargets""#).fetch_one(&app.db).await.unwrap();
+    assert_eq!((value.as_str(), up), ("A: 192.0.2.2", true));
+    assert!(!watchdog::run_single(&app.ctx, Uuid::new_v4()).await.unwrap());
 }
