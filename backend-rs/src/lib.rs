@@ -17,3 +17,7 @@ pub mod services;
 pub mod state;
 pub mod state_ext;
 pub mod version;
+
+// Only the benchmark uses it; this tells cargo's unused-dependency lint so
+#[cfg(feature = "bench")]
+use criterion as _;

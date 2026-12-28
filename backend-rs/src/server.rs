@@ -24,7 +24,7 @@ pub async fn run() -> anyhow::Result<()> {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,sqlx=warn,hyper=warn,hickory=warn")),
         )
         .init();
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let config = Config::from_env();
     tracing::info!("Starting MikroNet (Rust) on {}", config.listen);

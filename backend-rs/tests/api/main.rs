@@ -40,3 +40,5 @@ mod service_notify;
 mod service_polling;
 mod service_problems;
 mod service_reports;
+mod service_switches;
+mod service_unifi;

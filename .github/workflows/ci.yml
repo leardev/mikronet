@@ -73,7 +73,7 @@ jobs:
           retention-days: 1
 
   # ─── Test ───────────────────────────────────────────────────────────────────
-  # Unit tests plus the API/database tests (backend-rs/tests/api) against a throwaway TimescaleDB
+  # Unit tests plus the API/database tests (backend-rs/tests/api) against a throwaway TimescaleDB, with their coverage
   backend-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -88,7 +88,7 @@ jobs:
           path: |
             ${{ runner.temp }}/cargo-registry
             backend-rs/target
-          key: cargo-deps-debug-${{ env.RUST_IMAGE }}-${{ hashFiles('backend-rs/Cargo.lock') }}
+          key: cargo-deps-coverage-${{ env.RUST_IMAGE }}-${{ hashFiles('backend-rs/Cargo.lock', 'backend-rs/coverage.sh') }}
       - name: Start TimescaleDB
         # Trust auth (no password hashing on the tests' many connections), durability off, fixed
         # settings instead of timescaledb-tune sizing the server to the runner
@@ -99,19 +99,47 @@ jobs:
             -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500
       - name: cargo test
         run: |
-          cargo() {
+          set -o pipefail
+          rust() {
             docker run --rm --network host \
               -v "$PWD/backend-rs":/src -v "$RUNNER_TEMP/cargo-registry":/usr/local/cargo/registry \
               -w /src -e CARGO_TERM_COLOR=always -e CARGO_INCREMENTAL=0 \
               -e TEST_DATABASE_URL="Host=127.0.0.1;Username=postgres;Password=postgres" \
-              "$RUST_IMAGE" cargo "$@"
+              "$RUST_IMAGE" "$@"
           }
-          cargo test --locked --no-run
-          timeout 120 sh -c 'until docker exec testdb pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do sleep 1; done'
-          cargo test --locked
-          cargo clean -p mikrotik-network
+          # The tests wait for the database themselves
+          rust ./coverage.sh --locked | tee coverage.log
+          tail -n 1 coverage.log >> "$GITHUB_STEP_SUMMARY"
+          rust sh -c 'PATH="$PWD/target/tools/bin:$PATH" cargo llvm-cov clean --workspace'
           # The container ran as root: hand the cached files to the runner user
-          sudo chown -R "$(id -u):$(id -g)" backend-rs/target "$RUNNER_TEMP/cargo-registry"
+          sudo chown -R "$(id -u):$(id -g)" backend-rs/target backend-rs/target-coverage "$RUNNER_TEMP/cargo-registry"
+      - name: Pack the coverage report for GitHub Pages
+        if: github.ref == 'refs/heads/main'
+        # Pages refuses directories that not everybody may read, and llvm-cov makes such
+        run: tar -cf "$RUNNER_TEMP/artifact.tar" --mode=a+rX --transform 's,^backend-rs/target-coverage,coverage,' backend-rs/target-coverage
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 1
+
+  # https://leardev.github.io/mikronet/coverage/, which the badge in the README reads. Needs GitHub Pages with the source
+  # "GitHub Actions" (repository settings).
+  coverage-report:
+    if: github.ref == 'refs/heads/main'
+    needs: backend-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}coverage/
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5.0.1
 
   # The tests against a real RouterOS (backend-rs/tests/api/chr.rs) in a virtual machine: the runners have KVM. Downloads
   # the router from MikroTik, so no release waits for it.

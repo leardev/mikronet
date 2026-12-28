@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 use std::sync::LazyLock;
 
-use chrono::Duration;
 use parking_lot::Mutex;
 use regex::Regex;
 use uuid::Uuid;
@@ -845,9 +844,6 @@ pub fn router_hardening(device: Uuid, name: &str, tables: &HashMap<String, Vec<R
     }
     out
 }
-
-#[allow(dead_code)]
-fn _d(_: Duration) {}
 
 #[cfg(test)]
 mod tests {

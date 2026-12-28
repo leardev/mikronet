@@ -3,6 +3,7 @@ node_modules/
 
 # Build outputs
 backend-rs/target/
+backend-rs/target-coverage/
 
 # Performance runs (backend-rs/perf/run.sh)
 backend-rs/perf/results/

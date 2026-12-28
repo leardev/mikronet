@@ -15,6 +15,7 @@
 [![Docker](https://img.shields.io/badge/deploy-Docker%20Compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 [![Helm](https://img.shields.io/badge/deploy-Helm%20chart-0F1689?logo=helm&logoColor=white)](charts/mikronet)
 [![RouterOS](https://img.shields.io/badge/RouterOS%20·%20SwOS-supported-293239?logo=mikrotik&logoColor=white)](#supported-devices)
+[![Backend coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fleardev.github.io%2Fmikronet%2Fcoverage%2Fbadge.json)](backend-rs/README.md#coverage)
 [![IPv4 + IPv6](https://img.shields.io/badge/IPv4%20%2B%20IPv6-dual%20stack-success)](#features)
 
 ![Dashboard](docs/screenshots/dashboard.png)
@@ -273,6 +274,7 @@ Backend (see [`backend-rs/README.md`](backend-rs/README.md)):
 
 ```bash
 backend-rs/build.sh test     # unit + API/database tests (starts a throwaway TimescaleDB)
+backend-rs/build.sh coverage # the same tests, and how much of the code they reach
 backend-rs/build.sh chr      # tests against a real RouterOS (MikroTik's CHR) in a virtual machine
 backend-rs/build.sh clippy
 docker compose up -d --build backend   # rebuild and restart the backend container

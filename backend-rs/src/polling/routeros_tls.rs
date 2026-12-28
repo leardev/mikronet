@@ -137,7 +137,7 @@ pub fn parse_ca_pem(pem: &str) -> anyhow::Result<Vec<CertificateDer<'static>>> {
 }
 
 fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 /// The DER certificate a router presented during a handshake.

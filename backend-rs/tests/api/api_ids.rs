@@ -1,3 +1,4 @@
+use axum::http::StatusCode;
 use mikrotik_network::ids::models::IdsFinding;
 use mikrotik_network::ids::services::PortForward;
 use serde_json::{Value, json};
@@ -289,4 +290,109 @@ async fn a_long_list_of_services_keeps_the_ones_marked_as_public() {
     let list = app.get("/api/v1/ids/services").await.ok();
     let ports: Vec<i64> = list["services"].as_array().unwrap().iter().map(|s| s["port"].as_i64().unwrap()).collect();
     assert_eq!((list["truncated"].as_bool(), ports.len(), ports.contains(&1), ports.contains(&2)), (Some(true), 500, true, false));
+}
+
+/// The database keeps microseconds; the answer to a write has more digits.
+fn micros(time: &Value) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(time.as_str().unwrap()).unwrap().timestamp_micros()
+}
+
+#[tokio::test]
+async fn a_mute_is_saved_normalized_acknowledges_what_it_matches_and_can_be_removed() {
+    let app = TestApp::new().await;
+    for (key, rule, peer) in [("a", "port-scan", "203.0.113.5"), ("b", "port-scan", "203.0.113.6"), ("c", "arp-conflict", "203.0.113.5")] {
+        incident(&app, key).await;
+        app.sql(&format!(r#"UPDATE "IdsIncidents" SET "RuleId" = '{rule}', "PeerIp" = '{peer}' WHERE "Key" = '{key}'"#)).await;
+    }
+    let body = json!({
+        "name": " Scanner ", "ruleIds": ["port-scan", "port-scan", " "], "peer": "203.0.113.5", "protocol": "any", "direction": "both",
+        "maxSeverity": "critical", "reason": "Ours", "durationHours": 24
+    });
+    let r = app.post("/api/v1/ids/suppressions", body).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.text());
+    let mute = r.json();
+    assert_eq!((&mute["name"], &mute["ruleIds"], &mute["maxSeverity"]), (&json!("Scanner"), &json!(["port-scan"]), &json!("critical")));
+    assert_eq!((&mute["protocol"], &mute["direction"]), (&Value::Null, &Value::Null));
+    assert!(mute["expiresAt"].is_string());
+    let state = |a, b, c| vec![("a".to_string(), a), ("b".to_string(), b), ("c".to_string(), c)];
+    assert_eq!(acknowledged(&app).await, state(true, false, false));
+
+    // Editing keeps the expiry when asked to, and applies to what is open now
+    let path = format!("/api/v1/ids/suppressions/{}", mute["id"].as_str().unwrap());
+    let edited = json!({ "ruleIds": ["port-scan"], "clients": ["aa:bb:cc:00:00:01", "AA:BB:CC:00:00:01"], "ports": "22, 80-90", "protocol": "tcp", "direction": "Inbound", "keepExpiry": true });
+    let saved = app.put(&path, edited).await.ok();
+    assert_eq!(micros(&saved["expiresAt"]), micros(&mute["expiresAt"]));
+    assert_eq!((&saved["clients"], &saved["protocol"], &saved["direction"]), (&json!(["AA:BB:CC:00:00:01"]), &json!("TCP"), &json!("inbound")));
+    assert_eq!(app.get("/api/v1/ids/suppressions").await.ok()[0]["ports"], "22,80-90");
+
+    let muted = async || {
+        let rules = app.get("/api/v1/ids/rules").await.ok();
+        rules.as_array().unwrap().iter().find(|r| r["id"] == "port-scan").unwrap()["muted"].clone()
+    };
+    assert_eq!(muted().await, false, "only for one client");
+    app.put(&path, json!({ "ruleIds": ["port-scan"] })).await.ok();
+    assert_eq!(muted().await, true);
+    assert_eq!(acknowledged(&app).await, state(true, true, false));
+
+    assert_eq!(app.delete(&path).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(app.delete(&path).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.put(&path, json!({ "ruleIds": ["port-scan"] })).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(muted().await, false);
+}
+
+#[tokio::test]
+async fn a_mute_that_says_nothing_or_nonsense_is_refused() {
+    let app = TestApp::new().await;
+    let long = "x".repeat(101);
+    for (body, reason) in [
+        (json!({}), "at least a rule"),
+        (json!({ "name": "Everything" }), "at least a rule"),
+        (json!({ "ruleIds": ["no-such-rule"] }), "Unknown rule 'no-such-rule'"),
+        (json!({ "peer": "203.0.113.5", "name": long }), "Value too long"),
+        (json!({ "ports": "http" }), "Destination port"),
+        (json!({ "sourcePorts": "70000" }), "Source port"),
+        (json!({ "protocol": "smoke" }), "Protocol must be one of"),
+        (json!({ "direction": "up" }), "Direction must be"),
+        (json!({ "maxSeverity": "bad" }), "Severity must be"),
+        (json!({ "peer": "203.0.113.5", "durationHours": 0 }), "Duration out of range"),
+        (json!({ "clients": (0..101).map(|i| format!("10.0.0.{i}")).collect::<Vec<_>>() }), "At most 100"),
+    ] {
+        let r = app.post("/api/v1/ids/suppressions", body.clone()).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(r.text().contains(reason), "{body}: {}", r.text());
+    }
+    assert_eq!(app.count("IdsSuppressions").await, 0);
+    let viewer = app.request(axum::http::Method::POST, "/api/v1/ids/suppressions", Some(json!({ "peer": "203.0.113.5" })), As::Viewer).await;
+    assert_eq!(viewer.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_incident_can_be_opened_and_its_acknowledgement_undone() {
+    let app = TestApp::new().await;
+    incident(&app, "a").await;
+    let id = app.get("/api/v1/ids/incidents").await.ok()["items"][0]["id"].as_i64().unwrap();
+    let path = format!("/api/v1/ids/incidents/{id}");
+    assert_eq!(app.get(&path).await.ok()["incident"]["title"], "a");
+    let done = app.post_empty(&format!("{path}/acknowledge")).await.ok();
+    assert!(done["acknowledgedAt"].is_string());
+    // A second click doesn't move the time
+    let again = app.post_empty(&format!("{path}/acknowledge")).await.ok();
+    assert_eq!(micros(&again["acknowledgedAt"]), micros(&done["acknowledgedAt"]));
+    assert_eq!(app.delete(&format!("{path}/acknowledge")).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(acknowledged(&app).await, [("a".to_string(), false)]);
+    for r in [app.get("/api/v1/ids/incidents/0").await, app.post_empty("/api/v1/ids/incidents/0/acknowledge").await, app.delete("/api/v1/ids/incidents/0/acknowledge").await] {
+        assert_eq!(r.status, StatusCode::NOT_FOUND);
+    }
+}
+
+#[tokio::test]
+async fn watched_address_lists_are_cleaned_up_and_fall_back_to_the_defaults() {
+    let app = TestApp::new().await;
+    let defaults = app.get("/api/v1/ids/settings").await.ok()["addressListPatterns"].clone();
+    assert!(!defaults.as_array().unwrap().is_empty());
+    let save = async |patterns: Value| app.put("/api/v1/ids/settings", json!({ "addressListPatterns": patterns })).await;
+    assert_eq!(save(json!([" blocked* ", "", "blocked*", "a,b", "ssh"])).await.ok()["addressListPatterns"], json!(["blocked*", "ssh"]));
+    assert_eq!(app.get("/api/v1/ids/settings").await.ok()["addressListPatterns"], json!(["blocked*", "ssh"]));
+    assert_eq!(save(json!(["x".repeat(501)])).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(save(json!([])).await.ok()["addressListPatterns"], defaults);
 }
