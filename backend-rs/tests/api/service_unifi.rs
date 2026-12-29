@@ -93,3 +93,24 @@ async fn a_console_that_fails_changes_only_its_status() {
     assert_ne!(status, "Connected");
     assert_eq!(app.count("Clients").await, 1);
 }
+
+#[tokio::test]
+async fn a_shared_address_the_console_reports_does_not_replace_a_clients_own() {
+    let app = TestApp::new().await;
+    client(&app, NewClient { ip: Some("10.9.0.20"), ..NewClient::new("AA:BB:CC:00:00:01") }).await;
+    client(&app, NewClient { ip: Some("10.9.0.200"), ..NewClient::new("AA:BB:CC:00:00:02") }).await;
+    app.post("/api/v1/shared-addresses", json!({ "name": "VIP", "addresses": ["10.9.0.200"] })).await;
+    let url = console(json!({
+        "devices": { "data": [] },
+        "clients": { "data": [
+            { "type": "WIRED", "id": "c1", "ipAddress": "10.9.0.200", "macAddress": "aa:bb:cc:00:00:01" },
+            { "type": "WIRED", "id": "c2", "ipAddress": "10.9.0.21", "macAddress": "aa:bb:cc:00:00:02" },
+        ] },
+        "networks": { "data": [] },
+    }))
+    .await;
+    connect(&app, &url).await;
+    PollingService::poll_unifi(&app.ctx).await;
+    let ips: Vec<Option<String>> = sqlx::query_scalar(r#"SELECT "IpAddress" FROM "Clients" ORDER BY upper("MacAddress")"#).fetch_all(&app.db).await.unwrap();
+    assert_eq!(ips, [Some("10.9.0.20".to_string()), Some("10.9.0.21".to_string())]);
+}

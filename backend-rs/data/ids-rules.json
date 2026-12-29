@@ -503,7 +503,7 @@
       "id": "arp-conflict",
       "title": "ARP conflict",
       "source": "ARP",
-      "description": "An IP moved to another MAC while the old one is still present (spoofing or conflict). Load balancer and failover addresses (Kubernetes, VRRP) move like this in normal operation: mute their addresses under Mutes.",
+      "description": "An IP moved to another MAC while the old one is still present (spoofing or conflict). Load balancer and failover addresses (Kubernetes, VRRP) move like this in normal operation: list them under Settings → General → Shared addresses.",
       "severity": "warning",
       "detector": true,
       "params": { "memoryMinutes": 30 }
@@ -512,7 +512,7 @@
       "id": "arp-multi-ip",
       "title": "One MAC, many IPs",
       "source": "ARP",
-      "description": "One MAC answers for many IPv4 addresses (ARP spoofing, a repeater in MAC-NAT mode, or a host with many addresses such as a Kubernetes node). Muted client addresses don't count.",
+      "description": "One MAC answers for many IPv4 addresses (ARP spoofing, a repeater in MAC-NAT mode, or a host with many addresses such as a Kubernetes node). Shared addresses and muted client addresses don't count.",
       "severity": "warning",
       "detector": true,
       "params": { "threshold": 5 }

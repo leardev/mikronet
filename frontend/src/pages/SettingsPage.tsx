@@ -14,6 +14,7 @@ import { useToast } from '../hooks/useToast';
 import { AlertsTab } from '../components/AlertsTab';
 import { AuditLogTab } from '../components/AuditLogTab';
 import { SettingsBackup } from '../components/SettingsBackup';
+import { SharedAddressesCard } from '../components/SharedAddresses';
 import { RunSetupCard } from '../components/setup/RunSetupCard';
 import { GeoIpSection } from '../components/GeoIpSection';
 import { UpdatesCard } from '../components/UpdatesCard';
@@ -91,6 +92,7 @@ function GeneralTab() {
           </Button>
         </div>
       </Card>
+      <SharedAddressesCard />
       <UpdatesCard />
       <RunSetupCard />
       <SettingsBackup />

@@ -38,9 +38,11 @@ function serviceKey(s: PublishedServiceDto): ServiceKey | null {
   return s.protocol !== null && s.port !== null ? { client: s.clientIp, protocol: s.protocol, port: s.port } : null;
 }
 
-const hostName = (s: PublishedServiceDto) => s.clientName ?? s.clientIp;
+/** A shared address goes by its own name, whichever client has it at the moment. */
+const knownName = (s: PublishedServiceDto) => s.sharedName ?? s.clientName;
+const hostName = (s: PublishedServiceDto) => knownName(s) ?? s.clientIp;
 /** One host can have the same service on several addresses. */
-const hostLabel = (s: PublishedServiceDto) => clientLabel(s)!;
+const hostLabel = (s: PublishedServiceDto) => clientLabel({ clientName: knownName(s), clientIp: s.clientIp })!;
 
 function serviceName(s: PublishedServiceDto): string {
   return `${s.protocol ?? 'TCP/UDP'} ${s.port ?? s.portForwards[0]?.externalPorts ?? 'all ports'}`;
@@ -106,7 +108,7 @@ function groupByHost(services: PublishedServiceDto[]): Host[] {
     const addresses = [...new Set(of.map(s => s.clientIp))].sort((a, b) => Number(a.includes(':')) - Number(b.includes(':')) || a.localeCompare(b));
     return {
       key,
-      name: latest.clientName ?? of.find(s => s.clientName)?.clientName ?? addresses[0],
+      name: knownName(latest) ?? of.find(s => s.clientName)?.clientName ?? addresses[0],
       addresses,
       services: of,
       shown: of,
@@ -168,7 +170,7 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
     const q = (search ?? '').trim().toLowerCase();
     // By the name on its row, too: a service visited before the address moved still has the one of the old client
     const matches = (s: PublishedServiceDto, host: string) => (show !== 'unmarked' || !s.public)
-      && (!q || [host, hostName(s), s.clientIp, serviceName(s), s.application, ...s.portForwards.map(f => f.comment)].some(v => v?.toLowerCase().includes(q)));
+      && (!q || [host, hostName(s), s.clientName, s.clientIp, serviceName(s), s.application, ...s.portForwards.map(f => f.comment)].some(v => v?.toLowerCase().includes(q)));
     return groupByHost(data?.services ?? [])
       .map(h => ({
         ...h,
@@ -208,7 +210,7 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
         <td className={styles.clientCell} title={hostLabel(s)}>
           <div className={grouped ? styles.hostChild : styles.hostIndent}>
             {!grouped && hostName(s)}
-            {(grouped || s.clientName) && <div className={`mono ${styles.clientAddress}`}>{s.clientIp}</div>}
+            {(grouped || knownName(s)) && <div className={`mono ${styles.clientAddress}`}>{s.clientIp}</div>}
           </div>
         </td>
         <td>
@@ -246,7 +248,7 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
       leading={!grouped && <ClientIcon mac={s.clientKey} ip={s.clientIp} hostname={s.clientName} size={18} />}
       title={grouped ? serviceName(s) : hostName(s)}
       titleSuffix={s.public && <PublicBadge />}
-      subtitle={<Facts items={[grouped ? s.application : [serviceName(s), s.application].filter(Boolean).join(' '), plural(s.visitors, 'visitor'), (grouped || s.clientName) && s.clientIp]} />}
+      subtitle={<Facts items={[grouped ? s.application : [serviceName(s), s.application].filter(Boolean).join(' '), plural(s.visitors, 'visitor'), (grouped || knownName(s)) && s.clientIp]} />}
       value={formatBytes(totalBytes(s))}
       subValue={s.lastSeenAt ? formatRelative(s.lastSeenAt) : undefined}
     />
@@ -390,6 +392,7 @@ function ServicePanel({ service: s, forwardsRead, hours, isAdmin, expanded, onTo
 }) {
   const setPublic = usePublicService();
   const key = serviceKey(s);
+  const client = s.clientName ?? (s.sharedName ? <span className="mono">{s.clientKey}</span> : s.clientIp);
   const { data: visitors, error, refetch } = useQuery({
     queryKey: ['ids', 'services', hours, 'visitors', key],
     queryFn: () => api.getServiceVisitors(key!, hours),
@@ -401,12 +404,20 @@ function ServicePanel({ service: s, forwardsRead, hours, isAdmin, expanded, onTo
     <DetailPanel title={<span className={styles.panelTitle}>{serviceName(s)} on {hostLabel(s)}</span>} expanded={expanded} onToggleExpand={onToggleExpand} onClose={onClose}>
       <div className={styles.panelBody}>
         <dl className={styles.facts}>
-          <dt>Client</dt>
-          <dd className={styles.clientValue}>
-            <ClientIcon mac={s.clientKey} ip={s.clientIp} hostname={s.clientName} size={14} />
-            {s.clientId !== null ? <Link to={`/clients?client=${s.clientId}`}>{hostName(s)}</Link> : hostName(s)}
-            {s.clientName && <span className={`mono ${styles.muted}`}> {s.clientIp}</span>}
-          </dd>
+          {s.sharedName && (
+            <>
+              <dt>Shared address</dt>
+              <dd>{s.sharedName} <span className={`mono ${styles.muted}`}>{s.clientIp}</span></dd>
+            </>
+          )}
+          <dt>{s.sharedName ? 'Last client' : 'Client'}</dt>
+          {s.sharedName && s.clientKey === s.clientIp ? <dd>Not known</dd> : (
+            <dd className={styles.clientValue}>
+              <ClientIcon mac={s.clientKey} ip={s.clientIp} hostname={s.clientName} size={14} />
+              {s.clientId !== null ? <Link to={`/clients?client=${s.clientId}`}>{client}</Link> : client}
+              {s.clientName && !s.sharedName && <span className={`mono ${styles.muted}`}> {s.clientIp}</span>}
+            </dd>
+          )}
           {s.portForwards.map((f, i) => (
             <PortForwardFacts key={i} forward={f} />
           ))}

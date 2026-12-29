@@ -339,6 +339,28 @@ async fn services_are_grouped_by_host() {
 }
 
 #[tokio::test]
+async fn a_shared_address_is_a_host_of_its_own_with_the_name_of_its_entry() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Edge").await;
+    let id = client(&app, NewClient { ip: Some("10.5.0.20"), display_name: Some("Node"), ..NewClient::new(MAC) }).await;
+    for ip in ["10.5.0.20", "2001:db8:9::20", "10.5.0.202", "2001:db8:9::202"] {
+        visit(&app, router, (Some(MAC), ip), "TCP", 443, ("203.0.113.5", "DE"), 100).await;
+    }
+    app.post("/api/v1/shared-addresses", json!({ "name": "Ingress", "addresses": ["10.5.0.202", "2001:db8:9::202"] })).await;
+
+    let list = app.get("/api/v1/ids/services").await.ok();
+    let of = |ip: &str| {
+        let s = service(&list, ip, json!(443));
+        (s["hostKey"].as_str().unwrap().to_string(), s["sharedName"].clone(), s["clientName"].clone())
+    };
+    // Without the entry, the node's own two addresses would be two hosts as well
+    assert_eq!(of("10.5.0.20"), (id.to_string(), Value::Null, json!("Node")));
+    assert_eq!(of("2001:db8:9::20"), (id.to_string(), Value::Null, json!("Node")));
+    assert_eq!(of("10.5.0.202"), ("10.5.0.202".into(), json!("Ingress"), json!("Node")));
+    assert_eq!(of("2001:db8:9::202"), ("2001:db8:9::202".into(), json!("Ingress"), json!("Node")));
+}
+
+#[tokio::test]
 async fn a_forward_is_matched_with_whichever_address_it_leads_to() {
     let app = TestApp::new().await;
     let router = device(&app, "Edge").await;

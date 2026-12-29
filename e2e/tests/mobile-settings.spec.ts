@@ -118,3 +118,18 @@ test('the settings backup fits the screen', async ({ page }) => {
   await expectFitsViewport(page, exp, 'Export dialog');
   await expect(exp.getByRole('button', { name: 'Export', exact: true })).toBeInViewport();
 });
+
+test('shared addresses fit the screen, with long names and IPv6 ranges', async ({ page }) => {
+  await page.route('**/api/v1/shared-addresses', route => route.fulfill({ json: [{
+    id: 'a', name: 'kubernetes-ingress-production-frankfurt-with-a-long-name', holderCount: 1,
+    addresses: ['10.77.0.192/27', '2001:db8:1111:2222:3333:4444:5555:0-2001:db8:1111:2222:3333:4444:5555:ffff'],
+    holders: [{ ip: '2001:db8:1111:2222:3333:4444:5555:200', mac: 'AA:BB:CC:00:00:0A', clientId: 1, clientName: 'worker-node-2', isCurrent: true, lastSeenAt: new Date().toISOString() }],
+  }] }));
+  await navigateTo(page, '/settings');
+  const entry = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: /^Edit kubernetes-ingress/ }) });
+  await expect(entry).toContainText('is on worker-node-2');
+  await expectNoHorizontalOverflow(page);
+  await expectFitsViewport(page, entry, 'shared address');
+  await entry.getByRole('button', { name: /^Edit/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Edit shared address' }).getByRole('button', { name: 'Save' })).toBeInViewport();
+});

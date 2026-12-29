@@ -44,6 +44,27 @@ test('published services: the facts about a host are not cut off', async ({ page
   await expectNoHorizontalOverflow(page);
 });
 
+test('published services: a shared address goes by its own name', async ({ page }) => {
+  await page.route('**/api/v1/ids/services?*', async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const https = body.services.find((s: { clientIp: string; port: number }) => s.clientIp === '192.168.1.110' && s.port === 443);
+    // The second one has a port forward, and nobody knows its host yet
+    const services = [{ ...https, clientIp: '192.168.1.202', hostKey: '192.168.1.202', sharedName: 'Ingress' },
+      { ...https, clientIp: '192.168.1.203', hostKey: '192.168.1.203', sharedName: 'Standby', clientKey: '192.168.1.203', clientId: null, clientName: null, visitors: 0, lastSeenAt: null }];
+    await route.fulfill({ response, json: { ...body, services } });
+  });
+  await navigateTo(page, '/security?tab=services');
+  const rows = listRows(page, 'Published services');
+  await expect(rows.filter({ hasText: 'Ingress' })).toContainText('192.168.1.202');
+  await rows.filter({ hasText: 'Ingress' }).getByRole('button').tap();
+  await expect(sheet(page, 'TCP 443 on Ingress')).toContainText('NAS Server');
+  await expectNoHorizontalOverflow(page);
+  await page.goBack();
+  await rows.filter({ hasText: 'Standby' }).getByRole('button').tap();
+  await expect(sheet(page, 'TCP 443 on Standby')).toContainText('Not known');
+});
+
 test('incidents: one about a visited client names the address that was visited', async ({ page }) => {
   await page.route('**/api/v1/ids/incidents?*', async route => {
     const response = await route.fetch();

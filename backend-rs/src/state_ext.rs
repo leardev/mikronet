@@ -19,6 +19,7 @@ pub struct Ext {
     pub passkey_challenges: crate::services::passkeys::Challenges,
     pub polling: PollingService,
     pub ids: IdsService,
+    pub shared_addresses: crate::services::shared_addresses::SharedAddresses,
     pub unifi: UnifiApi,
     pub resolver: TokioResolver,
     pub cache: MemCache,
@@ -42,6 +43,7 @@ impl Ext {
             passkey_challenges: Default::default(),
             polling: PollingService::default(),
             ids: IdsService::new(config.ids_rules_file.clone(), config.geoip_mmdb_path.as_deref()),
+            shared_addresses: Default::default(),
             unifi: UnifiApi::new(),
             resolver,
             cache: MemCache::default(),
@@ -70,6 +72,7 @@ impl Ext {
 
 /// One-off startup work that must finish before serving (Program.cs).
 pub async fn startup(ctx: &AppCtx) -> anyhow::Result<()> {
+    ctx.ext.shared_addresses.reload(&ctx.db).await?;
     let devices: Vec<(uuid::Uuid, String)> =
         sqlx::query_as(r#"SELECT "Id","EncryptedPassword" FROM "Devices" WHERE "EncryptedPassword" NOT LIKE 'DPAPI:%'"#)
             .fetch_all(&ctx.db)

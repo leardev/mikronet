@@ -128,8 +128,10 @@ impl PollingService {
             }
             match unified.get_mut(&mu) {
                 Some(u) => {
-                    if c.ip_address.is_some() {
-                        u.ip_address = c.ip_address.clone();
+                    if let Some(ip) = &c.ip_address
+                        && ctx.ext.shared_addresses.may_replace(u.ip_address.as_deref(), ip)
+                    {
+                        u.ip_address = Some(ip.clone());
                     }
                     if c.name.is_some() && (u.hostname.is_none() || u.source == "UniFi") {
                         u.hostname = c.name.clone();

@@ -160,6 +160,8 @@ pub struct ServiceDto {
     client_name: Option<String>,
     /// What the service goes by. A range of addresses for a forward to one.
     client_ip: String,
+    /// The name of the entry in Settings if the address is a shared one, which moves between hosts.
+    shared_name: Option<String>,
     /// The same for all services of one host (see [`group_by_host`]).
     host_key: String,
     protocol: Option<String>,
@@ -327,11 +329,15 @@ pub async fn list(ctx: &AppCtx, since: Ts, until: Option<Ts>) -> anyhow::Result<
             services.push(s);
         }
     }
+    for s in services.iter_mut() {
+        s.shared_name = ctx.ext.shared_addresses.name_of(&s.client_ip);
+    }
     group_by_host(&clients, &mut services);
     Ok(json!({ "services": services, "otherBytes": other, "truncated": truncated, "unreadRouters": unread }))
 }
 
-/// Puts the addresses of a client together, such as the IPv4 and the IPv6 one of a server. A client that also answers for
+/// Puts the addresses of a client together, such as the IPv4 and the IPv6 one of a server. An address listed as shared
+/// is a host of its own, whichever client has it, and says nothing about that client's others. A client that also answers for
 /// IPv4 addresses other than its own is likely a cluster node or load balancer: there, each address is a host. So is each
 /// one of a client that got a new IPv4 address, until the time range has no visits to the old one: nothing here tells the
 /// two apart.
@@ -339,7 +345,7 @@ fn group_by_host(clients: &ClientDirectorySnapshot, services: &mut [ServiceDto])
     // An address can have moved, and a forward nobody used only knows the client by its address: the last visit counts
     let mut owners: HashMap<String, (Option<Ts>, i64)> = HashMap::new();
     for s in services.iter() {
-        let Some(id) = s.client_id else { continue };
+        let Some(id) = s.client_id.filter(|_| s.shared_name.is_none()) else { continue };
         let owner = owners.entry(s.client_ip.clone()).or_insert((s.last_seen_at, id));
         *owner = (*owner).max((s.last_seen_at, id));
     }
@@ -362,6 +368,7 @@ fn unused(clients: &ClientDirectorySnapshot, client_ip: String, mac: Option<&str
         client_key: mac.or(client.as_ref().map(|c| c.mac.as_str())).unwrap_or(&client_ip).to_string(),
         client_id: client.as_ref().map(|c| c.id),
         client_name: client.filter(|c| c.has_name).map(|c| c.name.clone()),
+        shared_name: None,
         host_key: client_ip.clone(),
         client_ip,
         protocol,

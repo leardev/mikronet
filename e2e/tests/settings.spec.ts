@@ -38,6 +38,81 @@ test('general: save is only enabled for a changed name', async ({ page }) => {
   await expect(save).toBeDisabled();
 });
 
+test('general: shared addresses are added, changed and deleted', async ({ page }) => {
+  await openSettingsTab(page, 'General');
+  const name = unique('Ingress');
+  await page.getByRole('button', { name: 'Add address' }).click();
+  const add = dialog(page, 'Add shared address');
+  const submit = add.getByRole('button', { name: 'Add address' });
+  await expect(submit).toBeDisabled();
+  await add.getByLabel('Name').fill(name);
+  const addresses = add.getByLabel('Addresses');
+  await addresses.fill('10.77.0.192/27\nnas');
+  await submit.click();
+  await expect(add).toContainText('nas is not an address, a network like 10.0.0.192/27 or a range like 10.0.0.50-10.0.0.69.');
+  await expect(addresses).toHaveAttribute('aria-invalid', 'true');
+  await addresses.fill('10.77.0.192/27, 2001:db8:77::10 - 2001:db8:77::1f');
+  await expect(addresses).not.toHaveAttribute('aria-invalid', 'true');
+  await submit.click();
+  await expect(add).toBeHidden();
+  const entry = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: `Edit ${name}` }) });
+  await expect(entry).toContainText('10.77.0.192/27, 2001:db8:77::10-2001:db8:77::1f');
+  await expect(entry).toContainText('No known host');
+
+  await entry.getByRole('button', { name: `Edit ${name}` }).click();
+  const edit = dialog(page, 'Edit shared address');
+  await expect(edit.getByLabel('Addresses')).toHaveValue('10.77.0.192/27\n2001:db8:77::10-2001:db8:77::1f');
+  await edit.getByLabel('Addresses').fill('10.77.0.200');
+  await edit.getByRole('button', { name: 'Save' }).click();
+  await expect(edit).toBeHidden();
+  await expect(entry).toContainText('10.77.0.200');
+  await expect(entry).not.toContainText('10.77.0.192/27');
+
+  await entry.getByRole('button', { name: `Delete ${name}` }).click();
+  const confirm = dialog(page, 'Delete shared address?');
+  await expect(confirm).toContainText('watched for conflicts and spoofing again');
+  await confirm.getByRole('button', { name: 'Delete shared address' }).click();
+  await expect(entry).toHaveCount(0);
+});
+
+test('general: shared addresses say which host has them', async ({ page }) => {
+  const seen = (ip: string, minutesAgo: number, clientName: string | null) =>
+    ({ isCurrent: minutesAgo < 10, ip, mac: 'AA:BB:CC:00:00:0A', clientId: clientName && 1, clientName, lastSeenAt: new Date(Date.now() - minutesAgo * 60_000).toISOString() });
+  await page.route('**/api/v1/shared-addresses', route => route.fulfill({ json: [{
+    id: 'a', name: 'Ingress', addresses: ['10.77.0.192/27', ...[1, 2, 3, 4, 5, 6, 7].map(i => `10.77.1.${i}`)], holderCount: 7,
+    holders: [seen('10.77.0.200', 0, 'node-2'), seen('10.77.0.201', 180, 'node-1'), seen('10.77.0.202', 0, null), seen('10.77.0.203', 0, 'node-2'), seen('10.77.0.204', 0, 'node-2')],
+  }] }));
+  await openSettingsTab(page, 'General');
+  const entry = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Edit Ingress' }) });
+  await expect(entry).toContainText('10.77.1.5 +2 more');
+  await expect(entry).toContainText('10.77.0.200 is on node-2');
+  await expect(entry).toContainText(/10\.77\.0\.201 was on node-1, 3h.* ago/);
+  await expect(entry.getByText(/3h.* ago/)).toHaveAttribute('title', /\d:\d{2}/);
+  await expect(entry).toContainText('10.77.0.202 is on AA:BB:CC:00:00:0A');
+  await expect(entry).not.toContainText('10.77.0.204');
+  await entry.getByRole('button', { name: 'Show 5 of 7 addresses' }).click();
+  await expect(entry).toContainText('10.77.0.204 is on node-2');
+  await expect(entry).toContainText('and 2 more not listed');
+  await entry.getByRole('button', { name: 'Show fewer' }).click();
+  await expect(entry).not.toContainText('10.77.0.204');
+  await expect(entry.getByRole('link', { name: 'node-1' })).toHaveAttribute('href', /\/clients\?client=1$/);
+});
+
+test('general: a search for load balancer finds the settings', async ({ page }) => {
+  await navigateTo(page, '/');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox').fill('load balancer');
+  await page.getByRole('option', { name: /General/ }).click();
+  await expect(page.getByText('Shared addresses', { exact: true })).toBeVisible();
+});
+
+test('general: viewers get no shared addresses', async ({ page, loginAsViewer }) => {
+  await loginAsViewer();
+  await openSettingsTab(page, 'General');
+  await expect(page.locator('main')).toContainText('Instance');
+  await expect(page.getByText('Shared addresses')).toHaveCount(0);
+});
+
 test('general: settings export to an encrypted file; import checks file and password', async ({ page }) => {
   await openSettingsTab(page, 'General');
   await page.getByRole('button', { name: 'Export', exact: true }).click();

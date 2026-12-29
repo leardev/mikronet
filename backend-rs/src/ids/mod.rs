@@ -259,7 +259,12 @@ impl IdsService {
         let set = self.rules.current();
         let roster = self.roster.load();
         let severity = set.severity_of(rule_ids::ARP_MULTI_IP, WARNING);
-        let f = self.arp.observe(&set, device, entries, &roster.infrastructure_ips, &|m| Self::resolve_mac(ctx, m), &|ip| self.is_address_muted(rule_ids::ARP_MULTI_IP, severity, ip, now), now);
+        let is_shared = |ip: &str| ctx.ext.shared_addresses.contains(ip);
+        let is_expected = |ip: &str| is_shared(ip) || self.is_address_muted(rule_ids::ARP_MULTI_IP, severity, ip, now);
+        let mut f = self.arp.observe(&set, device, entries, &roster.infrastructure_ips, &|m| Self::resolve_mac(ctx, m), &is_expected, now);
+        // The address of a managed device in a network or range that is too large must not go unnoticed
+        let may_move = |ip: &str| is_shared(ip) && (!roster.infrastructure_ips.contains(&ip.to_lowercase()) || ctx.ext.shared_addresses.is_listed_alone(ip));
+        f.retain(|f| f.rule_id != rule_ids::ARP_CONFLICT || !f.client_ip.as_deref().is_some_and(may_move));
         self.report(f, now);
     }
 
@@ -610,7 +615,7 @@ impl IdsService {
         Ok(())
     }
 
-    async fn refresh_roster(&self, ctx: &AppCtx) -> anyhow::Result<()> {
+    pub async fn refresh_roster(&self, ctx: &AppCtx) -> anyhow::Result<()> {
         let devices: Vec<(String, String)> = sqlx::query_as(r#"SELECT "Username","Host" FROM "Devices""#).fetch_all(&ctx.db).await?;
         let address_list_patterns = crate::services::settings::get_list(&ctx.db, ADDRESS_LISTS_SETTING).await?;
         self.roster.store(Arc::new(Roster {

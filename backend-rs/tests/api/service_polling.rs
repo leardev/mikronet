@@ -13,7 +13,7 @@ use mikrotik_network::polling::routeros_client::encode_sentence;
 use mikrotik_network::polling::service::PollingService;
 use mikrotik_network::services::net::{PTR_LOOKUP_CONCURRENCY, PTR_LOOKUP_GATE};
 
-use crate::common::{NewClient, TestApp, client};
+use crate::common::{NewClient, TestApp, client, device};
 
 async fn add(app: &TestApp, name: &str, host: &str, port: u16) -> Uuid {
     let body = json!({ "name": name, "host": host, "port": port, "username": "u", "password": "p", "deviceType": "RouterOsSwitch", "pollingIntervalSeconds": 1 });
@@ -1334,5 +1334,95 @@ async fn a_mute_for_lesser_findings_does_not_hide_arp_spoofing() {
         let taken = (100..106).map(|i| ("/ip/arp/print", ["!re", "=interface=servers", "=complete=true", "=mac-address=AA:BB:CC:00:00:0A"].map(String::from).into_iter().chain([format!("=address=10.9.0.{i}")]).collect()));
         hosting.poll(taken.collect()).await;
         assert!(incidents(&hosting.app).await.iter().any(|i| i.0 == "arp-multi-ip"), "{mute}");
+    }
+}
+
+#[tokio::test]
+async fn shared_addresses_are_no_ones_own_and_no_arp_spoofing() {
+    let hosting = Hosting::new().await;
+    let app = &hosting.app;
+    let row = |table: &'static str, ip: &str, node: &str| (table, ["!re", "=interface=servers", "=complete=true", "=status=reachable"].map(String::from).into_iter().chain([format!("=address={ip}"), format!("=mac-address=AA:BB:CC:00:00:{node}")]).collect::<Vec<_>>());
+    let arp = |ip: &str, node: &str| row("/ip/arp/print", ip, node);
+    // The router lists the pool before the nodes' own addresses
+    let nodes = |moved: i32| {
+        let pool = (200..206).map(|i| arp(&format!("10.9.0.{i}"), if i < 200 + moved { "0B" } else { "0A" })).collect::<Vec<_>>();
+        pool.into_iter().chain([row("/ipv6/neighbor/print", "2001:db8:9::200", if moved > 0 { "0B" } else { "0A" }), arp("10.9.0.20", "0A"), arp("10.9.0.21", "0B")]).collect::<Vec<_>>()
+    };
+    let addresses = async || sqlx::query_as::<_, (String, Option<String>)>(r#"SELECT "MacAddress", "IpAddress" FROM "Clients" ORDER BY 1"#).fetch_all(&app.db).await.unwrap();
+    let of = |a: &str, b: &str| [("AA:BB:CC:00:00:0A".to_string(), Some(a.to_string())), ("AA:BB:CC:00:00:0B".to_string(), Some(b.to_string()))];
+    let found = async || incidents(app).await.into_iter().filter(|i| i.0.starts_with("arp-")).map(|i| (i.0, i.1)).collect::<Vec<_>>();
+    let entry = app.post("/api/v1/shared-addresses", json!({ "name": "Ingress", "addresses": ["10.9.0.200/29", "2001:db8:9::200"] })).await.json();
+
+    hosting.poll(nodes(0)).await;
+    assert_eq!(addresses().await, of("10.9.0.20", "10.9.0.21"));
+    hosting.poll(nodes(2)).await;
+    assert_eq!(addresses().await, of("10.9.0.20", "10.9.0.21"));
+    assert_eq!(found().await, []);
+    let listed = app.get("/api/v1/shared-addresses").await.ok();
+    let holders: Vec<_> = listed[0]["holders"].as_array().unwrap().iter().map(|h| (h["ip"].as_str().unwrap(), h["mac"].as_str().unwrap().split_at(15).1)).collect();
+    assert_eq!(holders, [("10.9.0.200", "0B"), ("10.9.0.201", "0B"), ("10.9.0.202", "0A"), ("10.9.0.203", "0A"), ("10.9.0.204", "0A"), ("10.9.0.205", "0A"), ("2001:db8:9::200", "0B")]);
+
+    // A node whose own address left the ARP table keeps it, also when its row is gone and another router's view counts
+    hosting.poll(vec![arp("10.9.0.200", "0B"), arp("10.9.0.20", "0A")]).await;
+    assert_eq!(addresses().await, of("10.9.0.20", "10.9.0.21"));
+    app.sql(r#"DELETE FROM "ArpEntries""#).await;
+    hosting.poll(vec![arp("10.9.0.200", "0B"), arp("10.9.0.20", "0A")]).await;
+    assert_eq!(addresses().await, of("10.9.0.20", "10.9.0.21"));
+
+    // Another address that moves is still reported, and so is the pool once it isn't listed any more
+    hosting.poll(nodes(0).into_iter().chain([arp("10.9.0.30", "0A")]).collect()).await;
+    hosting.poll(nodes(0).into_iter().chain([arp("10.9.0.30", "0B")]).collect()).await;
+    assert_eq!(found().await, [("arp-conflict".to_string(), Some("10.9.0.30".to_string()))]);
+    assert_eq!(app.delete(&format!("/api/v1/shared-addresses/{}", entry["id"].as_str().unwrap())).await.status, 204);
+    hosting.poll(nodes(2)).await;
+    let rules: Vec<_> = found().await.into_iter().map(|i| i.0).collect();
+    assert!(rules.iter().filter(|r| *r == "arp-conflict").count() == 3, "{rules:?}");
+}
+
+#[tokio::test]
+async fn a_node_seen_only_with_a_shared_address_and_ipv6_keeps_its_ipv4_and_its_byte_count() {
+    let hosting = Hosting::new().await;
+    let app = &hosting.app;
+    let row = |table: &'static str, ip: &str, node: &str| (table, ["!re", "=interface=servers", "=complete=true", "=status=reachable"].map(String::from).into_iter().chain([format!("=address={ip}"), format!("=mac-address=AA:BB:CC:00:00:{node}")]).collect::<Vec<_>>());
+    let arp = |ip: &str, node: &str| row("/ip/arp/print", ip, node);
+    let v6 = || row("/ipv6/neighbor/print", "2001:db8:9::20", "0A");
+    let flow = |bytes| (V6, conn("tcp", "[2001:db8:9::20]:40000", "[2001:db8:5::7]:443", "[2001:db8:5::7]:443", bytes, bytes));
+    let node = async || sqlx::query_as::<_, (Option<String>, i64)>(r#"SELECT "IpAddress", "TxBytes" FROM "Clients" WHERE "MacAddress" = 'AA:BB:CC:00:00:0A'"#).fetch_one(&app.db).await.unwrap();
+    app.post("/api/v1/shared-addresses", json!({ "name": "VIP", "addresses": ["10.9.0.200"] })).await;
+    let own = || Some("10.9.0.20".to_string());
+
+    hosting.poll(vec![arp("10.9.0.20", "0A"), v6(), flow(1_000)]).await;
+    let (ip, before) = node().await;
+    assert_eq!(ip, own());
+    // The router forgot the node's own IPv4 address, and MikroNet its ARP row
+    app.sql(r#"DELETE FROM "ArpEntries""#).await;
+    hosting.poll(vec![arp("10.9.0.200", "0A"), v6(), flow(3_000)]).await;
+    assert_eq!(node().await, (own(), before + 2_000));
+
+    // Meanwhile another host got the address: only that one has it in the ARP rows
+    hosting.poll(vec![arp("10.9.0.20", "0A"), v6()]).await;
+    hosting.poll(vec![arp("10.9.0.200", "0A"), v6(), arp("10.9.0.20", "0B")]).await;
+    let rows: Vec<(String, String)> = sqlx::query_as(r#"SELECT "MacAddress", "IpAddress" FROM "ArpEntries" ORDER BY 1"#).fetch_all(&app.db).await.unwrap();
+    assert_eq!(rows, [("AA:BB:CC:00:00:0A".to_string(), "10.9.0.200".to_string()), ("AA:BB:CC:00:00:0B".into(), "10.9.0.20".into())]);
+    assert_eq!(node().await.0.as_deref(), Some("10.9.0.200"), "nor does the client list have it twice");
+}
+
+#[tokio::test]
+async fn a_managed_device_in_a_shared_range_is_still_watched_unless_it_is_listed_itself() {
+    for (addresses, reported) in [(json!(["10.9.0.0/24"]), true), (json!(["10.9.0.0/24", "10.9.0.5"]), false)] {
+        let hosting = Hosting::new().await;
+        let app = &hosting.app;
+        // Known to the detection, but gone before the next poll, which would connect to it
+        device(app, "Switch").await;
+        app.sql(r#"UPDATE "Devices" SET "Host" = '10.9.0.5' WHERE "Name" = 'Switch'"#).await;
+        app.ctx.ext.ids.refresh_roster(&app.ctx).await.unwrap();
+        app.sql(r#"DELETE FROM "Devices" WHERE "Name" = 'Switch'"#).await;
+        app.post("/api/v1/shared-addresses", json!({ "name": "LAN", "addresses": addresses })).await;
+        let arp = |ip: &str, node: &str| ("/ip/arp/print", ["!re", "=interface=servers", "=complete=true"].map(String::from).into_iter().chain([format!("=address={ip}"), format!("=mac-address=AA:BB:CC:00:00:{node}")]).collect::<Vec<_>>());
+        for node in ["0A", "0B"] {
+            hosting.poll(vec![arp("10.9.0.5", node), arp("10.9.0.20", "0A"), arp("10.9.0.21", "0B")]).await;
+        }
+        let found: Vec<_> = incidents(app).await.into_iter().filter(|i| i.0 == "arp-conflict").map(|i| i.1).collect();
+        assert_eq!(found, if reported { vec![Some("10.9.0.5".to_string())] } else { vec![] }, "{addresses}");
     }
 }

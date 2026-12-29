@@ -114,7 +114,7 @@ await each([
   '/dashboard', '/dashboard/layout', '/issues', '/firmware', '/topology', '/latency/hosts', '/modules', '/maintenance',
   '/clients/icons', '/dns/client-names', '/traffic/geo/active',
   '/ids/rules', '/ids/rules/status', '/ids/rules/effective', '/ids/feeds', '/ids/settings', '/ids/suppressions',
-  '/settings', '/settings/branding', '/settings/monitoring-thresholds', '/reports/settings',
+  '/settings', '/settings/branding', '/shared-addresses', '/settings/monitoring-thresholds', '/reports/settings',
   '/alerts/rules', '/alerts/settings', '/alerts/notifications',
   '/unifi/config', '/unifi/devices', '/unifi/clients', '/unifi/networks', '/unifi/wifi/broadcasts',
   '/export/clients/csv', '/export/clients/json', '/export/audit/csv',
