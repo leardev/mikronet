@@ -187,7 +187,7 @@
 @media (max-width: 1000px) {
   .splitOpen,
   .splitExpanded {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   /* Below the list, the detail panel shows in full instead of scrolling on its own */
@@ -279,11 +279,55 @@
   overflow-wrap: anywhere;
 }
 
+/* Beside the details, the last column would not fit */
+.splitOpen .table tbody td.clientCell {
+  max-width: 180px;
+}
+
 .clientAddress {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-tertiary);
   font-size: 12px;
+}
+
+/* A host with several services, and what is listed under it */
+.hostName {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+}
+
+.hostName > svg {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.hostIndent,
+.hostChild {
+  margin-left: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hostChild {
+  margin-left: 36px;
+}
+
+.table tbody td.hostServices {
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* On a phone, these would be cut off in one line */
+.hostFacts {
+  white-space: normal;
+}
+
+.hostList {
+  margin-left: 30px;
 }
 
 .toggleCell > * {

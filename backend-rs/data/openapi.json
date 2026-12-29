@@ -11677,6 +11677,7 @@
           "clientId",
           "clientName",
           "clientIp",
+          "hostKey",
           "protocol",
           "port",
           "application",
@@ -11711,6 +11712,10 @@
           "clientIp": {
             "type": "string",
             "description": "The address the service goes by; a range for a forward to several."
+          },
+          "hostKey": {
+            "type": "string",
+            "description": "The same for all services of one host. The addresses of a client are one host, unless it also answers for IPv4 addresses other than its own, as a cluster node or load balancer does: then each address is one."
           },
           "protocol": {
             "type": [

@@ -20,6 +20,13 @@ the address it answers on and the port its visitors use, also when the router fo
 one on the client. So a Kubernetes load balancer address or a VRRP address stays the same service when another
 host takes it over, and the IPv4 and the IPv6 address of a server are listed as two.
 
+The services of one host are grouped: a mail server is one row with its totals, which opens to show SMTP, IMAP
+and the rest. Its IPv4 and IPv6 addresses are in the same group. A host that also answers for IPv4 addresses other
+than its own, such as a cluster node with load balancer addresses, gets one group per address, so the services
+behind it stay apart. So does a server that got a new IPv4 address, as long as the time range has visits to the
+old one. The same visitor can use several services of a host, so its number of visitors is a minimum
+(`12+`).
+
 Only visitors with a public address count. Hosts of your other sites and VPN clients reach your clients
 without being on the internet. A port that never sent anything was only probed: it is listed only if it has
 a port forward of its own or a mark, not as part of a forwarded range, and it isn't reported as exposed either.

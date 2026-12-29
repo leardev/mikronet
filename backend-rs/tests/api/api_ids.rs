@@ -123,9 +123,14 @@ async fn undoing_a_bulk_acknowledgement_leaves_earlier_ones_alone() {
 const MAC: &str = "AA:BB:CC:00:00:07";
 
 async fn visit(app: &TestApp, router: uuid::Uuid, source: (Option<&str>, &str), protocol: &str, port: i32, peer: (&str, &str), bytes: i64) {
+    visit_ago(app, router, source, protocol, port, peer, bytes, 1).await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn visit_ago(app: &TestApp, router: uuid::Uuid, source: (Option<&str>, &str), protocol: &str, port: i32, peer: (&str, &str), bytes: i64, hours: i32) {
     sqlx::query(
         r#"INSERT INTO "TrafficEntries" ("DeviceId","Timestamp","Application","Protocol","Port","TxBytes","RxBytes","SourceMac","SourceIp","DestinationIp","DestinationCountry","IsInbound")
-           VALUES ($1, now() - INTERVAL '1 hour', 'HTTPS', $2, $3, $4, 1, $5, $6, $7, $8, true)"#,
+           VALUES ($1, now() - make_interval(hours => $9), 'HTTPS', $2, $3, $4, 1, $5, $6, $7, $8, true)"#,
     )
     .bind(router)
     .bind(protocol)
@@ -135,6 +140,7 @@ async fn visit(app: &TestApp, router: uuid::Uuid, source: (Option<&str>, &str), 
     .bind(source.1)
     .bind(peer.0)
     .bind(peer.1)
+    .bind(hours)
     .execute(&app.db)
     .await
     .unwrap();
@@ -253,8 +259,7 @@ async fn services_go_by_their_address_whatever_host_has_it() {
     // Two load balancer addresses on node A; the first has moved to node B since. The IPv6 one is a service of its own
     let mut at = 9;
     let mut visit_at = async |mac, ip, bytes| {
-        visit(&app, router, (Some(mac), ip), "TCP", 443, ("203.0.113.5", "DE"), bytes).await;
-        app.sql(&format!(r#"UPDATE "TrafficEntries" SET "Timestamp" = now() - INTERVAL '{at} hours' WHERE "TxBytes" = {bytes}"#)).await;
+        visit_ago(&app, router, (Some(mac), ip), "TCP", 443, ("203.0.113.5", "DE"), bytes, at).await;
         at -= 1;
     };
     visit_at(node_a, "10.5.0.202", 1_000).await;
@@ -282,6 +287,53 @@ async fn services_go_by_their_address_whatever_host_has_it() {
             row("10.5.0.205", Some("Node A"), 100, 0, false),
             row("2001:db8:9::202", Some("Node A"), 10, 0, false),
             row("10.5.0.207", None, 0, 1, false),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn services_are_grouped_by_host() {
+    let app = TestApp::new().await;
+    let router = device(&app, "Edge").await;
+    let (mail, node, other) = ("AA:BB:CC:00:00:0C", "AA:BB:CC:00:00:0A", "AA:BB:CC:00:00:0B");
+    let mail_id = client(&app, NewClient { ip: Some("10.5.0.7"), display_name: Some("Mail"), ..NewClient::new(mail) }).await;
+    client(&app, NewClient { ip: Some("10.5.0.20"), display_name: Some("Node"), ..NewClient::new(node) }).await;
+    let other_id = client(&app, NewClient { ip: Some("10.5.0.21"), display_name: Some("Other"), ..NewClient::new(other) }).await;
+    let visit_to = async |mac: Option<&'static str>, ip, port| visit(&app, router, (mac, ip), "TCP", port, ("203.0.113.5", "DE"), 100).await;
+    // A server with both families, one with only IPv6 visitors, and a node that has load balancer addresses, too
+    for (mac, ip, port) in [
+        (Some(mail), "10.5.0.7", 25), (Some(mail), "10.5.0.7", 993), (Some(mail), "2001:db8:9::7", 993),
+        (Some(other), "2001:db8:9::21", 443),
+        (Some(node), "10.5.0.20", 22), (Some(node), "10.5.0.202", 443), (Some(node), "2001:db8:9::202", 443),
+        (None, "10.5.0.99", 80),
+    ] {
+        visit_to(mac, ip, port).await;
+    }
+    let forward = |to: &str, port: &str| PortForward {
+        protocol: Some("TCP".into()), external_address: None, external_ports: Some(port.into()), client_ip: to.into(),
+        client_ports: None, sources: None, comment: None, dynamic: false,
+    };
+    // Nobody used these yet, so the MAC of the second one's address is only known from its other service
+    app.ctx.ext.ids.observe_port_forwards(router, vec![forward("10.5.0.7", "995"), forward("10.5.0.202", "80"), forward("10.5.0.50-10.5.0.59", "80")]);
+
+    let list = app.get("/api/v1/ids/services").await.ok();
+    let mut of: Vec<_> = list["services"].as_array().unwrap().iter().map(|s| (s["clientIp"].as_str().unwrap(), s["port"].as_i64(), s["hostKey"].as_str().unwrap().to_string())).collect();
+    of.sort();
+    let row = |ip, port, host: &str| (ip, port, host.to_string());
+    assert_eq!(
+        of,
+        [
+            row("10.5.0.20", Some(22), "10.5.0.20"),
+            row("10.5.0.202", Some(80), "10.5.0.202"),
+            row("10.5.0.202", Some(443), "10.5.0.202"),
+            row("10.5.0.50-10.5.0.59", None, "10.5.0.50-10.5.0.59"),
+            row("10.5.0.7", Some(25), &mail_id.to_string()),
+            row("10.5.0.7", Some(993), &mail_id.to_string()),
+            row("10.5.0.7", Some(995), &mail_id.to_string()),
+            row("10.5.0.99", Some(80), "10.5.0.99"),
+            row("2001:db8:9::202", Some(443), "2001:db8:9::202"),
+            row("2001:db8:9::21", Some(443), &other_id.to_string()),
+            row("2001:db8:9::7", Some(993), &mail_id.to_string()),
         ]
     );
 }

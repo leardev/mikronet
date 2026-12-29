@@ -718,6 +718,9 @@ fn demo_port_forwards() -> Vec<PortForward> {
     };
     vec![
         forward(Some("TCP"), "443", Some("8443"), "192.168.1.110", None, "Photo gallery", false),
+        forward(Some("TCP"), "25", None, "192.168.1.110", None, "Mail server", false),
+        forward(Some("TCP"), "465", None, "192.168.1.110", None, "Mail server", false),
+        forward(Some("TCP"), "993", None, "192.168.1.110", None, "Mail server", false),
         forward(None, "27015-27030", None, "192.168.1.100", Some("friends"), "Game server", false),
         forward(Some("UDP"), "9308", None, "192.168.1.109", None, "192.168.1.109:9308 to 9308 (UDP)", true),
     ]
