@@ -106,13 +106,106 @@ test('published services: says which router was not read, and who a port forward
   await expect(page.getByTestId('detail-panel')).toContainText('Only open to friends');
 });
 
+test('published services: groups those of one host, with its totals', async ({ page }) => {
+  // A mail server with both families, and a cluster node with another address
+  await page.route('**/api/v1/ids/services?*', async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const https = body.services.find((s: { port: number }) => s.port === 443);
+    const service = (clientName: string | null, clientIp: string, hostKey: string, port: number, application: string | null, visitors: number, mb: number, isPublic = false) =>
+      ({ ...https, clientName, clientIp, hostKey, port, application, visitors, txBytes: mb * 2 ** 20, rxBytes: 0, portForwards: [], public: isPublic ? { by: 'admin', at: https.lastSeenAt } : null });
+    await route.fulfill({ response, json: { ...body, services: [
+      service('mail', '10.5.0.7', '70', 25, 'Email (SMTP)', 12, 3, true),
+      service('mail', '10.5.0.7', '70', 465, 'Email (SMTP)', 5, 2),
+      service('mail', '2001:db8:9::7', '70', 993, 'Email (IMAP)', 4, 1),
+      { ...service(null, '10.5.0.7', '70', 995, null, 0, 0), lastSeenAt: null, portForwards: [{ ...https.portForwards[0], externalPorts: '995', clientPorts: null, dynamic: true }] },
+      service('node', '10.5.0.20', '10.5.0.20', 22, 'SSH', 1, 5),
+      { ...service('node', '10.5.0.202', '10.5.0.202', 443, 'HTTPS', 2, 4), lastSeenAt: new Date(Date.parse(https.lastSeenAt) + 1000).toISOString() },
+    ] } });
+  });
+  await selectTab(page, 'Published services');
+  const rows = tableRows(page);
+  const mail = rows.filter({ has: page.getByRole('button', { name: 'mail (10.5.0.7, 2001:db8:9::7)', exact: true }) });
+  // Sorted by the traffic of the whole host; the node's addresses stay apart
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText('mail');
+  await expect(rows.nth(1)).toContainText('10.5.0.20');
+  await expect(rows.nth(2)).toContainText('10.5.0.202');
+  for (const text of ['10.5.0.7 +1', '4 services, 1 UPnP', 'Email (SMTP), Email (IMAP), TCP 995', '12+', '6 MB', '1 of 4']) await expect(mail).toContainText(text);
+
+  await expect(page.getByText('A + after the number of visitors means at least that many')).toBeVisible();
+
+  const open = mail.getByRole('button');
+  await expect(open).toHaveAttribute('aria-expanded', 'false');
+  await open.press('Enter');
+  await expect(open).toHaveAttribute('aria-expanded', 'true');
+  await expect(rows).toHaveCount(7);
+  await expect(rows.filter({ hasText: '2001:db8:9::7' })).toContainText('TCP 993');
+  // Closing a service's details leaves its host open
+  const smtps = page.getByRole('button', { name: 'TCP 465', exact: true });
+  await smtps.click();
+  await expect(page.getByTestId('detail-panel')).toContainText('TCP 465 on mail (10.5.0.7)');
+  await smtps.click();
+  await expect(page.getByTestId('detail-panel')).toHaveCount(0);
+  await expect(rows).toHaveCount(7);
+  // The hosts and the services within them follow the same column
+  const order = async (header: string, texts: string[]) => {
+    await page.getByRole('columnheader', { name: header }).click();
+    for (const [i, text] of texts.entries()) await expect(rows.nth(i)).toContainText(text);
+  };
+  await order('Service', ['TCP 22', 'mail', 'TCP 25', 'TCP 465', 'TCP 993', 'TCP 995', 'TCP 443']);
+  await order('Client', ['mail', 'TCP 25', 'TCP 465', 'TCP 995', 'TCP 993', '10.5.0.20', '10.5.0.202']);
+  await order('Visitors', ['mail', 'TCP 25', 'TCP 465', 'TCP 993', 'TCP 995', '10.5.0.202', '10.5.0.20']);
+  await order('Last used', ['10.5.0.202', 'mail']);
+  await order('Traffic', ['mail', 'TCP 25', 'TCP 465', 'TCP 993', 'TCP 995', '10.5.0.20', '10.5.0.202']);
+  await mail.click();
+  await expect(rows).toHaveCount(3);
+
+  // What a filter finds is in sight; the totals are still those of the host
+  await page.getByRole('searchbox', { name: 'Search services' }).fill('imap');
+  await expect(rows).toHaveCount(2);
+  for (const text of ['1 of 4 services', '6 MB', '1 of 4']) await expect(mail).toContainText(text);
+  await expect(rows.nth(1)).toContainText('TCP 993');
+  // By the name of the host, also the service that doesn't know it
+  await page.getByRole('searchbox', { name: 'Search services' }).fill('mail');
+  await expect(rows).toHaveCount(5);
+  await expect(rows.filter({ hasText: 'TCP 995' }).last()).toContainText('10.5.0.7');
+  await page.getByRole('searchbox', { name: 'Search services' }).fill('');
+  await expect(rows).toHaveCount(3);
+  await page.getByRole('radio', { name: 'Not marked as public' }).click();
+  await expect(mail).toContainText('3 of 4 services');
+  await expect(rows).toHaveCount(6);
+  await expect(page.getByRole('button', { name: 'TCP 25', exact: true })).toHaveCount(0);
+  // Without the filter, the host is closed again, as the user left it
+  await page.getByRole('radio', { name: 'All', exact: true }).click();
+  await expect(rows).toHaveCount(3);
+});
+
+test('published services: a link to a service opens its host, and a host that is alone is open', async ({ page }) => {
+  await navigateTo(page, `/security?tab=services&service=${encodeURIComponent('192.168.1.110|TCP|443')}`);
+  const host = page.getByRole('button', { name: 'NAS Server (192.168.1.110)', exact: true });
+  await expect(host).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'TCP 443', exact: true })).toBeVisible();
+  await expect(page.getByTestId('detail-panel')).toContainText('TCP 443 on NAS Server');
+
+  await page.route('**/api/v1/ids/services?*', async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, services: body.services.filter((s: { clientIp: string }) => s.clientIp === '192.168.1.110') } });
+  });
+  await navigateTo(page, '/security?tab=services');
+  await expect(host).toHaveAttribute('aria-expanded', 'true');
+  await expect(tableRows(page)).toHaveCount(5);
+});
+
 test('published services: tells the addresses of one host apart, down to their live flows', async ({ page }) => {
   // As a Kubernetes node that also answers for a load balancer address
   await page.route('**/api/v1/ids/services?*', async route => {
     const response = await route.fetch();
     const body = await response.json();
     const https = body.services.find((s: { clientIp: string; port: number }) => s.clientIp === '192.168.1.110' && s.port === 443);
-    await route.fulfill({ response, json: { ...body, services: [...body.services, { ...https, clientIp: '192.168.1.202', portForwards: [], public: null }] } });
+    const services = [{ ...https, hostKey: '192.168.1.110' }, { ...https, clientIp: '192.168.1.202', hostKey: '192.168.1.202', portForwards: [], public: null }];
+    await route.fulfill({ response, json: { ...body, services } });
   });
   await selectTab(page, 'Published services');
   const rows = tableRows(page).filter({ hasText: 'TCP 443' }).filter({ hasText: 'NAS Server' });
@@ -273,8 +366,11 @@ test('mutes: add with every criterion, validate, disable, edit and remove', asyn
 test('published services: visitors, port forwards, and marking one as public with undo', async ({ page }) => {
   await selectTab(page, 'Published services');
   const row = (name: string) => tableRows(page).filter({ has: page.getByRole('button', { name, exact: true }) });
+  const nas = row('NAS Server (192.168.1.110)');
+  for (const text of ['192.168.1.110', '4 services', 'TCP 25', 'HTTPS']) await expect(nas).toContainText(text);
+  await nas.click();
   const https = row('TCP 443');
-  for (const text of ['NAS Server', 'HTTPS', '443 → 8443', 'DE', 'FR', 'US']) await expect(https).toContainText(text);
+  for (const text of ['192.168.1.110', 'HTTPS', '443 → 8443', 'DE', 'FR', 'US']) await expect(https).toContainText(text);
   // Opened by UPnP, and a range that nobody used: neither has a port to mark yet, or a visitor
   await expect(row('UDP 9308')).toContainText('UPnP');
   await expect(row('TCP/UDP 27015-27030')).toContainText('Not in this time range');
@@ -329,6 +425,7 @@ test('an incident about an exposed service can mark it as public', async ({ page
 test('viewers see published services but cannot mark them', async ({ page, loginAsViewer }) => {
   await loginAsViewer();
   await navigateTo(page, '/security?tab=services');
+  await page.getByRole('button', { name: 'NAS Server (192.168.1.110)', exact: true }).click();
   await page.getByRole('button', { name: 'TCP 443', exact: true }).click();
   await expect(page.getByTestId('detail-panel')).toContainText('dsl-24.example.net');
   await expect(page.getByRole('switch')).toHaveCount(0);

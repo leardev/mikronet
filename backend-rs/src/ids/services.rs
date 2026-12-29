@@ -2,7 +2,7 @@
 //! open, the traffic history who used it. Services an admin marked as public on purpose don't raise the findings that
 //! only say they are reachable (the `publicService` condition of the rules).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
 use chrono::Utc;
@@ -160,6 +160,8 @@ pub struct ServiceDto {
     client_name: Option<String>,
     /// What the service goes by. A range of addresses for a forward to one.
     client_ip: String,
+    /// The same for all services of one host (see [`group_by_host`]).
+    host_key: String,
     protocol: Option<String>,
     /// None for a forwarded range (or everything) nobody used yet.
     port: Option<i32>,
@@ -325,7 +327,33 @@ pub async fn list(ctx: &AppCtx, since: Ts, until: Option<Ts>) -> anyhow::Result<
             services.push(s);
         }
     }
+    group_by_host(&clients, &mut services);
     Ok(json!({ "services": services, "otherBytes": other, "truncated": truncated, "unreadRouters": unread }))
+}
+
+/// Puts the addresses of a client together, such as the IPv4 and the IPv6 one of a server. A client that also answers for
+/// IPv4 addresses other than its own is likely a cluster node or load balancer: there, each address is a host. So is each
+/// one of a client that got a new IPv4 address, until the time range has no visits to the old one: nothing here tells the
+/// two apart.
+fn group_by_host(clients: &ClientDirectorySnapshot, services: &mut [ServiceDto]) {
+    // An address can have moved, and a forward nobody used only knows the client by its address: the last visit counts
+    let mut owners: HashMap<String, (Option<Ts>, i64)> = HashMap::new();
+    for s in services.iter() {
+        let Some(id) = s.client_id else { continue };
+        let owner = owners.entry(s.client_ip.clone()).or_insert((s.last_seen_at, id));
+        *owner = (*owner).max((s.last_seen_at, id));
+    }
+    let answers_for_others: HashSet<i64> = owners
+        .iter()
+        .filter(|(ip, (_, id))| !ip.contains(':') && clients.find_ip(Some(ip)).is_none_or(|c| c.id != *id))
+        .map(|(_, (_, id))| *id)
+        .collect();
+    for s in services {
+        s.host_key = match owners.get(&s.client_ip) {
+            Some((_, id)) if !answers_for_others.contains(id) => id.to_string(),
+            _ => s.client_ip.clone(),
+        };
+    }
 }
 
 fn unused(clients: &ClientDirectorySnapshot, client_ip: String, mac: Option<&str>, protocol: Option<String>, port: Option<i32>) -> ServiceDto {
@@ -334,6 +362,7 @@ fn unused(clients: &ClientDirectorySnapshot, client_ip: String, mac: Option<&str
         client_key: mac.or(client.as_ref().map(|c| c.mac.as_str())).unwrap_or(&client_ip).to_string(),
         client_id: client.as_ref().map(|c| c.id),
         client_name: client.filter(|c| c.has_name).map(|c| c.name.clone()),
+        host_key: client_ip.clone(),
         client_ip,
         protocol,
         port,

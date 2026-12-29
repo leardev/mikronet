@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { mdiCheck, mdiSwapHorizontal, mdiWeb } from '@mdi/js';
+import { mdiCheck, mdiChevronDown, mdiChevronRight, mdiSwapHorizontal, mdiWeb } from '@mdi/js';
 import { api, type PortForwardDto, type PublishedServiceDto, type ServiceKey } from '../../api';
 import { Button, Card, EmptyState, LoadError, Notice, RowButton, SearchInput, SegmentedControl, SkeletonTable, Toggle } from '../../components/ui';
 import { ClientIcon } from '../../components/ClientIcon';
@@ -19,8 +19,8 @@ import { PUBLIC_MARK_HINT, clientLabel, formatDateTime, usePublicService } from 
 type Show = 'all' | 'unmarked';
 
 const COLUMNS = [
-  { id: 'service', label: 'Service' },
   { id: 'client', label: 'Client' },
+  { id: 'service', label: 'Service' },
   { id: 'visitors', label: 'Visitors' },
   { id: 'traffic', label: 'Traffic' },
   { id: 'lastUsed', label: 'Last used' },
@@ -67,16 +67,81 @@ function countriesText(s: PublishedServiceDto): string {
 }
 
 const totalBytes = (s: PublishedServiceDto) => s.txBytes + s.rxBytes;
+const lastUsed = (s: PublishedServiceDto) => s.lastSeenAt ? Date.parse(s.lastSeenAt) : 0;
 
+/** Orders the services of one host, which have their address in the client column. */
 function sortValue(s: PublishedServiceDto, key: SortKey): string | number {
   switch (key) {
     case 'service': return s.port ?? 0;
-    case 'client': return hostName(s).toLowerCase();
+    case 'client': return s.clientIp;
     case 'visitors': return s.visitors;
     case 'traffic': return totalBytes(s);
-    case 'lastUsed': return s.lastSeenAt ? Date.parse(s.lastSeenAt) : 0;
+    case 'lastUsed': return lastUsed(s);
   }
 }
+
+interface Host {
+  key: string;
+  name: string;
+  addresses: string[];
+  services: PublishedServiceDto[];
+  /** The services that match the filters, in the order of the table. */
+  shown: PublishedServiceDto[];
+  /** At least this many: the same visitor can use several services. */
+  visitors: number;
+  bytes: number;
+  lastSeenAt: string | null;
+}
+
+function groupByHost(services: PublishedServiceDto[]): Host[] {
+  const byHost = new Map<string, PublishedServiceDto[]>();
+  for (const s of services) {
+    const host = byHost.get(s.hostKey);
+    if (host) host.push(s);
+    else byHost.set(s.hostKey, [s]);
+  }
+  return [...byHost].map(([key, of]) => {
+    // An address can have moved to another client
+    const latest = of.reduce((a, b) => lastUsed(b) > lastUsed(a) ? b : a);
+    const addresses = [...new Set(of.map(s => s.clientIp))].sort((a, b) => Number(a.includes(':')) - Number(b.includes(':')) || a.localeCompare(b));
+    return {
+      key,
+      name: latest.clientName ?? of.find(s => s.clientName)?.clientName ?? addresses[0],
+      addresses,
+      services: of,
+      shown: of,
+      visitors: Math.max(...of.map(s => s.visitors)),
+      bytes: of.reduce((sum, s) => sum + totalBytes(s), 0),
+      lastSeenAt: latest.lastSeenAt,
+    };
+  });
+}
+
+/** Services are sorted within their host, so its first one stands for it. */
+function hostSortValue(h: Host, key: SortKey): string | number {
+  switch (key) {
+    case 'client': return h.name.toLowerCase();
+    case 'service': return sortValue(h.shown[0], key);
+    case 'visitors': return h.visitors;
+    case 'traffic': return h.bytes;
+    case 'lastUsed': return h.lastSeenAt ? Date.parse(h.lastSeenAt) : 0;
+  }
+}
+
+const isMinimum = (h: Host) => h.services.filter(s => s.visitors > 0).length > 1;
+const visitorsText = (h: Host) => `${h.visitors.toLocaleString()}${isMinimum(h) ? '+' : ''}`;
+const publicCount = (h: Host) => h.services.filter(s => s.public).length;
+const addressesText = (h: Host) => h.addresses[0] + (h.addresses.length > 1 ? ` +${h.addresses.length - 1}` : '');
+const hostTitle = (h: Host) => h.name === h.addresses[0] ? h.addresses.join(', ') : `${h.name} (${h.addresses.join(', ')})`;
+function serviceCount(h: Host): string {
+  // A port that a device opened by itself must not go unnoticed in a closed host
+  const upnp = h.services.filter(s => s.portForwards.some(f => f.dynamic)).length;
+  const count = h.shown.length < h.services.length ? `${h.shown.length} of ${h.services.length} services` : plural(h.services.length, 'service');
+  return upnp > 0 ? `${count}, ${upnp} UPnP` : count;
+}
+/** By port, so the text stays the same while the traffic changes. */
+const serviceNames = (h: Host) =>
+  [...new Set([...h.shown].sort((a, b) => (a.port ?? 0) - (b.port ?? 0)).map(s => s.application ?? serviceName(s)))].join(', ');
 
 /** The mark of this service is being saved. */
 const isSaving = (m: ReturnType<typeof usePublicService>, key: ServiceKey) =>
@@ -87,7 +152,6 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
   const [show, setShow] = useUrlState<Show>('show', 'all');
   const [selectedId] = useUrlState('service');
   const detail = useDetailSelection();
-  const select = (id: string | null) => id === null ? detail.close({ service: null }) : detail.open({ service: id });
   const [expanded, setExpanded] = useState(false);
   const setPublic = usePublicService();
   const { data, isLoading, error, refetch } = useQuery({
@@ -99,19 +163,94 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
 
   const [search, setSearch] = useUrlState('find');
   const { sortKey, sortDir, toggleSort } = useTableSort<SortKey>('traffic', 'desc', key => key === 'client' || key === 'service' ? 'asc' : 'desc');
-  const services = useMemo(() => {
+  const filtering = show === 'unmarked' || !!search?.trim();
+  const hosts = useMemo(() => {
     const q = (search ?? '').trim().toLowerCase();
-    return (data?.services ?? [])
-      .filter(s => show !== 'unmarked' || !s.public)
-      .filter(s => !q || [hostName(s), s.clientIp, serviceName(s), s.application, ...s.portForwards.map(f => f.comment)].some(v => v?.toLowerCase().includes(q)))
-      .sort((a, b) => compareSortValues(sortValue(a, sortKey), sortValue(b, sortKey), sortDir) || hostLabel(a).localeCompare(hostLabel(b)));
+    // By the name on its row, too: a service visited before the address moved still has the one of the old client
+    const matches = (s: PublishedServiceDto, host: string) => (show !== 'unmarked' || !s.public)
+      && (!q || [host, hostName(s), s.clientIp, serviceName(s), s.application, ...s.portForwards.map(f => f.comment)].some(v => v?.toLowerCase().includes(q)));
+    return groupByHost(data?.services ?? [])
+      .map(h => ({
+        ...h,
+        shown: h.services.filter(s => matches(s, h.name)).sort((a, b) =>
+          compareSortValues(sortValue(a, sortKey), sortValue(b, sortKey), sortDir) || (a.port ?? 0) - (b.port ?? 0) || a.clientIp.localeCompare(b.clientIp)),
+      }))
+      .filter(h => h.shown.length > 0)
+      .sort((a, b) => compareSortValues(hostSortValue(a, sortKey), hostSortValue(b, sortKey), sortDir) || hostTitle(a).localeCompare(hostTitle(b)));
   }, [data, show, search, sortKey, sortDir]);
+  // Hosts the user opened or closed; the others are open when that shows what was looked for. A filter starts afresh, and
+  // without it the list is as it was
+  const all = useState<Record<string, boolean>>({});
+  const filtered = useState<Record<string, boolean>>({});
+  const [toggled, setToggled] = filtering ? filtered : all;
+  const resetFiltered = () => filtered[1]({});
+  const isOpen = (h: Host) => toggled[h.key] ?? (filtering || hosts.length === 1 || h.shown.some(s => rowId(s) === selectedId));
+  const toggleHost = (h: Host) => setToggled(t => ({ ...t, [h.key]: !isOpen(h) }));
   const unread = data?.unreadRouters ?? [];
   const header = (label: string, id: SortKey, align?: 'right') => (
     <SortableHeader label={label} sortId={id} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} align={align} />
   );
   const selected = data?.services.find(s => rowId(s) === selectedId);
-  const toggle = (s: PublishedServiceDto) => select(selectedId === rowId(s) ? null : rowId(s));
+  const select = (s: PublishedServiceDto | null) => {
+    // Closing the panel leaves the host open
+    const host = (s ?? selected)?.hostKey;
+    if (host) setToggled(t => ({ [host]: true, ...t }));
+    if (s) detail.open({ service: rowId(s) });
+    else detail.close({ service: null });
+  };
+  const toggle = (s: PublishedServiceDto) => select(selectedId === rowId(s) ? null : s);
+
+  const serviceRow = (s: PublishedServiceDto, grouped = false) => {
+    const id = rowId(s);
+    const key = serviceKey(s);
+    return (
+      <tr key={id} className={selectedId === id ? styles.selectedRow : ''} onClick={() => toggle(s)}>
+        <td className={styles.clientCell} title={hostLabel(s)}>
+          <div className={grouped ? styles.hostChild : styles.hostIndent}>
+            {!grouped && hostName(s)}
+            {(grouped || s.clientName) && <div className={`mono ${styles.clientAddress}`}>{s.clientIp}</div>}
+          </div>
+        </td>
+        <td>
+          <div className={styles.incTitle}>
+            <RowButton aria-expanded={selectedId === id} onClick={() => toggle(s)}>{serviceName(s)}</RowButton>
+            {s.application && <span className={styles.muted}>{s.application}</span>}
+          </div>
+        </td>
+        <td title={s.portForwards.map(forwardText).join(', ') || undefined}>
+          {s.portForwards.length === 0 ? '—' : forwardText(s.portForwards[0])}
+          {s.portForwards.length > 1 && <span className={styles.muted}> +{s.portForwards.length - 1}</span>}
+          {s.portForwards.some(f => f.dynamic) && <span className={styles.muted}> UPnP</span>}
+        </td>
+        <td title={countryNames(s) || undefined}>{countriesText(s) || '—'}</td>
+        <td className={styles.right}>{s.visitors.toLocaleString()}</td>
+        <td className={styles.right}>{formatBytes(totalBytes(s))}</td>
+        <td title={s.lastSeenAt ? formatDateTime(s.lastSeenAt) : undefined}>{s.lastSeenAt ? formatRelative(s.lastSeenAt) : NOT_USED}</td>
+        <td className={styles.toggleCell} onClick={e => e.stopPropagation()}>
+          {isAdmin && key ? (
+            <Toggle
+              checked={!!s.public}
+              disabled={isSaving(setPublic, key)}
+              aria-label={`${serviceName(s)} on ${hostLabel(s)} is public`}
+              onChange={isPublic => setPublic.mutate({ ...key, host: hostLabel(s), public: isPublic })}
+            />
+          ) : s.public ? <PublicBadge /> : '—'}
+        </td>
+      </tr>
+    );
+  };
+  const mobileRow = (s: PublishedServiceDto, grouped = false) => (
+    <MobileListRow
+      key={rowId(s)}
+      onClick={() => select(s)}
+      leading={!grouped && <ClientIcon mac={s.clientKey} ip={s.clientIp} hostname={s.clientName} size={18} />}
+      title={grouped ? serviceName(s) : hostName(s)}
+      titleSuffix={s.public && <PublicBadge />}
+      subtitle={<Facts items={[grouped ? s.application : [serviceName(s), s.application].filter(Boolean).join(' '), plural(s.visitors, 'visitor'), (grouped || s.clientName) && s.clientIp]} />}
+      value={formatBytes(totalBytes(s))}
+      subValue={s.lastSeenAt ? formatRelative(s.lastSeenAt) : undefined}
+    />
+  );
 
   return (
     <>
@@ -119,10 +258,10 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
         <SegmentedControl
           aria-label="Services shown"
           value={show ?? 'all'}
-          onChange={setShow}
+          onChange={v => { setShow(v); resetFiltered(); }}
           options={[{ value: 'all', label: 'All' }, { value: 'unmarked', label: 'Not marked as public' }]}
         />
-        <SearchInput className={styles.searchInput} value={search ?? ''} onChange={v => setSearch(v || null)} placeholder={isMobile ? 'Search…' : 'Search services…'} aria-label="Search services" />
+        <SearchInput className={styles.searchInput} value={search ?? ''} onChange={v => { setSearch(v || null); resetFiltered(); }} placeholder={isMobile ? 'Search…' : 'Search services…'} aria-label="Search services" />
       </div>
       <div className={`${styles.split} ${selected ? (expanded ? styles.splitExpanded : styles.splitOpen) : ''}`}>
         <Card title="Published services">
@@ -137,7 +276,7 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
           )}
           {isLoading ? <SkeletonTable cols={6} rows={4} /> : error && !data ? (
             <LoadError what="published services" error={error} onRetry={() => void refetch()} />
-          ) : services.length === 0 ? (
+          ) : hosts.length === 0 ? (
             <EmptyState
               icon={<MdiIcon path={mdiWeb} size={32} />}
               title={data!.services.length === 0 ? 'No published services' : search ? 'No services match' : 'Every service is marked as public'}
@@ -147,19 +286,22 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
             />
           ) : isMobile ? (
             <>
-            <MobileSortBar options={COLUMNS} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} summary={plural(services.length, 'service')} />
+            <MobileSortBar options={COLUMNS} sortKey={sortKey} sortDir={sortDir} onToggleSort={toggleSort} summary={plural(hosts.length, 'host')} />
             <MobileList label="Published services">
-              {services.map(s => (
+              {hosts.map(h => h.services.length === 1 ? mobileRow(h.services[0]) : (
                 <MobileListRow
-                  key={rowId(s)}
-                  onClick={() => select(rowId(s))}
-                  leading={<ClientIcon mac={s.clientKey} ip={s.clientIp} hostname={s.clientName} size={18} />}
-                  title={serviceName(s)}
-                  titleSuffix={s.public && <PublicBadge />}
-                  subtitle={<Facts items={[plural(s.visitors, 'visitor'), hostName(s), s.clientName && s.clientIp]} />}
-                  value={formatBytes(totalBytes(s))}
-                  subValue={s.lastSeenAt ? formatRelative(s.lastSeenAt) : undefined}
-                />
+                  key={h.key}
+                  onClick={() => toggleHost(h)}
+                  active={isOpen(h)}
+                  leading={<ClientIcon mac={h.services[0].clientKey} ip={h.addresses[0]} hostname={h.name} size={18} />}
+                  title={h.name}
+                  subtitle={<span className={styles.hostFacts}><Facts items={[serviceCount(h), `${publicCount(h)} public`, isMinimum(h) ? `${visitorsText(h)} visitors` : plural(h.visitors, 'visitor'), h.name !== h.addresses[0] && addressesText(h)]} /></span>}
+                  value={formatBytes(h.bytes)}
+                  subValue={h.lastSeenAt ? formatRelative(h.lastSeenAt) : undefined}
+                  trailing={<MdiIcon path={isOpen(h) ? mdiChevronDown : mdiChevronRight} size={16} />}
+                >
+                  {isOpen(h) && <MobileList label={`Services of ${h.name}`} className={styles.hostList}>{h.shown.map(s => mobileRow(s, true))}</MobileList>}
+                </MobileListRow>
               ))}
             </MobileList>
             </>
@@ -168,57 +310,44 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
               <table className={styles.table}>
                 <thead>
                   <tr>
-                    {header('Service', 'service')}
                     {header('Client', 'client')}
+                    {header('Service', 'service')}
                     <th>Port forward</th>
-                    {header('Visitors', 'visitors', 'right')}
                     <th>Countries</th>
+                    {header('Visitors', 'visitors', 'right')}
                     {header('Traffic', 'traffic', 'right')}
                     {header('Last used', 'lastUsed')}
                     <th>Public</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {services.map(s => {
-                    const id = rowId(s);
-                    const key = serviceKey(s);
-                    return (
-                      <tr key={id} className={selectedId === id ? styles.selectedRow : ''} onClick={() => toggle(s)}>
-                        <td>
-                          <div className={styles.incTitle}>
-                            <RowButton aria-expanded={selectedId === id} onClick={() => toggle(s)}>{serviceName(s)}</RowButton>
-                            {s.application && <span className={styles.muted}>{s.application}</span>}
+                  {hosts.map(h => h.services.length === 1 ? serviceRow(h.services[0]) : (
+                    <Fragment key={h.key}>
+                      <tr onClick={() => toggleHost(h)}>
+                        <td className={styles.clientCell} title={hostTitle(h)}>
+                          <div className={styles.hostName}>
+                            <MdiIcon path={isOpen(h) ? mdiChevronDown : mdiChevronRight} size={16} />
+                            <RowButton aria-label={hostTitle(h)} aria-expanded={isOpen(h)} onClick={() => toggleHost(h)}>{h.name}</RowButton>
                           </div>
+                          {h.name !== h.addresses[0] && <div className={`mono ${styles.clientAddress} ${styles.hostIndent}`}>{addressesText(h)}</div>}
                         </td>
-                        <td className={styles.clientCell} title={hostLabel(s)}>
-                          {hostName(s)}
-                          {s.clientName && <div className={`mono ${styles.clientAddress}`}>{s.clientIp}</div>}
+                        <td colSpan={3} className={styles.hostServices} title={serviceNames(h)}>
+                          {serviceCount(h)} <span className={styles.muted}>{serviceNames(h)}</span>
                         </td>
-                        <td title={s.portForwards.map(forwardText).join(', ') || undefined}>
-                          {s.portForwards.length === 0 ? '—' : forwardText(s.portForwards[0])}
-                          {s.portForwards.length > 1 && <span className={styles.muted}> +{s.portForwards.length - 1}</span>}
-                          {s.portForwards.some(f => f.dynamic) && <span className={styles.muted}> UPnP</span>}
-                        </td>
-                        <td className={styles.right}>{s.visitors.toLocaleString()}</td>
-                        <td title={countryNames(s) || undefined}>{countriesText(s) || '—'}</td>
-                        <td className={styles.right}>{formatBytes(totalBytes(s))}</td>
-                        <td title={s.lastSeenAt ? formatDateTime(s.lastSeenAt) : undefined}>{s.lastSeenAt ? formatRelative(s.lastSeenAt) : NOT_USED}</td>
-                        <td className={styles.toggleCell} onClick={e => e.stopPropagation()}>
-                          {isAdmin && key ? (
-                            <Toggle
-                              checked={!!s.public}
-                              disabled={isSaving(setPublic, key)}
-                              aria-label={`${serviceName(s)} on ${hostLabel(s)} is public`}
-                              onChange={isPublic => setPublic.mutate({ ...key, host: hostLabel(s), public: isPublic })}
-                            />
-                          ) : s.public ? <PublicBadge /> : '—'}
-                        </td>
+                        <td className={styles.right}>{visitorsText(h)}</td>
+                        <td className={styles.right}>{formatBytes(h.bytes)}</td>
+                        <td title={h.lastSeenAt ? formatDateTime(h.lastSeenAt) : undefined}>{h.lastSeenAt ? formatRelative(h.lastSeenAt) : NOT_USED}</td>
+                        <td>{publicCount(h)} of {h.services.length}</td>
                       </tr>
-                    );
-                  })}
+                      {isOpen(h) && h.shown.map(s => serviceRow(s, true))}
+                    </Fragment>
+                  ))}
                 </tbody>
               </table>
             </div>
+          )}
+          {hosts.some(isMinimum) && (
+            <p className={styles.tabNote}>A + after the number of visitors means at least that many: the same visitor can use several services of a host.</p>
           )}
           {data?.truncated && (
             <p className={styles.tabNote}>Only the 500 busiest services are counted. Choose a shorter time range to see the others.</p>

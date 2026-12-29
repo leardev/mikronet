@@ -2,8 +2,12 @@ import { test, expect, dialog, expectFitsViewport, expectNoHorizontalOverflow, l
 
 test('published services: a list, with the details and visitors in a sheet', async ({ page }) => {
   await navigateTo(page, '/security?tab=services');
-  const row = listRows(page, 'Published services').filter({ hasText: 'TCP 443' });
-  await expect(row).toContainText('NAS Server');
+  const host = page.getByRole('button', { name: /NAS Server.*4 services.*3 visitors/ });
+  await expect(host).toHaveAttribute('aria-expanded', 'false');
+  await host.tap();
+  await expect(listRows(page, 'Services of NAS Server')).toHaveCount(4);
+  const row = listRows(page, 'Services of NAS Server').filter({ hasText: 'TCP 443' });
+  await expect(row).toContainText('HTTPS');
   await expect(row).toContainText('3 visitors');
   await expect(row).toContainText('192.168.1.110');
   await expectNoHorizontalOverflow(page);
@@ -16,6 +20,28 @@ test('published services: a list, with the details and visitors in a sheet', asy
   await expectNoHorizontalOverflow(page);
   await page.goBack();
   await expect(details).toHaveCount(0);
+  await expect(row).toBeVisible();
+  await host.tap();
+  await expect(row).toHaveCount(0);
+  // What a search finds is in sight
+  await page.getByRole('searchbox', { name: 'Search services' }).fill('https');
+  await expect(page.getByRole('button', { name: /NAS Server.*1 of 4 services/ })).toHaveAttribute('aria-expanded', 'true');
+  await expect(listRows(page, 'Services of NAS Server')).toHaveCount(1);
+});
+
+test('published services: the facts about a host are not cut off', async ({ page }) => {
+  await page.route('**/api/v1/ids/services?*', async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const services = body.services.filter((s: { clientIp: string }) => s.clientIp === '192.168.1.110')
+      .map((s: { portForwards: object[] }) => ({ ...s, visitors: 1212, portForwards: s.portForwards.map(f => ({ ...f, dynamic: true })) }));
+    await route.fulfill({ response, json: { ...body, services } });
+  });
+  await navigateTo(page, '/security?tab=services');
+  const facts = page.getByRole('button', { name: /NAS Server/ }).locator('[class*="subtitle"]');
+  await expect(facts).toContainText(/4 services, 4 UPnP.*1,212\+ visitors.*192\.168\.1\.110/);
+  expect(await facts.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expectNoHorizontalOverflow(page);
 });
 
 test('incidents: one about a visited client names the address that was visited', async ({ page }) => {

@@ -206,6 +206,8 @@ export interface PublishedServiceDto {
   clientName: string | null;
   /** The address the service goes by; a range for a forward to several. */
   clientIp: string;
+  /** The same for all services of one host. */
+  hostKey: string;
   /** Null when a port forward covers TCP and UDP. */
   protocol: string | null;
   /** Null for a forwarded range nobody used yet. */
