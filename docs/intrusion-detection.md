@@ -24,7 +24,8 @@ The services of one host are grouped: a mail server is one row with its totals, 
 and the rest. Its IPv4 and IPv6 addresses are in the same group. A host that also answers for IPv4 addresses other
 than its own, such as a cluster node with load balancer addresses, gets one group per address, so the services
 behind it stay apart. So does a server that got a new IPv4 address, as long as the time range has visits to the
-old one. The same visitor can use several services of a host, so its number of visitors is a minimum
+old one. [Shared addresses](settings.md#shared-addresses) always get a group of their own, under the name you gave
+them. The same visitor can use several services of a host, so its number of visitors is a minimum
 (`12+`).
 
 Only visitors with a public address count. Hosts of your other sites and VPN clients reach your clients
@@ -89,10 +90,10 @@ If your own monitoring, reverse proxy or CDN triggers one of these rules, exclud
 
 Two rules watch the ARP table for spoofing: an address that moves to another MAC while the old one is still there
 (`arp-conflict`), and one MAC that answers for five or more addresses (`arp-multi-ip`). Hosts that share addresses look
-the same in normal operation: Kubernetes load balancers, VRRP and other failover setups. Add a mute under
-**Security → Mutes** with both rules, and enter the addresses under **Client addresses**: single ones, networks
-(`10.0.0.192/27`) or ranges (`10.0.0.50-10.0.0.69`). Both rules then ignore these addresses, whichever host has them,
-and go on watching all others.
+the same in normal operation: Kubernetes load balancers, VRRP and other failover setups. List their addresses under
+[**Settings → General → Shared addresses**](settings.md#shared-addresses). Both rules then ignore these addresses,
+whichever host has them, and go on watching all others. A mute with **Client addresses** does the same for these two
+rules, but not for the *Duplicate IP address* alert.
 
 ## Incidents that come back
 

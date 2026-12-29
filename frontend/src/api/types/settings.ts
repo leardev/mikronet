@@ -124,3 +124,16 @@ export interface SettingsImportResultDto {
   /** False when the file has no secrets: the passwords and alert secrets stored here were kept */
   secretsIncluded: boolean;
 }
+
+/** Addresses that move between hosts on purpose, such as those of a load balancer. */
+export interface SharedAddressDto {
+  id: string;
+  name: string;
+  /** Addresses, networks and ranges, IPv4 or IPv6. */
+  addresses: string[];
+  /** The hosts that answered for them in the last 24 hours, those that have one now first; at most 100. */
+  holders: { ip: string; mac: string; clientId: number | null; clientName: string | null; lastSeenAt: string; isCurrent: boolean }[];
+  holderCount: number;
+}
+
+export type SharedAddressSaveDto = Pick<SharedAddressDto, 'name' | 'addresses'>;

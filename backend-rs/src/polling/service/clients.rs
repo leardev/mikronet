@@ -170,8 +170,13 @@ impl PollingService {
             }
             match clients.get_mut(&mac) {
                 Some(c) => {
-                    if ipv4.is_some() {
-                        c.ip_address = ipv4.map(str::to_string);
+                    // Another router may only see it with a shared address, which doesn't replace its own unless
+                    // another host has that now
+                    let is_taken = |own: &str| arps.iter().any(|o| o.is_complete && o.ip_address == own && !o.mac_address.eq_ignore_ascii_case(&mac));
+                    if let Some(ip) = ipv4
+                        && (ctx.ext.shared_addresses.may_replace(c.ip_address.as_deref(), ip) || c.ip_address.as_deref().is_some_and(is_taken))
+                    {
+                        c.ip_address = Some(ip.to_string());
                     }
                     c.ipv6_address = a.ipv6_address.clone();
                     if a.link_local_ipv6.is_some() {

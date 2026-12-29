@@ -23,6 +23,7 @@ mod api_presence;
 mod api_reports;
 mod api_security;
 mod api_settings;
+mod api_shared_addresses;
 mod api_topology;
 mod api_traffic;
 mod api_unifi;

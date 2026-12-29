@@ -28,6 +28,7 @@ use crate::services::classifier;
 use crate::services::modules::ModuleState;
 use crate::services::net::{PTR_LOOKUP_GATE, is_link_local_ip, resolve_cached};
 use crate::services::session_tracker::{self, Change, Transition};
+use crate::services::shared_addresses::SharedAddresses;
 use crate::state::AppCtx;
 
 mod clients;
@@ -605,12 +606,13 @@ impl PollingService {
         // ARP entries (load, merge, mark stale, write back)
         let mut arps = sqlx::query_as::<_, ArpEntry>(r#"SELECT * FROM "ArpEntries" WHERE "DeviceId" = $1"#).bind(device.id).fetch_all(&ctx.db).await?;
         let originals: HashMap<i64, ArpEntry> = arps.iter().map(|a| (a.id, a.clone())).collect();
-        let secondary = persist_arp_entries(device, &mut arps, &result.arp_entries, now);
+        let secondary = persist_arp_entries(device, &mut arps, &result.arp_entries, &ctx.ext.shared_addresses, now);
 
         if device.device_type == DeviceType::RouterOsRouter && modules.security() {
             ctx.ext.ids.observe_arp(ctx, device.id, &result.arp_entries, now);
         }
         if device.device_type == DeviceType::RouterOsRouter {
+            ctx.ext.shared_addresses.observe(&result.arp_entries, now);
             crate::services::network_alerts::ip_conflict::evaluate(ctx, device, &result.arp_entries, now).await;
         }
 
@@ -896,7 +898,7 @@ pub fn truncate(s: &str, max: usize) -> String {
 }
 
 /// Merges polled entries into the device's ARP rows; returns secondary IPv4s per MAC.
-fn persist_arp_entries(device: &Device, rows: &mut Vec<ArpEntry>, polled: &[PolledArpEntry], now: Ts) -> CiMap<CiSet> {
+fn persist_arp_entries(device: &Device, rows: &mut Vec<ArpEntry>, polled: &[PolledArpEntry], shared: &SharedAddresses, now: Ts) -> CiMap<CiSet> {
     let mut secondary: CiMap<CiSet> = CiMap::new();
     let mut idx: HashMap<String, usize> = HashMap::new();
     for (i, r) in rows.iter().enumerate() {
@@ -906,19 +908,17 @@ fn persist_arp_entries(device: &Device, rows: &mut Vec<ArpEntry>, polled: &[Poll
     for p in polled {
         let mac = p.mac_address.to_uppercase();
         seen.insert(mac.clone());
-        if p.all_ipv4_addresses.len() > 1 {
-            let mut sec = p.all_ipv4_addresses.clone();
-            if let Some(ip) = &p.ip_address {
-                sec.remove(ip);
-            }
-            if !sec.is_empty() {
-                secondary.insert(&mac, sec);
-            }
+        let is_taken = |ip: &str| polled.iter().any(|o| o.is_complete && !o.mac_address.eq_ignore_ascii_case(&mac) && o.all_ipv4_addresses.contains(ip));
+        let ip_address = shared.own_address(p, idx.get(&mac).map(|&i| rows[i].ip_address.as_str()), is_taken).unwrap_or_default();
+        let mut sec = p.all_ipv4_addresses.clone();
+        sec.remove(&ip_address);
+        if !sec.is_empty() {
+            secondary.insert(&mac, sec);
         }
         match idx.get(&mac) {
             Some(&i) => {
                 let e = &mut rows[i];
-                e.ip_address = p.ip_address.clone().unwrap_or_default();
+                e.ip_address = ip_address;
                 e.ipv6_address = p.ipv6_addresses.clone();
                 if p.link_local_ipv6.is_some() {
                     e.link_local_ipv6 = p.link_local_ipv6.clone();
@@ -937,7 +937,7 @@ fn persist_arp_entries(device: &Device, rows: &mut Vec<ArpEntry>, polled: &[Poll
                 rows.push(ArpEntry {
                     id: 0,
                     device_id: device.id,
-                    ip_address: p.ip_address.clone().unwrap_or_default(),
+                    ip_address,
                     mac_address: p.mac_address.clone(),
                     ipv6_address: p.ipv6_addresses.clone(),
                     link_local_ipv6: p.link_local_ipv6.clone(),

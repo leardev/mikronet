@@ -8075,6 +8075,129 @@
           }
         }
       }
+    },
+    "/api/v1/shared-addresses": {
+      "get": {
+        "tags": [
+          "SharedAddresses"
+        ],
+        "summary": "Addresses that move between hosts on purpose, such as those of load balancers (admin only)",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SharedAddressDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "SharedAddresses"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SharedAddressSaveDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedAddressDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          }
+        }
+      }
+    },
+    "/api/v1/shared-addresses/{id}": {
+      "put": {
+        "tags": [
+          "SharedAddresses"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SharedAddressSaveDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedAddressDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "SharedAddresses"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "Not Found"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -11677,6 +11800,7 @@
           "clientId",
           "clientName",
           "clientIp",
+          "sharedName",
           "hostKey",
           "protocol",
           "port",
@@ -11712,6 +11836,13 @@
           "clientIp": {
             "type": "string",
             "description": "The address the service goes by; a range for a forward to several."
+          },
+          "sharedName": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The name of the entry under Settings if the address is a shared one, which moves between hosts."
           },
           "hostKey": {
             "type": "string",
@@ -15556,6 +15687,101 @@
             "format": "int64",
             "minimum": 1,
             "maximum": 240
+          }
+        }
+      },
+      "SharedAddressDto": {
+        "required": [
+          "id",
+          "name",
+          "addresses",
+          "holders",
+          "holderCount"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Addresses, networks and ranges, IPv4 or IPv6."
+          },
+          "holders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharedAddressHolderDto"
+            },
+            "description": "The hosts that answered for the addresses in the last 24 hours, those that have one now first; at most 100."
+          },
+          "holderCount": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many addresses a host is known for."
+          }
+        }
+      },
+      "SharedAddressHolderDto": {
+        "required": [
+          "ip",
+          "mac",
+          "clientId",
+          "clientName",
+          "lastSeenAt",
+          "isCurrent"
+        ],
+        "type": "object",
+        "properties": {
+          "ip": {
+            "type": "string"
+          },
+          "mac": {
+            "type": "string"
+          },
+          "clientId": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "clientName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "isCurrent": {
+            "type": "boolean",
+            "description": "Seen in the last 10 minutes."
+          }
+        }
+      },
+      "SharedAddressSaveDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "description": "Addresses, networks (10.0.0.192/27, 2001:db8::/120) or ranges (10.0.0.50-10.0.0.69). Networks of at most /16 for IPv4 and /64 for IPv6."
           }
         }
       }

@@ -6,7 +6,8 @@
 //! or on to a third MAC, within [`WINDOW_SECS`] is a conflict. Two MACs in the same reading (on two
 //! interfaces) are a conflict at once. The insights debounce then needs it in two readings in a row.
 //!
-//! Virtual router MACs (VRRP, HSRP) are left out: their address is shared on purpose. The router's own
+//! Virtual router MACs (VRRP, HSRP) are left out: their address is shared on purpose. So are the addresses an admin
+//! listed as shared, whatever MAC answers for them. The router's own
 //! addresses never reach this point (the poller drops them from the ARP list).
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -168,7 +169,9 @@ impl IpConflictTracker {
 /// Adds a router's ARP and neighbor reading and, when due, turns its conflicts into issues and alerts.
 pub async fn evaluate(ctx: &AppCtx, device: &Device, entries: &[PolledArpEntry], now: Ts) {
     let tracker = &ctx.ext.polling.network_alerts.ip_conflicts;
-    let Some(conflicts) = tracker.observe(device.id, entries, now) else { return };
+    let Some(mut conflicts) = tracker.observe(device.id, entries, now) else { return };
+    let shared = &ctx.ext.shared_addresses;
+    conflicts.retain(|c| !shared.contains(&c.ip));
     let warming_up = tracker.warming_up(device.id, now);
     let r = async {
         let prev = load_states(&ctx.db, device.id, &[AREA_IP_CONFLICT]).await?;
@@ -177,7 +180,7 @@ pub async fn evaluate(ctx: &AppCtx, device: &Device, entries: &[PolledArpEntry],
         }
         // Only reached with conflicts or open issues: the directory is not read on every poll
         let clients = ctx.clients.get().await;
-        apply(ctx, device, &[AREA_IP_CONFLICT], findings(&conflicts, &prev, warming_up, &|m| mac_label(ctx, &clients, m)), now).await
+        apply(ctx, device, &[AREA_IP_CONFLICT], findings(&conflicts, &prev, warming_up, &|ip| shared.contains(ip), &|m| mac_label(ctx, &clients, m)), now).await
     }
     .await;
     if let Err(e) = r {
@@ -188,7 +191,8 @@ pub async fn evaluate(ctx: &AppCtx, device: &Device, entries: &[PolledArpEntry],
 /// Findings for the conflicts of one evaluation; `name` labels a MAC ("AA:BB:… (NAS)"). At most
 /// [`MAX_FINDINGS`] conflicts get an issue of their own; the rest share one summary issue. While the
 /// tracker is `warming_up`, stored issues it doesn't see (yet) keep their state instead of recovering.
-pub fn findings(conflicts: &[Conflict], prev: &[ItemState], warming_up: bool, name: &dyn Fn(&str) -> String) -> Vec<Finding> {
+/// Those of addresses that were listed as shared since (`is_shared`) recover in any case.
+pub fn findings(conflicts: &[Conflict], prev: &[ItemState], warming_up: bool, is_shared: &dyn Fn(&str) -> bool, name: &dyn Fn(&str) -> String) -> Vec<Finding> {
     let mut out: Vec<Finding> = conflicts
         .iter()
         .take(MAX_FINDINGS)
@@ -208,13 +212,18 @@ pub fn findings(conflicts: &[Conflict], prev: &[ItemState], warming_up: bool, na
         current.insert(MORE_ITEM.to_string());
     }
     if warming_up {
-        out.extend(prev.iter().filter(|s| s.area == AREA_IP_CONFLICT && !current.contains(&s.item) && s.level().is_issue()).map(|s| {
+        out.extend(prev.iter().filter(|s| s.area == AREA_IP_CONFLICT && !current.contains(&s.item) && s.level().is_issue() && !is_shared(&s.item)).map(|s| {
             let title = s.title.clone().unwrap_or_else(|| s.label.clone());
             Finding::new(AREA_IP_CONFLICT, s.item.clone(), s.label.clone(), s.level()).text(title.clone(), title).immediate(true).alert("DuplicateIp", true)
         }));
-        return out;
+        current.extend(prev.iter().filter(|s| !is_shared(&s.item)).map(|s| s.item.clone()));
     }
-    out.extend(super::settling(prev, AREA_IP_CONFLICT, &current, |s| if s.item == MORE_ITEM { "No more addresses in conflict".to_string() } else { format!("{} is used by one device again", s.item) }).into_iter().map(|f| f.alert("DuplicateIp", true)));
+    let settled = |s: &ItemState| match s.item.as_str() {
+        MORE_ITEM => "No more addresses in conflict".to_string(),
+        ip if is_shared(ip) => format!("{ip} is listed as a shared address"),
+        ip => format!("{ip} is used by one device again"),
+    };
+    out.extend(super::settling(prev, AREA_IP_CONFLICT, &current, settled).into_iter().map(|f| f.alert("DuplicateIp", true)));
     out
 }
 
@@ -340,7 +349,7 @@ mod tests {
     #[test]
     fn findings_name_the_devices_and_recover() {
         let conflicts = [Conflict { ip: "192.168.1.20".into(), macs: vec![A.into(), B.into()] }];
-        let f = findings(&conflicts, &[], false, &|m| format!("host-{}", &m[15..]));
+        let f = findings(&conflicts, &[], false, &|_| false, &|m| format!("host-{}", &m[15..]));
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].level, Level::Warning);
         assert_eq!(f[0].title, "192.168.1.20 is used by 2 devices");
@@ -359,7 +368,7 @@ mod tests {
             ever_up: false,
             last_seen_at: Utc::now(),
         };
-        let f = findings(&[], &[prev], false, &|m| m.to_string());
+        let f = findings(&[], &[prev], false, &|_| false, &|m| m.to_string());
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].level, Level::Normal);
         assert!(f[0].alert.is_some());
@@ -368,14 +377,14 @@ mod tests {
     #[test]
     fn a_flood_of_conflicts_is_capped() {
         let conflicts: Vec<Conflict> = (0..MAX_FINDINGS + 10).map(|i| Conflict { ip: format!("10.0.{}.{}", i / 250, i % 250), macs: vec![A.into(), B.into()] }).collect();
-        let f = findings(&conflicts, &[], false, &|m| m.to_string());
+        let f = findings(&conflicts, &[], false, &|_| false, &|m| m.to_string());
         assert_eq!(f.len(), MAX_FINDINGS + 1);
         let more = f.last().unwrap();
         assert_eq!(more.item, MORE_ITEM);
         assert_eq!(more.title, "10 more addresses are used by several devices");
         assert_eq!(more.alert.as_ref().unwrap().event_type, "DuplicateIp");
-        assert_eq!(findings(&conflicts[..MAX_FINDINGS], &[], false, &|m| m.to_string()).len(), MAX_FINDINGS, "no summary at the cap");
-        let one = findings(&conflicts[..MAX_FINDINGS + 1], &[], false, &|m| m.to_string());
+        assert_eq!(findings(&conflicts[..MAX_FINDINGS], &[], false, &|_| false, &|m| m.to_string()).len(), MAX_FINDINGS, "no summary at the cap");
+        let one = findings(&conflicts[..MAX_FINDINGS + 1], &[], false, &|_| false, &|m| m.to_string());
         assert_eq!(one.last().unwrap().title, "1 more address is used by several devices");
     }
 
@@ -402,11 +411,13 @@ mod tests {
             ever_up: false,
             last_seen_at: Utc::now(),
         };
-        let f = findings(&[], std::slice::from_ref(&open), true, &|m| m.to_string());
+        let f = findings(&[], std::slice::from_ref(&open), true, &|_| false, &|m| m.to_string());
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].level, Level::Warning, "kept, no recovery");
         assert!(f[0].immediate);
-        let f = findings(&[], &[open], false, &|m| m.to_string());
+        let f = findings(&[], std::slice::from_ref(&open), true, &|ip| ip == "192.168.1.20", &|m| m.to_string());
+        assert_eq!((f.len(), f[0].level, f[0].message.as_str()), (1, Level::Normal, "192.168.1.20 is listed as a shared address"));
+        let f = findings(&[], &[open], false, &|_| false, &|m| m.to_string());
         assert_eq!(f[0].level, Level::Normal, "settles once warmed up");
 
         let t = IpConflictTracker::default();

@@ -26,6 +26,7 @@ pub mod dto;
 pub mod openapi;
 pub mod query;
 pub mod settings;
+pub mod shared_addresses;
 pub mod traffic;
 pub mod watchdog;
 pub mod unifi;
@@ -137,6 +138,7 @@ pub fn router(ctx: AppCtx) -> axum::Router<AppCtx> {
         .merge(alerts::routes())
         .merge(audit::routes())
         .merge(settings::routes())
+        .merge(shared_addresses::routes())
         .merge(backup::routes())
         .merge(dashboard::routes())
         .merge(devices::routes())

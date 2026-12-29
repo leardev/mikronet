@@ -6,11 +6,33 @@ Everything here is under **Settings** and needs the admin role.
 
 - **Instance name**: shown in the sidebar, the browser tab and on the sign-in screen. Useful when
   you run more than one MikroNet.
+- **Shared addresses**: see [below](#shared-addresses).
 - **Updates**: see [below](#updates).
 - **Guided setup**: **Run setup again** opens the first-run setup (first device, GeoIP token, alerts).
   It changes nothing by itself. It opens on its own only while there are no devices and nobody has
   finished it or chosen **Set up later**.
 - **Backup**: see [Backup and restore](backup-and-export.md).
+
+### Shared addresses
+
+Addresses that move between hosts on purpose, such as those of a Kubernetes load balancer (MetalLB, Cilium),
+a failover pair (keepalived, VRRP) or a cluster. In the router's ARP table such a move looks the same as an
+address conflict or ARP spoofing, so MikroNet has to be told which addresses may do this.
+
+Give each entry a name and its addresses, IPv4 or IPv6: single ones, networks (`10.0.0.192/27`) or ranges
+(`10.0.0.50-10.0.0.69`). A network can have at most /16 for IPv4 and /64 for IPv6. For these addresses:
+
+- **Alerts**: they raise no [duplicate IP address](alerts.md#2-rules) alert, and the intrusion detection's
+  *ARP conflict* and *One MAC, many IPs* rules ignore them. This also means that MikroNet won't notice if somebody
+  else takes one over, so list only the addresses that really move. There is one exception, for a device that was
+  added to MikroNet by its IPv4 address: *ARP conflict* still reports it when this address moves, unless you list
+  the address by itself.
+- **Clients**: a host that holds one keeps going by its own address.
+- **Published services**: each one is listed by itself, under the name of its entry. If several entries have an
+  address, the one with the smallest range counts.
+
+The list shows which host answered last for each address, as far as a router saw it in the last 24 hours. This is
+empty after a restart until the routers have been read again. Traffic still counts for the client that held the address at the time.
 
 ### Updates
 

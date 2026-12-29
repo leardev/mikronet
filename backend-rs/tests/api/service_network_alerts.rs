@@ -240,6 +240,34 @@ async fn an_address_switching_between_two_macs_raises_duplicate_ip() {
 }
 
 #[tokio::test]
+async fn a_shared_address_raises_no_duplicate_ip() {
+    let app = TestApp::new().await;
+    rule(&app, "DuplicateIp").await;
+    let d = router(&app).await;
+    let (a, b) = ("AA:AA:AA:AA:AA:01", "AA:AA:AA:AA:AA:02");
+    let start = Utc::now();
+    let swap = async |from: i64, ip: &str| {
+        for i in from..from + 4 {
+            ip_conflict::evaluate(&app.ctx, &d, &[arp(if i % 2 == 0 { a } else { b }, ip)], start + Duration::seconds(40 * i)).await;
+        }
+    };
+    let list = async |name: &str, ip: &str| assert_eq!(app.post("/api/v1/shared-addresses", json!({ "name": name, "addresses": [ip] })).await.status, StatusCode::CREATED);
+    list("VIP", "192.168.1.20").await;
+    swap(0, "192.168.1.20").await;
+    assert!(alerts(&app, "DuplicateIp").await.is_empty());
+    assert!(issues(&app, d.id).await.is_empty());
+
+    // Listed only after the alert, while the address goes on moving: the issue is closed and says why
+    swap(4, "192.168.1.30").await;
+    assert_eq!(alerts(&app, "DuplicateIp").await.len(), 1);
+    list("Second VIP", "192.168.1.30").await;
+    swap(8, "192.168.1.30").await;
+    let sent = alerts(&app, "DuplicateIp").await;
+    assert_eq!(sent[1..], ["gw: 192.168.1.30 is listed as a shared address"]);
+    assert!(issues(&app, d.id).await.is_empty());
+}
+
+#[tokio::test]
 async fn a_client_uploading_far_more_than_usual_raises_upload_anomaly() {
     let app = TestApp::new().await;
     rule(&app, "UploadAnomaly").await;

@@ -228,6 +228,27 @@ test('published services: tells the addresses of one host apart, down to their l
   await expect(page).not.toHaveURL(/client=/);
 });
 
+test('published services: a shared address goes by its own name and says which client had it last', async ({ page }) => {
+  await page.route('**/api/v1/ids/services?*', async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const https = body.services.find((s: { clientIp: string; port: number }) => s.clientIp === '192.168.1.110' && s.port === 443);
+    const services = [{ ...https, hostKey: '192.168.1.110' }, { ...https, clientIp: '192.168.1.202', hostKey: '192.168.1.202', sharedName: 'Ingress' }];
+    await route.fulfill({ response, json: { ...body, services } });
+  });
+  await selectTab(page, 'Published services');
+  const row = tableRows(page).filter({ hasText: 'Ingress' });
+  await expect(row).toContainText('192.168.1.202');
+  await row.getByRole('button', { name: 'TCP 443' }).click();
+  const panel = page.getByTestId('detail-panel');
+  await expect(panel).toContainText('TCP 443 on Ingress (192.168.1.202)');
+  await expect(panel).toContainText('Last client');
+  await expect(panel.getByRole('link', { name: 'NAS Server' })).toBeVisible();
+  // It is found by the client as well
+  await page.getByRole('searchbox', { name: 'Search services' }).fill('nas server');
+  await expect(tableRows(page)).toHaveCount(2);
+});
+
 test('an incident that came back shows how old its evidence is, and a large transfer can be marked as public', async ({ page }) => {
   let evidenceAge = 2 * 60 * 60 * 1000;
   let ruleId = 'inbound-transfer';

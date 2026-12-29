@@ -9,7 +9,7 @@ restore an installation, or to move it to another server.
 |---|---|
 | Devices, with their connection and certificate settings | Collected data: metrics, traffic, clients, DNS, logs, incidents |
 | Device passwords (only while sign-in is on, see below) | The UniFi integration |
-| Sign-in (OIDC) settings | Modules, local domains and other settings |
+| Sign-in (OIDC) settings | Modules, local domains, shared addresses and other settings |
 | Data retention periods | IDS rule overrides (`rules.json`) |
 | Alert rules | MikroNet users, their passkeys and API keys |
 | Alert channels: SMTP, webhook, Telegram, ntfy, Gotify and Pushover, with their secrets (only while sign-in is on) | |
