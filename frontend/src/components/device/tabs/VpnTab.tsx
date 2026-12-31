@@ -119,7 +119,7 @@ function WireGuardCard({ meta, peers, updatedAt }: { meta: AreaMeta; peers: Wire
           <table className={styles.table} aria-label="WireGuard peers">
             <thead>
               <tr>
-                <th style={{ width: 96 }}>State</th><th>Peer</th><th className={styles.hideMobile}>Interface</th><th className={styles.hideMobile}>Endpoint</th>
+                <th className={styles.colNarrow} style={{ width: 96 }}>State</th><th>Peer</th><th className={styles.hideMobile}>Interface</th><th className={styles.hideMobile}>Endpoint</th>
                 <th className={styles.hideMobile}>Allowed address</th><th>Last handshake</th><th className={`${styles.hideMobile} ${styles.right}`} title="Received on this interface, as the router counts it">RX</th><th className={`${styles.hideMobile} ${styles.right}`} title="Sent from this interface, as the router counts it">TX</th>
               </tr>
             </thead>
@@ -145,7 +145,7 @@ function WireGuardCard({ meta, peers, updatedAt }: { meta: AreaMeta; peers: Wire
                     </tr>
                     {open.has(p.id) && (
                       <tr className={`${styles.detailRow} ${styles.phoneOnly}`}>
-                        <td colSpan={8}>
+                        <td colSpan={3}>
                           <DetailGrid items={[['Interface', p.interface], ['Endpoint', p.endpoint ?? '(roaming)'], ['Allowed address', p.allowedAddress.join(', ')], ['RX · TX', `${bytes(p.rxBytes)} · ${bytes(p.txBytes)}`]]} />
                         </td>
                       </tr>
@@ -171,7 +171,7 @@ function IpsecCard({ meta, peers }: { meta: AreaMeta; peers: IpsecPeerDto[] }) {
     <Card title={`IPsec peers (${peers.length})`}>
       <div className={styles.tableWrap}>
         <table className={styles.table} aria-label="IPsec peers">
-          <thead><tr><th style={{ width: 130 }}>State</th><th>Peer</th><th className={styles.hideMobile}>Remote address</th><th className={styles.hideMobile}>Local address</th><th>Uptime</th><th className={`${styles.hideMobile} ${styles.right}`} title="Received on this interface, as the router counts it">RX</th><th className={`${styles.hideMobile} ${styles.right}`} title="Sent from this interface, as the router counts it">TX</th></tr></thead>
+          <thead><tr><th className={styles.colNarrow} style={{ width: 130 }}>State</th><th>Peer</th><th className={styles.hideMobile}>Remote address</th><th className={styles.hideMobile}>Local address</th><th>Uptime</th><th className={`${styles.hideMobile} ${styles.right}`} title="Received on this interface, as the router counts it">RX</th><th className={`${styles.hideMobile} ${styles.right}`} title="Sent from this interface, as the router counts it">TX</th></tr></thead>
           <tbody>
             {peers.map(p => (
               <Fragment key={p.id}>
@@ -192,7 +192,7 @@ function IpsecCard({ meta, peers }: { meta: AreaMeta; peers: IpsecPeerDto[] }) {
                 </tr>
                 {open.has(p.id) && (
                   <tr className={`${styles.detailRow} ${styles.phoneOnly}`}>
-                    <td colSpan={7}><DetailGrid items={[['State', text(p)], ['Remote address', p.remoteAddress], ['Local address', p.localAddress], ['RX · TX', `${bytes(p.rxBytes)} · ${bytes(p.txBytes)}`]]} /></td>
+                    <td colSpan={3}><DetailGrid items={[['State', text(p)], ['Remote address', p.remoteAddress], ['Local address', p.localAddress], ['RX · TX', `${bytes(p.rxBytes)} · ${bytes(p.txBytes)}`]]} /></td>
                   </tr>
                 )}
               </Fragment>

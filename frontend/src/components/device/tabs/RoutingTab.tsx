@@ -46,7 +46,7 @@ export function RoutingTab({ device }: { device: DeviceDto }) {
           <Card title={`BGP sessions (${sessions.length})`}>
             <div className={styles.tableWrap}>
               <table className={styles.table} aria-label="BGP sessions">
-                <thead><tr><th style={{ width: 150 }}>State</th><th>Name</th><th className={styles.hideMobile}>Remote address</th><th className={styles.hideMobile}>Remote AS</th><th>Uptime</th><th className={`${styles.hideMobile} ${styles.right}`}>Prefixes RX / TX</th></tr></thead>
+                <thead><tr><th className={styles.colNarrow} style={{ width: 150 }}>State</th><th>Name</th><th className={styles.hideMobile}>Remote address</th><th className={styles.hideMobile}>Remote AS</th><th>Uptime</th><th className={`${styles.hideMobile} ${styles.right}`}>Prefixes RX / TX</th></tr></thead>
                 <tbody>
                   {sessions.map(s => {
                     const b = bgpBadge(s);
@@ -62,7 +62,7 @@ export function RoutingTab({ device }: { device: DeviceDto }) {
                           <td>{up}</td>
                           <td className={`${styles.hideMobile} ${styles.right}`}>{formatCount(s.prefixesReceived)} / {formatCount(s.prefixesSent)}</td>
                         </tr>
-                        {open.has(key) && <tr className={`${styles.detailRow} ${styles.phoneOnly}`}><td colSpan={6}><DetailGrid items={[['State', b.text], ['Remote address', s.remoteAddress], ['Remote AS', s.remoteAs], ['Prefixes RX / TX', `${formatCount(s.prefixesReceived)} / ${formatCount(s.prefixesSent)}`]]} /></td></tr>}
+                        {open.has(key) && <tr className={`${styles.detailRow} ${styles.phoneOnly}`}><td colSpan={3}><DetailGrid items={[['State', b.text], ['Remote address', s.remoteAddress], ['Remote AS', s.remoteAs], ['Prefixes RX / TX', `${formatCount(s.prefixesReceived)} / ${formatCount(s.prefixesSent)}`]]} /></td></tr>}
                       </Fragment>
                     );
                   })}
@@ -75,7 +75,7 @@ export function RoutingTab({ device }: { device: DeviceDto }) {
           <Card title={`OSPF neighbors (${neighbors.length})`}>
             <div className={styles.tableWrap}>
               <table className={styles.table} aria-label="OSPF neighbors">
-                <thead><tr><th style={{ width: 150 }}>State</th><th>Router ID</th><th className={styles.hideMobile}>Address</th><th>Interface</th><th className={styles.hideMobile}>Adjacency uptime</th><th className={`${styles.hideMobile} ${styles.right}`}>State changes</th></tr></thead>
+                <thead><tr><th className={styles.colNarrow} style={{ width: 150 }}>State</th><th>Router ID</th><th className={styles.hideMobile}>Address</th><th>Interface</th><th className={styles.hideMobile}>Adjacency uptime</th><th className={`${styles.hideMobile} ${styles.right}`}>State changes</th></tr></thead>
                 <tbody>
                   {neighbors.map(n => {
                     const b = ospfBadge(n);
@@ -90,7 +90,7 @@ export function RoutingTab({ device }: { device: DeviceDto }) {
                           <td className={styles.hideMobile}>{n.lostAt ? `lost ${shortAge(secondsSince(n.lostAt))}` : formatDuration(n.adjacencySecs)}</td>
                           <td className={`${styles.hideMobile} ${styles.right}`}>{formatCount(n.stateChanges)}</td>
                         </tr>
-                        {open.has(key) && <tr className={`${styles.detailRow} ${styles.phoneOnly}`}><td colSpan={6}><DetailGrid items={[['Address', n.address], ['Adjacency uptime', n.lostAt ? `lost ${shortAge(secondsSince(n.lostAt))}` : formatDuration(n.adjacencySecs)], ['State changes', formatCount(n.stateChanges)]]} /></td></tr>}
+                        {open.has(key) && <tr className={`${styles.detailRow} ${styles.phoneOnly}`}><td colSpan={3}><DetailGrid items={[['Address', n.address], ['Adjacency uptime', n.lostAt ? `lost ${shortAge(secondsSince(n.lostAt))}` : formatDuration(n.adjacencySecs)], ['State changes', formatCount(n.stateChanges)]]} /></td></tr>}
                       </Fragment>
                     );
                   })}
