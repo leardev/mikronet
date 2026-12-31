@@ -54,6 +54,74 @@ test("who's home lists people at home first, with their devices and a timeline",
   await expect(page.getByRole('img', { name: /^Bea: At home / })).toBeVisible();
 });
 
+/** Points at the time `minutesAgo` on a person's bar, `rangeMinutes` wide. */
+async function hoverBar(page: Page, name: RegExp, minutesAgo: number, rangeMinutes = 1440) {
+  const bar = page.getByRole('img', { name });
+  await bar.scrollIntoViewIfNeeded();
+  const { width, height } = (await bar.boundingBox())!;
+  await bar.hover({ position: { x: (1 - minutesAgo / rangeMinutes) * width, y: height / 2 } });
+}
+
+/** The browser's "14:32" for each of the given moments. */
+const clocks = (page: Page, ...minutesAgo: number[]) => page.evaluate(
+  times => times.map(t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
+  minutesAgo.map(iso),
+);
+
+test('pointing at the timeline gives the time and the stay or absence there', async ({ page }) => {
+  await stubPresence(page);
+  await navigateTo(page, '/presence');
+  const tooltip = page.getByTestId('presence-tooltip');
+  const [arrived, left, back] = await clocks(page, 600, 300, 120);
+  await expect(tooltip).toHaveCount(0);
+
+  await hoverBar(page, /^Alex: At home/, 450);
+  await expect(tooltip).toContainText(new RegExp(`AlexHome .*${arrived} to .*${left}$`));
+  // A pixel is about a minute wide
+  const near = await clocks(page, 453, 452, 451, 450, 449, 448, 447);
+  await expect(tooltip.locator('div').first()).toHaveText(new RegExp(`(${near.join('|')})$`));
+
+  await hoverBar(page, /^Alex: At home/, 200);
+  await expect(tooltip).toContainText(new RegExp(`AlexAway .*${left} to .*${back}$`));
+  await hoverBar(page, /^Alex: At home/, 60);
+  await expect(tooltip).toContainText(new RegExp(`AlexHome since .*${back}$`));
+  await hoverBar(page, /^Bea: At home/, 1000);
+  await expect(tooltip).toContainText(/BeaAway until /);
+
+  await page.getByRole('heading', { name: "Who's home" }).hover();
+  await expect(tooltip).toHaveCount(0);
+});
+
+test('close and very short stays are told apart on the 7-day timeline', async ({ page }) => {
+  // The 5-minute stays are drawn about 40 minutes wide, the second one over the start of the next stay
+  const intervals = [[8000, 7995], [5000, 4995], [4980, 4880]].map(([from, to]) => ({ from: iso(from), to: iso(to) }));
+  await stubPresence(page, { ...PRESENCE, from: iso(7 * 1440), people: [{ ...PRESENCE.people[1], intervals }] });
+  await navigateTo(page, '/presence?range=7d');
+  const tooltip = page.getByTestId('presence-tooltip');
+  const [short, from, to] = await clocks(page, 8000, 4980, 4880);
+  await hoverBar(page, /^Bea: At home/, 4965, 7 * 1440);
+  await expect(tooltip).toContainText(new RegExp(`BeaHome .*${from} to .*${to}$`));
+  await hoverBar(page, /^Bea: At home/, 7980, 7 * 1440);
+  await expect(tooltip).toContainText(new RegExp(`BeaHome .*${short} to `));
+});
+
+test('the timeline axis has clock times for 24 hours and weekdays for 7 days', async ({ page }) => {
+  await stubPresence(page);
+  await navigateTo(page, '/presence');
+  const axis = page.getByTestId('presence-axis');
+  // Every 3 hours, less the ones that would run into "now"
+  await expect.poll(() => axis.getByText(/^\d{2}:00/).count()).toBeGreaterThanOrEqual(6);
+  await expect(axis.getByText('now')).toBeVisible();
+
+  await stubPresence(page, { ...PRESENCE, from: iso(7 * 1440) });
+  await page.getByRole('radio', { name: '7 days' }).click();
+  await expect.poll(() => axis.getByText(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/).count()).toBeGreaterThanOrEqual(6);
+  await expect(axis.getByText(/:00/)).toHaveCount(0);
+  // The same weekday was a week ago too, so the oldest day is given as a date
+  await hoverBar(page, /^Alex: At home/, 7 * 1440 - 60, 7 * 1440);
+  await expect(page.getByTestId('presence-tooltip')).toContainText(/\d.*\d{2}:\d{2}.*AlexAway until/);
+});
+
 test('two devices with the same name and no person are listed separately', async ({ page }) => {
   const lone = (clientId: number, home: boolean) => ({
     key: `client:${clientId}`, name: 'iPhone', home, since: iso(home ? 30 : 200), intervals: [{ from: iso(300), to: iso(home ? 0 : 200) }],

@@ -96,51 +96,6 @@
   color: var(--text-secondary);
 }
 
-/* ── Timeline ── */
-.timeline {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.timelineRow {
-  display: grid;
-  grid-template-columns: 140px 1fr;
-  align-items: center;
-  gap: 12px;
-}
-
-.timelineName {
-  font-size: 13px;
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.timelineBar {
-  position: relative;
-  height: 16px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-hover);
-  overflow: hidden;
-}
-
-.timelineSegment {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  background: var(--color-success);
-}
-
-.timelineAxis {
-  display: flex;
-  justify-content: space-between;
-  margin-left: 152px;
-  font-size: 11px;
-  color: var(--text-tertiary);
-}
-
 @media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .page {
     gap: 16px;
@@ -159,14 +114,5 @@
   /* Touch targets */
   .device {
     min-height: 44px;
-  }
-
-  .timelineRow {
-    grid-template-columns: 1fr;
-    gap: 4px;
-  }
-
-  .timelineAxis {
-    margin-left: 0;
   }
 }

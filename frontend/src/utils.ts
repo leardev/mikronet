@@ -81,6 +81,15 @@ export function formatClock(t: number | string, rangeHours = 0): string {
   return d.toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
+/** "14:32" today, "Mon 14:32" within a week, else "24 Dec 14:32". */
+export function formatWhen(t: number | string, now = Date.now()): string {
+  const d = new Date(t);
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (new Date(now).toDateString() === d.toDateString()) return time;
+  const day: Intl.DateTimeFormatOptions = now - d.getTime() < 6 * 86_400_000 ? { weekday: 'short' } : { day: 'numeric', month: 'short' };
+  return `${d.toLocaleDateString([], day)} ${time}`;
+}
+
 export function formatLatency(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return '—';
   if (ms < 1) return '<1 ms';
