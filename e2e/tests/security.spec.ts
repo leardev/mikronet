@@ -102,7 +102,7 @@ test('published services: says which router was not read, and who a port forward
   });
   await selectTab(page, 'Published services');
   await expect(page.getByText('The port forwards of Branch Router haven’t been read yet')).toBeVisible();
-  await page.getByRole('button', { name: 'TCP/UDP 27015-27030' }).click();
+  await page.getByRole('button', { name: 'Game server, TCP/UDP 27015-27030' }).click();
   await expect(page.getByTestId('detail-panel')).toContainText('Only open to friends');
 });
 
@@ -185,8 +185,8 @@ test('published services: a link to a service opens its host, and a host that is
   await navigateTo(page, `/security?tab=services&service=${encodeURIComponent('192.168.1.110|TCP|443')}`);
   const host = page.getByRole('button', { name: 'NAS Server (192.168.1.110)', exact: true });
   await expect(host).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('button', { name: 'TCP 443', exact: true })).toBeVisible();
-  await expect(page.getByTestId('detail-panel')).toContainText('TCP 443 on NAS Server');
+  await expect(page.getByRole('button', { name: 'Photo gallery, TCP 443', exact: true })).toBeVisible();
+  await expect(page.getByTestId('detail-panel')).toContainText('Photo gallery, TCP 443 on NAS Server');
 
   await page.route('**/api/v1/ids/services?*', async route => {
     const response = await route.fetch();
@@ -388,14 +388,14 @@ test('published services: visitors, port forwards, and marking one as public wit
   await selectTab(page, 'Published services');
   const row = (name: string) => tableRows(page).filter({ has: page.getByRole('button', { name, exact: true }) });
   const nas = row('NAS Server (192.168.1.110)');
-  for (const text of ['192.168.1.110', '4 services', 'TCP 25', 'HTTPS']) await expect(nas).toContainText(text);
+  for (const text of ['192.168.1.110', '4 services', 'Mail server, Photo gallery']) await expect(nas).toContainText(text);
   await nas.click();
-  const https = row('TCP 443');
-  for (const text of ['192.168.1.110', 'HTTPS', '443 → 8443', 'DE', 'FR', 'US']) await expect(https).toContainText(text);
+  const https = row('Photo gallery, TCP 443');
+  for (const text of ['192.168.1.110', 'TCP 443 HTTPS', '443 → 8443', 'DE', 'FR', 'US']) await expect(https).toContainText(text);
   // Opened by UPnP, and a range that nobody used: neither has a port to mark yet, or a visitor
   await expect(row('UDP 9308')).toContainText('UPnP');
-  await expect(row('TCP/UDP 27015-27030')).toContainText('Not in this time range');
-  await expect(row('TCP/UDP 27015-27030').getByRole('switch')).toHaveCount(0);
+  await expect(row('Game server, TCP/UDP 27015-27030')).toContainText('Not in this time range');
+  await expect(row('Game server, TCP/UDP 27015-27030').getByRole('switch')).toHaveCount(0);
 
   await https.getByRole('button', { name: 'TCP 443' }).click();
   const panel = page.getByTestId('detail-panel');
@@ -423,6 +423,84 @@ test('published services: visitors, port forwards, and marking one as public wit
   await expect(panel).toContainText('Not marked');
 });
 
+test('published services: go by their own name, else by the comment of a forward for just that port', async ({ page }) => {
+  let name: string | null = null;
+  let fail = true;
+  await page.route('**/api/v1/ids/services?*', async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const https = body.services.find((s: { clientIp: string; port: number }) => s.clientIp === '192.168.1.110' && s.port === 443);
+    const [forward] = https.portForwards;
+    const service = (port: number, change: object) => ({ ...https, port, name: null, portForwards: [{ ...forward, externalPorts: String(port), ...change }] });
+    await route.fulfill({ response, json: { ...body, services: [
+      { ...service(443, {}), name },
+      service(8080, { externalPorts: '8000-8999', comment: 'Everything else' }),
+      service(9308, { dynamic: true, comment: 'Totally legit' }),
+      { ...service(22, {}), portForwards: [] },
+    ] } });
+  });
+  await page.route('**/api/v1/ids/services/name', async route => {
+    if (fail) return route.fulfill({ status: 400, json: { error: 'Enter a name of up to 100 characters.' } });
+    const saved = route.request().postDataJSON();
+    expect(saved).toMatchObject({ client: '192.168.1.110', port: 443 });
+    name = saved.name || null;
+    await route.fulfill({ json: { changed: true } });
+  });
+  await selectTab(page, 'Published services');
+  const service = (text: string) => page.getByRole('button', { name: text, exact: true });
+  for (const text of ['Photo gallery, TCP 443', 'TCP 8080', 'TCP 9308', 'TCP 22']) await expect(service(text)).toBeVisible();
+
+  await service('Photo gallery, TCP 443').click();
+  const panel = page.getByTestId('detail-panel');
+  await panel.getByRole('button', { name: 'Change name' }).click();
+  const add = dialog(page, 'Change service name');
+  // Nothing outside the dialog can be clicked, not even the top bar
+  expect(await page.evaluate(() => !!document.elementFromPoint(innerWidth - 5, 5)?.closest('[data-modal]'))).toBe(true);
+  await expect(add).toContainText('the comment of the port forward is shown: “Photo gallery”');
+  const save = add.getByRole('button', { name: 'Save' });
+  await expect(save).toBeDisabled();
+  await add.getByRole('textbox', { name: 'Name' }).fill('Family pictures');
+  await save.click();
+  await expect(add).toContainText('Enter a name of up to 100 characters.');
+  await expect(add.getByRole('textbox', { name: 'Name' })).toHaveValue('Family pictures');
+  fail = false;
+  await add.getByRole('textbox', { name: 'Name' }).press('Enter');
+  await expect(add).toHaveCount(0);
+  await expect(page.getByText('Service name saved')).toBeVisible();
+  await expect(service('Family pictures, TCP 443')).toBeVisible();
+  await expect(panel).toContainText('Family pictures, TCP 443 on NAS Server (192.168.1.110)');
+  // The comment is still there, and finds it as well
+  await expect(panel).toContainText('Photo gallery');
+  for (const text of ['family', 'gallery']) {
+    await page.getByRole('searchbox', { name: 'Search services' }).fill(text);
+    await expect(service('Family pictures, TCP 443')).toBeVisible();
+    await expect(service('TCP 22')).toHaveCount(0);
+  }
+
+  await panel.getByRole('button', { name: 'Change name' }).click();
+  const edit = dialog(page, 'Change service name');
+  await edit.getByRole('textbox', { name: 'Name' }).fill('');
+  await edit.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Service name removed')).toBeVisible();
+  await expect(service('Photo gallery, TCP 443')).toBeVisible();
+
+  // By name, then those without one by port
+  await page.getByRole('searchbox', { name: 'Search services' }).fill('');
+  await page.getByRole('columnheader', { name: 'Service' }).click();
+  const names = tableRows(page).getByRole('button', { name: /(TCP) \d+$/ });
+  await expect(names).toHaveText(['Photo gallery', 'TCP 22', 'TCP 8080', 'TCP 9308']);
+});
+
+test('published services: only a single port can be named', async ({ page }) => {
+  await selectTab(page, 'Published services');
+  const panel = page.getByTestId('detail-panel');
+  await page.getByRole('button', { name: 'Game server, TCP/UDP 27015-27030' }).click();
+  await expect(panel).toContainText('Each can be named or marked as public once it has visitors');
+  await expect(panel.getByRole('button', { name: /(Add|Change) name/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'UDP 9308' }).click();
+  await expect(panel.getByRole('button', { name: 'Add name' })).toBeVisible();
+});
+
 test('an incident about an exposed service can mark it as public', async ({ page, request, authHeaders }) => {
   // Another test may have acknowledged it
   const headers = await authHeaders('admin');
@@ -447,9 +525,10 @@ test('viewers see published services but cannot mark them', async ({ page, login
   await loginAsViewer();
   await navigateTo(page, '/security?tab=services');
   await page.getByRole('button', { name: 'NAS Server (192.168.1.110)', exact: true }).click();
-  await page.getByRole('button', { name: 'TCP 443', exact: true }).click();
+  await page.getByRole('button', { name: 'Photo gallery, TCP 443', exact: true }).click();
   await expect(page.getByTestId('detail-panel')).toContainText('dsl-24.example.net');
   await expect(page.getByRole('switch')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /(Add|Change) name/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Mark as public' })).toHaveCount(0);
 });
 

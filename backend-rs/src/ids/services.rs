@@ -164,6 +164,8 @@ pub struct ServiceDto {
     shared_name: Option<String>,
     /// The same for all services of one host (see [`group_by_host`]).
     host_key: String,
+    /// What an admin calls it; the same for TCP and UDP.
+    name: Option<String>,
     protocol: Option<String>,
     /// None for a forwarded range (or everything) nobody used yet.
     port: Option<i32>,
@@ -329,8 +331,11 @@ pub async fn list(ctx: &AppCtx, since: Ts, until: Option<Ts>) -> anyhow::Result<
             services.push(s);
         }
     }
+    let names: Vec<(String, i32, String)> = sqlx::query_as(r#"SELECT "ClientIp", "Port", "Name" FROM "ServiceNames""#).fetch_all(&ctx.db).await?;
+    let names: HashMap<(String, i32), String> = names.into_iter().map(|(ip, port, name)| ((ip, port), name)).collect();
     for s in services.iter_mut() {
         s.shared_name = ctx.ext.shared_addresses.name_of(&s.client_ip);
+        s.name = s.port.and_then(|port| names.get(&(s.client_ip.clone(), port)).cloned());
     }
     group_by_host(&clients, &mut services);
     Ok(json!({ "services": services, "otherBytes": other, "truncated": truncated, "unreadRouters": unread }))
@@ -371,6 +376,7 @@ fn unused(clients: &ClientDirectorySnapshot, client_ip: String, mac: Option<&str
         shared_name: None,
         host_key: client_ip.clone(),
         client_ip,
+        name: None,
         protocol,
         port,
         application: None,
@@ -426,11 +432,41 @@ pub async fn visitors(ctx: &AppCtx, (ip, protocol, port): &ServiceKey, since: Ts
     Ok(json!(rows))
 }
 
+/// An address and port named in a request, in the form they are stored in.
+pub fn parse_address(client: &str, port: i32) -> Option<(String, i32)> {
+    let client = client.parse::<IpAddr>().ok()?.to_string();
+    (1..=65535).contains(&port).then_some((client, port))
+}
+
 /// A service named in a request, in the form the marks are stored in.
 pub fn parse_key(client: &str, protocol: &str, port: i32) -> Option<ServiceKey> {
-    let client = client.parse::<IpAddr>().ok()?.to_string();
+    let (client, port) = parse_address(client, port)?;
     let protocol = protocol.to_uppercase();
-    (matches!(protocol.as_str(), "TCP" | "UDP") && (1..=65535).contains(&port)).then_some((client, protocol, port))
+    matches!(protocol.as_str(), "TCP" | "UDP").then_some((client, protocol, port))
+}
+
+/// Names what answers on a port of an address, over TCP and UDP; an empty name removes it. False when nothing changed.
+pub async fn set_name(ctx: &AppCtx, user: &Principal, (client, port): &(String, i32), name: &str) -> anyhow::Result<bool> {
+    let mut tx = ctx.db.begin().await?;
+    let query = if name.is_empty() {
+        sqlx::query(r#"DELETE FROM "ServiceNames" WHERE "ClientIp" = $1 AND "Port" = $2"#).bind(client).bind(port)
+    } else {
+        sqlx::query(
+            r#"INSERT INTO "ServiceNames" ("ClientIp", "Port", "Name") VALUES ($1, $2, $3)
+               ON CONFLICT ("ClientIp", "Port") DO UPDATE SET "Name" = EXCLUDED."Name" WHERE "ServiceNames"."Name" <> EXCLUDED."Name""#,
+        )
+        .bind(client)
+        .bind(port)
+        .bind(name)
+    };
+    if query.execute(&mut *tx).await?.rows_affected() == 0 {
+        return Ok(false);
+    }
+    let (action, what) = if name.is_empty() { ("Delete", "no longer has a name".to_string()) } else { ("Update", format!("named \"{name}\"")) };
+    audit_in(&mut tx, user, action, "ServiceName", Some(format!("{client} {port}")), Some(format!("Port {port} on {client} {what}"))).await?;
+    tx.commit().await?;
+    ctx.hub.audit_event(action, "ServiceName", user.name.as_deref());
+    Ok(true)
 }
 
 /// Marks a service as public on purpose, or takes the mark back. A mark acknowledges the open incidents that only ask

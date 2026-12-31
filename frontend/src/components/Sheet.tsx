@@ -1,4 +1,4 @@
-import { useEffect, useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { mdiArrowLeft, mdiClose } from '@mdi/js';
 import { MdiIcon } from './MdiIcon';
@@ -15,13 +15,17 @@ function useLockPageScroll() {
   }, []);
 }
 
-/** Closes on Escape, for keyboards attached to phones and tablets. */
+/** Closes on Escape, for keyboards attached to phones and tablets. A dialog opened from the sheet closes first. */
 function useEscape(onClose: () => void) {
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; });
+
+  // Added once: it has to run before the listener of a dialog opened later, while that is still there
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('[data-modal]')) onCloseRef.current(); };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
 }
 
 /**

@@ -232,7 +232,7 @@
 }
 
 /* Cells that can hold more than one line */
-.table tbody td:is(.titleCell, .wrapCell, .noteCell, .clientCell) {
+.table tbody td:is(.titleCell, .wrapCell, .noteCell, .clientCell, .serviceCell) {
   padding-block: 6px;
 }
 
@@ -268,7 +268,7 @@
   margin-top: 12px;
 }
 
-.table tbody td.clientCell {
+.table tbody td:is(.clientCell, .serviceCell) {
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -280,7 +280,7 @@
 }
 
 /* Beside the details, the last column would not fit */
-.splitOpen .table tbody td.clientCell {
+.splitOpen .table tbody td:is(.clientCell, .serviceCell) {
   max-width: 180px;
 }
 

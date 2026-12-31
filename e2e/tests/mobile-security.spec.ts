@@ -7,8 +7,7 @@ test('published services: a list, with the details and visitors in a sheet', asy
   await host.tap();
   await expect(listRows(page, 'Services of NAS Server')).toHaveCount(4);
   const row = listRows(page, 'Services of NAS Server').filter({ hasText: 'TCP 443' });
-  await expect(row).toContainText('HTTPS');
-  await expect(row).toContainText('3 visitors');
+  for (const text of ['Photo gallery', 'HTTPS', '3 visitors']) await expect(row).toContainText(text);
   await expect(row).toContainText('192.168.1.110');
   await expectNoHorizontalOverflow(page);
   await row.getByRole('button').tap();
@@ -27,6 +26,62 @@ test('published services: a list, with the details and visitors in a sheet', asy
   await page.getByRole('searchbox', { name: 'Search services' }).fill('https');
   await expect(page.getByRole('button', { name: /NAS Server.*1 of 4 services/ })).toHaveAttribute('aria-expanded', 'true');
   await expect(listRows(page, 'Services of NAS Server')).toHaveCount(1);
+});
+
+test('published services: a long name fits, and its dialog closes before the details', async ({ page }) => {
+  let otherBytes = 1024;
+  await page.route('**/api/v1/ids/services?*', async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const https = body.services.find((s: { clientIp: string; port: number }) => s.clientIp === '192.168.1.110' && s.port === 443);
+    await route.fulfill({ response, json: { ...body, otherBytes, services: [{ ...https, name: 'Pictures and videos of the whole family since the year 1998, for everybody who asks for them' }] } });
+  });
+  await navigateTo(page, '/security?tab=services');
+  const row = listRows(page, 'Published services');
+  for (const text of ['NAS Server', 'Pictures and videos', '3 visitors']) await expect(row).toContainText(text);
+  expect(await row.locator('[class*="subtitle"]').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expectNoHorizontalOverflow(page);
+  await row.getByRole('button').tap();
+  const details = sheet(page, 'TCP 443 on NAS Server');
+  // The title has no room for all of it
+  await expect(details.locator('dl')).toContainText(/for everybody who asks for them\s*TCP 443 HTTPS/);
+  await details.getByRole('button', { name: 'Change name' }).tap();
+  const editor = dialog(page, 'Change service name');
+  await expectFitsViewport(page, editor.getByRole('textbox', { name: 'Name' }), 'Name');
+  await expect(editor.getByRole('button', { name: 'Save' })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  // Also after the list behind it got new data
+  otherBytes = 5 * 1024;
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    await expect(page.getByText('Another 5 KB came from')).toBeAttached({ timeout: 500 });
+  }).toPass();
+  await page.keyboard.press('Escape');
+  await expect(editor).toHaveCount(0);
+  await expect(details).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(details).toHaveCount(0);
+});
+
+test('published services: a name is saved and removed again', async ({ page, request, authHeaders }) => {
+  // No other test uses this port, but an earlier try of this one may have left its name
+  const cleared = await request.put('/api/v1/ids/services/name', { headers: await authHeaders('admin'), data: { client: '192.168.1.110', port: 465, name: '' } });
+  expect(cleared.ok()).toBe(true);
+  await navigateTo(page, `/security?tab=services&service=${encodeURIComponent('192.168.1.110|TCP|465')}`);
+  const details = sheet(page, 'TCP 465 on NAS Server');
+  const editor = dialog(page, 'Change service name');
+  const save = async (name: string) => {
+    await details.getByRole('button', { name: 'Change name' }).tap();
+    await editor.getByRole('textbox', { name: 'Name' }).fill(name);
+    await editor.getByRole('button', { name: 'Save' }).tap();
+    await expect(editor).toHaveCount(0);
+  };
+  await save('Mail relay');
+  await expect(details).toContainText('Mail relay, TCP 465 on NAS Server');
+  await page.reload();
+  await expect(details).toContainText('Mail relay, TCP 465 on NAS Server');
+  await save('');
+  await expect(details).toContainText('Mail server, TCP 465 on NAS Server');
 });
 
 test('published services: the facts about a host are not cut off', async ({ page }) => {

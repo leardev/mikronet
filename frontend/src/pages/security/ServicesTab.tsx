@@ -1,9 +1,9 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { mdiCheck, mdiChevronDown, mdiChevronRight, mdiSwapHorizontal, mdiWeb } from '@mdi/js';
-import { api, type PortForwardDto, type PublishedServiceDto, type ServiceKey } from '../../api';
-import { Button, Card, EmptyState, LoadError, Notice, RowButton, SearchInput, SegmentedControl, SkeletonTable, Toggle } from '../../components/ui';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { mdiCheck, mdiChevronDown, mdiChevronRight, mdiPencil, mdiSwapHorizontal, mdiWeb } from '@mdi/js';
+import { api, errorMessage, type PortForwardDto, type PublishedServiceDto, type ServiceKey } from '../../api';
+import { Button, Card, EmptyState, Input, LoadError, Modal, Notice, RowButton, SearchInput, SegmentedControl, SkeletonTable, Toggle } from '../../components/ui';
 import { ClientIcon } from '../../components/ClientIcon';
 import { DetailPanel } from '../../components/DetailPanel';
 import { MdiIcon } from '../../components/MdiIcon';
@@ -12,6 +12,7 @@ import { SortableHeader } from '../../components/SortableHeader';
 import { useDetailSelection, useUrlState } from '../../hooks/useUrlState';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { useTableSort } from '../../hooks/useTableSort';
+import { useToast } from '../../hooks/useToast';
 import { compareSortValues, destinationLabel, formatBytes, formatRelative, plural } from '../../utils';
 import styles from '../SecurityPage.module.css';
 import { PUBLIC_MARK_HINT, clientLabel, formatDateTime, usePublicService } from './shared';
@@ -48,6 +49,16 @@ function serviceName(s: PublishedServiceDto): string {
   return `${s.protocol ?? 'TCP/UDP'} ${s.port ?? s.portForwards[0]?.externalPorts ?? 'all ports'}`;
 }
 
+/** The comment of a port forward that lists this very port, not a range around it. UPnP takes the text from the device that asked for it. */
+function forwardComment(s: PublishedServiceDto): string | null {
+  return s.portForwards.find(f => f.comment && !f.dynamic && (s.port === null || f.externalPorts === String(s.port)))?.comment ?? null;
+}
+
+/** What people call it, if anybody named it here or on the router. */
+const givenName = (s: PublishedServiceDto) => s.name ?? forwardComment(s);
+/** Several services can have the same name, such as those of a mail server. */
+const fullName = (s: PublishedServiceDto) => [givenName(s), serviceName(s)].filter(Boolean).join(', ');
+
 function forwardText(f: PortForwardDto): string {
   const address = f.externalAddress?.includes(':') ? `[${f.externalAddress}]` : f.externalAddress;
   const from = f.externalPorts === null
@@ -74,7 +85,8 @@ const lastUsed = (s: PublishedServiceDto) => s.lastSeenAt ? Date.parse(s.lastSee
 /** Orders the services of one host, which have their address in the client column. */
 function sortValue(s: PublishedServiceDto, key: SortKey): string | number {
   switch (key) {
-    case 'service': return s.port ?? 0;
+    // By name, then those without one by port
+    case 'service': return givenName(s) ?? `\uffff${String(s.port ?? 0).padStart(5, '0')}`;
     case 'client': return s.clientIp;
     case 'visitors': return s.visitors;
     case 'traffic': return totalBytes(s);
@@ -143,7 +155,7 @@ function serviceCount(h: Host): string {
 }
 /** By port, so the text stays the same while the traffic changes. */
 const serviceNames = (h: Host) =>
-  [...new Set([...h.shown].sort((a, b) => (a.port ?? 0) - (b.port ?? 0)).map(s => s.application ?? serviceName(s)))].join(', ');
+  [...new Set([...h.shown].sort((a, b) => (a.port ?? 0) - (b.port ?? 0)).map(s => givenName(s) ?? s.application ?? serviceName(s)))].join(', ');
 
 /** The mark of this service is being saved. */
 const isSaving = (m: ReturnType<typeof usePublicService>, key: ServiceKey) =>
@@ -170,7 +182,7 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
     const q = (search ?? '').trim().toLowerCase();
     // By the name on its row, too: a service visited before the address moved still has the one of the old client
     const matches = (s: PublishedServiceDto, host: string) => (show !== 'unmarked' || !s.public)
-      && (!q || [host, hostName(s), s.clientName, s.clientIp, serviceName(s), s.application, ...s.portForwards.map(f => f.comment)].some(v => v?.toLowerCase().includes(q)));
+      && (!q || [host, hostName(s), s.clientName, s.clientIp, s.name, serviceName(s), s.application, ...s.portForwards.map(f => f.comment)].some(v => v?.toLowerCase().includes(q)));
     return groupByHost(data?.services ?? [])
       .map(h => ({
         ...h,
@@ -205,6 +217,7 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
   const serviceRow = (s: PublishedServiceDto, grouped = false) => {
     const id = rowId(s);
     const key = serviceKey(s);
+    const name = givenName(s);
     return (
       <tr key={id} className={selectedId === id ? styles.selectedRow : ''} onClick={() => toggle(s)}>
         <td className={styles.clientCell} title={hostLabel(s)}>
@@ -213,11 +226,12 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
             {(grouped || knownName(s)) && <div className={`mono ${styles.clientAddress}`}>{s.clientIp}</div>}
           </div>
         </td>
-        <td>
+        <td className={styles.serviceCell} title={name ?? undefined}>
           <div className={styles.incTitle}>
-            <RowButton aria-expanded={selectedId === id} onClick={() => toggle(s)}>{serviceName(s)}</RowButton>
-            {s.application && <span className={styles.muted}>{s.application}</span>}
+            <RowButton aria-label={name ? fullName(s) : undefined} aria-expanded={selectedId === id} onClick={() => toggle(s)}>{name ?? serviceName(s)}</RowButton>
+            {!name && s.application && <span className={styles.muted}>{s.application}</span>}
           </div>
+          {name && <div className={styles.muted}>{serviceName(s)} {s.application}</div>}
         </td>
         <td title={s.portForwards.map(forwardText).join(', ') || undefined}>
           {s.portForwards.length === 0 ? '—' : forwardText(s.portForwards[0])}
@@ -233,7 +247,7 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
             <Toggle
               checked={!!s.public}
               disabled={isSaving(setPublic, key)}
-              aria-label={`${serviceName(s)} on ${hostLabel(s)} is public`}
+              aria-label={`${fullName(s)} on ${hostLabel(s)} is public`}
               onChange={isPublic => setPublic.mutate({ ...key, host: hostLabel(s), public: isPublic })}
             />
           ) : s.public ? <PublicBadge /> : '—'}
@@ -241,18 +255,22 @@ export function ServicesTab({ hours, isAdmin }: { hours: number; isAdmin: boolea
       </tr>
     );
   };
-  const mobileRow = (s: PublishedServiceDto, grouped = false) => (
-    <MobileListRow
-      key={rowId(s)}
-      onClick={() => select(s)}
-      leading={!grouped && <ClientIcon mac={s.clientKey} ip={s.clientIp} hostname={s.clientName} size={18} />}
-      title={grouped ? serviceName(s) : hostName(s)}
-      titleSuffix={s.public && <PublicBadge />}
-      subtitle={<Facts items={[grouped ? s.application : [serviceName(s), s.application].filter(Boolean).join(' '), plural(s.visitors, 'visitor'), (grouped || knownName(s)) && s.clientIp]} />}
-      value={formatBytes(totalBytes(s))}
-      subValue={s.lastSeenAt ? formatRelative(s.lastSeenAt) : undefined}
-    />
-  );
+  const mobileRow = (s: PublishedServiceDto, grouped = false) => {
+    const name = givenName(s);
+    const service = [serviceName(s), s.application].filter(Boolean).join(' ');
+    return (
+      <MobileListRow
+        key={rowId(s)}
+        onClick={() => select(s)}
+        leading={!grouped && <ClientIcon mac={s.clientKey} ip={s.clientIp} hostname={s.clientName} size={18} />}
+        title={grouped ? name ?? serviceName(s) : hostName(s)}
+        titleSuffix={s.public && <PublicBadge />}
+        subtitle={<span className={styles.hostFacts}><Facts items={[!grouped && name, grouped && !name ? s.application : service, plural(s.visitors, 'visitor'), (grouped || knownName(s)) && s.clientIp]} /></span>}
+        value={formatBytes(totalBytes(s))}
+        subValue={s.lastSeenAt ? formatRelative(s.lastSeenAt) : undefined}
+      />
+    );
+  };
 
   return (
     <>
@@ -391,6 +409,8 @@ function ServicePanel({ service: s, forwardsRead, hours, isAdmin, expanded, onTo
   onClose: () => void;
 }) {
   const setPublic = usePublicService();
+  const [naming, setNaming] = useState(false);
+  const name = givenName(s);
   const key = serviceKey(s);
   const client = s.clientName ?? (s.sharedName ? <span className="mono">{s.clientKey}</span> : s.clientIp);
   const { data: visitors, error, refetch } = useQuery({
@@ -401,9 +421,15 @@ function ServicePanel({ service: s, forwardsRead, hours, isAdmin, expanded, onTo
   });
 
   return (
-    <DetailPanel title={<span className={styles.panelTitle}>{serviceName(s)} on {hostLabel(s)}</span>} expanded={expanded} onToggleExpand={onToggleExpand} onClose={onClose}>
+    <DetailPanel title={<span className={styles.panelTitle}>{fullName(s)} on {hostLabel(s)}</span>} expanded={expanded} onToggleExpand={onToggleExpand} onClose={onClose}>
       <div className={styles.panelBody}>
         <dl className={styles.facts}>
+          {name && (
+            <>
+              <dt>Service</dt>
+              <dd>{name}<div className={styles.muted}>{serviceName(s)} {s.application}</div></dd>
+            </>
+          )}
           {s.sharedName && (
             <>
               <dt>Shared address</dt>
@@ -445,9 +471,14 @@ function ServicePanel({ service: s, forwardsRead, hours, isAdmin, expanded, onTo
               {s.public ? 'Remove public mark' : <><MdiIcon path={mdiCheck} size={14} /> Mark as public</>}
             </Button>
           )}
+          {isAdmin && s.port !== null && (
+            <Button size="small" variant="secondary" onClick={() => setNaming(true)}>
+              <MdiIcon path={mdiPencil} size={14} /> {name ? 'Change name' : 'Add name'}
+            </Button>
+          )}
         </div>
         {isAdmin && !s.public && (
-          <p className={styles.muted}>{key ? PUBLIC_MARK_HINT : 'This forward covers more than one service. Each can be marked as public once it has visitors.'}</p>
+          <p className={styles.muted}>{key ? PUBLIC_MARK_HINT : 'This forward covers more than one service. Each can be named or marked as public once it has visitors.'}</p>
         )}
         <h4 className={styles.sectionLabel}>Top visitors</h4>
         {s.visitors === 0 ? <div className={styles.muted}>No visitors in this time range</div> : error && !visitors ? (
@@ -474,7 +505,49 @@ function ServicePanel({ service: s, forwardsRead, hours, isAdmin, expanded, onTo
           </div>
         )}
       </div>
+      {naming && s.port !== null && <ServiceNameModal key={rowId(s)} service={s} port={s.port} onClose={() => setNaming(false)} />}
     </DetailPanel>
+  );
+}
+
+function ServiceNameModal({ service: s, port, onClose }: { service: PublishedServiceDto; port: number; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [value, setValue] = useState(s.name ?? '');
+  const name = value.trim();
+  const comment = forwardComment(s);
+  const mut = useMutation({
+    mutationFn: () => api.setServiceName({ client: s.clientIp, port, name }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['ids', 'services'] });
+      toast.success(name ? 'Service name saved' : 'Service name removed');
+      onClose();
+    },
+  });
+  const canSave = name !== (s.name ?? '') && !mut.isPending;
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (canSave) mut.mutate();
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={givenName(s) ? 'Change service name' : 'Add service name'}
+      footer={<>
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button type="submit" form="service-name" disabled={!canSave}>{mut.isPending ? 'Saving…' : 'Save'}</Button>
+      </>}
+    >
+      <form id="service-name" className={styles.muteForm} onSubmit={submit} noValidate>
+        <Input label="Name" value={value} maxLength={100} placeholder="e.g. Web shop"
+          error={mut.error ? errorMessage(mut.error) : undefined}
+          hint={`For port ${port} on ${hostLabel(s)}, over TCP and UDP.${comment ? ` Without a name, the comment of the port forward is shown: “${comment}”.` : s.name ? ' Leave it empty to remove the name.' : ''}`}
+          onChange={e => { setValue(e.target.value); if (mut.isError) mut.reset(); }} />
+      </form>
+    </Modal>
   );
 }
 
