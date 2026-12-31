@@ -88,6 +88,17 @@ function clearOfflineData() {
   if ('caches' in window) caches.delete('mikronet-api-v1').catch(() => { /* nothing cached */ });
 }
 
+/** Shows another page without a reload. The router lives below this provider, so it learns of it from the event. */
+function replacePage(path: string) {
+  window.history.replaceState(window.history.state, '', path);
+  window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+}
+
+/** The page the sign-in started on; only a path of this app, never another site. */
+function returnPage(user: User): string {
+  return typeof user.state === 'string' && /^\/(?![/\\])/.test(user.state) ? user.state : '/';
+}
+
 // Module-level singleton so StrictMode double-effects share one callback
 let pendingCallback: Promise<User> | null = null;
 
@@ -178,9 +189,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (hasCode) {
             // Deduplicate: first effect creates the promise, second awaits it
             if (!pendingCallback) {
-              pendingCallback = mgr.signinRedirectCallback().finally(() => {
-                window.history.replaceState({}, '', window.location.pathname);
-              });
+              pendingCallback = mgr.signinRedirectCallback().then(
+                signedIn => { replacePage(returnPage(signedIn)); return signedIn; },
+                (err: unknown) => { replacePage(window.location.pathname); throw err; },
+              );
             }
             try {
               currentUser = await pendingCallback;
@@ -337,7 +349,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [initVersion]);
 
   const signIn = useCallback(() => {
-    userManager?.signinRedirect();
+    // The provider always returns to "/": remember the page, e.g. the incident an alert linked to
+    const { pathname, search, hash } = window.location;
+    userManager?.signinRedirect({ state: pathname + search + hash });
   }, [userManager]);
 
   const reinitialize = useCallback(() => {

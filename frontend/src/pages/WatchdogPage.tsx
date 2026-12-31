@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
     api,
@@ -12,9 +12,9 @@ import {
 import { Card, StatCard, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonStatRow, Toggle, IconButton, ConfirmModal, LoadError } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import { RefreshButton } from '../components/RefreshButton';
-import { TimeRangeSelector, useTimeRange } from '../components/TimeRangeSelector';
+import { TIME_RANGES, TimeRangeSelector, formatTimeRange, useTimeRange } from '../components/TimeRangeSelector';
 import { MdiIcon } from '../components/MdiIcon';
-import { useUrlState } from '../hooks/useUrlState';
+import { useSetUrlState, useUrlNumberState, useUrlState } from '../hooks/useUrlState';
 import { useToast } from '../hooks/useToast';
 import { formatRelative } from '../utils';
 import {
@@ -54,8 +54,20 @@ function formatInterval(seconds: number): string {
     return `${seconds}s`;
 }
 
+/** The shortest range that reaches back to `at` (Unix time), and an hour further while the page stays open. */
+function rangeSince(at: number, now: number): number {
+    const age = (now - at * 1000) / 3_600_000 + 1;
+    return TIME_RANGES.find(r => r.hours >= age)?.hours ?? Math.ceil(age);
+}
+
 export function WatchdogPage() {
-    const [hours, setHours] = useTimeRange();
+    const [savedHours, setSavedHours] = useTimeRange();
+    // The time of the alert whose link was opened: the range reaches back to it, without changing the saved one
+    const [alertAt] = useUrlNumberState('at');
+    const [openedAt] = useState(Date.now);
+    const hours = alertAt === null ? savedHours : Math.max(savedHours, rangeSince(alertAt, openedAt));
+    const setUrlState = useSetUrlState();
+    const setHours = (h: number) => { setSavedHours(h); setUrlState({ at: null }); };
     const [targetFilter, setTargetFilter] = useUrlState('target');
     const [editing, setEditing] = useState<WatchdogTargetDto | null>(null);
     const [showAdd, setShowAdd] = useState(false);
@@ -90,11 +102,32 @@ export function WatchdogPage() {
         onError: (e) => toast.error(errorMessage(e)),
     });
 
+    // The overview holds the newest changes of all targets, which may not reach back to the alert's
+    const alertTarget = alertAt === null ? null : targetFilter;
+    const { data: alertEvents, isLoading: alertEventsLoading, error: alertEventsError, refetch: refetchAlertEvents } = useQuery({
+        queryKey: ['watchdog', 'events', alertTarget, hours],
+        queryFn: () => api.getWatchdogEvents(hours, alertTarget!, 300),
+        enabled: alertTarget !== null,
+        refetchInterval: 15_000,
+    });
+
     const targets = data?.targets ?? [];
+    const targetDeleted = !!data && targetFilter !== null && !data.targets.some(t => t.id === targetFilter);
     const events = useMemo(
-        () => (data?.events ?? []).filter(e => !targetFilter || e.targetId === targetFilter),
-        [data?.events, targetFilter],
+        () => alertEvents ?? (data?.events ?? []).filter(e => !targetFilter || e.targetId === targetFilter),
+        [alertEvents, data?.events, targetFilter],
     );
+
+    // The changes are below the targets, on phones out of sight
+    const historyRef = useRef<HTMLDivElement>(null);
+    const historyReady = !isLoading && !alertEventsLoading;
+    // Once per link: choosing another target must not pull the page away from the targets
+    const scrolledFor = useRef<number | null>(null);
+    useEffect(() => {
+        if (alertAt === null || !historyReady || scrolledFor.current === alertAt) return;
+        scrolledFor.current = alertAt;
+        historyRef.current?.scrollIntoView({ block: 'start' });
+    }, [alertAt, historyReady]);
 
     return (
         <div className={styles.page}>
@@ -207,8 +240,10 @@ export function WatchdogPage() {
                 )}
             </Card>
 
+            <div ref={historyRef} className={styles.history}>
             <Card
-                title="Change History"
+                // The range of an old alert is none of the selector's
+                title={TIME_RANGES.some(r => r.hours === hours) ? 'Change History' : `Change History · last ${formatTimeRange(hours)}`}
                 actions={
                     <div className={styles.timelineFilter}>
                         <Select
@@ -217,21 +252,27 @@ export function WatchdogPage() {
                             onChange={(e) => setTargetFilter(e.target.value || null)}
                         >
                             <option value="">All targets</option>
+                            {targetDeleted && <option value={targetFilter}>Deleted target</option>}
                             {targets.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
                         </Select>
                     </div>
                 }
             >
-                {isLoading ? <SkeletonTable cols={3} rows={5} /> : events.length === 0 ? (
+                {!historyReady ? <SkeletonTable cols={3} rows={5} /> : alertEventsError && !alertEvents && !targetDeleted ? (
+                    <LoadError what="this target's changes" error={alertEventsError} onRetry={() => void refetchAlertEvents()} />
+                ) : events.length === 0 ? (
                     <EmptyState
                         icon={<MdiIcon path={mdiFlagOutline} size={32} />}
-                        title="No changes recorded"
-                        description="Nothing changed for the selected targets in this time range."
+                        title={targetDeleted ? 'This target was deleted' : 'No changes recorded'}
+                        description={targetDeleted
+                            ? 'Its changes were removed with it. Choose All targets to see the others.'
+                            : 'Nothing changed for the selected targets in this time range.'}
                     />
                 ) : (
                     <Timeline events={events} />
                 )}
             </Card>
+            </div>
             </>}
 
             <ConfirmModal

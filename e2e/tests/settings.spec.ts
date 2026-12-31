@@ -572,6 +572,44 @@ test('alerts: the add dialog cancels', async ({ page }) => {
   await expect(dialog(page, 'Add Alert Rule')).toHaveCount(0);
 });
 
+test('alerts: a reminder offers the address messages link to, and the history links to the details', async ({ page }) => {
+  // Answered here: other tests change the rules and settings
+  let enabled = true;
+  let address = '';
+  const rule = () => ({ id: 'r1', name: 'Security', eventType: 'IdsIncident', channel: 'Webhook', threshold: 2, cooldownMinutes: 15, enabled, createdAt: '2026-12-30T10:00:00Z' });
+  await page.route('**/api/v1/alerts/rules', r => r.fulfill({ json: [rule()] }));
+  await page.route('**/api/v1/alerts/settings', r => {
+    if (r.request().method() === 'PUT') address = r.request().postDataJSON()['alert.publicUrl'];
+    return r.fulfill({ json: { 'alert.publicUrl': address } });
+  });
+  const sent = { eventType: 'IdsIncident', channel: 'Webhook', delivered: true, error: null, createdAt: '2026-12-30T10:00:00Z', attempts: 1, nextAttemptAt: null, deliveredAt: '2026-12-30T10:00:01Z' };
+  await page.route('**/api/v1/alerts/notifications*', r => r.fulfill({ json: [
+    { ...sent, id: 2, message: 'NAS holds 1,500 tracked connections across 80 peers', link: '/security?incident=7' },
+    { ...sent, id: 1, message: 'Sent by an older version', link: null },
+  ] }));
+  await openSettingsTab(page, 'Alerts');
+  const reminder = page.getByText('Alert messages have no link');
+  await page.getByRole('button', { name: 'Add address' }).click();
+  const field = page.getByLabel('MikroNet address (optional)');
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(new URL(page.url()).origin);
+  // Until it is saved
+  await expect(reminder).toBeVisible();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(reminder).toHaveCount(0);
+  expect(address).toBe(new URL(page.url()).origin);
+
+  await expect(tableRows(page).filter({ hasText: 'Sent by an older version' }).getByRole('link')).toHaveCount(0);
+  await page.getByRole('link', { name: 'NAS holds 1,500 tracked connections across 80 peers' }).click();
+  await expect(page).toHaveURL(/\/security\?incident=7$/);
+
+  // Nothing to remind of while no rule sends messages
+  [enabled, address] = [false, ''];
+  await openSettingsTab(page, 'Alerts');
+  await expect(tableRows(page).filter({ hasText: 'IDS incident' }).first()).toBeVisible();
+  await expect(reminder).toHaveCount(0);
+});
+
 test('alerts: channel sections expand, save and test', async ({ page }) => {
   await openSettingsTab(page, 'Alerts');
   for (const [title, field] of [['Email (SMTP)', 'SMTP Host'], ['Webhook', 'Webhook URL'], ['Telegram', 'Bot Token']]) {

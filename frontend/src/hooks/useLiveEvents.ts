@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { useToast, type ToastType } from './useToast';
+import { useToast, type ToastAction, type ToastType } from './useToast';
 import { isLivePaused, onLivePauseChange } from './useLivePause';
 import { connectLiveEvents, onLiveEvent } from '../liveEvents';
 
@@ -15,7 +16,11 @@ const COALESCE_MS = 1000;
  */
 export function useLiveEvents(enabled: boolean) {
   const queryClient = useQueryClient();
-  const { toast, info, error } = useToast();
+  const { toast } = useToast();
+  // Changes with every page: the stream must not reconnect for it
+  const navigate = useNavigate();
+  const latestNavigate = useRef(navigate);
+  useEffect(() => { latestNavigate.current = navigate; });
 
   useEffect(() => {
     if (!enabled) return;
@@ -32,10 +37,12 @@ export function useLiveEvents(enabled: boolean) {
     // Everything on screen; a request already running is not started over
     const invalidateAll = () => void queryClient.invalidateQueries(undefined, { cancelRefetch: false });
     const invalidate = (...keys: string[]) => keys.forEach(k => invalidateKey([k]));
+    const showDetails = (path: string | undefined): ToastAction | undefined =>
+      path ? { label: 'Show details', onClick: () => void latestNavigate.current(path) } : undefined;
     const unsubscribe = [
-      onLiveEvent<{ name: string; status: string }>('DeviceStatusChanged', data => {
+      onLiveEvent<{ deviceId: string; name: string; status: string }>('DeviceStatusChanged', data => {
         invalidate('dashboard', 'devices');
-        if (data.status === 'Offline' || data.status === 'Error') error(`Device ${data.name} is ${data.status.toLowerCase()}`);
+        if (data.status === 'Offline' || data.status === 'Error') toast('error', `Device ${data.name} is ${data.status.toLowerCase()}`, showDetails(`/devices/${data.deviceId}`));
       }),
       onLiveEvent('ClientConnected', () => { if (isLivePaused()) missed = true; else invalidate('clients'); }),
       onLiveEvent('ClientDisconnected', () => { if (isLivePaused()) missed = true; else invalidate('clients'); }),
@@ -44,12 +51,12 @@ export function useLiveEvents(enabled: boolean) {
         invalidate('dashboard');
         invalidateKey(['device', data.deviceId]);
       }),
-      onLiveEvent<{ severity: string; message: string }>('AlertTriggered', data => {
-        toast(ALERT_TOASTS[data.severity] ?? 'info', data.message);
+      onLiveEvent<{ severity: string; message: string; link?: string }>('AlertTriggered', data => {
+        toast(ALERT_TOASTS[data.severity] ?? 'info', data.message, showDetails(data.link));
         invalidate('alert-notifications');
       }),
       onLiveEvent<{ version: string; channel: string }>('FirmwareAvailable', data => {
-        info(`RouterOS ${data.version} (${data.channel}) is available`);
+        toast('info', `RouterOS ${data.version} (${data.channel}) is available`, showDetails('/devices'));
         invalidate('firmware-status');
       }),
       onLiveEvent('AuditEvent', () => invalidate('audit-log')),
@@ -73,5 +80,5 @@ export function useLiveEvents(enabled: boolean) {
       stopWatchingPause();
       pending.forEach(clearTimeout);
     };
-  }, [enabled, queryClient, toast, info, error]);
+  }, [enabled, queryClient, toast]);
 }

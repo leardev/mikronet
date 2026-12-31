@@ -3,7 +3,7 @@ use mikrotik_network::ids::models::{CRITICAL, INFO, IdsEvidence, IdsFinding, WAR
 use mikrotik_network::polling::dto::ActiveConnectionDto;
 use uuid::Uuid;
 
-use crate::common::TestApp;
+use crate::common::{TestApp, sink};
 
 /// Incidents go quiet (and are resolved) after this long without a hit.
 fn quiet_period() -> Duration {
@@ -398,50 +398,111 @@ async fn purge_all_clears_active_incidents_which_reopen_on_their_next_hit() {
     assert_eq!(all[0].hit_count, 1);
 }
 
+/// An unanswered connection of 192.168.1.10 to port `p` of 8.8.4.4.
+fn flow(device: Uuid, p: i32) -> ActiveConnectionDto {
+    ActiveConnectionDto {
+        id: format!("{device}|192.168.1.10|8.8.4.4|{p}|TCP"),
+        device_id: device,
+        device_name: "router".into(),
+        protocol: "TCP".into(),
+        client_ip: "192.168.1.10".into(),
+        client_mac: None,
+        client_name: None,
+        client_icon: None,
+        client_id: None,
+        peer_ip: "8.8.4.4".into(),
+        port: Some(p),
+        source_port: None,
+        domain: None,
+        cname_target: None,
+        application: "HTTPS".into(),
+        as_name: None,
+        as_domain: None,
+        country_code: None,
+        country_name: None,
+        tx_bytes: 60,
+        rx_bytes: 0,
+        total_bytes: 60,
+        tx_rate: 0,
+        rx_rate: 0,
+        connection_count: 1,
+        tcp_state: Some("syn-sent".into()),
+        is_router_originated: false,
+        is_active: true,
+        idle_seconds: Some(0.0),
+        is_open: true,
+        closed_seconds: None,
+        timeout_seconds: Some(5.0),
+        is_inbound: false,
+    }
+}
+
 #[tokio::test]
 async fn evaluate_connections_returns_flagged_flows_and_publishes_live_findings() {
     let app = TestApp::new().await;
     let device = Uuid::new_v4();
-    let rows: Vec<ActiveConnectionDto> = (2000..2020)
-        .map(|p| ActiveConnectionDto {
-            id: format!("{device}|192.168.1.10|8.8.4.4|{p}|TCP"),
-            device_id: device,
-            device_name: "router".into(),
-            protocol: "TCP".into(),
-            client_ip: "192.168.1.10".into(),
-            client_mac: None,
-            client_name: None,
-            client_icon: None,
-            client_id: None,
-            peer_ip: "8.8.4.4".into(),
-            port: Some(p),
-            source_port: None,
-            domain: None,
-            cname_target: None,
-            application: "HTTPS".into(),
-            as_name: None,
-            as_domain: None,
-            country_code: None,
-            country_name: None,
-            tx_bytes: 60,
-            rx_bytes: 0,
-            total_bytes: 60,
-            tx_rate: 0,
-            rx_rate: 0,
-            connection_count: 1,
-            tcp_state: Some("syn-sent".into()),
-            is_router_originated: false,
-            is_active: true,
-            idle_seconds: Some(0.0),
-            is_open: true,
-            closed_seconds: None,
-            timeout_seconds: Some(5.0),
-            is_inbound: false,
-        })
-        .collect();
+    let rows: Vec<ActiveConnectionDto> = (2000..2020).map(|p| flow(device, p)).collect();
 
     let flagged = app.ctx.ext.ids.evaluate_connections(&app.ctx, device, &rows, Utc::now());
 
     assert_eq!(flagged.len(), 20);
     assert!(app.ctx.ext.ids.live_findings().iter().any(|l| l.finding.rule_id == rule_ids::PORT_SCAN));
+}
+
+#[tokio::test]
+async fn an_alert_links_to_the_incident_a_rule_recorded() {
+    let app = TestApp::new().await;
+    let hook = sink(200).await;
+    app.sql(&format!(
+        r#"INSERT INTO "AppSettings" ("Key","Value") VALUES ('alert.publicUrl','https://mikronet.example.org'), ('alert.webhook.url','{}/hook')"#,
+        hook.url
+    ))
+    .await;
+    app.sql(
+        r#"INSERT INTO "AlertRules" ("Id","Name","EventType","Channel","CooldownMinutes","Enabled","CreatedAt")
+           VALUES (gen_random_uuid(),'Security','IdsIncident','Webhook',0,TRUE,now())"#,
+    )
+    .await;
+    let mut events = app.ctx.hub.subscribe();
+    let ids = &app.ctx.ext.ids;
+    let device = Uuid::new_v4();
+    let rows: Vec<ActiveConnectionDto> = ["203.0.113.5", "2001:db8::5"]
+        .into_iter()
+        .map(|peer| ActiveConnectionDto { peer_ip: peer.into(), connection_count: 750, tcp_state: Some("established".into()), rx_bytes: 60, ..flow(device, 443) })
+        .collect();
+    ids.evaluate_connections(&app.ctx, device, &rows, Utc::now());
+    ids.flush(&app.ctx).await.unwrap();
+    app.ctx.alerts.process_queue().await.unwrap();
+
+    let id: i64 = sqlx::query_scalar(r#"SELECT "Id" FROM "IdsIncidents" WHERE "RuleId" = 'connection-flood'"#).fetch_one(&app.db).await.unwrap();
+    let link = format!("/security?incident={id}");
+    let sent: Vec<_> = hook.requests.lock().iter().map(|r| r.2.clone()).collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let message = sent[0]["message"].as_str().unwrap();
+    assert!(message.ends_with("holds 1,500 tracked connections across 2 peers"), "{message}");
+    assert_eq!(sent[0]["url"], format!("https://mikronet.example.org{link}"));
+    // Chat tools show nothing but the text
+    assert!(sent[0]["text"].as_str().unwrap().ends_with(&format!("\n\nDetails: https://mikronet.example.org{link}")), "{}", sent[0]["text"]);
+    assert_eq!(app.get(&format!("/api/v1/ids/incidents/{id}")).await.ok()["incident"]["detail"], message);
+
+    // Open pages and the history link to it too, also after delivery
+    let mut live = vec![];
+    while let Ok(e) = events.try_recv() {
+        live.extend(e.starts_with("event: AlertTriggered").then_some(e));
+    }
+    assert!(live.len() == 1 && live[0].contains(&format!(r#""link":"{link}""#)), "{live:?}");
+    let history = app.get("/api/v1/alerts/notifications").await.ok();
+    assert_eq!((&history[0]["delivered"], &history[0]["link"]), (&true.into(), &link.as_str().into()));
+
+    // An escalation is about the same incident
+    let mut worse = finding("scan|AA|8.8.8.8", WARNING, 10.0, "a");
+    ids.report(vec![worse.clone()], Utc::now());
+    ids.flush(&app.ctx).await.unwrap();
+    worse.severity = CRITICAL;
+    ids.report(vec![worse], Utc::now());
+    ids.flush(&app.ctx).await.unwrap();
+    app.ctx.alerts.process_queue().await.unwrap();
+    let urls: Vec<_> = hook.requests.lock()[1..].iter().map(|r| (r.2["title"].as_str().unwrap().to_string(), r.2["url"].clone())).collect();
+    assert_eq!(urls.len(), 2, "{urls:?}");
+    assert!(urls[1].0.starts_with("Escalated: ") && urls[0].1 == urls[1].1, "{urls:?}");
 }

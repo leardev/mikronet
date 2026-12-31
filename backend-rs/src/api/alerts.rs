@@ -261,12 +261,14 @@ struct AlertNotificationDto {
     /// Set while delivery is still being tried.
     next_attempt_at: Option<Ts>,
     delivered_at: Option<Ts>,
+    /// Path of the page with the details; not known for alerts from before it was recorded.
+    link: Option<String>,
 }
 
 async fn notifications(State(ctx): State<AppCtx>, _v: Viewer, Q(q): Q<LimitQuery>) -> ApiResult<Response> {
     let limit = q.limit.unwrap_or(50).clamp(0, 200);
     let rows = sqlx::query_as::<_, AlertNotificationDto>(
-        r#"SELECT "Id","EventType","Channel","Message","Delivered","Error","CreatedAt","Attempts","NextAttemptAt","DeliveredAt" FROM "AlertNotifications" ORDER BY "CreatedAt" DESC LIMIT $1"#,
+        r#"SELECT "Id","EventType","Channel","Message","Delivered","Error","CreatedAt","Attempts","NextAttemptAt","DeliveredAt","Link" FROM "AlertNotifications" ORDER BY "CreatedAt" DESC LIMIT $1"#,
     )
     .bind(limit)
     .fetch_all(&ctx.db)

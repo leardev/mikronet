@@ -84,7 +84,7 @@ function ToastItem({ toast, onRemove }: { toast: Toast; onRemove: (id: number) =
       onBlur={() => setFocused(false)}
     >
       <MdiIcon path={ICONS[toast.type]} size={18} className={`${styles.icon} ${styles[toast.type]}`} />
-      <span className={styles.message}>{toast.message}</span>
+      <span className={`${styles.message} ${toast.action ? styles.withAction : ''}`}>{toast.message}</span>
       {toast.action && (
         <Button type="button" variant="secondary" size="small" onClick={() => { toast.action!.onClick(); onRemove(id); }}>
           {toast.action.label}

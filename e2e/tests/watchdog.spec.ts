@@ -1,4 +1,5 @@
 import { test, expect, apiRequest, dialog, exerciseTimeRange, navigateTo, unique, tableRows } from './fixtures';
+import { CHANGE, TARGET, alertLink } from './watchdog-link';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -61,4 +62,41 @@ test('time range and refresh', async ({ page }) => {
   const request = apiRequest(page, '/api/v1/watchdog');
   await page.getByRole('button', { name: 'Refresh data' }).click();
   await request;
+});
+
+test("an alert's link shows a change from before the saved time range", async ({ page }) => {
+  const link = await alertLink(page, { hoursAgo: 30 });
+  await navigateTo(page, '/watchdog');
+  await page.getByRole('button', { name: '1h', exact: true }).click();
+  await navigateTo(page, link);
+  await expect(page.getByText(CHANGE)).toBeInViewport();
+  await expect(page.getByRole('button', { name: '1w', exact: true })).toHaveClass(/active/);
+  // Choosing a range takes over from the link, whose range was never saved
+  await page.getByRole('button', { name: '1d', exact: true }).click();
+  await expect(page).not.toHaveURL(/at=/);
+  await expect(page.getByText('No changes recorded')).toBeVisible();
+});
+
+test("an alert's link reaches back further than any preset, and says how far", async ({ page }) => {
+  await navigateTo(page, await alertLink(page, { hoursAgo: 240 }));
+  await expect(page.getByText(CHANGE)).toBeVisible();
+  await expect(page.getByText(/^Change History · last 1w 3d/)).toBeVisible();
+});
+
+test("changes that can't be loaded are not reported as none", async ({ page }) => {
+  const link = await alertLink(page, { hoursAgo: 30 });
+  let broken = true;
+  await page.route('**/api/v1/watchdog/events?*', r => broken ? r.fulfill({ status: 500, json: {} }) : r.fallback());
+  await navigateTo(page, link);
+  await expect(page.getByText("Couldn't load this target's changes")).toBeVisible();
+  await expect(page.getByText('No changes recorded')).toHaveCount(0);
+  broken = false;
+  await page.getByRole('button', { name: /Retry|Try again/ }).click();
+  await expect(page.getByText(CHANGE)).toBeVisible();
+});
+
+test("an alert's link to a deleted target says so", async ({ page }) => {
+  await navigateTo(page, await alertLink(page, { hoursAgo: 30, targets: 0 }));
+  await expect(page.getByText('This target was deleted')).toBeVisible();
+  await expect(page.locator('main select').last()).toHaveValue(TARGET);
 });

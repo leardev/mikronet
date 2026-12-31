@@ -28,7 +28,7 @@ const ROWS: Record<string, unknown> = {
   '/alerts/rules': [{ id: 'r1', name: 'Router offline', eventType: 'DeviceOffline', channel: 'Webhook', threshold: null, cooldownMinutes: 15, enabled: true, createdAt: BEFORE }],
   '/alerts/notifications': [{
     id: 1, eventType: 'DeviceOffline', channel: 'Webhook', message: 'Router is offline', delivered: true, error: null, createdAt: NOW,
-    attempts: 1, nextAttemptAt: null, deliveredAt: NOW,
+    attempts: 1, nextAttemptAt: null, deliveredAt: NOW, link: '/problems',
   }],
   '/reports': [{
     id: 'p1', deviceId: null, deviceName: null, periodStart: BEFORE, periodEnd: NOW, generatedAt: NOW, emailed: false,
