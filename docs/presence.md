@@ -22,8 +22,9 @@ listed by `GET /api/v1/clients/icons`.
 ## Who's home
 
 **Who's home** (under Clients in the navigation) shows whether the people in your household are at home,
-based on their devices, usually phones, and when they were home in the last 24 hours or 7 days. The **History**
-tab lists every arrival and departure.
+based on their devices, usually phones, and when they were home in the last 24 hours or 7 days. Point at the
+timeline (or tap it) to see the time there and when that stay or absence began and ended. The **History** tab
+lists every arrival and departure.
 
 ### Choosing devices
 

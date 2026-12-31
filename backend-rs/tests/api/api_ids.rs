@@ -439,6 +439,65 @@ async fn marking_a_service_as_public_answers_its_open_incidents() {
 }
 
 #[tokio::test]
+async fn a_service_name_counts_for_tcp_and_udp_and_is_no_public_mark() {
+    const PATH: &str = "/api/v1/ids/services/name";
+    let app = TestApp::new().await;
+    let router = device(&app, "Edge").await;
+    const IP6: &str = "2001:db8:9::7";
+    for (ip, protocol, port) in [(IP, "TCP", 443), (IP, "UDP", 443), (IP, "TCP", 22), (IP6, "TCP", 443)] {
+        visit(&app, router, (Some(MAC), ip), protocol, port, ("203.0.113.5", "DE"), 100).await;
+    }
+    // Nobody used this one yet, and it is open over both
+    app.ctx.ext.ids.observe_port_forwards(router, vec![PortForward {
+        protocol: None, external_address: None, external_ports: Some("53".into()), client_ip: "10.0.0.8".into(),
+        client_ports: None, sources: None, comment: Some("dns".into()), dynamic: false,
+    }]);
+    let body = |client: &str, port: i32, name: &str| json!({ "client": client, "port": port, "name": name });
+    let set = |client: &'static str, port: i32, name: &'static str| app.put(PATH, body(client, port, name));
+    let named = async || {
+        let list = app.get_as("/api/v1/ids/services", As::Viewer).await.ok();
+        let mut of: Vec<_> = list["services"].as_array().unwrap().iter().filter(|s| !s["name"].is_null()).map(|s| {
+            assert_eq!(s["public"], Value::Null);
+            [&s["clientIp"], &s["protocol"], &s["port"], &s["name"]].map(|v| v.as_str().map_or(v.to_string(), str::to_string)).join(" ")
+        }).collect();
+        of.sort();
+        of
+    };
+
+    for (role, status) in [(As::Viewer, 403), (As::Anonymous, 401)] {
+        assert_eq!(app.request(axum::http::Method::PUT, PATH, Some(body(IP, 443, "Web")), role).await.status, status);
+    }
+    assert!(named().await.is_empty());
+    assert_eq!(set(IP, 443, " Web shop ").await.ok()["changed"], true);
+    assert_eq!(set(IP, 443, "Web shop").await.ok()["changed"], false);
+    assert_eq!(set("2001:DB8:9:0::7", 443, "Größe").await.ok()["changed"], true);
+    assert_eq!(set("10.0.0.8", 53, "Resolver").await.ok()["changed"], true);
+    assert_eq!(named().await, ["10.0.0.7 TCP 443 Web shop", "10.0.0.7 UDP 443 Web shop", "10.0.0.8 null 53 Resolver", "2001:db8:9::7 TCP 443 Größe"]);
+
+    // It outlives the mark, and changes on its own
+    for public in [true, false] {
+        app.put("/api/v1/ids/services/public", json!({ "client": IP, "protocol": "TCP", "port": 443, "public": public })).await.ok();
+    }
+    assert_eq!(set(IP, 443, "Shop").await.ok()["changed"], true);
+    assert_eq!(set(IP6, 443, " ").await.ok()["changed"], true);
+    assert_eq!(set(IP6, 443, "").await.ok()["changed"], false);
+    assert_eq!(set("10.0.0.8", 53, "").await.ok()["changed"], true);
+    assert_eq!(named().await, ["10.0.0.7 TCP 443 Shop", "10.0.0.7 UDP 443 Shop"]);
+
+    let audit: Vec<String> = sqlx::query_scalar(r#"SELECT "Action" || ' ' || "Details" FROM "AuditLogEntries" WHERE "EntityType" = 'ServiceName' ORDER BY "Id""#).fetch_all(&app.db).await.unwrap();
+    assert_eq!(audit, [
+        r#"Update Port 443 on 10.0.0.7 named "Web shop""#, r#"Update Port 443 on 2001:db8:9::7 named "Größe""#, r#"Update Port 53 on 10.0.0.8 named "Resolver""#,
+        r#"Update Port 443 on 10.0.0.7 named "Shop""#, "Delete Port 443 on 2001:db8:9::7 no longer has a name", "Delete Port 53 on 10.0.0.8 no longer has a name",
+    ]);
+
+    let long = "ä".repeat(101);
+    for (client, port, name) in [(MAC, 443, "x"), ("10.0.0.0/24", 443, "x"), (IP, 0, "x"), (IP, 65_536, "x"), (IP, 443, &long), (IP, 443, "a\nb")] {
+        assert_eq!(app.put(PATH, body(client, port, name)).await.status, 400, "{client} {port} {name}");
+    }
+    assert_eq!(app.put(PATH, body(IP, 443, &long[2..])).await.status, 200, "100 characters");
+}
+
+#[tokio::test]
 async fn a_finding_about_a_service_that_was_just_marked_is_not_recorded() {
     let app = TestApp::new().await;
     let ids = &app.ctx.ext.ids;

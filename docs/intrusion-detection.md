@@ -28,6 +28,12 @@ old one. [Shared addresses](settings.md#shared-addresses) always get a group of 
 them. The same visitor can use several services of a host, so its number of visitors is a minimum
 (`12+`).
 
+A service goes by the comment of its port forward on the router, if the forward lists this port and not a range around
+it. Comments that UPnP added aren't used, because the device that asked for the port chooses them. To use a name of
+your own, select the service and click **Add name** or **Change name**. The name covers the port on this address, over TCP and
+UDP. The IPv4 and the IPv6 address of a server are named separately. A name doesn't mark the service as public, and it
+stays when you remove the mark.
+
 Only visitors with a public address count. Hosts of your other sites and VPN clients reach your clients
 without being on the internet. A port that never sent anything was only probed: it is listed only if it has
 a port forward of its own or a mark, not as part of a forwarded range, and it isn't reported as exposed either.

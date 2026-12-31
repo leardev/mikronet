@@ -1,0 +1,152 @@
+.timeline {
+  --name-width: 140px;
+  --plot-left: calc(var(--name-width) + 12px);
+  --track-padding: 6px;
+  /* Keeps the tooltip's z-index inside the card */
+  isolation: isolate;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: var(--name-width) 1fr;
+  align-items: center;
+  column-gap: 12px;
+}
+
+.name {
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The space between the bars belongs to them, so the time doesn't flicker from one to the next */
+.track {
+  position: relative;
+  padding: var(--track-padding) 0;
+  cursor: crosshair;
+  /* Sideways moves the time, up and down still scrolls the page */
+  touch-action: pan-y;
+}
+
+/* The bar's background is apart from the bar, so the grid lines go between it and the stays */
+.track::before {
+  content: '';
+  position: absolute;
+  inset: var(--track-padding) 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+}
+
+.bar {
+  position: relative;
+  height: 16px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.segment {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--color-success);
+}
+
+/* ── Lines: per bar, so they meet between bars but never cross a name above one ── */
+.gridLine,
+.cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.gridLine {
+  background: var(--border-strong);
+}
+
+.cursor {
+  background: var(--text-primary);
+}
+
+/* ── Time under the pointer ── */
+.tooltip {
+  position: absolute;
+  bottom: 100%;
+  z-index: 1;
+  width: max-content;
+  max-width: min(320px, 100%);
+  padding: 8px 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-raised);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.tooltipTime {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.tooltipName {
+  overflow-wrap: anywhere;
+}
+
+/* ── Axis ── */
+.axis {
+  position: relative;
+  height: 16px;
+  margin: 4px 0 0 var(--plot-left);
+  container-type: inline-size;
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.tick,
+.dayTick {
+  position: absolute;
+}
+
+.tick {
+  transform: translateX(-50%);
+}
+
+/* Starts at midnight's line, like a calendar's day */
+.dayTick {
+  padding-left: 4px;
+}
+
+.now {
+  position: absolute;
+  right: 0;
+}
+
+@container (max-width: 639px) {
+  .wideOnly {
+    display: none;
+  }
+}
+
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .timeline {
+    --plot-left: 0px;
+    /* Touch targets */
+    --track-padding: 10px;
+  }
+
+  .row {
+    grid-template-columns: 1fr;
+  }
+
+  .bar {
+    height: 24px;
+  }
+}

@@ -3902,6 +3902,45 @@
         }
       }
     },
+    "/api/v1/ids/services/name": {
+      "put": {
+        "tags": [
+          "Ids"
+        ],
+        "summary": "Name what answers on a port of an address, or remove the name",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceNameSaveDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "changed"
+                  ],
+                  "properties": {
+                    "changed": {
+                      "type": "boolean",
+                      "description": "False when it already had this name, or none to remove."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/ids/services/public": {
       "put": {
         "tags": [
@@ -11828,6 +11867,7 @@
           "clientIp",
           "sharedName",
           "hostKey",
+          "name",
           "protocol",
           "port",
           "application",
@@ -11873,6 +11913,13 @@
           "hostKey": {
             "type": "string",
             "description": "The same for all services of one host. The addresses of a client are one host, unless it also answers for IPv4 addresses other than its own, as a cluster node or load balancer does: then each address is one."
+          },
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The name an admin gave this address and port."
           },
           "protocol": {
             "type": [
@@ -12092,6 +12139,32 @@
           "lastSeenAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "ServiceNameSaveDto": {
+        "required": [
+          "client",
+          "port",
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "client": {
+            "type": "string",
+            "description": "The IP address the service answers on"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "The name counts for TCP and UDP"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Empty to remove the name"
           }
         }
       },

@@ -86,7 +86,7 @@ export function FirewallTab({ device }: { device: DeviceDto }) {
               <table className={styles.table} aria-label="Filter rules">
                 <thead>
                   <tr>
-                    {header('#', 'position', undefined, 'right')}
+                    {header('#', 'position', styles.colNarrow, 'right')}
                     {header('Chain', 'chain', styles.hideMobile)}
                     {header('Action', 'action', styles.hideMobile)}
                     <th className={styles.hideMobile}>Match</th>
@@ -122,7 +122,7 @@ export function FirewallTab({ device }: { device: DeviceDto }) {
                       </tr>
                       {open.has(r.id) && (
                         <tr className={`${styles.detailRow} ${styles.phoneOnly}`}>
-                          <td colSpan={10}>
+                          <td colSpan={3}>
                             <DetailGrid items={[['Comment', r.comment], ['Match', r.summary], [`Bytes (${range})`, r.bytesWindow == null ? '—' : formatBytes(r.bytesWindow)], ['Total packets', formatCount(r.packets)], ['Flags', [r.disabled && 'Disabled', r.dynamic && 'Dynamic'].filter(Boolean).join(', ') || '—']]} />
                           </td>
                         </tr>

@@ -181,6 +181,13 @@ export interface PublicServiceSaveDto extends ServiceKey {
   public: boolean;
 }
 
+/** Names an address and port, for TCP and UDP; an empty name removes it. */
+export interface ServiceNameSaveDto {
+  client: string;
+  port: number;
+  name: string;
+}
+
 export interface PortForwardDto {
   deviceName: string | null;
   /** TCP or UDP; null forwards both. */
@@ -210,6 +217,8 @@ export interface PublishedServiceDto {
   sharedName: string | null;
   /** The same for all services of one host. */
   hostKey: string;
+  /** What an admin calls this address and port. */
+  name: string | null;
   /** Null when a port forward covers TCP and UDP. */
   protocol: string | null;
   /** Null for a forwarded range nobody used yet. */

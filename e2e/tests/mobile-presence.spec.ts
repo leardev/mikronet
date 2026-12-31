@@ -20,6 +20,22 @@ test("who's home fits the phone screen", async ({ page }) => {
   await expect(page.getByText('Alexandra with a long name').first()).toBeVisible();
   await expect(page.getByRole('link', { name: /Apple Watch Ultra/ })).toBeVisible();
   await expectNoHorizontalOverflow(page);
+
+  // The narrow axis keeps the 6-hour labels only
+  const axis = page.getByTestId('presence-axis');
+  await expect.poll(() => axis.getByText(/^(00|06|12|18):00/).filter({ visible: true }).count()).toBeGreaterThanOrEqual(3);
+  await expect(axis.getByText(/^(03|09|15|21):00/).filter({ visible: true })).toHaveCount(0);
+  await expect(axis.getByText('now')).toBeVisible();
+
+  // A tap shows the time, until the next tap elsewhere; at the very end of the bar it still fits
+  const bar = page.getByRole('img', { name: /^Alexandra with a long name: At home/ });
+  const tooltip = page.getByTestId('presence-tooltip');
+  const { width } = (await bar.boundingBox())!;
+  await bar.tap({ position: { x: width - 2, y: 8 } });
+  await expect(tooltip).toContainText('Home since');
+  await expectNoHorizontalOverflow(page);
+  await page.getByText('Last 24 hours').tap();
+  await expect(tooltip).toHaveCount(0);
 });
 
 test('the presence history fits the phone screen and opens the device', async ({ page }) => {
