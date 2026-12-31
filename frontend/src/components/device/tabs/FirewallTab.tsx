@@ -86,7 +86,7 @@ export function FirewallTab({ device }: { device: DeviceDto }) {
               <table className={styles.table} aria-label="Filter rules">
                 <thead>
                   <tr>
-                    {header('#', 'position', undefined, 'right')}
+                    {header('#', 'position', styles.colNarrow, 'right')}
                     {header('Chain', 'chain', styles.hideMobile)}
                     {header('Action', 'action', styles.hideMobile)}
                     <th className={styles.hideMobile}>Match</th>

@@ -139,6 +139,25 @@ for (const [tab, tables] of Object.entries({
   });
 }
 
+test('routing: BGP session names are readable without opening them', async ({ page }) => {
+  const id = await deviceId(page, 'Main Router');
+  await navigateTo(page, `/devices/${id}?tab=routing`);
+  const labels = page.getByRole('table', { name: 'BGP sessions' }).locator('tbody button span');
+  await expect(labels).toHaveText(['upstream-a', 'upstream-b']);
+  expect(await labels.evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth).length)).toBe(0);
+});
+
+test('firewall: an opened rule shows its whole action and chain', async ({ page }) => {
+  const id = await deviceId(page, 'Main Router');
+  await navigateTo(page, `/devices/${id}?tab=firewall`);
+  const rule = page.getByRole('table', { name: 'Filter rules' }).getByRole('button').filter({ hasText: 'fasttrack-connection' });
+  const isCut = () => rule.locator('span').evaluate((el) => el.scrollWidth > el.clientWidth);
+  expect(await isCut()).toBe(true);
+  await rule.click();
+  await expect(rule).toHaveAttribute('aria-expanded', 'true');
+  expect(await isCut()).toBe(false);
+});
+
 test('add RouterOS dialog scrolls and keeps its footer reachable', async ({ page }) => {
   await navigateTo(page, '/devices');
   await page.getByRole('button', { name: 'Add Device' }).click();

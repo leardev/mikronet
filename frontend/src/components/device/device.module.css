@@ -437,6 +437,12 @@
   white-space: nowrap;
 }
 
+/* An opened row shows its whole name */
+.expandName[aria-expanded='true'] .expandText {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .detailGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -684,6 +690,11 @@ a.listRow:hover {
 
   .colConn {
     width: 52px;
+  }
+
+  /* State icon or rule number; overrides the inline desktop width */
+  .colNarrow {
+    width: 56px !important;
   }
 
   .toolbarEnd {

@@ -46,7 +46,7 @@ export function RoutingTab({ device }: { device: DeviceDto }) {
           <Card title={`BGP sessions (${sessions.length})`}>
             <div className={styles.tableWrap}>
               <table className={styles.table} aria-label="BGP sessions">
-                <thead><tr><th style={{ width: 150 }}>State</th><th>Name</th><th className={styles.hideMobile}>Remote address</th><th className={styles.hideMobile}>Remote AS</th><th>Uptime</th><th className={`${styles.hideMobile} ${styles.right}`}>Prefixes RX / TX</th></tr></thead>
+                <thead><tr><th className={styles.colNarrow} style={{ width: 150 }}>State</th><th>Name</th><th className={styles.hideMobile}>Remote address</th><th className={styles.hideMobile}>Remote AS</th><th>Uptime</th><th className={`${styles.hideMobile} ${styles.right}`}>Prefixes RX / TX</th></tr></thead>
                 <tbody>
                   {sessions.map(s => {
                     const b = bgpBadge(s);
@@ -75,7 +75,7 @@ export function RoutingTab({ device }: { device: DeviceDto }) {
           <Card title={`OSPF neighbors (${neighbors.length})`}>
             <div className={styles.tableWrap}>
               <table className={styles.table} aria-label="OSPF neighbors">
-                <thead><tr><th style={{ width: 150 }}>State</th><th>Router ID</th><th className={styles.hideMobile}>Address</th><th>Interface</th><th className={styles.hideMobile}>Adjacency uptime</th><th className={`${styles.hideMobile} ${styles.right}`}>State changes</th></tr></thead>
+                <thead><tr><th className={styles.colNarrow} style={{ width: 150 }}>State</th><th>Router ID</th><th className={styles.hideMobile}>Address</th><th>Interface</th><th className={styles.hideMobile}>Adjacency uptime</th><th className={`${styles.hideMobile} ${styles.right}`}>State changes</th></tr></thead>
                 <tbody>
                   {neighbors.map(n => {
                     const b = ospfBadge(n);
