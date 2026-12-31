@@ -290,6 +290,29 @@ async fn traffic_from_the_internet_cannot_crowd_out_other_incidents() {
     assert!(all.iter().any(|i| i.key == "login-fail|lan") && !all.iter().any(|i| i.key == "login-fail|out"));
 }
 
+#[tokio::test]
+async fn resolved_and_deleted_incidents_leave_room_for_new_ones() {
+    let app = TestApp::new().await;
+    let ids = &app.ctx.ext.ids;
+    let visits = |of: &'static str| {
+        (0..1_100).map(move |i| {
+            let mut f = visit(INFO, 1.0, "x");
+            f.key = format!("{of}|{i}");
+            f
+        })
+    };
+    // Not seen for so long that the first flush resolves them
+    ids.report(visits("a").collect(), Utc::now() - Duration::minutes(11));
+    ids.flush(&app.ctx).await.unwrap();
+    ids.report(visits("b").collect(), Utc::now());
+    ids.flush(&app.ctx).await.unwrap();
+    assert_eq!(incidents(&app).await.len(), 2_000);
+    ids.purge(&app.ctx, false).await.unwrap();
+    ids.report(visits("c").collect(), Utc::now());
+    ids.flush(&app.ctx).await.unwrap();
+    assert_eq!(incidents(&app).await.len(), 1_000);
+}
+
 async fn suppress(app: &TestApp, rule_ids: &[&str], clients: &[&str], peer: Option<&str>) {
     sqlx::query(
         r#"INSERT INTO "IdsSuppressions" ("Id","RuleIds","Clients","Peer","CreatedAt","Enabled") VALUES ($1,$2,$3,$4,now(),true)"#,

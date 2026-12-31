@@ -106,9 +106,18 @@ from the internet again within 6 hours, the old incident is continued: it keeps 
 acknowledgement, and alerts again only if it got worse. Everything else is recorded as a new incident and
 alerts again: what your own clients do, router logins, configuration changes and address conflicts.
 
-At most 5,000 incidents are open at a time. Those caused from the internet, including failed router logins,
-are no longer added beyond 2,500 open incidents (1,000 for severity Info), so an attacker can't crowd out
-those about your own network.
+The number of open incidents is limited. Those caused from the internet, including failed router logins, are counted
+separately from those about your own network. A new incident is dropped if this many are already open on its side, of
+any severity:
+
+| Severity of the new incident | Your own network | From the internet |
+| ---------------------------- | ---------------- | ----------------- |
+| Info                         | 4,000            | 1,000             |
+| Warning                      | 5,000            | 2,500             |
+| Critical                     | 7,500            | 5,000             |
+
+So less severe incidents can't crowd out critical ones, and an attacker on the internet can't crowd out those about
+your own network.
 
 ## Changing rules without a rebuild
 

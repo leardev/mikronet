@@ -39,12 +39,18 @@ pub mod router_state {
 }
 
 const MAX_EVIDENCE: usize = 50;
-const MAX_OPEN: usize = 5000;
-/// Hosts on the internet choose the addresses and ports their connections use, so they can raise any number of
-/// incidents. With this many open, only the network's own are still recorded; notes stop earlier.
-const MAX_OPEN_FROM_OUTSIDE: usize = 2500;
-const MAX_OPEN_INFO_FROM_OUTSIDE: usize = 1000;
-const MAX_OPEN_INFO: usize = 4000;
+/// How many incidents can be open before new ones of severity info, warning and critical are dropped, so that the less
+/// severe ones can't crowd out the others. Critical ones need a limit, too: a client can raise one for every domain on a
+/// blocklist.
+const MAX_OPEN: [usize; 3] = [4000, 5000, 7500];
+/// The same for those caused from the internet, which are counted on their own: hosts there choose the addresses and
+/// ports their connections use, so they can raise any number of incidents.
+const MAX_OPEN_FROM_OUTSIDE: [usize; 3] = [1000, 2500, 5000];
+
+fn is_from_outside(rule_id: &str, inbound: Option<bool>, peer_ip: &Option<String>) -> bool {
+    // Failed logins name a peer only when they come from the internet
+    inbound == Some(true) || (rule_id == rule_ids::LOGIN_FAILURE && peer_ip.is_some())
+}
 
 fn quiet_period() -> Duration {
     Duration::minutes(10)
@@ -130,8 +136,10 @@ struct Inner {
     open: HashMap<String, OpenIncident>,
     live: HashMap<Uuid, (Ts, Arc<Vec<IdsFinding>>)>,
     flow_first_seen: HashMap<Uuid, HashMap<String, Ts>>,
-    /// The highest limit of open incidents that was logged as reached.
-    cap_warned: usize,
+    /// How many of the open incidents were caused from the internet. None: to be counted, as some were removed or loaded.
+    open_from_outside: Option<usize>,
+    /// The highest limit of open incidents that was logged as reached: the network's own, and from the internet.
+    cap_warned: [usize; 2],
 }
 
 pub struct IdsService {
@@ -369,21 +377,25 @@ impl IdsService {
 
     fn fold(g: &mut Inner, f: &IdsFinding, now: Ts) {
         let Some(inc) = g.open.get_mut(&f.key) else {
-            // Failed logins name a peer only when they come from the internet
-            let from_outside = f.inbound == Some(true) || (f.rule_id == rule_ids::LOGIN_FAILURE && f.peer_ip.is_some());
-            let limit = match (from_outside, f.severity == models::INFO) {
-                (true, true) => MAX_OPEN_INFO_FROM_OUTSIDE,
-                (true, false) => MAX_OPEN_FROM_OUTSIDE,
-                (false, true) => MAX_OPEN_INFO,
-                (false, false) => MAX_OPEN,
-            };
-            if g.open.len() >= limit {
-                if g.cap_warned < limit {
-                    g.cap_warned = limit;
-                    tracing::warn!("IDS has {limit} open incidents; new ones that matter less are dropped until some resolve");
+            let from_outside = is_from_outside(&f.rule_id, f.inbound, &f.peer_ip);
+            let open_from_outside =
+                *g.open_from_outside.get_or_insert_with(|| g.open.values().filter(|i| is_from_outside(&i.rule_id, i.inbound, &i.peer_ip)).count());
+            let (open, limits, origin) =
+                if from_outside { (open_from_outside, MAX_OPEN_FROM_OUTSIDE, "from the internet") } else { (g.open.len() - open_from_outside, MAX_OPEN, "of the network itself") };
+            let limit = limits[match f.severity {
+                models::INFO => 0,
+                models::CRITICAL => 2,
+                _ => 1,
+            }];
+            if open >= limit {
+                let warned = &mut g.cap_warned[usize::from(from_outside)];
+                if *warned < limit {
+                    *warned = limit;
+                    tracing::warn!("IDS has {limit} open incidents {origin}; new ones that aren't more severe are dropped until some resolve");
                 }
                 return;
             }
+            g.open_from_outside = Some(open_from_outside + usize::from(from_outside));
             let ev = f.evidence.iter().rev().take(MAX_EVIDENCE).rev().cloned().collect();
             g.open.insert(
                 f.key.clone(),
@@ -570,6 +582,7 @@ impl IdsService {
         let mut kept: HashMap<String, i64> = HashMap::new();
         {
             let mut g = self.inner.lock();
+            g.open_from_outside = None;
             for i in &open {
                 if g.open.get(&i.key).is_some_and(|e| e.db_id > i.id) {
                     continue;
@@ -641,7 +654,8 @@ impl IdsService {
         {
             let mut g = self.inner.lock();
             g.open.clear();
-            g.cap_warned = 0;
+            g.open_from_outside = None;
+            g.cap_warned = [0; 2];
         }
         Ok(sqlx::query(r#"DELETE FROM "IdsIncidents""#).execute(&ctx.db).await?.rows_affected())
     }
@@ -651,6 +665,7 @@ impl IdsService {
         let mut writes: Vec<Write> = vec![];
         {
             let mut g = self.inner.lock();
+            g.open_from_outside = None;
             let keys: Vec<String> = g.open.keys().cloned().collect();
             for k in keys {
                 let resolve = {
@@ -782,6 +797,7 @@ impl IdsService {
     /// all others, so it is given up after a while.
     fn keep_unsaved(&self, writes: Vec<Write>, now: Ts) {
         let mut g = self.inner.lock();
+        g.open_from_outside = None;
         for w in writes {
             if w.inc.db_id == 0 && now - w.inc.last_seen > unsaved_period() {
                 tracing::warn!(key = ?w.inc.key, "IDS incident could not be stored and is dropped");
