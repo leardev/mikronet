@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { mdiHomeAccount } from '@mdi/js';
-import { api, errorMessage, type PresenceInterval, type PresencePersonDto } from '../api';
+import { api, errorMessage, type PresencePersonDto } from '../api';
 import { Card, EmptyState, LoadError, SegmentedControl, Select, SkeletonChart, SkeletonTable, Tabs } from '../components/ui';
 import { MdiIcon } from '../components/MdiIcon';
 import { PageHeader } from '../components/PageHeader';
@@ -9,7 +9,9 @@ import { DeviceIcon } from '../components/DeviceIcon';
 import { useUrlState } from '../hooks/useUrlState';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../hooks/useToast';
+import { formatWhen } from '../utils';
 import { PresenceHistory } from './presence/PresenceHistory';
+import { PresenceTimeline } from './presence/PresenceTimeline';
 import styles from './PresencePage.module.css';
 
 type Range = '24h' | '7d';
@@ -20,38 +22,6 @@ const PRESENCE_KEY = 'presence';
 
 type View = 'now' | 'history';
 const VIEWS = [{ id: 'now' as View, label: 'Now' }, { id: 'history' as View, label: 'History' }] as const;
-
-/** "14:32" today, "Mon 14:32" within a week, else the date. */
-function formatWhen(iso: string, now = Date.now()): string {
-  const d = new Date(iso);
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  if (new Date(now).toDateString() === d.toDateString()) return time;
-  if (now - d.getTime() < 6 * 86_400_000) return `${d.toLocaleDateString([], { weekday: 'short' })} ${time}`;
-  return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
-}
-
-function describeIntervals(intervals: PresenceInterval[], to: string): string {
-  if (intervals.length === 0) return 'Not at home in this range';
-  return 'At home ' + intervals.map(i => `${formatWhen(i.from)} to ${i.to === to ? 'now' : formatWhen(i.to)}`).join(', ');
-}
-
-function Timeline({ person, from, to }: { person: PresencePersonDto; from: string; to: string }) {
-  const start = new Date(from).getTime();
-  const span = new Date(to).getTime() - start;
-  const label = describeIntervals(person.intervals, to);
-  return (
-    <div className={styles.timelineRow}>
-      <span className={styles.timelineName} title={person.name}>{person.name}</span>
-      <div className={styles.timelineBar} role="img" aria-label={`${person.name}: ${label}`} title={label}>
-        {person.intervals.map(i => {
-          const left = ((new Date(i.from).getTime() - start) / span) * 100;
-          const width = Math.max(((new Date(i.to).getTime() - new Date(i.from).getTime()) / span) * 100, 0.4);
-          return <span key={i.from} className={styles.timelineSegment} style={{ left: `${left}%`, width: `${width}%` }} />;
-        })}
-      </div>
-    </div>
-  );
-}
 
 function PersonRow({ person }: { person: PresencePersonDto }) {
   const since = person.since ? formatWhen(person.since) : null;
@@ -154,15 +124,7 @@ export function PresencePage() {
           <Card title={range === '7d' ? 'Last 7 days' : 'Last 24 hours'}>
             {isLoading ? (
               <SkeletonChart height={120} />
-            ) : data && (
-              <div className={styles.timeline}>
-                {data.people.map(p => <Timeline key={p.key} person={p} from={data.from} to={data.to} />)}
-                <div className={styles.timelineAxis} aria-hidden="true">
-                  <span>{formatWhen(data.from)}</span>
-                  <span>now</span>
-                </div>
-              </div>
-            )}
+            ) : data && <PresenceTimeline data={data} />}
           </Card>
         )}
       </>}
