@@ -25,8 +25,8 @@ Give each entry a name and its addresses, IPv4 or IPv6: single ones, networks (`
 - **Alerts**: they raise no [duplicate IP address](alerts.md#2-rules) alert, and the intrusion detection's
   *ARP conflict* and *One MAC, many IPs* rules ignore them. This also means that MikroNet won't notice if somebody
   else takes one over, so list only the addresses that really move. There is one exception, for a device that was
-  added to MikroNet by its IPv4 address: *ARP conflict* still reports it when this address moves, unless you list
-  the address by itself.
+  added to MikroNet by its IP address: *ARP conflict* still reports it when this address moves, unless you list the
+  address by itself.
 - **Clients**: a host that holds one keeps going by its own address.
 - **Published services**: each one is listed by itself, under the name of its entry. If several entries have an
   address, the one with the smallest range counts.

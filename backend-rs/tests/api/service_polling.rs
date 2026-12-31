@@ -1375,8 +1375,9 @@ async fn shared_addresses_are_no_ones_own_and_no_arp_spoofing() {
     assert_eq!(found().await, [("arp-conflict".to_string(), Some("10.9.0.30".to_string()))]);
     assert_eq!(app.delete(&format!("/api/v1/shared-addresses/{}", entry["id"].as_str().unwrap())).await.status, 204);
     hosting.poll(nodes(2)).await;
-    let rules: Vec<_> = found().await.into_iter().map(|i| i.0).collect();
-    assert!(rules.iter().filter(|r| *r == "arp-conflict").count() == 3, "{rules:?}");
+    let mut moved: Vec<_> = found().await.into_iter().filter(|i| i.0 == "arp-conflict").filter_map(|i| i.1).collect();
+    moved.sort();
+    assert_eq!(moved, ["10.9.0.200", "10.9.0.201", "10.9.0.30", "2001:db8:9::200"]);
 }
 
 #[tokio::test]
@@ -1408,21 +1409,64 @@ async fn a_node_seen_only_with_a_shared_address_and_ipv6_keeps_its_ipv4_and_its_
 }
 
 #[tokio::test]
+async fn an_ipv6_address_that_moves_is_reported_if_the_router_reaches_its_old_host() {
+    let hosting = Hosting::new().await;
+    let row = |table: &'static str, ip: String, node: &str, more: &[&str]| {
+        let words = ["!re".to_string(), "=interface=servers".into(), format!("=address={ip}"), format!("=mac-address=AA:BB:CC:00:00:{node}")];
+        (table, words.into_iter().chain(more.iter().map(|w| w.to_string())).collect::<Vec<_>>())
+    };
+    let nd = |ip: String, node: &str, more: &[&str]| row("/ipv6/neighbor/print", ip, node, more);
+    let reachable = ["=status=reachable"];
+    // What is left of each host in the router's tables once another one has its address, and whether it is reported
+    let left = |node: &str| match node {
+        "10" => vec![nd("fe80::10".into(), node, &["=status=stale"]), row("/ip/arp/print", "10.9.0.10".into(), node, &["=complete=true", "=status=stale"])],
+        "11" => vec![nd("fe80::11".into(), node, &reachable)],
+        "12" => vec![row("/ip/arp/print", "10.9.0.12".into(), node, &["=complete=true"])], // RouterOS 6
+        "13" => vec![row("/ip/arp/print", "10.9.0.13".into(), node, &["=complete=false"])],
+        "14" => vec![nd("fe80::14".into(), node, &[])],
+        _ => vec![row("/ip/arp/print", "10.9.0.15".into(), node, &["=complete=true", "=status=reachable"])],
+    };
+    let nodes = ["10", "11", "12", "13", "14", "15"];
+    let taken = || {
+        // The new host has many addresses of its own, listed first
+        let own = (0..12).map(|i| nd(format!("2001:db8:9::b:{i}"), "0B", &reachable));
+        own.chain(nodes.iter().map(|n| nd(format!("2001:db8:9::{n}"), "0B", &reachable))).chain(nodes.iter().flat_map(|n| left(n))).collect::<Vec<_>>()
+    };
+    let found = async || {
+        let mut ips: Vec<_> = incidents(&hosting.app).await.into_iter().filter(|i| i.0 == "arp-conflict").filter_map(|i| i.1).collect();
+        ips.sort();
+        ips
+    };
+
+    hosting.poll(nodes.iter().map(|n| nd(format!("2001:db8:9::{n}"), n, &reachable)).collect()).await;
+    hosting.poll(taken()).await;
+    assert_eq!(found().await, ["2001:db8:9::11", "2001:db8:9::12", "2001:db8:9::15"]);
+    // One that was idle answers again
+    hosting.poll(taken().into_iter().chain([nd("fe80::1:10".into(), "10", &reachable)]).collect()).await;
+    assert_eq!(found().await, ["2001:db8:9::10", "2001:db8:9::11", "2001:db8:9::12", "2001:db8:9::15"]);
+}
+
+#[tokio::test]
 async fn a_managed_device_in_a_shared_range_is_still_watched_unless_it_is_listed_itself() {
-    for (addresses, reported) in [(json!(["10.9.0.0/24"]), true), (json!(["10.9.0.0/24", "10.9.0.5"]), false)] {
+    for (host, ip, addresses, reported) in [
+        ("10.9.0.5", "10.9.0.5", json!(["10.9.0.0/24"]), true),
+        ("10.9.0.5", "10.9.0.5", json!(["10.9.0.0/24", "10.9.0.5"]), false),
+        ("2001:DB8:9:0::5", "2001:db8:9::5", json!(["2001:db8:9::/64"]), true),
+        ("2001:DB8:9:0::5", "2001:db8:9::5", json!(["2001:db8:9::/64", "2001:db8:9::5"]), false),
+    ] {
         let hosting = Hosting::new().await;
         let app = &hosting.app;
         // Known to the detection, but gone before the next poll, which would connect to it
         device(app, "Switch").await;
-        app.sql(r#"UPDATE "Devices" SET "Host" = '10.9.0.5' WHERE "Name" = 'Switch'"#).await;
+        app.sql(&format!(r#"UPDATE "Devices" SET "Host" = '{host}' WHERE "Name" = 'Switch'"#)).await;
         app.ctx.ext.ids.refresh_roster(&app.ctx).await.unwrap();
         app.sql(r#"DELETE FROM "Devices" WHERE "Name" = 'Switch'"#).await;
         app.post("/api/v1/shared-addresses", json!({ "name": "LAN", "addresses": addresses })).await;
-        let arp = |ip: &str, node: &str| ("/ip/arp/print", ["!re", "=interface=servers", "=complete=true"].map(String::from).into_iter().chain([format!("=address={ip}"), format!("=mac-address=AA:BB:CC:00:00:{node}")]).collect::<Vec<_>>());
+        let arp = |ip: &str, node: &str| (if ip.contains(':') { "/ipv6/neighbor/print" } else { "/ip/arp/print" }, ["!re", "=interface=servers", "=complete=true", "=status=reachable"].map(String::from).into_iter().chain([format!("=address={ip}"), format!("=mac-address=AA:BB:CC:00:00:{node}")]).collect::<Vec<_>>());
         for node in ["0A", "0B"] {
-            hosting.poll(vec![arp("10.9.0.5", node), arp("10.9.0.20", "0A"), arp("10.9.0.21", "0B")]).await;
+            hosting.poll(vec![arp(ip, node), arp("10.9.0.20", "0A"), arp("10.9.0.21", "0B")]).await;
         }
         let found: Vec<_> = incidents(app).await.into_iter().filter(|i| i.0 == "arp-conflict").map(|i| i.1).collect();
-        assert_eq!(found, if reported { vec![Some("10.9.0.5".to_string())] } else { vec![] }, "{addresses}");
+        assert_eq!(found, if reported { vec![Some(ip.to_string())] } else { vec![] }, "{addresses}");
     }
 }

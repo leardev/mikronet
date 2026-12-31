@@ -154,8 +154,8 @@ how long a WireGuard peer may go without a handshake before it counts as down.
 
 Duplicate IP addresses, unknown DHCP servers and slower links show up as issues of the router or
 switch that saw them, and on the **Problems** page. The intrusion detection's *ARP conflict* rule
-looks at the same ARP table for spoofing; the duplicate IP alert is for configuration mistakes, also
-covers IPv6, and works without the security module.
+looks at the same tables for spoofing; the duplicate IP alert is for configuration mistakes and works
+without the security module.
 
 ### Delivery
 

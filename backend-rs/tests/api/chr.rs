@@ -371,6 +371,23 @@ async fn hosts_with_an_address_of_their_own_or_behind_another_router_are_clients
 
 #[tokio::test]
 #[ignore = "needs a router: build.sh chr"]
+async fn the_router_says_which_hosts_are_reachable() {
+    let mut admin = admin(router().await).await;
+    for (table, ip) in [("/ip/arp/print", "10.9.0.20"), ("/ipv6/neighbor/print", "2001:db8:9::20")] {
+        let started = Instant::now();
+        loop {
+            let rows = admin.execute(table, &[]).await.unwrap();
+            if rows.iter().any(|r| r.get("address").is_some_and(|a| a == ip) && r.get("status").is_some_and(|s| s == "reachable") && r.contains_key("mac-address")) {
+                break;
+            }
+            assert!(started.elapsed() < Duration::from_secs(60), "{table}: {rows:#?}");
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a router: build.sh chr"]
 async fn a_host_that_uses_the_public_address_of_the_site_reaches_the_server_behind_it() {
     let (app, _) = app().await;
     let started = Instant::now();

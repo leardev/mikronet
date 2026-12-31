@@ -609,7 +609,7 @@ impl PollingService {
         let secondary = persist_arp_entries(device, &mut arps, &result.arp_entries, &ctx.ext.shared_addresses, now);
 
         if device.device_type == DeviceType::RouterOsRouter && modules.security() {
-            ctx.ext.ids.observe_arp(ctx, device.id, &result.arp_entries, now);
+            ctx.ext.ids.observe_arp(ctx, device.id, &result.arp_entries, &result.ipv6_neighbors, now);
         }
         if device.device_type == DeviceType::RouterOsRouter {
             ctx.ext.shared_addresses.observe(&result.arp_entries, now);

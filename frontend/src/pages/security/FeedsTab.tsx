@@ -177,7 +177,7 @@ export function FeedsTab({ isAdmin }: { isAdmin: boolean }) {
           <li><strong>Connection table</strong> — every poll, the router's full conntrack table: scans, sweeps, threat-intel and Tor peers, risky services, DNS bypass, lateral movement, mining pools, SMTP, bulk uploads.</li>
           <li><strong>DNS log</strong> — blocklisted domains, tunnelling and DGA-style lookups. Needs <span className="mono">/system logging add topics=dns action=remote</span> pointed at MikroNet.</li>
           <li><strong>Router log</strong> — login failures and brute force, logins from the internet, configuration changes, and every firewall rule with <span className="mono">log=yes</span> (the log prefix becomes the incident name).</li>
-          <li><strong>ARP table</strong> — an IP moving to another MAC while the old one is still present, and one MAC answering for many IPs.</li>
+          <li><strong>ARP and IPv6 neighbor tables</strong> — an IPv4 or IPv6 address moving to another MAC while the old one is still present, and one MAC answering for many IPv4 addresses.</li>
         </ul>
         <p className={styles.muted}>
           Dropped inbound packets never reach the connection table. To see them, add <span className="mono">log=yes log-prefix=WAN-DROP</span> to your input drop rule,

@@ -88,12 +88,16 @@ If your own monitoring, reverse proxy or CDN triggers one of these rules, exclud
 
 ## Load balancers and failover addresses
 
-Two rules watch the ARP table for spoofing: an address that moves to another MAC while the old one is still there
-(`arp-conflict`), and one MAC that answers for five or more addresses (`arp-multi-ip`). Hosts that share addresses look
-the same in normal operation: Kubernetes load balancers, VRRP and other failover setups. List their addresses under
-[**Settings → General → Shared addresses**](settings.md#shared-addresses). Both rules then ignore these addresses,
-whichever host has them, and go on watching all others. A mute with **Client addresses** does the same for these two
-rules, but not for the *Duplicate IP address* alert.
+Two rules watch the router's ARP table for spoofing: an address that moves to another MAC while the old one is still
+there (`arp-conflict`), and one MAC that answers for five or more IPv4 addresses (`arp-multi-ip`). The first one also
+watches the IPv6 neighbor table, except link-local addresses (`fe80::`). For IPv6, it is a conflict if the router
+reaches the old MAC within 30 minutes (`memoryMinutes`) of last seeing it with the address; after that, the address
+counts as moved. The second rule is IPv4 only, because a phone or PC normally has several IPv6 addresses.
+
+Hosts that share addresses look the same in normal operation: Kubernetes load balancers, VRRP and other failover
+setups. List their addresses under [**Settings → General → Shared addresses**](settings.md#shared-addresses). Both
+rules then ignore these addresses, whichever host has them, and go on watching all others. A mute with
+**Client addresses** does the same for these two rules, but not for the *Duplicate IP address* alert.
 
 ## Incidents that come back
 

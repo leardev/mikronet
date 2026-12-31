@@ -121,7 +121,7 @@ impl RouterOsPoller {
         poll_system_info(c, device, &mut r).await?;
         let lan = fetch_lan_interfaces(c, device).await;
         let own = fetch_own_addresses(c).await;
-        let (arp, unresolved) = poll_arp_entries(c, device, &lan, &own, ctx.known_mac_ips).await;
+        let (arp, unresolved, ipv6_neighbors) = poll_arp_entries(c, device, &lan, &own, ctx.known_mac_ips).await;
         let dhcp = match c.execute("/ip/dhcp-server/lease/print", &[]).await {
             Ok(rows) => parse_dhcp_leases(&rows),
             Err(_) => DhcpLeaseIdentities::default(),
@@ -171,6 +171,7 @@ impl RouterOsPoller {
         }
         r.arp_entries = arp;
         r.unresolved_arp_ips = unresolved;
+        r.ipv6_neighbors = ipv6_neighbors;
         r.dhcp_hostnames = dhcp.hostnames;
         r.dhcp_vendor_classes = dhcp.vendor_classes;
         r.dhcp_bound_macs = dhcp.bound_macs;
@@ -491,22 +492,33 @@ struct Candidate {
     all_ip4s: CiSet,
 }
 
+/// The MACs that answered the router just now.
+fn reachable_macs(arp: &[Row], neighbors: &[Row]) -> CiSet {
+    let mut out = CiSet::new();
+    // RouterOS 6 has no status for ARP entries, only whether they are complete
+    let arp = arp.iter().filter(|r| r.get("status").map_or(r.get("complete").is_none_or(|c| c != "false"), |s| s == "reachable"));
+    let neighbors = neighbors.iter().filter(|r| r.get("status").is_some_and(|s| s == "reachable"));
+    out.extend(arp.chain(neighbors).filter_map(|r| r.get("mac-address")));
+    out
+}
+
 async fn poll_arp_entries(
     c: &mut RouterOsClient,
     device: &Device,
     lan: &CiSet,
     own: &OwnAddresses,
     known: Option<&CiMap<KnownMacInfo>>,
-) -> (Vec<PolledArpEntry>, CiSet) {
+) -> (Vec<PolledArpEntry>, CiSet, Ipv6Neighbors) {
     let mut unresolved = CiSet::new();
     let arp_list = match c.execute("/ip/arp/print", &[]).await {
         Ok(a) => a,
         Err(e) => {
             tracing::warn!("Failed to fetch ARP table from {}: {e}", device.name);
-            return (vec![], unresolved);
+            return (vec![], unresolved, Ipv6Neighbors::default());
         }
     };
     let nd_list = c.execute("/ipv6/neighbor/print", &[]).await.unwrap_or_default();
+    let mut ipv6 = Ipv6Neighbors { addresses: vec![], reachable: reachable_macs(&arp_list, &nd_list) };
 
     // Insertion-ordered candidates (Dictionary enumeration order in .NET is insertion order)
     let mut order: Vec<String> = vec![];
@@ -579,6 +591,9 @@ async fn poll_arp_entries(
             unresolved.insert(ip);
             continue;
         };
+        if let Ok(ip) = ip.parse() {
+            ipv6.addresses.push((ip, mac.clone()));
+        }
         match cands.get_mut(mac) {
             None => {
                 order.push(mac.clone());
@@ -670,7 +685,7 @@ async fn poll_arp_entries(
             }
         }
     }
-    (result, unresolved)
+    (result, unresolved, ipv6)
 }
 
 #[derive(Default, Debug)]

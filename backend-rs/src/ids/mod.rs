@@ -29,7 +29,7 @@ use crate::models::{IdsIncident, IdsSuppression, Ts};
 pub const ADDRESS_LISTS_SETTING: &str = "ids.addressLists";
 use crate::polling::dto::ActiveConnectionDto;
 use crate::polling::routeros_client::Row;
-use crate::polling::types::PolledArpEntry;
+use crate::polling::types::{Ipv6Neighbors, PolledArpEntry};
 use crate::services::alerts::AlertEvent;
 use crate::services::router_logs::RouterLogEntry;
 use crate::state::AppCtx;
@@ -255,13 +255,14 @@ impl IdsService {
         self.report(f, e.timestamp);
     }
 
-    pub fn observe_arp(&self, ctx: &AppCtx, device: Uuid, entries: &[PolledArpEntry], now: Ts) {
+    pub fn observe_arp(&self, ctx: &AppCtx, device: Uuid, entries: &[PolledArpEntry], neighbors: &Ipv6Neighbors, now: Ts) {
         let set = self.rules.current();
         let roster = self.roster.load();
         let severity = set.severity_of(rule_ids::ARP_MULTI_IP, WARNING);
         let is_shared = |ip: &str| ctx.ext.shared_addresses.contains(ip);
         let is_expected = |ip: &str| is_shared(ip) || self.is_address_muted(rule_ids::ARP_MULTI_IP, severity, ip, now);
         let mut f = self.arp.observe(&set, device, entries, &roster.infrastructure_ips, &|m| Self::resolve_mac(ctx, m), &is_expected, now);
+        f.extend(self.arp.observe_ipv6(&set, device, neighbors, &roster.infrastructure_ips, &|m| Self::resolve_mac(ctx, m), now));
         // The address of a managed device in a network or range that is too large must not go unnoticed
         let may_move = |ip: &str| is_shared(ip) && (!roster.infrastructure_ips.contains(&ip.to_lowercase()) || ctx.ext.shared_addresses.is_listed_alone(ip));
         f.retain(|f| f.rule_id != rule_ids::ARP_CONFLICT || !f.client_ip.as_deref().is_some_and(may_move));
@@ -620,7 +621,8 @@ impl IdsService {
         let address_list_patterns = crate::services::settings::get_list(&ctx.db, ADDRESS_LISTS_SETTING).await?;
         self.roster.store(Arc::new(Roster {
             service_accounts: devices.iter().map(|d| d.0.to_lowercase()).filter(|u| !u.is_empty()).collect(),
-            infrastructure_ips: devices.iter().map(|d| d.1.to_lowercase()).collect(),
+            // An IPv6 address can be written in several ways
+            infrastructure_ips: devices.iter().map(|d| d.1.parse::<std::net::IpAddr>().map_or_else(|_| d.1.to_lowercase(), |ip| ip.to_string())).collect(),
             address_list_patterns,
         }));
         Ok(())
