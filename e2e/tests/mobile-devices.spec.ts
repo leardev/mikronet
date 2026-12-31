@@ -115,6 +115,30 @@ test('vpn: rows expand to show the hidden columns', async ({ page }) => {
   await expectNoHorizontalOverflow(page);
 });
 
+for (const [tab, tables] of Object.entries({
+  vpn: ['WireGuard peers', 'IPsec peers'],
+  routing: ['BGP sessions', 'OSPF neighbors'],
+  queues: ['Simple queues', 'Queue tree'],
+  firewall: ['Filter rules'],
+})) {
+  test(`${tab}: opening a row keeps the column widths`, async ({ page }) => {
+    const id = await deviceId(page, 'Main Router');
+    await navigateTo(page, `/devices/${id}?tab=${tab}`);
+    for (const name of tables) {
+      if (name === 'Queue tree') await page.getByRole('radio', { name: /^Queue tree/ }).click();
+      const table = page.getByRole('table', { name, exact: true });
+      const toggle = table.getByRole('button', { name: /, show details$/ }).first();
+      await expect(toggle).toBeVisible();
+      const widths = () => table.locator('thead th').evaluateAll((ths) => ths.map((th) => Math.round(th.getBoundingClientRect().width)));
+      const closed = await widths();
+      await toggle.click();
+      await expect(table.locator('dl')).toBeVisible();
+      expect(await widths(), name).toEqual(closed);
+    }
+    await expectNoHorizontalOverflow(page);
+  });
+}
+
 test('add RouterOS dialog scrolls and keeps its footer reachable', async ({ page }) => {
   await navigateTo(page, '/devices');
   await page.getByRole('button', { name: 'Add Device' }).click();

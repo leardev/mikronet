@@ -93,6 +93,8 @@
   color: var(--text-tertiary) !important;
 }
 
+/* Phone only: colSpan is the number of columns the phone shows. A larger span adds empty columns
+   that squeeze the real ones (table-layout: fixed). */
 .detailRow td {
   height: auto !important;
   white-space: normal !important;

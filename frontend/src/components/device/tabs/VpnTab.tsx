@@ -145,7 +145,7 @@ function WireGuardCard({ meta, peers, updatedAt }: { meta: AreaMeta; peers: Wire
                     </tr>
                     {open.has(p.id) && (
                       <tr className={`${styles.detailRow} ${styles.phoneOnly}`}>
-                        <td colSpan={8}>
+                        <td colSpan={3}>
                           <DetailGrid items={[['Interface', p.interface], ['Endpoint', p.endpoint ?? '(roaming)'], ['Allowed address', p.allowedAddress.join(', ')], ['RX · TX', `${bytes(p.rxBytes)} · ${bytes(p.txBytes)}`]]} />
                         </td>
                       </tr>
@@ -192,7 +192,7 @@ function IpsecCard({ meta, peers }: { meta: AreaMeta; peers: IpsecPeerDto[] }) {
                 </tr>
                 {open.has(p.id) && (
                   <tr className={`${styles.detailRow} ${styles.phoneOnly}`}>
-                    <td colSpan={7}><DetailGrid items={[['State', text(p)], ['Remote address', p.remoteAddress], ['Local address', p.localAddress], ['RX · TX', `${bytes(p.rxBytes)} · ${bytes(p.txBytes)}`]]} /></td>
+                    <td colSpan={3}><DetailGrid items={[['State', text(p)], ['Remote address', p.remoteAddress], ['Local address', p.localAddress], ['RX · TX', `${bytes(p.rxBytes)} · ${bytes(p.txBytes)}`]]} /></td>
                   </tr>
                 )}
               </Fragment>

@@ -62,7 +62,7 @@ export function RoutingTab({ device }: { device: DeviceDto }) {
                           <td>{up}</td>
                           <td className={`${styles.hideMobile} ${styles.right}`}>{formatCount(s.prefixesReceived)} / {formatCount(s.prefixesSent)}</td>
                         </tr>
-                        {open.has(key) && <tr className={`${styles.detailRow} ${styles.phoneOnly}`}><td colSpan={6}><DetailGrid items={[['State', b.text], ['Remote address', s.remoteAddress], ['Remote AS', s.remoteAs], ['Prefixes RX / TX', `${formatCount(s.prefixesReceived)} / ${formatCount(s.prefixesSent)}`]]} /></td></tr>}
+                        {open.has(key) && <tr className={`${styles.detailRow} ${styles.phoneOnly}`}><td colSpan={3}><DetailGrid items={[['State', b.text], ['Remote address', s.remoteAddress], ['Remote AS', s.remoteAs], ['Prefixes RX / TX', `${formatCount(s.prefixesReceived)} / ${formatCount(s.prefixesSent)}`]]} /></td></tr>}
                       </Fragment>
                     );
                   })}
@@ -90,7 +90,7 @@ export function RoutingTab({ device }: { device: DeviceDto }) {
                           <td className={styles.hideMobile}>{n.lostAt ? `lost ${shortAge(secondsSince(n.lostAt))}` : formatDuration(n.adjacencySecs)}</td>
                           <td className={`${styles.hideMobile} ${styles.right}`}>{formatCount(n.stateChanges)}</td>
                         </tr>
-                        {open.has(key) && <tr className={`${styles.detailRow} ${styles.phoneOnly}`}><td colSpan={6}><DetailGrid items={[['Address', n.address], ['Adjacency uptime', n.lostAt ? `lost ${shortAge(secondsSince(n.lostAt))}` : formatDuration(n.adjacencySecs)], ['State changes', formatCount(n.stateChanges)]]} /></td></tr>}
+                        {open.has(key) && <tr className={`${styles.detailRow} ${styles.phoneOnly}`}><td colSpan={3}><DetailGrid items={[['Address', n.address], ['Adjacency uptime', n.lostAt ? `lost ${shortAge(secondsSince(n.lostAt))}` : formatDuration(n.adjacencySecs)], ['State changes', formatCount(n.stateChanges)]]} /></td></tr>}
                       </Fragment>
                     );
                   })}

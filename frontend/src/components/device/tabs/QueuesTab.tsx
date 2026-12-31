@@ -99,7 +99,6 @@ export function QueuesTab({ device }: { device: DeviceDto }) {
                   {rows.map(x => {
                     const depth = view === 'tree' && sortKey === 'order' ? x.depth ?? 0 : 0;
                     const name = <>{depth > 4 ? '↳ ' : ''}{x.name}{x.disabled && <span className={styles.badgeNeutral}>Disabled</span>}</>;
-                    const cols = view === 'simple' ? 8 : 6;
                     return (
                       <Fragment key={x.id}>
                         <tr className={x.disabled ? styles.mutedRow : undefined}>
@@ -128,7 +127,7 @@ export function QueuesTab({ device }: { device: DeviceDto }) {
                         </tr>
                         {open.has(x.id) && (
                           <tr className={`${styles.detailRow} ${styles.phoneOnly}`}>
-                            <td colSpan={cols}>
+                            <td colSpan={2}>
                               <DetailGrid items={[
                                 [view === 'simple' ? 'Target' : 'Parent', view === 'simple' ? x.target : x.parent],
                                 ['Limit', view === 'simple' ? (x.maxLimitDown || x.maxLimitUp ? `${formatBitsShort(x.maxLimitDown)} / ${formatBitsShort(x.maxLimitUp)}` : 'No limit') : (x.maxLimitDown ? formatBitsShort(x.maxLimitDown) : 'No limit')],

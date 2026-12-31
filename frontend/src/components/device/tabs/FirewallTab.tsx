@@ -122,7 +122,7 @@ export function FirewallTab({ device }: { device: DeviceDto }) {
                       </tr>
                       {open.has(r.id) && (
                         <tr className={`${styles.detailRow} ${styles.phoneOnly}`}>
-                          <td colSpan={10}>
+                          <td colSpan={3}>
                             <DetailGrid items={[['Comment', r.comment], ['Match', r.summary], [`Bytes (${range})`, r.bytesWindow == null ? '—' : formatBytes(r.bytesWindow)], ['Total packets', formatCount(r.packets)], ['Flags', [r.disabled && 'Disabled', r.dynamic && 'Dynamic'].filter(Boolean).join(', ') || '—']]} />
                           </td>
                         </tr>
