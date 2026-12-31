@@ -503,7 +503,7 @@
       "id": "arp-conflict",
       "title": "ARP conflict",
       "source": "ARP",
-      "description": "An IP moved to another MAC while the old one is still present (spoofing or conflict). Load balancer and failover addresses (Kubernetes, VRRP) move like this in normal operation: list them under Settings → General → Shared addresses.",
+      "description": "An IPv4 or IPv6 address moved to another MAC while the old one is still present (spoofing or conflict). Load balancer and failover addresses (Kubernetes, VRRP) move like this in normal operation: list them under Settings → General → Shared addresses.",
       "severity": "warning",
       "detector": true,
       "params": { "memoryMinutes": 30 }

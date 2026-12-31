@@ -1,6 +1,7 @@
 //! Poller interface types (IDevicePoller.cs).
 
 use std::collections::HashMap;
+use std::net::Ipv6Addr;
 
 use crate::models::Device;
 
@@ -163,6 +164,16 @@ pub struct PolledVlan {
     pub untagged_ports: Vec<String>,
 }
 
+/// What a router's tables say about the hosts of IPv6 addresses.
+#[derive(Clone, Debug, Default)]
+pub struct Ipv6Neighbors {
+    /// Every address on the LAN with its MAC; a [`PolledArpEntry`] only has the first few of a host.
+    pub addresses: Vec<(Ipv6Addr, String)>,
+    /// The MACs that answered the router just now, for any address of either family (link-local ones, too). The entries
+    /// of a host that left stay in the tables for a while.
+    pub reachable: CiSet,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct DevicePollResult {
     pub cpu_usage: Option<f64>,
@@ -175,6 +186,7 @@ pub struct DevicePollResult {
     pub mac_address: Option<String>,
     pub arp_entries: Vec<PolledArpEntry>,
     pub unresolved_arp_ips: CiSet,
+    pub ipv6_neighbors: Ipv6Neighbors,
     pub neighbors: Vec<PolledNeighbor>,
     pub bridge_hosts: Vec<PolledBridgeHost>,
     pub vlans: Vec<PolledVlan>,

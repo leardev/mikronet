@@ -16,7 +16,7 @@ use super::evaluate_connection_rules;
 use crate::models::{IdsSuppression, Ts};
 use crate::polling::dto::ActiveConnectionDto;
 use crate::polling::routeros_client::Row;
-use crate::polling::types::{CiSet, PolledArpEntry};
+use crate::polling::types::{CiSet, Ipv6Neighbors, PolledArpEntry};
 use crate::services::router_logs::RouterLogEntry;
 
 fn now() -> Ts {
@@ -866,6 +866,61 @@ fn arp_dhcp_reassignment_is_not_a_conflict() {
     analyzer.observe(&set, device, &[arp("AA:00:00:00:00:01", &["192.168.1.10"])], &HashSet::new(), &by_mac, &|_| false, now());
     let findings = analyzer.observe(&set, device, &[arp("AA:00:00:00:00:02", &["192.168.1.10"])], &HashSet::new(), &by_mac, &|_| false, now() + Duration::minutes(1));
     assert!(findings.is_empty());
+}
+
+/// The hosts in a router's neighbor table: MAC, addresses, and whether it is reachable.
+fn neighbors(hosts: &[(&str, &[&str], bool)]) -> Ipv6Neighbors {
+    let mut n = Ipv6Neighbors::default();
+    for (mac, ips, is_reachable) in hosts {
+        n.addresses.extend(ips.iter().map(|ip| (ip.parse().unwrap(), mac.to_string())));
+        if *is_reachable {
+            n.reachable.insert(mac);
+        }
+    }
+    n
+}
+
+#[test]
+fn an_ipv6_address_that_moves_is_a_conflict_once_its_old_host_is_reachable() {
+    const A: &str = "AA:00:00:00:00:01";
+    const B: &str = "aa:00:00:00:00:02";
+    let (set, start) = (defaults(), now());
+    let infra = HashSet::from(["2001:db8::5".to_string()]);
+    // What the router has some minutes after A had both addresses, and whether that is a conflict
+    let run = |readings: &[(i64, Ipv6Neighbors)]| {
+        let (analyzer, device) = (ArpAnalyzer::default(), Uuid::new_v4());
+        let observe = |n: &Ipv6Neighbors, at| analyzer.observe_ipv6(&set, device, n, &infra, &by_mac, start + Duration::minutes(at));
+        assert!(observe(&neighbors(&[(A, &["2001:DB8:0::5", "2001:db8::6"], true)]), 0).is_empty());
+        readings.iter().map(|(at, n)| observe(n, *at).into_iter().map(|f| (f.client_ip.unwrap(), f.severity)).collect::<Vec<_>>()).collect::<Vec<_>>()
+    };
+    let device = || vec![("2001:db8::5".to_string(), CRITICAL)];
+    let taken = |old_is_reachable| neighbors(&[(A, &["2001:db8::6"], old_is_reachable), (B, &["2001:db8::5"], true)]);
+
+    assert_eq!(run(&[(1, taken(true)), (2, taken(true))]), [device(), vec![]], "reported once");
+    assert_eq!(run(&[(1, neighbors(&[(A, &["2001:db8::5"], true), (B, &["2001:db8::6"], false)]))]), [vec![("2001:db8::6".to_string(), WARNING)]]);
+    assert_eq!(run(&[(1, neighbors(&[(A, &[], true), (B, &["2001:db8::5"], true)]))]), [device()], "its only address");
+    assert_eq!(run(&[(1, taken(false)), (20, taken(false)), (29, taken(true))]), [vec![], vec![], device()], "the old host was idle");
+    assert_eq!(run(&[(1, taken(false)), (31, taken(false)), (32, taken(true))]), [vec![], vec![], vec![]], "it moved long ago");
+    // Another MAC for the same host: a new network card, or a phone that changes its MAC
+    assert_eq!(run(&[(1, neighbors(&[(B, &["2001:db8::5", "2001:db8::6"], true)]))]), [vec![]]);
+    // On two interfaces, with an old entry on one of them
+    for both in [[(A, true), (B, false)], [(B, false), (A, true)]] {
+        assert_eq!(run(&[(1, neighbors(&both.map(|(mac, r)| (mac, &["2001:db8::5"][..], r))))]), [vec![]]);
+    }
+}
+
+#[test]
+fn remembered_ipv6_addresses_are_capped() {
+    let ips: Vec<String> = (0..MAX_ARP_MEMORY).map(|i| format!("2001:db8::1:{i:x}")).collect();
+    let known: Vec<&str> = ips.iter().map(String::as_str).collect();
+    let (set, analyzer, device) = (defaults(), ArpAnalyzer::default(), Uuid::new_v4());
+    let observe = |hosts: &[(&str, &[&str], bool)]| {
+        let f = analyzer.observe_ipv6(&set, device, &neighbors(hosts), &HashSet::new(), &by_mac, now());
+        f.into_iter().filter_map(|f| f.client_ip).collect::<Vec<_>>()
+    };
+    assert!(observe(&[("AA:00:00:00:00:01", &known, true)]).is_empty());
+    assert!(observe(&[("AA:00:00:00:00:01", &["2001:db8::2:1"], true)]).is_empty());
+    assert_eq!(observe(&[("AA:00:00:00:00:01", &[], true), ("AA:00:00:00:00:02", &["2001:db8::1:7", "2001:db8::2:1"], true)]), ["2001:db8::1:7"]);
 }
 
 #[test]

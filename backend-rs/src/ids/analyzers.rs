@@ -1,7 +1,7 @@
 //! Event-stream detectors: DNS queries, router log lines, ARP snapshots, address lists and
 //! router hardening checks.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 use std::sync::LazyLock;
 
@@ -15,7 +15,7 @@ use super::threat_intel::ThreatLookup;
 use crate::models::Ts;
 use crate::polling::routeros_client::Row;
 use crate::polling::service::parse_routeros_duration;
-use crate::polling::types::PolledArpEntry;
+use crate::polling::types::{Ipv6Neighbors, PolledArpEntry};
 use crate::services::net::is_public_ip_str;
 use crate::services::router_logs::RouterLogEntry;
 
@@ -586,8 +586,16 @@ fn on_config_change(m: &regex::Captures, ev: IdsEvidence, sensitive: &[String]) 
 
 // ---------------------------------------------------------------- ARP
 
+/// IPv6 addresses are only added up to this many per router: a host can make up any number of them.
+pub const MAX_ARP_MEMORY: usize = 20_000;
+
+fn is_group_mac(mac: &str) -> bool {
+    mac.get(..2).and_then(|b| u8::from_str_radix(b, 16).ok()).is_some_and(|b| b & 1 != 0)
+}
+
 #[derive(Default)]
 pub struct ArpAnalyzer {
+    /// The host each address belongs to, and when it was last seen with it
     last_mac: Mutex<HashMap<Uuid, HashMap<String, (String, Ts)>>>,
 }
 
@@ -614,7 +622,7 @@ impl ArpAnalyzer {
                 continue;
             }
             let mac = e.mac_address.to_uppercase();
-            if mac.len() >= 2 && u8::from_str_radix(&mac[..2], 16).map(|b| b & 1 != 0).unwrap_or(false) {
+            if is_group_mac(&mac) {
                 continue;
             }
             for ip in e.all_ipv4_addresses.iter() {
@@ -673,30 +681,71 @@ impl ArpAnalyzer {
             if let Some((pm, seen)) = last.get(&k)
                 && now - *seen <= memory && !pm.eq_ignore_ascii_case(mac) && mac_to_ips.iter().any(|(m, _)| m.eq_ignore_ascii_case(pm))
             {
-                let is_infra = infra.contains(&ip.to_lowercase());
-                let (oc, nc) = (resolve_mac(pm), resolve_mac(mac));
-                let mut f = IdsFinding::new(
-                    format!("arpconflict|{ip}"),
-                    rule_ids::ARP_CONFLICT,
-                    if is_infra { CRITICAL } else { WARNING },
-                    if is_infra { "ARP takeover of a network device" } else { "ARP conflict" },
-                    format!("{ip} moved from {} ({pm}) to {} ({mac}) while the old MAC is still on the network — ARP spoofing, an address conflict, or a load balancer or failover address (Kubernetes, VRRP)", oc.label, nc.label),
-                );
-                f.device_id = Some(device);
-                f.client_key = Some(mac.clone());
-                f.client_ip = Some(ip.clone());
-                f.client_mac = Some(mac.clone());
-                let mut e = IdsEvidence::at(now);
-                e.client_ip = Some(ip.clone());
-                e.note = Some(format!("{pm} → {mac}"));
-                f.evidence = vec![e];
-                f.append_evidence = true;
-                out.push(f);
+                out.push(Self::conflict(device, ip, pm, mac, infra, resolve_mac, now));
             }
             last.insert(k, (mac.clone(), now));
         }
         last.retain(|_, (_, s)| now - *s <= memory);
         out
+    }
+
+    /// The same check for the router's IPv6 neighbor table. It keeps a host that left for longer than the ARP table, so
+    /// only one that is reachable is still there. As an idle one isn't, an address stays with its host until that is
+    /// reachable again (a conflict) or forgotten (the address moved).
+    pub fn observe_ipv6(&self, set: &IdsRuleSet, device: Uuid, neighbors: &Ipv6Neighbors, infra: &HashSet<String>, resolve_mac: &dyn Fn(&str) -> ClientRef, now: Ts) -> Vec<IdsFinding> {
+        let memory = set.params(rule_ids::ARP_CONFLICT).minutes("memoryMinutes", 30.0);
+        let mut hosts: BTreeMap<String, String> = BTreeMap::new();
+        for (ip, mac) in neighbors.addresses.iter().filter(|(_, mac)| !is_group_mac(mac)) {
+            let ip = ip.to_string();
+            // On two interfaces, one of the entries can be an old one
+            if neighbors.reachable.contains(mac) || !hosts.contains_key(&ip) {
+                hosts.insert(ip, mac.to_uppercase());
+            }
+        }
+        let mut out = vec![];
+        let mut g = self.last_mac.lock();
+        let last = g.entry(device).or_default();
+        last.retain(|_, (_, s)| now - *s <= memory);
+        for (ip, mac) in hosts {
+            match last.get(&ip) {
+                Some((old, _)) if *old != mac => {
+                    if !neighbors.reachable.contains(old) {
+                        continue;
+                    }
+                    out.push(Self::conflict(device, &ip, old, &mac, infra, resolve_mac, now));
+                }
+                None if last.len() >= MAX_ARP_MEMORY => continue,
+                _ => {}
+            }
+            last.insert(ip, (mac, now));
+        }
+        out
+    }
+
+    fn conflict(device: Uuid, ip: &str, old: &str, new: &str, infra: &HashSet<String>, resolve_mac: &dyn Fn(&str) -> ClientRef, now: Ts) -> IdsFinding {
+        let is_infra = infra.contains(&ip.to_lowercase());
+        let spoofing = if ip.contains(':') { "IPv6 neighbor spoofing" } else { "ARP spoofing" };
+        let mut f = IdsFinding::new(
+            format!("arpconflict|{ip}"),
+            rule_ids::ARP_CONFLICT,
+            if is_infra { CRITICAL } else { WARNING },
+            if is_infra { "ARP takeover of a network device" } else { "ARP conflict" },
+            format!(
+                "{ip} moved from {} ({old}) to {} ({new}) while the old MAC is still on the network — {spoofing}, an address conflict, or a load balancer or failover address (Kubernetes, VRRP)",
+                resolve_mac(old).label,
+                resolve_mac(new).label
+            ),
+        );
+        f.device_id = Some(device);
+        f.client_key = Some(new.to_string());
+        f.client_ip = Some(ip.to_string());
+        f.client_mac = Some(new.to_string());
+        let mut e = IdsEvidence::at(now);
+        e.client_ip = Some(ip.to_string());
+        e.note = Some(format!("{old} → {new}"));
+        f.evidence = vec![e];
+        f.append_evidence = true;
+        f
     }
 
     pub fn forget(&self, device: Uuid) {
