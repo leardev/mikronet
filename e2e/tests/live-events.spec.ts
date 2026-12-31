@@ -39,6 +39,31 @@ test('events are read with CRLF line ends, comments and data split over lines', 
   await expect(page.getByText('Scripted alert from the live stream').first()).toBeVisible();
 });
 
+test('a live alert opens its details', async ({ page }) => {
+  const release = await scriptStream(page, 'event: AlertTriggered\ndata: {"eventType":"IdsIncident","severity":"warning","message":"NAS holds 1,500 tracked connections across 80 peers","link":"/security?incident=7"}\n\n');
+  await navigateTo(page, '/');
+  await expect(page.locator('main').getByText('ISP Information', { exact: true })).toBeVisible();
+  release();
+  const toast = page.locator('[class*="_toast_"]').filter({ hasText: 'tracked connections' });
+  await toast.getByRole('button', { name: 'Show details' }).click();
+  await expect(page).toHaveURL(/\/security\?incident=7$/);
+  await expect(toast).toHaveCount(0);
+});
+
+for (const [event, data, text, url] of [
+  ['DeviceStatusChanged', { deviceId: '00000000-0000-0000-0000-000000000009', name: 'Attic Switch', status: 'Offline' }, 'Device Attic Switch is offline', /\/devices\/00000000-0000-0000-0000-000000000009$/],
+  ['FirmwareAvailable', { version: '9.99', channel: 'stable' }, 'RouterOS 9.99 (stable) is available', /\/devices$/],
+] as const) {
+  test(`the ${event} notification opens its page`, async ({ page }) => {
+    const release = await scriptStream(page, `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    await navigateTo(page, '/');
+    await expect(page.locator('main').getByText('ISP Information', { exact: true })).toBeVisible();
+    release();
+    await page.locator('[class*="_toast_"]').filter({ hasText: text }).getByRole('button', { name: 'Show details' }).click();
+    await expect(page).toHaveURL(url);
+  });
+}
+
 test('a burst of device polls refreshes the dashboard once, not on the 30 s fallback', async ({ page }) => {
   const frame = (n: number) => `event: MetricsUpdated\ndata: {"deviceId":"00000000-0000-0000-0000-00000000000${n}"}\n\n`;
   const release = await scriptStream(page, [1, 2, 3, 4, 5].map(frame).join(''));

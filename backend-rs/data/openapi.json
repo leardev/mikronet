@@ -8539,6 +8539,32 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "nextAttemptAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time",
+            "description": "Set while delivery is still being tried"
+          },
+          "deliveredAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "link": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Path of the page with the alert's details in the web interface; null for alerts recorded before links were kept"
           }
         }
       },

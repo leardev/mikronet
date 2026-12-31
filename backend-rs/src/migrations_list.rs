@@ -21,4 +21,5 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("20261228120000_ServicesByAddress", include_str!("../migrations/20261228120000_ServicesByAddress.sql")),
     ("20261228200000_ServiceIncidentProtocol", include_str!("../migrations/20261228200000_ServiceIncidentProtocol.sql")),
     ("20261229120000_SharedAddresses", include_str!("../migrations/20261229120000_SharedAddresses.sql")),
+    ("20261231130000_AlertNotificationLink", include_str!("../migrations/20261231130000_AlertNotificationLink.sql")),
 ];

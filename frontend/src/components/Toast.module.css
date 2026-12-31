@@ -86,6 +86,17 @@
   .message {
     padding: 10px 0;
   }
+
+  /* The button leaves little width: long alerts are cut, "Show details" has the rest.
+     Margin, because the next line would show through a padding. */
+  .withAction {
+    display: -webkit-box;
+    margin: 10px 0;
+    padding: 0;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+  }
 }
 
 /* Phones held sideways: wide, but only about 400px tall */

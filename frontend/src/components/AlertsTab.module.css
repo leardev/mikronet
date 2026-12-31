@@ -80,6 +80,10 @@
 }
 
 /* Channel settings */
+.linkNotice {
+  margin-bottom: 12px;
+}
+
 .channelSection {
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
@@ -157,7 +161,11 @@
 }
 
 .truncated {
+  display: block;
   max-width: 300px;
+  /* Room for the focus ring of a link */
+  padding: 4px;
+  margin: -4px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

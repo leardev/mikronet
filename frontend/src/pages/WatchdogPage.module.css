@@ -76,6 +76,11 @@
 }
 
 /* ── Timeline ── */
+/* Room above when an alert's link scrolls here */
+.history {
+    scroll-margin-top: 16px;
+}
+
 .timelineFilter {
     display: flex;
     gap: 8px;

@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorMessage, type AlertRuleCreateDto, type AlertNotificationDto, type AlertRuleDto, type MonitoringThresholds, type Pair } from '../api';
-import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, Toggle, IconButton, NumberStepper, ConfirmModal, LoadError } from './ui';
+import { Card, Button, Input, Select, Modal, EmptyState, SkeletonTable, SkeletonChart, Toggle, IconButton, NumberStepper, ConfirmModal, LoadError, Notice } from './ui';
 import { MdiIcon } from './MdiIcon';
 import { mdiPlus, mdiDelete, mdiPencil, mdiEmail, mdiWebhook, mdiSend, mdiBellOutline } from '@mdi/js';
 import { MaintenanceCard } from './Maintenance';
@@ -357,11 +358,13 @@ function RuleModal({ rule, onClose }: { rule?: AlertRuleDto; onClose: () => void
 /* ────────────────── Channel Settings ────────────────── */
 
 const SMTP_PASSWORD = 'alert.smtp.password';
+const PUBLIC_URL = 'alert.publicUrl';
 
 function ChannelSettingsSection() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const { data: settings, isLoading, error, refetch } = useQuery({ queryKey: ['alert-settings'], queryFn: api.getAlertSettings });
+  const { data: rules, isLoading: rulesLoading } = useQuery({ queryKey: ['alert-rules'], queryFn: api.getAlertRules });
   const [local, setLocal] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
 
@@ -407,12 +410,29 @@ function ChannelSettingsSection() {
   // Before alert.smtp.encryption, alert.smtp.ssl chose between STARTTLS (the default) and none
   const smtpEncryption = merged['alert.smtp.encryption'] || (merged['alert.smtp.ssl'] === 'false' ? 'none' : 'starttls');
 
-  if (isLoading) return <Card title="Channel Settings"><SkeletonChart height={120} /></Card>;
+  const messagesWithoutLink = !!settings && !settings[PUBLIC_URL]?.trim() && !!rules?.some(r => r.enabled);
+  const addAddress = () => {
+    // Most likely the address the alerts should link to, too
+    if (!merged[PUBLIC_URL]?.trim()) set(PUBLIC_URL, window.location.origin);
+    setExpanded('link');
+    setTimeout(() => document.getElementById(fieldId(PUBLIC_URL))?.focus(), 0);
+  };
+
+  if (isLoading || rulesLoading) return <Card title="Channel Settings"><SkeletonChart height={120} /></Card>;
   // Blank fields would look like channels that aren't set up
   if (error && !settings) return <Card title="Channel Settings"><LoadError what="the channel settings" error={error} onRetry={() => void refetch()} /></Card>;
 
   return (
     <Card title="Channel Settings" actions={<DocsLink page="alerts.md#1-channels" topic="alert channels" />}>
+      {messagesWithoutLink && (
+        <Notice
+          className={styles.linkNotice}
+          title="Alert messages have no link"
+          actions={<Button size="small" variant="secondary" onClick={addAddress}>Add address</Button>}
+        >
+          Enter the address you open MikroNet at, so each message can link to its incident, problem or device.
+        </Notice>
+      )}
       {/* Email */}
       <div className={styles.channelSection}>
         <ChannelHeader icon={mdiEmail} title="Email (SMTP)" expanded={expanded === 'email'} onToggle={() => toggle('email')} />
@@ -533,7 +553,7 @@ function NotificationHistorySection() {
                 <tr key={n.id}>
                   <td>{EVENT_LABELS[n.eventType] ?? n.eventType}</td>
                   <td>{channelLabel(n.channel)}</td>
-                  <td><span className={styles.truncated} title={n.message}>{n.message}</span></td>
+                  <td><span className={styles.truncated} title={n.message}>{n.link ? <Link to={n.link}>{n.message}</Link> : n.message}</span></td>
                   <td><DeliveryStatus n={n} /></td>
                   <td><span className={styles.truncated} title={n.error ?? ''}>{n.error ?? '—'}</span></td>
                   <td>{new Date(n.createdAt).toLocaleString()}</td>

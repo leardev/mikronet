@@ -59,7 +59,8 @@ impl AlertEvent {
             // The device page shows the load and the certificate to review
             "HighCpu" | "HighMemory" | "TlsCertificateChanged" => self.device_id().map_or_else(|| "/devices".into(), |d| format!("/devices/{d}")),
             "HighLatency" => "/".into(),
-            "WatchdogDnsChanged" | "WatchdogLatencyChanged" => "/watchdog".into(),
+            // The target's changes, in a time range that reaches back to this one
+            "WatchdogDnsChanged" | "WatchdogLatencyChanged" => format!("/watchdog?target={}&at={}", enc(target), self.timestamp.timestamp()),
             "DeviceOffline" | "DeviceOnline" => problem(&format!("device:{target}")),
             "WatchdogUnreachable" | "WatchdogRecovered" => problem(&format!("watchdog:{target}")),
             // The target is the problem's key: "latency:<id>", "internet" or "<device id>:<area>:<item>"
@@ -410,8 +411,8 @@ impl AlertService {
                 continue;
             }
             sqlx::query(
-                r#"INSERT INTO "AlertNotifications" ("AlertRuleId","EventType","Channel","Message","Delivered","CreatedAt","Payload","NextAttemptAt")
-                   VALUES ($1,$2,$3,$4,FALSE,$5,$6,$5)"#,
+                r#"INSERT INTO "AlertNotifications" ("AlertRuleId","EventType","Channel","Message","Delivered","CreatedAt","Payload","NextAttemptAt","Link")
+                   VALUES ($1,$2,$3,$4,FALSE,$5,$6,$5,$7)"#,
             )
             .bind(rule.id)
             .bind(evt.event_type)
@@ -419,6 +420,7 @@ impl AlertService {
             .bind(evt.message.chars().take(500).collect::<String>())
             .bind(evt.timestamp)
             .bind(json!({ "message": evt.message, "details": evt.details, "title": evt.title, "targetId": evt.target_id, "level": evt.level, "link": evt.link }))
+            .bind(evt.path())
             .execute(&mut *tx)
             .await?;
             keys.push(key);
@@ -426,7 +428,7 @@ impl AlertService {
         tx.commit().await?;
         for key in keys {
             self.cooldowns.insert(key, Utc::now());
-            self.hub.alert_triggered(evt.event_type, evt.severity(), &evt.message);
+            self.hub.alert_triggered(evt.event_type, evt.severity(), &evt.message, &evt.path());
         }
         Ok(())
     }
@@ -524,17 +526,14 @@ impl AlertService {
         let host = s.get("alert.smtp.host").ok_or_else(|| permanent("SMTP host not configured"))?;
         let from = s.get("alert.smtp.from").ok_or_else(|| permanent("SMTP from address not configured"))?;
         let to = s.get("alert.email.to").ok_or_else(|| permanent("Email recipient not configured"))?;
-        let mut body = build_plain_body(evt);
-        if let Some(url) = details_url(evt, s) {
-            body.push_str(&format!("\n\nDetails: {url}"));
-        }
-        send_mail(s, host, from, to, &format!("[MikroNet] {}", evt.display_title()), &body, false).await
+        send_mail(s, host, from, to, &format!("[MikroNet] {}", evt.display_title()), &body_with_link(evt, s), false).await
     }
 
     async fn send_webhook(&self, evt: &AlertEvent, s: &HashMap<String, String>) -> anyhow::Result<()> {
         let url = s.get("alert.webhook.url").ok_or_else(|| permanent("Webhook URL not configured"))?;
         let payload = json!({
-            "text": build_plain_body(evt),
+            // Chat tools read only this field, so the link is part of it
+            "text": body_with_link(evt, s),
             "title": evt.display_title(),
             "eventType": evt.event_type,
             "message": evt.message,
@@ -655,6 +654,15 @@ pub(crate) fn build_plain_body(evt: &AlertEvent) -> String {
         Some(d) => format!("{}\n\n{}", evt.message, d),
         None => evt.message.clone(),
     }
+}
+
+/// The plain body followed by the link to the details, for channels that show nothing but the text.
+fn body_with_link(evt: &AlertEvent, s: &HashMap<String, String>) -> String {
+    let mut body = build_plain_body(evt);
+    if let Some(url) = details_url(evt, s) {
+        body.push_str(&format!("\n\nDetails: {url}"));
+    }
+    body
 }
 
 pub fn html_escape(v: &str) -> String {
@@ -806,7 +814,7 @@ mod path_tests {
         assert_eq!(path("NewClient", Some("client:AA:BB:CC:DD:EE:FF")), "/clients?q=AA%3ABB%3ACC%3ADD%3AEE%3AFF");
         assert_eq!(path("UploadAnomaly", Some(&format!("{d}:upload:AA:BB:CC:DD:EE:FF"))), "/clients?q=AA%3ABB%3ACC%3ADD%3AEE%3AFF");
         assert_eq!(path("UploadAnomaly", Some(d)), "/clients");
-        assert_eq!(path("WatchdogDnsChanged", Some(d)), "/watchdog");
+        assert_eq!(path("WatchdogDnsChanged", Some(d)), format!("/watchdog?target={d}&at=1766224800"));
         assert_eq!(path("HighLatency", Some("latency:1")), "/");
         assert_eq!(path("IdsIncident", Some("rule|client")), "/security");
         assert_eq!(path("FirmwareAvailable", None), "/devices");

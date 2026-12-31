@@ -29,4 +29,6 @@ export interface AlertNotificationDto {
   /** Set while delivery is still being tried */
   nextAttemptAt: string | null;
   deliveredAt: string | null;
+  /** Page with the alert's details; null for alerts from before links were kept */
+  link: string | null;
 }
