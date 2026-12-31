@@ -41,6 +41,7 @@ pub fn routes() -> Router<AppCtx> {
         .route("/api/v1/ids/suppressions", get(suppressions).post(create_suppression))
         .route("/api/v1/ids/suppressions/{id}", put(update_suppression).delete(delete_suppression))
         .route("/api/v1/ids/services", get(published_services))
+        .route("/api/v1/ids/services/name", put(set_service_name))
         .route("/api/v1/ids/services/public", put(set_public_service))
         .route("/api/v1/ids/services/visitors", get(service_visitors))
         .route("/api/v1/ids/feeds", get(feeds))
@@ -646,6 +647,25 @@ async fn published_services(State(ctx): State<AppCtx>, _: Viewer, w: Window) -> 
 
 async fn service_visitors(State(ctx): State<AppCtx>, _: Viewer, w: Window, Q(q): Q<ServiceQ>) -> ApiResult<Response> {
     ok(services::visitors(&ctx, &q.key()?, w.since, w.until).await?)
+}
+
+#[derive(Deserialize)]
+struct ServiceNameDto {
+    client: String,
+    port: i32,
+    name: String,
+}
+
+async fn set_service_name(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<ServiceNameDto>) -> ApiResult<Response> {
+    let key = services::parse_address(&d.client, d.port)
+        .ok_or_else(|| ApiError::problem("Name a service by the client's IP address and a port from 1 to 65535"))?;
+    let name = d.name.trim();
+    if name.chars().count() > 100 || name.chars().any(char::is_control) {
+        let message = "Enter a name of up to 100 characters.";
+        return Err(ApiError::bad_request_json(json!({ "field": "name", "message": message, "error": message })));
+    }
+    let changed = services::set_name(&ctx, &user, &key, name).await?;
+    ok(json!({ "changed": changed }))
 }
 
 #[derive(Deserialize)]

@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { mdiChevronUp, mdiChevronDown, mdiChevronLeft, mdiChevronRight, mdiMagnify, mdiClose, mdiInformationOutline, mdiAlert, mdiAlertOctagon, mdiCheckCircle } from '@mdi/js';
 import { Link } from 'react-router';
 import { MdiIcon } from './MdiIcon';
@@ -422,10 +423,10 @@ export function SearchInput({
 }
 
 /* ---- Input ---- */
-export function Input({ label, error, ...props }: { label?: string; error?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
+export function Input({ label, error, hint, ...props }: { label?: string; error?: string; hint?: ReactNode } & React.InputHTMLAttributes<HTMLInputElement>) {
   const generatedId = useId();
   const id = props.id ?? generatedId;
-  const errorId = `${id}-error`;
+  const hintId = `${id}-hint`;
   return (
     <div className={styles.formGroup}>
       {label && <label className={styles.formLabel} htmlFor={id}>{label}</label>}
@@ -433,10 +434,10 @@ export function Input({ label, error, ...props }: { label?: string; error?: stri
         id={id}
         className={`${styles.input} ${error ? styles.inputError : ''}`}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : undefined}
+        aria-describedby={hint || error ? hintId : undefined}
         {...props}
       />
-      {error && <span id={errorId} className={styles.formError}>{error}</span>}
+      {error ? <span id={hintId} className={styles.formError}>{error}</span> : hint && <span id={hintId} className={styles.formHint}>{hint}</span>}
     </div>
   );
 }
@@ -564,7 +565,8 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), selec
 
 /**
  * Dialog with a scrolling body (header and footer stay visible), Escape to close, focus moved in on open,
- * kept inside while open and returned to the trigger on close.
+ * kept inside while open and returned to the trigger on close. Rendered into the document body: inside a sticky
+ * panel, the top bar would stay above it.
  */
 export function Modal({ open, onClose, title, children, footer, className, size = 'default' }: {
   open: boolean;
@@ -612,9 +614,10 @@ export function Modal({ open, onClose, title, children, footer, className, size 
   const pressedOutside = useRef(false);
 
   if (!open) return null;
-  return (
+  return createPortal(
     <div
       className={styles.overlay}
+      data-modal
       onMouseDown={(e) => { pressedOutside.current = e.target === e.currentTarget; }}
       onClick={(e) => {
         // A dialog may be rendered inside something clickable
@@ -634,7 +637,8 @@ export function Modal({ open, onClose, title, children, footer, className, size 
         <div className={styles.modalBody}>{children}</div>
         {footer && <div className={styles.modalFooter}>{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
