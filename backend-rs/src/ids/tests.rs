@@ -12,7 +12,7 @@ use super::models::*;
 use super::rules::*;
 use super::services::PublicServices;
 use super::threat_intel::{NoThreatIntel, ThreatLookup, contains_domain_or_parent};
-use super::evaluate_connection_rules;
+use super::{IdsService, Inner, evaluate_connection_rules};
 use crate::models::{IdsSuppression, Ts};
 use crate::polling::dto::ActiveConnectionDto;
 use crate::polling::routeros_client::Row;
@@ -1295,4 +1295,32 @@ fn an_incident_that_comes_back_while_it_cannot_be_stored_keeps_its_history() {
         assert_eq!((o.db_id, o.first_seen, o.hits, o.severity, o.peak, o.detail.as_str()), (7, inc.first_seen, 2, CRITICAL, Some(9.0), "3"));
         assert_eq!((o.significant, o.notified_severity), (true, CRITICAL));
     }
+}
+
+#[test]
+fn open_incidents_only_compete_with_those_as_severe_and_from_the_same_side() {
+    // Adds up to 10,000 of each, and returns how many were added
+    let run = |steps: &[(i32, bool)]| {
+        let mut g = Inner::default();
+        let mut add = |(severity, from_outside): &(i32, bool)| {
+            let before = g.open.len();
+            for i in 0..10_000 {
+                let mut f = IdsFinding::new(format!("{severity}|{from_outside}|{i}"), rule_ids::LOGIN_FAILURE, *severity, "x", "x");
+                // Half of them are failed logins, which only have a peer if it is on the internet
+                match i % 2 {
+                    0 => f.inbound = Some(*from_outside),
+                    _ => f.peer_ip = from_outside.then(|| "203.0.113.9".into()),
+                }
+                IdsService::fold(&mut g, &f, now());
+            }
+            g.open.len() - before
+        };
+        steps.iter().map(&mut add).collect::<Vec<_>>()
+    };
+    const OWN: bool = false;
+    const OUTSIDE: bool = true;
+    let from_info_to_critical = [(INFO, OUTSIDE), (WARNING, OUTSIDE), (CRITICAL, OUTSIDE), (INFO, OWN), (WARNING, OWN), (CRITICAL, OWN)];
+    assert_eq!(run(&from_info_to_critical), [1_000, 1_500, 2_500, 4_000, 1_000, 2_500]);
+    assert_eq!(run(&[(CRITICAL, OWN), (WARNING, OWN), (INFO, OWN), (WARNING, OUTSIDE), (CRITICAL, OUTSIDE)]), [7_500, 0, 0, 2_500, 2_500]);
+    assert_eq!(run(&[(CRITICAL, OUTSIDE), (INFO, OUTSIDE), (INFO, OWN), (WARNING, OWN)]), [5_000, 0, 4_000, 1_000]);
 }
