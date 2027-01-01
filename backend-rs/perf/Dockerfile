@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.29
 # The backend with what a profiler needs: release code plus line tables and frame pointers, next to
 # perf, inferno (flame graphs) and rustfilt (readable Rust names). Built from backend-rs/ by run.sh; never deployed.
-FROM rust:1.100.1-slim-trixie AS build
+FROM rust:1.101.0-slim-trixie AS build
 RUN cargo install inferno --version 0.12.8 --locked --root /opt/tools \
     && cargo install rustfilt --version 0.2.2 --locked --root /opt/tools
 WORKDIR /src

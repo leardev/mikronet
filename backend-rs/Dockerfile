@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.29
-FROM rust:1.100.1-slim-trixie AS build
+FROM rust:1.101.0-slim-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock* ./
 COPY src ./src

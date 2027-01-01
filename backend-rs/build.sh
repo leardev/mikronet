@@ -12,7 +12,7 @@ cd "$(dirname "$0")"
 # shellcheck source=SCRIPTDIR/../scripts/checkout-id.sh
 . ../scripts/checkout-id.sh
 TARGET_VOLUME=mnrs-target-$(checkout_id)
-IMAGE=rust:1.100.1-slim-trixie
+IMAGE=rust:1.101.0-slim-trixie
 DB_IMAGE=timescale/timescaledb:2.32.3-pg18
 CHR_IMAGE=mikronet-chr:$(checkout_id)
 cmd=${1:-build}; shift || true

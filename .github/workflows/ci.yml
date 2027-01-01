@@ -20,7 +20,7 @@ concurrency:
 
 env:
   # Same toolchain as backend-rs/Dockerfile and build.sh (Renovate keeps them in one group)
-  RUST_IMAGE: rust:1.100.1-slim-trixie
+  RUST_IMAGE: rust:1.101.0-slim-trixie
   # Same database as docker-compose.yml and the Helm chart (one Renovate group too)
   DB_IMAGE: timescale/timescaledb:2.32.3-pg18
 
