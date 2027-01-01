@@ -11,9 +11,13 @@ const PASSWORD: &str = "correct horse battery";
 const FINGERPRINT: &str = "ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12";
 
 async fn export(app: &TestApp) -> Value {
-    let r = app.post("/api/v1/settings/export", json!({ "password": PASSWORD })).await.ok();
+    let r = export_result(app).await;
     assert_eq!(r["unreadablePasswords"], json!([]));
     r["backup"].clone()
+}
+
+async fn export_result(app: &TestApp) -> Value {
+    app.post("/api/v1/settings/export", json!({ "password": PASSWORD })).await.ok()
 }
 
 fn decrypt(backup: &Value) -> Value {
@@ -479,9 +483,11 @@ async fn everything_configurable_moves_to_another_installation() {
     old.sql(r#"INSERT INTO "AlertRules" ("Id","Name","EventType","Channel","CooldownMinutes","Enabled","CreatedAt") VALUES (gen_random_uuid(),' ','HighCpu','Email',5,true,now())"#).await;
     old.request(Method::PUT, "/api/v1/dashboard/layout", Some(json!({ "layoutJson": "not json" })), As::Viewer).await.ok();
     old.sql(r#"INSERT INTO "MonitoredHosts" ("Id","Label","Host","Enabled","SortOrder") VALUES (gen_random_uuid(),'Old','https://x',true,9)"#).await;
-    let backup = export(&old).await;
+    let r = export_result(&old).await;
+    assert_eq!(r["leftOut"], json!(["setting alert.old", "latency target https://x", "dashboard of test-viewer"]));
+    let backup = r["backup"].clone();
     let details = last_audit(&old, "Settings").await.unwrap();
-    assert!(details.contains("no longer valid: alert.old; latency target https://x"), "{details}");
+    assert!(details.contains("not valid: setting alert.old; latency target https://x; dashboard of test-viewer"), "{details}");
     let c = decrypt(&backup);
     assert_eq!(c["dashboardLayouts"].as_array().unwrap().len(), 1);
     // The client nobody changed anything about stays out
@@ -579,6 +585,57 @@ async fn a_large_file_can_be_imported() {
 }
 
 #[tokio::test]
+async fn two_imports_at_once_both_succeed() {
+    let old = TestApp::new().await;
+    configure(&old).await;
+    let backup = export(&old).await;
+    let new = TestApp::new().await;
+    let import = || new.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup }));
+    let (a, b) = tokio::join!(import(), import());
+    a.ok();
+    b.ok();
+    assert_eq!(comparable(&export(&new).await), comparable(&backup));
+}
+
+#[tokio::test]
+async fn a_refused_import_is_answered_at_once_and_still_read_to_its_end() {
+    let app = TestApp::new().await;
+    let (mut send, body) = futures::channel::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(0);
+    let status = app.post_stream("/api/v1/settings/import", axum::body::Body::from_stream(body)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "without waiting for the body");
+    for _ in 0..50 {
+        futures::SinkExt::send(&mut send, Ok(vec![b'x'; 64 * 1024])).await.expect("still read");
+    }
+}
+
+#[tokio::test]
+async fn mutes_and_shared_addresses_with_countless_entries_are_refused_at_once() {
+    let app = TestApp::new().await;
+    let id = "6f9619ff-8b86-d011-b42d-00c04fc964ff";
+    let many = |prefix: &str| (0..200_000).map(|i| format!("{prefix}{i}")).collect::<Vec<_>>();
+    for list in [
+        json!({ "mutes": [{ "id": id, "enabled": true, "ruleIds": many("r"), "clients": [], "createdAt": "2026-12-01T00:00:00Z" }] }),
+        json!({ "mutes": [{ "id": id, "enabled": true, "ruleIds": [], "clients": many("c"), "createdAt": "2026-12-01T00:00:00Z" }] }),
+        json!({ "sharedAddresses": [{ "id": id, "name": "All", "addresses": many("a") }] }),
+        json!({ "maintenanceWindows": [{ "id": id, "name": "x", "startsAt": "2098-12-31T00:00:00Z", "endsAt": "2099-01-01T00:00:00Z", "allDevices": false, "hosts": many("h") }] }),
+    ] {
+        let r = app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup_of(list) })).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+        assert!(r.text().contains("It can have up to"), "{}", r.text());
+    }
+    // The form has the same limit; repeats don't count
+    let mut clients: Vec<String> = (0..100).map(|i| format!("10.0.0.{i}")).collect();
+    clients.extend_from_within(..);
+    let r = app.post("/api/v1/ids/suppressions", json!({ "ruleIds": ["port-forward", " port-forward "], "clients": clients })).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.text());
+    assert_eq!(r.json()["ruleIds"], json!(["port-forward"]));
+    assert_eq!(r.json()["clients"], json!(clients[..100]));
+    let r = app.post("/api/v1/ids/suppressions", json!({ "ruleIds": many("r")[..101] })).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(r.text().contains("At most 100 rules"), "{}", r.text());
+}
+
+#[tokio::test]
 async fn an_export_that_could_not_be_imported_is_refused() {
     let app = TestApp::new().await;
     let refused = || async {
@@ -593,6 +650,25 @@ async fn an_export_that_could_not_be_imported_is_refused() {
     refused().await;
     app.sql(r#"DELETE FROM "ServiceNames" WHERE "Port" = 1"#).await;
     export(&app).await;
+}
+
+#[tokio::test]
+async fn setting_names_too_long_to_store_are_ignored() {
+    let app = TestApp::new().await;
+    let longest = format!("alert.{}", "x".repeat(94));
+    let too_long = format!("{longest}x");
+    let file = json!({ "contentVersion": 2, "settings": { longest.as_str(): "a", too_long.as_str(): "b" } });
+    app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup_of(file) })).await.ok();
+    assert_eq!((setting(&app, &longest).await.as_deref(), setting(&app, &too_long).await), (Some("a"), None));
+}
+
+#[tokio::test]
+async fn a_mute_keeps_rule_ids_that_differ_in_case() {
+    let app = TestApp::new().await;
+    // Only the second one matches a rule
+    let mute = json!({ "id": "6f9619ff-8b86-d011-b42d-00c04fc964ff", "enabled": true, "ruleIds": ["Port-Forward", "port-forward"], "clients": [], "createdAt": "2026-12-01T00:00:00Z" });
+    app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup_of(json!({ "mutes": [mute] })) })).await.ok();
+    assert_eq!(decrypt(&export(&app).await)["mutes"][0]["ruleIds"], json!(["Port-Forward", "port-forward"]));
 }
 
 #[tokio::test]
@@ -636,6 +712,7 @@ async fn invalid_entries_are_refused_and_nothing_changes() {
         json!({ "settings": { "geoip.token": "a&b" } }),
         json!({ "settings": { "reports.email.to": "x".repeat(501) } }),
         json!({ "settings": { "alert.smtp.password": "x".repeat(500) } }),
+        json!({ "settings": { "alert.smtp.host": "x".repeat(501) } }),
         json!({ "settings": { "presence.awayMinutes": "0" } }),
         json!({ "settings": { "monitoring.thresholds": "{\"cpuTemp\":{\"warn\":90,\"crit\":80}}" } }),
         json!({ "settings": { "dns.localDomains": "not a domain" } }),
@@ -796,6 +873,16 @@ async fn accounts_that_do_not_fit_are_refused() {
             assert!(r.text().contains(why), "{}", r.text());
         }
     };
+    // Two users of the file with one id, or one name
+    for (field, value) in [("id", file["users"][1]["id"].clone()), ("username", json!("BOB"))] {
+        let mut twice = file.clone();
+        let mut user = twice["users"][1].clone();
+        user["id"] = json!("6f9619ff-8b86-d011-b42d-00c04fc964ff");
+        user["username"] = json!("carl");
+        user[field] = value;
+        twice["users"].as_array_mut().unwrap().push(user);
+        refused(twice, "someone else here has that name now").await;
+    }
     // 10 from the file and 11 others
     app.sql(r#"DELETE FROM "Passkeys""#).await;
     add_passkeys(&app, "Bob", 20..31).await;

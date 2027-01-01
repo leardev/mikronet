@@ -218,6 +218,23 @@ async fn get_settings(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Respons
     ok(masked)
 }
 
+/// What the channel form calls a setting; the others are marked in the form itself.
+fn setting_label(key: &str) -> &str {
+    match key {
+        "alert.publicUrl" => "MikroNet address",
+        "alert.smtp.host" => "SMTP host",
+        "alert.smtp.port" => "SMTP port",
+        "alert.smtp.username" => "SMTP username",
+        SMTP_PASSWORD => "SMTP password",
+        "alert.smtp.from" => "sender address",
+        "alert.email.to" => "list of email recipients",
+        "alert.webhook.url" => "webhook URL",
+        "alert.telegram.botToken" => "Telegram bot token",
+        "alert.telegram.chatId" => "Telegram chat ID",
+        _ => "value",
+    }
+}
+
 async fn update_settings(State(ctx): State<AppCtx>, Admin(user): Admin, Body(s): Body<HashMap<String, String>>) -> ApiResult<Response> {
     let changes: HashMap<String, String> = s.into_iter().filter(|(k, v)| k.starts_with("alert.") && v != MASK).collect();
     if let Err(e) = notify::validate(&changes) {
@@ -234,10 +251,22 @@ async fn update_settings(State(ctx): State<AppCtx>, Admin(user): Admin, Body(s):
         let message = "You changed the server: enter this again. Saved tokens, passwords and topics are only sent to the server they were saved for.";
         return Err(ApiError::bad_request_json(json!({ "field": field, "message": message, "error": message })));
     }
+    let mut sealed = vec![];
+    for (k, v) in changes {
+        // Encrypted, a secret is longer than it was typed
+        let v = seal_setting(&ctx.creds, &k, &v)?;
+        if k.chars().count() > settings::MAX_KEY || v.chars().count() > settings::MAX_VALUE {
+            // The form shows some of these messages away from their field
+            let max = if is_secret_key(&k) { String::new() } else { format!(" Use at most {} characters.", settings::MAX_VALUE) };
+            let message = format!("The {} is too long to be saved.{max}", setting_label(&k));
+            return Err(ApiError::bad_request_json(json!({ "field": k, "message": message, "error": message })));
+        }
+        sealed.push((k, v));
+    }
     let mut tx = ctx.db.begin().await?;
     let mut keys = vec![];
-    for (k, v) in changes {
-        settings::upsert(&mut *tx, &k, &seal_setting(&ctx.creds, &k, &v)?).await?;
+    for (k, v) in sealed {
+        settings::upsert(&mut *tx, &k, &v).await?;
         keys.push(k);
     }
     tx.commit().await?;

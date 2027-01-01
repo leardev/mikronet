@@ -114,6 +114,8 @@ export interface SettingsExportResultDto {
   secretsIncluded: boolean;
   /** Devices and services whose stored password or key couldn't be decrypted; the file has none for them */
   unreadablePasswords: string[];
+  /** Entries and settings the file lacks because an import would refuse them, e.g. "latency target https://x" */
+  leftOut: string[];
 }
 
 export interface SettingsImportResultDto {

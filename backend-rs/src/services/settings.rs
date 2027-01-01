@@ -7,7 +7,8 @@ use sqlx::{PgExecutor, PgPool};
 
 use crate::services::dataprotection::CredentialProtection;
 
-/// The longest value the table holds, in characters.
+/// The longest key and value the table holds, in characters.
+pub const MAX_KEY: usize = 100;
 pub const MAX_VALUE: usize = 500;
 
 /// One setting's value, if the row exists.

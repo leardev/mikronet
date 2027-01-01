@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { mdiDownload, mdiUpload } from '@mdi/js';
-import { api, ApiError, errorMessage, type SettingsImportResultDto } from '../api';
+import { api, ApiError, errorMessage, type SettingsExportResultDto, type SettingsImportResultDto } from '../api';
 import { Button, Card, Input, Modal, Notice } from './ui';
 import { MdiIcon } from './MdiIcon';
 import { useToast } from '../hooks/useToast';
@@ -65,6 +65,19 @@ function saveFile(content: unknown) {
   }
 }
 
+/** What the export toast says: anything the file lacks, since an admin would otherwise notice only after a restore. */
+function exported({ secretsIncluded, unreadablePasswords, leftOut }: SettingsExportResultDto): string {
+  const some = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', '));
+  const text = [secretsIncluded ? 'Settings exported.' : 'Settings exported without passwords, tokens, users and API keys, because sign-in is off.'];
+  if (unreadablePasswords.length > 0) {
+    text.push(`The passwords or keys of ${some(unreadablePasswords)} can't be decrypted and were left out. Enter them again after importing.`);
+  }
+  if (leftOut.length > 0) text.push(`Left out as not valid: ${some(leftOut)}.`);
+  if (Math.max(unreadablePasswords.length, leftOut.length) > 3) text.push('The audit log names the others.');
+  if (text.length === 1 && secretsIncluded) text.push('Keep the password somewhere safe.');
+  return text.join(' ');
+}
+
 function ExportDialog({ onClose }: { onClose: () => void }) {
   const toast = useToast();
   const { authEnabled } = useAuth();
@@ -73,18 +86,10 @@ function ExportDialog({ onClose }: { onClose: () => void }) {
   const [submitted, setSubmitted] = useState(false);
   const exportMut = useMutation({
     mutationFn: () => api.exportSettings(password),
-    onSuccess: ({ backup, secretsIncluded, unreadablePasswords }) => {
-      saveFile(backup);
-      if (!secretsIncluded) {
-        toast.info('Settings exported without passwords, tokens, users and API keys, because sign-in is off.');
-      } else if (unreadablePasswords.length > 0) {
-        const names = unreadablePasswords.length > 3
-          ? `${unreadablePasswords.slice(0, 3).join(', ')} and ${unreadablePasswords.length - 3} more`
-          : unreadablePasswords.join(', ');
-        toast.warning(`Settings exported without the passwords or keys of ${names}: they can't be decrypted. Enter them again after importing.`);
-      } else {
-        toast.success('Settings exported. Keep the password somewhere safe.');
-      }
+    onSuccess: (r) => {
+      saveFile(r.backup);
+      const incomplete = r.unreadablePasswords.length > 0 || r.leftOut.length > 0;
+      toast[incomplete ? 'warning' : r.secretsIncluded ? 'success' : 'info'](exported(r));
       onClose();
     },
   });

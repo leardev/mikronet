@@ -14987,6 +14987,13 @@
             },
             "description": "Devices and services (\"the UniFi console\", \"IPinfo\", \"abuse.ch\") whose stored password or key couldn't be decrypted and was left out"
           },
+          "leftOut": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Entries and settings left out because an import would refuse them, such as \"latency target https://x\""
+          },
           "secretsIncluded": {
             "type": "boolean",
             "description": "False when sign-in is off and EXPORT_SECRETS_WITHOUT_SIGN_IN isn't set: the file has no device passwords or alert secrets"

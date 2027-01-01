@@ -48,9 +48,9 @@ Without the password it can't be recovered. Keep both somewhere safe: while sign
 file holds the passwords of all your devices.
 
 If MikroNet can't decrypt a stored device password or service key (for example after the `dpkeys` volume
-was lost), the export leaves it out and names the devices and services concerned. Entries saved by an earlier
-version that are no longer valid, such as a UniFi address without `https://`, are left out too; the audit log
-names them.
+was lost), the export leaves it out and names the devices and services concerned. Entries an
+import would refuse are left out too, such as a UniFi address without `https://` that an earlier version saved.
+MikroNet names them after the export and in the audit log.
 
 ## Passwords while sign-in is off
 

@@ -123,11 +123,10 @@ impl Layout {
     }
 }
 
-/// Mutes and maintenance windows that ended are left out, as are clients nobody changed anything about. So is what an
-/// import would refuse but the database can hold: one such row would make the whole file useless.
+/// Mutes and maintenance windows that ended are left out, as are clients nobody changed anything about. One entry an
+/// import refuses makes the whole file useless: clients without a MAC address and windows without a device are left out
+/// here, and [`Lists::drop_invalid`] takes out what an admin should hear about.
 pub(super) async fn load(db: &PgPool) -> anyhow::Result<Lists> {
-    let mut dashboard_layouts: Vec<Layout> = sqlx::query_as(r#"SELECT "Username","LayoutJson" FROM "DashboardLayouts" ORDER BY "Username""#).fetch_all(db).await?;
-    dashboard_layouts.retain(Layout::is_valid);
     Ok(Lists {
         shared_addresses: crate::services::shared_addresses::load(db).await?,
         monitored_hosts: sqlx::query_as(r#"SELECT "Label","Host","Enabled","SortOrder" FROM "MonitoredHosts" ORDER BY "SortOrder""#).fetch_all(db).await?,
@@ -156,7 +155,7 @@ pub(super) async fn load(db: &PgPool) -> anyhow::Result<Lists> {
         )
         .fetch_all(db)
         .await?,
-        dashboard_layouts,
+        dashboard_layouts: sqlx::query_as(r#"SELECT "Username","LayoutJson" FROM "DashboardLayouts" ORDER BY "Username""#).fetch_all(db).await?,
     })
 }
 
@@ -203,9 +202,11 @@ impl Lists {
         ]
     }
 
-    /// Takes out latency targets that earlier versions saved and an import refuses; returns their hosts.
-    pub(super) fn drop_invalid_hosts(&mut self) -> Vec<String> {
-        self.monitored_hosts.extract_if(.., |h| misc::checked_target(&h.host, &h.label).is_err()).map(|h| h.host).collect()
+    /// Takes out latency targets and dashboards that an import refuses, though they could be saved; returns what they are.
+    pub(super) fn drop_invalid(&mut self) -> Vec<String> {
+        let hosts = self.monitored_hosts.extract_if(.., |h| misc::checked_target(&h.host, &h.label).is_err()).map(|h| format!("latency target {}", h.host));
+        let layouts = self.dashboard_layouts.extract_if(.., |l| !l.is_valid()).map(|l| format!("dashboard of {}", l.username));
+        hosts.chain(layouts).collect()
     }
 
     pub(super) fn have_too_many_entries(&self) -> bool {
@@ -215,6 +216,17 @@ impl Lists {
     /// The caller checks that there aren't too many.
     pub(super) fn checked(mut self) -> Result<Checked, ApiError> {
         let now = Utc::now();
+        // Ahead of the checks, which copy an entry: a small file can hold millions of these
+        if let Some(s) = self.shared_addresses.iter().find(|s| s.addresses.len() > shared_addresses::MAX_ADDRESSES) {
+            return Err(invalid("shared address", &s.name, &format!("It can have up to {} addresses.", shared_addresses::MAX_ADDRESSES)));
+        }
+        if let Some(m) = self.mutes.iter().find(|m| m.rule_ids.len().max(m.clients.len()) > ids::MAX_MUTE_ENTRIES) {
+            let max = ids::MAX_MUTE_ENTRIES;
+            return Err(invalid("mute", m.name.as_deref().unwrap_or("without a name"), &format!("It can have up to {max} rules and {max} clients.")));
+        }
+        if let Some(w) = self.maintenance_windows.iter().find(|w| w.hosts.len() > super::MAX_DEVICES) {
+            return Err(invalid("maintenance window", &w.name, &format!("It can have up to {} devices.", super::MAX_DEVICES)));
+        }
         for s in &mut self.shared_addresses {
             *s = shared_addresses::checked(s.clone()).map_err(|e| invalid("shared address", &s.name, &reason(&e)))?;
         }

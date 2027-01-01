@@ -23,7 +23,7 @@ use crate::state::AppCtx;
 /// Hosts listed per entry; a pool can have hundreds of addresses in use.
 const HOLDERS_LISTED: usize = 100;
 pub(super) const MAX_ENTRIES: i64 = 100;
-const MAX_ADDRESSES: usize = 100;
+pub(super) const MAX_ADDRESSES: usize = 100;
 
 pub fn routes() -> Router<AppCtx> {
     Router::new()

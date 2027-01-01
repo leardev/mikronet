@@ -55,9 +55,9 @@ const ICONS: Record<ToastType, string> = {
   warning: mdiAlert,
 };
 
-/** Errors and toasts with an action stay longer, so there is time to read or decide. */
+/** Errors, warnings and toasts with an action stay longer, so there is time to read or decide. */
 function durationOf(toast: Toast): number {
-  return toast.action || toast.type === 'error' ? 10_000 : 5000;
+  return toast.action || toast.type === 'error' || toast.type === 'warning' ? 10_000 : 5000;
 }
 
 function ToastItem({ toast, onRemove }: { toast: Toast; onRemove: (id: number) => void }) {

@@ -442,26 +442,30 @@ fn check_rules_known(ctx: &AppCtx, s: &IdsSuppression) -> Result<(), String> {
     }
 }
 
+/// Per mute, of rules and of clients.
+pub(super) const MAX_MUTE_ENTRIES: usize = 100;
+
+/// Trimmed, without blanks and repeats. Stops at the limit: looking for repeats takes longer with every entry.
+fn distinct_entries(values: Option<&Vec<String>>, same: fn(&str, &str) -> bool) -> Result<Vec<String>, String> {
+    let mut distinct: Vec<String> = vec![];
+    for v in values.into_iter().flatten().map(|v| v.trim()).filter(|v| !v.is_empty()) {
+        if distinct.iter().any(|d| same(d, v)) {
+            continue;
+        }
+        if distinct.len() == MAX_MUTE_ENTRIES {
+            return Err(format!("At most {MAX_MUTE_ENTRIES} rules and {MAX_MUTE_ENTRIES} clients"));
+        }
+        distinct.push(v.to_string());
+    }
+    Ok(distinct)
+}
+
 fn apply(s: &mut IdsSuppression, d: &SaveDto, now: chrono::DateTime<Utc>) -> Result<(), String> {
-    let mut rule_ids: Vec<String> = vec![];
-    for r in d.rule_ids.clone().unwrap_or_default().iter().filter_map(|r| blank(&Some(r.clone()))) {
-        if !rule_ids.contains(&r) {
-            rule_ids.push(r);
-        }
-    }
-    let mut clients: Vec<String> = vec![];
-    for c in d.clients.clone().unwrap_or_default().iter().filter_map(|c| blank(&Some(c.clone()))) {
-        let c = if is_mac(&c) { c.to_uppercase() } else { c };
-        if !clients.iter().any(|x| x.eq_ignore_ascii_case(&c)) {
-            clients.push(c);
-        }
-    }
+    let rule_ids = distinct_entries(d.rule_ids.as_ref(), |a, b| a == b)?;
+    let clients: Vec<String> = distinct_entries(d.clients.as_ref(), str::eq_ignore_ascii_case)?.into_iter().map(|c| if is_mac(&c) { c.to_uppercase() } else { c }).collect();
     let peer = blank(&d.peer).map(|p| p.to_lowercase());
     let name = blank(&d.name);
     let reason = blank(&d.reason);
-    if rule_ids.len() > 100 || clients.len() > 100 {
-        return Err("At most 100 rules and 100 clients".into());
-    }
     if peer.as_ref().is_some_and(|p| p.chars().count() > 255)
         || name.as_ref().is_some_and(|n| n.chars().count() > 100)
         || reason.as_ref().is_some_and(|r| r.chars().count() > 500)

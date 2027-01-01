@@ -50,6 +50,21 @@ async fn create_rule_with_invalid_event_type_or_channel_is_bad_request() {
 }
 
 #[tokio::test]
+async fn settings_too_long_to_store_are_refused() {
+    let app = TestApp::new().await;
+    // The password only gets too long once it is encrypted
+    for (key, value, message) in [
+        ("alert.smtp.password".to_string(), "x".repeat(500), "The SMTP password is too long to be saved."),
+        ("alert.email.to".into(), "x".repeat(501), "The list of email recipients is too long to be saved. Use at most 500 characters."),
+        (format!("alert.{}", "x".repeat(100)), "x".into(), "is too long to be saved."),
+    ] {
+        let r = app.put("/api/v1/alerts/settings", json!({ key.as_str(): value })).await;
+        assert_eq!((r.status, r.json()["field"].as_str()), (StatusCode::BAD_REQUEST, Some(key.as_str())));
+        assert!(r.json()["error"].as_str().unwrap().contains(message), "{}", r.text());
+    }
+}
+
+#[tokio::test]
 async fn create_rule_default_cooldown_is_five() {
     let app = TestApp::new().await;
     let rule = create(&app, json!({ "name": "Rule", "eventType": "HighCpu", "channel": "Webhook", "threshold": 90.0 })).await;

@@ -7,12 +7,16 @@ mod lists;
 mod unifi;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::middleware::{Next, from_fn};
 use axum::response::Response;
 use axum::routing::post;
 use chrono::{DateTime, Utc};
+use futures::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use serde_json::value::RawValue;
@@ -40,7 +44,29 @@ use crate::services::{modules, presence, retention, settings, updates};
 use crate::state::AppCtx;
 
 pub fn routes() -> Router<AppCtx> {
-    Router::new().route("/api/v1/settings/export", post(export)).route("/api/v1/settings/import", post(import).layer(DefaultBodyLimit::max(MAX_IMPORT)))
+    Router::new().route("/api/v1/settings/export", post(export)).route("/api/v1/settings/import", post(import).layer(DefaultBodyLimit::max(MAX_IMPORT)).layer(from_fn(read_to_end)))
+}
+
+/// A refused import is answered at once, while its file may still be on the way. The rest is read and thrown away for a
+/// while: nginx answers 502 instead of passing on the reason when the connection closes under it.
+async fn read_to_end(req: Request, next: Next) -> Response {
+    let (parts, body) = req.into_parts();
+    let rest = Arc::new(Mutex::new(body.into_data_stream().fuse()));
+    let body = rest.clone();
+    let body = axum::body::Body::from_stream(stream::poll_fn(move |cx| body.lock().unwrap().poll_next_unpin(cx)));
+    let response = next.run(Request::from_parts(parts, body)).await;
+    if response.status().is_client_error() {
+        tokio::spawn(tokio::time::timeout(Duration::from_secs(30), async move {
+            let mut read = 0;
+            while let Some(Ok(chunk)) = stream::poll_fn(|cx| rest.lock().unwrap().poll_next_unpin(cx)).next().await {
+                read += chunk.len();
+                if read > MAX_IMPORT {
+                    break;
+                }
+            }
+        }));
+    }
+    response
 }
 
 /// The largest request an import takes; frontend/api-proxy.conf and the Helm chart let as much through.
@@ -266,7 +292,7 @@ async fn export(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Exp
     exported.retain(|k, v| {
         let valid = setting_value(k, v, &retention_keys).is_ok();
         if !valid {
-            invalid.push(k.clone());
+            invalid.push(format!("setting {k}"));
         }
         valid
     });
@@ -275,7 +301,7 @@ async fn export(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Exp
         u.checked().inspect_err(|_| invalid.push(format!("UniFi console {host}"))).ok()
     });
     let mut lists = lists::load(&ctx.db).await?;
-    invalid.extend(lists.drop_invalid_hosts().into_iter().map(|h| format!("latency target {h}")));
+    invalid.extend(lists.drop_invalid());
     for items in ignored.values_mut() {
         items.retain(|i| !i.is_empty());
         items.truncate(MAX_IGNORED_SENSORS);
@@ -344,10 +370,10 @@ async fn export(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Exp
         details += &format!("; passwords left out, they can't be decrypted: {}", unreadable.join(", "));
     }
     if !invalid.is_empty() {
-        details += &format!("; left out, no longer valid: {}", names(&invalid));
+        details += &format!("; left out, not valid: {}", names(&invalid));
     }
     audit(&ctx, &user, "Export", "Settings", None, Some(details)).await?;
-    ok(json!({ "backup": envelope, "secretsIncluded": secrets, "unreadablePasswords": unreadable }))
+    ok(json!({ "backup": envelope, "secretsIncluded": secrets, "unreadablePasswords": unreadable, "leftOut": invalid }))
 }
 
 #[derive(Deserialize)]
@@ -370,7 +396,7 @@ fn setting_value(key: &str, value: &str, retention_keys: &[&str]) -> Result<Opti
         let days: i32 = value.trim().parse().map_err(|_| file_error(&format!("The backup has an invalid value for {key}.")))?;
         return Ok(Some(days.clamp(1, 3650).to_string()));
     }
-    if !is_backed_up(key, retention_keys) || key.len() > 200 {
+    if !is_backed_up(key, retention_keys) || key.chars().count() > settings::MAX_KEY {
         return Ok(None);
     }
     let invalid = || file_error(&format!("The backup has an invalid value for {key}."));
@@ -621,7 +647,7 @@ async fn import(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Imp
         // Encrypted, a value is longer than in the file
         let stored = seal_value(&ctx, k, v)?;
         if stored.chars().count() > settings::MAX_VALUE {
-            return Err(file_error(&format!("The backup has an invalid value for {k}.")));
+            return Err(file_error(&format!("The backup's value for {k} is too long.")));
         }
         settings::upsert(&mut *tx, k, &stored).await?;
     }
