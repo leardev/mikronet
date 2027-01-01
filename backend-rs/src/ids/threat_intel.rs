@@ -395,6 +395,17 @@ impl ThreatIntel {
 
     pub async fn refresh(&self, ctx: &AppCtx, force: bool) -> anyhow::Result<()> {
         let _g = self.gate.lock().await;
+        let enabled = self.load_settings(ctx).await?;
+        for f in FEEDS.iter().filter(|f| !enabled.contains(f.id)) {
+            self.states.remove(f.id);
+        }
+        // At the same time, so one slow feed doesn't hold back the others
+        futures::future::join_all(FEEDS.iter().filter(|f| enabled.contains(f.id)).map(|f| self.refresh_feed(f, force))).await;
+        Ok(())
+    }
+
+    /// Reads which feeds are on and the abuse.ch Auth-Key.
+    pub async fn load_settings(&self, ctx: &AppCtx) -> anyhow::Result<HashSet<String>> {
         let s = crate::services::settings::with_prefix(&ctx.db, "ids.feed.").await?;
         let enabled: HashSet<String> =
             FEEDS.iter().filter(|f| s.get(&setting_key(f.id)).map(String::as_str).unwrap_or("true") == "true").map(|f| f.id.to_string()).collect();
@@ -403,12 +414,7 @@ impl ThreatIntel {
             s.get(ABUSECH_AUTH_KEY_SETTING).filter(|k| !k.trim().is_empty()).map(|k| ctx.creds.unprotect(k)).filter(|k| !k.is_empty())
         });
         self.auth_key.store(Arc::new(key));
-        for f in FEEDS.iter().filter(|f| !enabled.contains(f.id)) {
-            self.states.remove(f.id);
-        }
-        // At the same time, so one slow feed doesn't hold back the others
-        futures::future::join_all(FEEDS.iter().filter(|f| enabled.contains(f.id)).map(|f| self.refresh_feed(f, force))).await;
-        Ok(())
+        Ok(enabled)
     }
 
     async fn refresh_feed(&self, feed: &'static Feed, force: bool) {

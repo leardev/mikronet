@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::api::query::Window;
 use crate::api::{Body, Q, audit};
 use crate::services::geoip::UNKNOWN_COUNTRY;
-use crate::services::settings;
+use crate::services::{local_auth::field_error, settings};
 use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult, no_content, ok};
 use crate::models::{AuditLogEntry, Client, NetworkReport, Ts};
@@ -159,6 +159,9 @@ struct SettingsUpdate {
 }
 
 async fn update_settings(State(ctx): State<AppCtx>, _a: Admin, Body(d): Body<SettingsUpdate>) -> ApiResult<Response> {
+    if d.email_to.as_ref().is_some_and(|t| t.chars().count() > settings::MAX_VALUE || t.chars().any(char::is_control)) {
+        return Err(field_error("emailTo", &format!("Enter email addresses on one line, up to {} characters.", settings::MAX_VALUE)));
+    }
     if let Some(e) = d.enabled {
         settings::upsert_bool(&ctx.db, "reports.enabled", e).await?;
     }

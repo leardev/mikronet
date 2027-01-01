@@ -125,16 +125,22 @@ struct HostCreate {
     sort_order: i32,
 }
 
-async fn create_host(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<HostCreate>) -> ApiResult<Response> {
-    let host = d.host.trim().trim_end_matches('.').to_ascii_lowercase();
+/// The host and label of a latency target as they are stored.
+pub(super) fn checked_target(host: &str, label: &str) -> Result<(String, String), ApiError> {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
     if !is_ping_target(&host) {
         return Err(field_error("host", "Enter an IPv4 or IPv6 address or a host name, like 9.9.9.9 or dns.quad9.net."));
     }
-    let label = match d.label.trim() {
+    let label = match label.trim() {
         "" => host.clone(),
         l if l.chars().count() > 200 => return Err(field_error("label", "Use at most 200 characters.")),
         l => l.to_string(),
     };
+    Ok((host, label))
+}
+
+async fn create_host(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<HostCreate>) -> ApiResult<Response> {
+    let (host, label) = checked_target(&d.host, &d.label)?;
     let id = Uuid::new_v4();
     // New targets go last unless the caller picked a place
     let inserted = sqlx::query_scalar::<_, i32>(

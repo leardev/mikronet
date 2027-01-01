@@ -17,7 +17,7 @@ A fresh installation starts with sign-in off: there are no users and single sign
   export backups;
 - requests that another website makes from a visitor's browser are refused, so a malicious page
   can't change your settings through your browser;
-- [settings backups](backup-and-export.md) leave out passwords and secrets unless you opt in;
+- [settings backups](backup-and-export.md) leave out passwords, secrets and users unless you opt in;
 - API keys can't be created, so nobody can keep access after sign-in is turned on;
 - adding the first user or changing the **sign-in settings** needs the [setup code](#the-setup-code) from
   the server log, so that nobody else on the network can create an account or connect their own provider
@@ -35,7 +35,7 @@ docker compose logs backend | grep "Setup code"     # or: docker logs mikronet-b
 ```
 
 Use the last one: it changes with every start. Importing a [backup](backup-and-export.md) that changes
-the sign-in settings asks for it too. Once sign-in is on, no code is needed.
+the sign-in settings or has users asks for it too. Once sign-in is on, no code is needed.
 
 ## Roles
 
@@ -64,7 +64,8 @@ password (at least 8 characters) and a role. The first user turns sign-in on for
   in the last 30 days, so guessing from elsewhere can't lock the real user out.
 - A session lasts 7 days; **Sign out** ends it.
 
-Passwords are stored as Argon2id hashes. Users aren't part of [settings backups](backup-and-export.md).
+Passwords are stored as Argon2id hashes. [Settings backups](backup-and-export.md#users-and-api-keys) include users and
+their password hashes while sign-in is on.
 
 ## Passkeys
 

@@ -439,6 +439,13 @@ impl TestApp {
         (res.status(), res.headers().clone(), res.into_body())
     }
 
+    /// An anonymous POST whose body arrives bit by bit; only the status, since a refusal doesn't wait for the body.
+    pub async fn post_stream(&self, path: &str, body: Body) -> StatusCode {
+        let mut req = Request::builder().method(Method::POST).uri(path).header("content-type", "application/json").body(body).unwrap();
+        req.extensions_mut().insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40000))));
+        self.router.clone().oneshot(req).await.unwrap().status()
+    }
+
     /// A request with an explicit bearer token (or none).
     pub async fn request_with(&self, method: Method, path: &str, body: Option<Value>, token: Option<&str>) -> Resp {
         self.request_with_headers(method, path, body, token, &[]).await

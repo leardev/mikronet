@@ -29,6 +29,7 @@ function statusMessage(status: number): string {
   if (status === 401) return 'Your session has expired. Sign in again.';
   if (status === 403) return "You don't have permission to do this.";
   if (status === 404) return 'Not found. It may have been deleted.';
+  if (status === 413) return 'The file is too large for the server, or for a proxy in front of it.';
   if (status === 502 || status === 503 || status === 504) return "The server isn't available right now. Try again in a moment.";
   if (status >= 500) return 'Something went wrong on the server. Try again, or check its logs.';
   return `The request failed (HTTP ${status}).`;

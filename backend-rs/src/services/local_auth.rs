@@ -111,6 +111,13 @@ pub async fn hash_password(password: String) -> anyhow::Result<String> {
     .await?
 }
 
+/// Whether a hash from a settings backup is one a sign-in can check, without costing far more than our own.
+pub fn is_usable_hash(hash: &str) -> bool {
+    let Ok(parsed) = PasswordHash::new(hash) else { return false };
+    let Ok(params) = argon2::Params::try_from(&parsed) else { return false };
+    hash.len() <= 512 && parsed.algorithm.as_str() == "argon2id" && parsed.hash.is_some() && params.m_cost() <= 128 * 1024 && params.t_cost() <= 10 && params.p_cost() <= 8
+}
+
 /// Compared against when the user doesn't exist, so the time taken doesn't tell which names exist.
 static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| {
     Argon2::default().hash_password(b"not a password of anyone").map(|h| h.to_string()).unwrap_or_default()

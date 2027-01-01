@@ -156,6 +156,51 @@ test('general: settings export to an encrypted file; import checks file and pass
   await expect(imp).toBeHidden();
 });
 
+test('general: a settings backup larger than nginx takes by default reaches the backend', async ({ request, authHeaders }) => {
+  const r = await request.post('/api/v1/settings/import', {
+    headers: await authHeaders('admin'),
+    data: { password: 'e2e backup password', backup: { padding: 'x'.repeat(3 * 1024 * 1024) } },
+  });
+  expect(r.status()).toBe(400);
+  expect((await r.json()).field).toBe('file');
+});
+
+test('general: a proxy that refuses a large backup is named as the cause', async ({ page }) => {
+  await page.route('**/api/v1/settings/import', r => r.fulfill({ status: 413, contentType: 'text/html', body: '<h1>413 Request Entity Too Large</h1>' }));
+  await openSettingsTab(page, 'General');
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  const d = dialog(page, 'Import settings');
+  await d.getByLabel('Backup file').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+  await d.getByLabel('Password').fill('a long password');
+  await d.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(d).toContainText('The file is too large for the server, or for a proxy in front of it.');
+});
+
+test('general: a large import without a session is refused with the reason, not as a server error', async ({ request }) => {
+  const data = { password: 'e2e backup password', backup: { padding: 'x'.repeat(4 * 1024 * 1024) } };
+  const statuses: number[] = [];
+  for (let i = 0; i < 15; i++) statuses.push((await request.post('/api/v1/settings/import', { data })).status());
+  expect(statuses).toEqual(Array(15).fill(401));
+});
+
+for (const [name, result, expected] of [
+  ['with sign-in on', { secretsIncluded: true, unreadablePasswords: ['IPinfo'], leftOut: ['latency target https://x', 'dashboard of ada'] },
+    "Settings exported. The passwords or keys of IPinfo can't be decrypted and were left out. Enter them again after importing. Left out as not valid: latency target https://x, dashboard of ada."],
+  ['with sign-in off and a long list', { secretsIncluded: false, unreadablePasswords: [], leftOut: ['setting a', 'setting b', 'setting c', 'setting d', 'setting e'] },
+    'Settings exported without passwords, tokens, users and API keys, because sign-in is off. Left out as not valid: setting a, setting b, setting c and 2 more. The audit log names the others.'],
+] as const) {
+  test(`general: an export names what it left out, ${name}`, async ({ page }) => {
+    await page.route('**/api/v1/settings/export', r => r.fulfill({ json: { backup: {}, ...result } }));
+    await openSettingsTab(page, 'General');
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const d = dialog(page, 'Export settings');
+    await d.getByLabel('Password', { exact: true }).fill('e2e backup password');
+    await d.getByLabel('Confirm password').fill('e2e backup password');
+    await d.getByRole('button', { name: 'Export', exact: true }).click();
+    await expect(page.getByText(expected, { exact: true })).toBeVisible();
+  });
+}
+
 test('general: viewers get no settings backup', async ({ page, loginAsViewer }) => {
   await openSettingsTab(page, 'General');
   await expect(page.locator('main')).toContainText('Backup');
@@ -357,7 +402,7 @@ test('a backup that changes the sign-in settings asks for the setup code', async
     sent.push(setupCode);
     const message = 'Enter the setup code from the server log.';
     return setupCode
-      ? r.fulfill({ json: { devicesAdded: 0, devicesUpdated: 0, alertRulesRestored: 0, settingsRestored: 1, secretsIncluded: true } })
+      ? r.fulfill({ json: { devicesAdded: 0, devicesUpdated: 0, alertRulesRestored: 0, settingsRestored: 1, usersRestored: 2, otherEntriesRestored: 1, secretsIncluded: true } })
       : r.fulfill({ status: 400, json: { code: 'setup_code', field: 'setupCode', message, error: message } });
   });
   await navigateTo(page, '/settings');
@@ -370,8 +415,12 @@ test('a backup that changes the sign-in settings asks for the setup code', async
   await expect(code).toBeFocused();
   await expect(d).toContainText('Enter the setup code from the server log.');
   await code.fill('abcd-ef01-2345');
+  // The file had users, maybe you: the account is read again
+  const account = apiRequest(page, '/api/v1/auth/status');
   await d.getByRole('button', { name: 'Import', exact: true }).click();
+  await account;
   await expect(d).toHaveCount(0);
+  await expect(page.getByText('Imported 1 setting, 2 users and 1 other entry.')).toBeVisible();
   expect(sent).toEqual([undefined, 'abcd-ef01-2345']);
 });
 

@@ -406,34 +406,66 @@ fn blank(s: &Option<String>) -> Option<String> {
     s.as_ref().filter(|v| !v.trim().is_empty()).map(|v| v.trim().to_string())
 }
 
-fn is_mac(s: &str) -> bool {
+pub(super) fn is_mac(s: &str) -> bool {
     s.len() == 17 && s.split(':').count() == 6 && s.split(':').all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-fn apply(ctx: &AppCtx, s: &mut IdsSuppression, d: &SaveDto, now: chrono::DateTime<Utc>) -> Result<(), String> {
-    let mut rule_ids: Vec<String> = vec![];
-    for r in d.rule_ids.clone().unwrap_or_default().iter().filter_map(|r| blank(&Some(r.clone()))) {
-        if !rule_ids.contains(&r) {
-            rule_ids.push(r);
-        }
+/// A mute from a settings backup, checked like one from the form. Rules this server doesn't know stay listed: they match
+/// nothing here, while a mute without them could match everything.
+pub(super) fn checked_mute(mut s: IdsSuppression) -> Result<IdsSuppression, String> {
+    let d = SaveDto {
+        name: s.name.take(),
+        enabled: s.enabled,
+        rule_ids: Some(std::mem::take(&mut s.rule_ids)),
+        clients: Some(std::mem::take(&mut s.clients)),
+        peer: s.peer.take(),
+        ports: s.ports.take(),
+        source_ports: s.source_ports.take(),
+        protocol: s.protocol.take(),
+        direction: s.direction.take(),
+        max_severity: s.max_severity.map(|m| m.to_string()),
+        reason: s.reason.take(),
+        duration_hours: None,
+        keep_expiry: true,
+        acknowledge_open: false,
+    };
+    apply(&mut s, &d, Utc::now())?;
+    s.created_by = s.created_by.map(|n| n.chars().take(100).collect());
+    Ok(s)
+}
+
+fn check_rules_known(ctx: &AppCtx, s: &IdsSuppression) -> Result<(), String> {
+    let set = ctx.ext.ids.rules.current();
+    match s.rule_ids.iter().find(|r| set.find(r).is_none()) {
+        Some(u) => Err(format!("Unknown rule '{u}'")),
+        None => Ok(()),
     }
-    let mut clients: Vec<String> = vec![];
-    for c in d.clients.clone().unwrap_or_default().iter().filter_map(|c| blank(&Some(c.clone()))) {
-        let c = if is_mac(&c) { c.to_uppercase() } else { c };
-        if !clients.iter().any(|x| x.eq_ignore_ascii_case(&c)) {
-            clients.push(c);
+}
+
+/// Per mute, of rules and of clients.
+pub(super) const MAX_MUTE_ENTRIES: usize = 100;
+
+/// Trimmed, without blanks and repeats. Stops at the limit: looking for repeats takes longer with every entry.
+fn distinct_entries(values: Option<&Vec<String>>, same: fn(&str, &str) -> bool) -> Result<Vec<String>, String> {
+    let mut distinct: Vec<String> = vec![];
+    for v in values.into_iter().flatten().map(|v| v.trim()).filter(|v| !v.is_empty()) {
+        if distinct.iter().any(|d| same(d, v)) {
+            continue;
         }
+        if distinct.len() == MAX_MUTE_ENTRIES {
+            return Err(format!("At most {MAX_MUTE_ENTRIES} rules and {MAX_MUTE_ENTRIES} clients"));
+        }
+        distinct.push(v.to_string());
     }
+    Ok(distinct)
+}
+
+fn apply(s: &mut IdsSuppression, d: &SaveDto, now: chrono::DateTime<Utc>) -> Result<(), String> {
+    let rule_ids = distinct_entries(d.rule_ids.as_ref(), |a, b| a == b)?;
+    let clients: Vec<String> = distinct_entries(d.clients.as_ref(), str::eq_ignore_ascii_case)?.into_iter().map(|c| if is_mac(&c) { c.to_uppercase() } else { c }).collect();
     let peer = blank(&d.peer).map(|p| p.to_lowercase());
     let name = blank(&d.name);
     let reason = blank(&d.reason);
-    if rule_ids.len() > 100 || clients.len() > 100 {
-        return Err("At most 100 rules and 100 clients".into());
-    }
-    let set = ctx.ext.ids.rules.current();
-    if let Some(u) = rule_ids.iter().find(|r| set.find(r).is_none()) {
-        return Err(format!("Unknown rule '{u}'"));
-    }
     if peer.as_ref().is_some_and(|p| p.chars().count() > 255)
         || name.as_ref().is_some_and(|n| n.chars().count() > 100)
         || reason.as_ref().is_some_and(|r| r.chars().count() > 500)
@@ -492,7 +524,7 @@ fn apply(ctx: &AppCtx, s: &mut IdsSuppression, d: &SaveDto, now: chrono::DateTim
     if has_criteria(s) { Ok(()) } else { Err("A mute needs at least a rule, client, peer, port, protocol, direction or severity".into()) }
 }
 
-fn describe(s: &IdsSuppression) -> String {
+pub(super) fn describe(s: &IdsSuppression) -> String {
     let mut parts: Vec<String> = vec![];
     if let Some(n) = &s.name {
         parts.push(format!("\"{n}\""));
@@ -542,15 +574,15 @@ async fn acknowledge_matching_mute(ctx: &AppCtx, s: &IdsSuppression, user: Optio
     Ok(())
 }
 
-async fn save_suppression(ctx: &AppCtx, s: &IdsSuppression, insert: bool) -> anyhow::Result<()> {
-    let sql = if insert {
+/// Adds a mute, or replaces the one with its id.
+pub(super) async fn save_suppression<'e, E: sqlx::PgExecutor<'e>>(db: E, s: &IdsSuppression) -> anyhow::Result<()> {
+    sqlx::query(
         r#"INSERT INTO "IdsSuppressions" ("Id","Name","Enabled","RuleIds","Clients","Peer","Ports","SourcePorts","Protocol","Direction","MaxSeverity","Reason","CreatedBy","CreatedAt","ExpiresAt")
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)"#
-    } else {
-        r#"UPDATE "IdsSuppressions" SET "Name"=$2,"Enabled"=$3,"RuleIds"=$4,"Clients"=$5,"Peer"=$6,"Ports"=$7,"SourcePorts"=$8,"Protocol"=$9,"Direction"=$10,
-           "MaxSeverity"=$11,"Reason"=$12,"CreatedBy"=$13,"CreatedAt"=$14,"ExpiresAt"=$15 WHERE "Id"=$1"#
-    };
-    sqlx::query(sql)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+           ON CONFLICT ("Id") DO UPDATE SET "Name"=EXCLUDED."Name","Enabled"=EXCLUDED."Enabled","RuleIds"=EXCLUDED."RuleIds","Clients"=EXCLUDED."Clients",
+             "Peer"=EXCLUDED."Peer","Ports"=EXCLUDED."Ports","SourcePorts"=EXCLUDED."SourcePorts","Protocol"=EXCLUDED."Protocol","Direction"=EXCLUDED."Direction",
+             "MaxSeverity"=EXCLUDED."MaxSeverity","Reason"=EXCLUDED."Reason","CreatedBy"=EXCLUDED."CreatedBy","CreatedAt"=EXCLUDED."CreatedAt","ExpiresAt"=EXCLUDED."ExpiresAt""#,
+    )
         .bind(s.id)
         .bind(&s.name)
         .bind(s.enabled)
@@ -566,7 +598,7 @@ async fn save_suppression(ctx: &AppCtx, s: &IdsSuppression, insert: bool) -> any
         .bind(&s.created_by)
         .bind(s.created_at)
         .bind(s.expires_at)
-        .execute(&ctx.db)
+        .execute(db)
         .await?;
     Ok(())
 }
@@ -590,8 +622,8 @@ async fn create_suppression(State(ctx): State<AppCtx>, Admin(user): Admin, Body(
         created_at: now,
         expires_at: None,
     };
-    apply(&ctx, &mut s, &d, now).map_err(ApiError::problem)?;
-    save_suppression(&ctx, &s, true).await?;
+    apply(&mut s, &d, now).and_then(|()| check_rules_known(&ctx, &s)).map_err(ApiError::problem)?;
+    save_suppression(&ctx.db, &s).await?;
     if d.acknowledge_open {
         acknowledge_matching_mute(&ctx, &s, current_user(&user), now).await?;
     }
@@ -601,13 +633,16 @@ async fn create_suppression(State(ctx): State<AppCtx>, Admin(user): Admin, Body(
 }
 
 async fn update_suppression(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uuid>, Body(d): Body<SaveDto>) -> ApiResult<Response> {
-    let Some(mut s) = sqlx::query_as::<_, IdsSuppression>(r#"SELECT * FROM "IdsSuppressions" WHERE "Id" = $1"#).bind(id).fetch_optional(&ctx.db).await?
+    // Locked, so saving can't bring back a mute someone deletes meanwhile
+    let mut tx = ctx.db.begin().await?;
+    let Some(mut s) = sqlx::query_as::<_, IdsSuppression>(r#"SELECT * FROM "IdsSuppressions" WHERE "Id" = $1 FOR UPDATE"#).bind(id).fetch_optional(&mut *tx).await?
     else {
         return Err(ApiError::NotFound);
     };
     let now = Utc::now();
-    apply(&ctx, &mut s, &d, now).map_err(ApiError::problem)?;
-    save_suppression(&ctx, &s, false).await?;
+    apply(&mut s, &d, now).and_then(|()| check_rules_known(&ctx, &s)).map_err(ApiError::problem)?;
+    save_suppression(&mut *tx, &s).await?;
+    tx.commit().await?;
     if d.acknowledge_open {
         acknowledge_matching_mute(&ctx, &s, current_user(&user), now).await?;
     }
@@ -656,14 +691,19 @@ struct ServiceNameDto {
     name: String,
 }
 
-async fn set_service_name(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<ServiceNameDto>) -> ApiResult<Response> {
-    let key = services::parse_address(&d.client, d.port)
-        .ok_or_else(|| ApiError::problem("Name a service by the client's IP address and a port from 1 to 65535"))?;
-    let name = d.name.trim();
+pub(super) fn checked_service_name(name: &str) -> Result<&str, ApiError> {
+    let name = name.trim();
     if name.chars().count() > 100 || name.chars().any(char::is_control) {
         let message = "Enter a name of up to 100 characters.";
         return Err(ApiError::bad_request_json(json!({ "field": "name", "message": message, "error": message })));
     }
+    Ok(name)
+}
+
+async fn set_service_name(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<ServiceNameDto>) -> ApiResult<Response> {
+    let key = services::parse_address(&d.client, d.port)
+        .ok_or_else(|| ApiError::problem("Name a service by the client's IP address and a port from 1 to 65535"))?;
+    let name = checked_service_name(&d.name)?;
     let changed = services::set_name(&ctx, &user, &key, name).await?;
     ok(json!({ "changed": changed }))
 }
@@ -755,6 +795,8 @@ async fn get_settings(State(ctx): State<AppCtx>, _v: Viewer) -> ApiResult<Respon
     ok(json!({ "addressListPatterns": patterns }))
 }
 
+pub(super) const MAX_ADDRESS_LISTS: usize = 500;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SettingsDto {
@@ -770,7 +812,7 @@ async fn update_settings(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d):
         }
     }
     let value = patterns.join(",");
-    if value.chars().count() > 500 {
+    if value.chars().count() > MAX_ADDRESS_LISTS {
         return Err(ApiError::problem("Too many address-list patterns"));
     }
     settings::upsert(&ctx.db, ADDRESS_LISTS_SETTING, &value).await?;

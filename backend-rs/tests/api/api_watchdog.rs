@@ -92,6 +92,18 @@ async fn create_rejects_invalid_check_type_and_missing_hostname() {
 }
 
 #[tokio::test]
+async fn labels_and_hostnames_have_a_maximum_length() {
+    let app = TestApp::new().await;
+    let id = created(&app, json!({ "label": "L".repeat(200), "hostname": "h".repeat(253), "checkType": "Dns" })).await["id"].as_str().unwrap().to_string();
+    for (field, value) in [("label", "L".repeat(201)), ("hostname", "h".repeat(254))] {
+        let mut body = json!({ "label": "Site", "hostname": "example.com", "checkType": "Dns" });
+        body[field] = json!(value);
+        assert_eq!(create(&app, body).await.status, StatusCode::BAD_REQUEST, "{field}");
+        assert_eq!(app.put(&format!("/api/v1/watchdog/targets/{id}"), json!({ field: value })).await.status, StatusCode::BAD_REQUEST, "{field}");
+    }
+}
+
+#[tokio::test]
 async fn create_normalizes_the_dns_server() {
     let app = TestApp::new().await;
     let cases = [

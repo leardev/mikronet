@@ -142,7 +142,7 @@ pub const DNS_LOCAL_DOMAINS_KEY: &str = "dns.localDomains";
 const MAX_LOCAL_DOMAINS: usize = 50;
 
 /// Lower-cases, de-duplicates and checks the local domain list ("example.com", no wildcards).
-fn parse_local_domains(list: &[String]) -> Result<Vec<String>, ApiError> {
+pub(super) fn parse_local_domains(list: &[String]) -> Result<Vec<String>, ApiError> {
     let mut out: Vec<String> = vec![];
     for raw in list {
         let d = raw.trim().trim_start_matches("*.").trim_matches('.').to_lowercase();
@@ -180,14 +180,19 @@ struct BrandingDto {
     instance_name: Option<String>,
 }
 
-async fn update_branding(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<BrandingDto>) -> ApiResult<Response> {
-    let name = d.instance_name.map(|n| n.trim().to_string()).unwrap_or_default();
+pub(super) fn checked_instance_name(name: &str) -> Result<String, ApiError> {
+    let name = name.trim();
     if name.chars().count() > 60 {
         return Err(ApiError::bad_request_json(json!({ "error": "The name can be at most 60 characters" })));
     }
     if name.chars().any(char::is_control) {
         return Err(ApiError::bad_request_json(json!({ "error": "The name cannot contain control characters" })));
     }
+    Ok(name.to_string())
+}
+
+async fn update_branding(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<BrandingDto>) -> ApiResult<Response> {
+    let name = checked_instance_name(d.instance_name.as_deref().unwrap_or_default())?;
     if name.is_empty() || name == DEFAULT_INSTANCE_NAME {
         settings::delete(&ctx.db, INSTANCE_NAME_KEY).await?;
     } else {
@@ -451,6 +456,11 @@ async fn update_modules(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): 
     }
     tx.commit().await?;
     audit(&ctx, &user, "Update", "Modules", None, Some(format!("Modules: {}", changes.join(", ")))).await?;
+    ok(modules_dto(&apply_modules(&ctx).await?))
+}
+
+/// Puts the stored module switches into effect.
+pub(super) async fn apply_modules(ctx: &AppCtx) -> anyhow::Result<modules::ModuleState> {
     let state = modules::load(&ctx.db).await?;
     ctx.modules.set(state.clone());
     // Without the traffic module there is no upload to compare with: its hourly baseline goes too
@@ -459,5 +469,5 @@ async fn update_modules(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): 
     {
         tracing::error!("Clearing ClientUploadHours failed: {e:#}");
     }
-    ok(modules_dto(&state))
+    Ok(state)
 }

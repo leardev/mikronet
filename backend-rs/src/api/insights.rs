@@ -387,25 +387,38 @@ struct IgnoredDto {
     sensor_keys: Vec<String>,
 }
 
-async fn set_ignored(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uuid>, Body(dto): Body<IgnoredDto>) -> ApiResult<Response> {
-    let d = device_or_404(&ctx, id).await?;
-    let mut tx = ctx.db.begin().await?;
-    sqlx::query(r#"DELETE FROM "DeviceIgnoredItems" WHERE "DeviceId" = $1 AND "Area" = $2"#).bind(id).bind(ins::AREA_HARDWARE).execute(&mut *tx).await?;
-    for k in &dto.sensor_keys {
-        sqlx::query(r#"INSERT INTO "DeviceIgnoredItems" ("DeviceId","Area","Item") VALUES ($1,$2,$3) ON CONFLICT DO NOTHING"#)
-            .bind(id)
-            .bind(ins::AREA_HARDWARE)
-            .bind(k)
-            .execute(&mut *tx)
-            .await?;
-    }
-    // Ignored sensors stop counting at once; the next reading re-evaluates the rest
-    sqlx::query(r#"UPDATE "DeviceItemStates" SET "State"='info',"PendingState"=NULL,"PendingCount"=0 WHERE "DeviceId"=$1 AND "Area"=$2 AND "Item" = ANY($3)"#)
-        .bind(id)
+pub(super) const MAX_IGNORED_SENSORS: usize = 1000;
+
+pub(super) fn are_sensor_keys(keys: &[String]) -> bool {
+    keys.len() <= MAX_IGNORED_SENSORS && keys.iter().all(|k| !k.is_empty() && k.chars().count() <= 128)
+}
+
+/// Ignores these sensors of a device, next to the ones it already ignores.
+pub(super) async fn ignore_sensors(tx: &mut sqlx::PgConnection, device: Uuid, keys: &[String]) -> anyhow::Result<()> {
+    sqlx::query(r#"INSERT INTO "DeviceIgnoredItems" ("DeviceId","Area","Item") SELECT $1, $2, unnest($3::text[]) ON CONFLICT DO NOTHING"#)
+        .bind(device)
         .bind(ins::AREA_HARDWARE)
-        .bind(&dto.sensor_keys)
+        .bind(keys)
         .execute(&mut *tx)
         .await?;
+    // Ignored sensors stop counting at once; the next reading re-evaluates the rest
+    sqlx::query(r#"UPDATE "DeviceItemStates" SET "State"='info',"PendingState"=NULL,"PendingCount"=0 WHERE "DeviceId"=$1 AND "Area"=$2 AND "Item" = ANY($3)"#)
+        .bind(device)
+        .bind(ins::AREA_HARDWARE)
+        .bind(keys)
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
+}
+
+async fn set_ignored(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uuid>, Body(dto): Body<IgnoredDto>) -> ApiResult<Response> {
+    let d = device_or_404(&ctx, id).await?;
+    if !are_sensor_keys(&dto.sensor_keys) {
+        return Err(ApiError::problem(format!("Name up to {MAX_IGNORED_SENSORS} sensors, each by a key of up to 128 characters")));
+    }
+    let mut tx = ctx.db.begin().await?;
+    sqlx::query(r#"DELETE FROM "DeviceIgnoredItems" WHERE "DeviceId" = $1 AND "Area" = $2"#).bind(id).bind(ins::AREA_HARDWARE).execute(&mut *tx).await?;
+    ignore_sensors(&mut tx, id, &dto.sensor_keys).await?;
     tx.commit().await?;
     ctx.ext.read_insights_next_poll(id);
     let list = if dto.sensor_keys.is_empty() { "none".to_string() } else { dto.sensor_keys.join(", ") };

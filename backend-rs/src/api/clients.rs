@@ -150,6 +150,25 @@ struct ClientUpdateDto {
     person: Option<String>,
 }
 
+pub(super) fn check_icon(icon: &str) -> Result<(), ApiError> {
+    if AVAILABLE_ICONS.contains(&icon) {
+        return Ok(());
+    }
+    Err(ApiError::bad_request_json(json!({ "error": format!("Invalid icon. Must be one of: {}", AVAILABLE_ICONS.join(", ")) })))
+}
+
+/// The person a device belongs to; `None` when empty.
+pub(super) fn checked_person(person: &str) -> Result<Option<String>, ApiError> {
+    let p = person.trim();
+    if p.chars().count() > MAX_PERSON_LEN {
+        return Err(ApiError::bad_request_json(json!({ "error": format!("Use up to {MAX_PERSON_LEN} characters for the person.") })));
+    }
+    if p.chars().any(char::is_control) {
+        return Err(ApiError::bad_request_json(json!({ "error": "Use letters, digits, spaces and punctuation for the person." })));
+    }
+    Ok((!p.is_empty()).then(|| p.to_string()))
+}
+
 async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<i64>, Body(d): Body<ClientUpdateDto>) -> ApiResult<Response> {
     let Some(mut c) = load(&ctx, id).await? else { return Err(ApiError::NotFound) };
     // Absent leaves the name alone; an empty name clears it, so the hostname shows again
@@ -158,11 +177,7 @@ async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<i6
         c.display_name = (!n.is_empty()).then(|| n.to_string());
     }
     if let Some(i) = d.icon {
-        if !AVAILABLE_ICONS.contains(&i.as_str()) {
-            return Err(ApiError::bad_request_json(
-                json!({ "error": format!("Invalid icon. Must be one of: {}", AVAILABLE_ICONS.join(", ")) }),
-            ));
-        }
+        check_icon(&i)?;
         c.icon = i;
     }
     let presence_before = (c.track_presence, c.person.clone());
@@ -170,14 +185,7 @@ async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<i6
         c.track_presence = t;
     }
     if let Some(p) = d.person {
-        let p = p.trim();
-        if p.chars().count() > MAX_PERSON_LEN {
-            return Err(ApiError::bad_request_json(json!({ "error": format!("Use up to {MAX_PERSON_LEN} characters for the person.") })));
-        }
-        if p.chars().any(char::is_control) {
-            return Err(ApiError::bad_request_json(json!({ "error": "Use letters, digits, spaces and punctuation for the person." })));
-        }
-        c.person = (!p.is_empty()).then(|| p.to_string());
+        c.person = checked_person(&p)?;
     }
     // Off means off: the person goes too
     if !c.track_presence {

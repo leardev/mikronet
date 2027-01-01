@@ -321,7 +321,7 @@ function RuleModal({ rule, onClose }: { rule?: AlertRuleDto; onClose: () => void
       </div>
     }>
       <div className={styles.form}>
-        <Input label="Name" value={form.name} onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))} placeholder="e.g. Router offline alert" />
+        <Input label="Name" value={form.name} maxLength={200} onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))} placeholder="e.g. Router offline alert" />
         <Select label="Event Type" aria-describedby={eventHint ? 'rule-event-hint' : undefined} value={form.eventType} onChange={(e) => {
           const eventType = e.target.value;
           setForm(f => ({ ...f, eventType, threshold: eventType === 'IdsIncident' ? 2 : SEVERITY_EVENTS.includes(eventType) ? 1 : undefined }));

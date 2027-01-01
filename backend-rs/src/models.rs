@@ -1,6 +1,7 @@
 //! Row types for the EF-created schema (PascalCase quoted identifiers).
 
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
@@ -543,8 +544,9 @@ pub struct IdsIncident {
     pub acknowledged_by: Option<String>,
 }
 
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 #[sqlx(rename_all = "PascalCase")]
+#[serde(rename_all = "camelCase")]
 pub struct IdsSuppression {
     pub id: Uuid,
     pub name: Option<String>,

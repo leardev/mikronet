@@ -104,7 +104,7 @@ your devices is enough for monitoring.
 - **Guided setup** — the first start walks you through adding a device, GeoIP and alerts.
 - **Sign-in and roles** — local users with passwords and passkeys, OIDC single sign-on, API keys, and admin and viewer roles ([details](docs/authentication.md)).
 - **Security** — credentials encrypted at rest and TLS certificate pinning for the RouterOS API and UniFi.
-- **Backup** — devices, alerts, retention and single sign-on settings in one encrypted file, to restore or move an installation; not users or collected data ([details](docs/backup-and-export.md)).
+- **Backup** — the whole configuration in one encrypted file, to restore or move an installation; not the collected data ([details](docs/backup-and-export.md)).
 - **Modules** — turn off what you don't need to save router and server resources, and set how long each kind of data is kept ([details](docs/settings.md)).
 - **Command palette** — `Ctrl K` finds pages, devices, clients, problems and domains, and investigates any IP.
 - **Live updates** — the UI updates in real time over Server-Sent Events; light and dark themes; installable as a PWA.
@@ -243,7 +243,7 @@ Edit `.env` and set your values ([all settings](docs/installation.md)):
 | `TRUSTED_PROXIES`   | No       | Networks whose `X-Real-IP` the backend believes (default: `172.16.0.0/12`, Docker's bridge range) |
 | `IPINFO_TOKEN`      | No       | Free token from [ipinfo.io](https://ipinfo.io/signup) for GeoIP lookups; can be saved in Settings → Traffic instead |
 | `ABUSECH_AUTH_KEY`  | No       | Free [abuse.ch](https://auth.abuse.ch/) Auth-Key for the URLhaus and ThreatFox feeds; can be saved in Security → Threat intel & sources instead |
-| `EXPORT_SECRETS_WITHOUT_SIGN_IN` | No | `true` lets a settings backup include device passwords and alert secrets while sign-in is off (default: `false`, because without sign-in anyone on your network can export) |
+| `EXPORT_SECRETS_WITHOUT_SIGN_IN` | No | `true` lets a settings backup include passwords, other secrets, users and API keys while sign-in is off (default: `false`, because without sign-in anyone on your network can export) |
 | `METRICS_ENABLED` | No | `true` serves [Prometheus metrics](#prometheus-metrics) at `/metrics` (default: `false`) |
 
 #### 2. Start it

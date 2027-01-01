@@ -76,12 +76,20 @@ struct AlertRuleCreateDto {
     cooldown_minutes: Option<i32>,
 }
 
+pub(super) fn checked_rule_name(name: &str) -> Result<String, ApiError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 200 {
+        return Err(err("Enter a name of up to 200 characters".into()));
+    }
+    Ok(name.to_string())
+}
+
 async fn create_rule(State(ctx): State<AppCtx>, Admin(user): Admin, Body(dto): Body<AlertRuleCreateDto>) -> ApiResult<Response> {
     let et = parse_enum(ALERT_EVENT_TYPES, &dto.event_type).ok_or_else(|| err(format!("Invalid event type: {}", dto.event_type)))?;
     let ch = parse_enum(ALERT_CHANNELS, &dto.channel).ok_or_else(|| err(format!("Invalid channel: {}", dto.channel)))?;
     let rule = AlertRule {
         id: Uuid::new_v4(),
-        name: dto.name,
+        name: checked_rule_name(&dto.name)?,
         event_type: et.into(),
         channel: ch.into(),
         threshold: dto.threshold,
@@ -132,9 +140,7 @@ async fn update_rule(
     else {
         return Err(ApiError::NotFound);
     };
-    if dto.name.as_ref().is_some_and(|n| n.trim().is_empty()) {
-        return Err(err("Name must not be empty".into()));
-    }
+    let name = dto.name.as_deref().map(checked_rule_name).transpose()?;
     let et = match &dto.event_type {
         Some(e) => Some(parse_enum(ALERT_EVENT_TYPES, e).ok_or_else(|| err(format!("Invalid event type: {e}")))?),
         None => None,
@@ -143,8 +149,8 @@ async fn update_rule(
         Some(c) => Some(parse_enum(ALERT_CHANNELS, c).ok_or_else(|| err(format!("Invalid channel: {c}")))?),
         None => None,
     };
-    if let Some(n) = dto.name {
-        rule.name = n.trim().to_string();
+    if let Some(n) = name {
+        rule.name = n;
     }
     if let Some(e) = et {
         rule.event_type = e.into();
@@ -212,6 +218,23 @@ async fn get_settings(State(ctx): State<AppCtx>, _a: Admin) -> ApiResult<Respons
     ok(masked)
 }
 
+/// What the channel form calls a setting; the others are marked in the form itself.
+fn setting_label(key: &str) -> &str {
+    match key {
+        "alert.publicUrl" => "MikroNet address",
+        "alert.smtp.host" => "SMTP host",
+        "alert.smtp.port" => "SMTP port",
+        "alert.smtp.username" => "SMTP username",
+        SMTP_PASSWORD => "SMTP password",
+        "alert.smtp.from" => "sender address",
+        "alert.email.to" => "list of email recipients",
+        "alert.webhook.url" => "webhook URL",
+        "alert.telegram.botToken" => "Telegram bot token",
+        "alert.telegram.chatId" => "Telegram chat ID",
+        _ => "value",
+    }
+}
+
 async fn update_settings(State(ctx): State<AppCtx>, Admin(user): Admin, Body(s): Body<HashMap<String, String>>) -> ApiResult<Response> {
     let changes: HashMap<String, String> = s.into_iter().filter(|(k, v)| k.starts_with("alert.") && v != MASK).collect();
     if let Err(e) = notify::validate(&changes) {
@@ -228,10 +251,22 @@ async fn update_settings(State(ctx): State<AppCtx>, Admin(user): Admin, Body(s):
         let message = "You changed the server: enter this again. Saved tokens, passwords and topics are only sent to the server they were saved for.";
         return Err(ApiError::bad_request_json(json!({ "field": field, "message": message, "error": message })));
     }
+    let mut sealed = vec![];
+    for (k, v) in changes {
+        // Encrypted, a secret is longer than it was typed
+        let v = seal_setting(&ctx.creds, &k, &v)?;
+        if k.chars().count() > settings::MAX_KEY || v.chars().count() > settings::MAX_VALUE {
+            // The form shows some of these messages away from their field
+            let max = if is_secret_key(&k) { String::new() } else { format!(" Use at most {} characters.", settings::MAX_VALUE) };
+            let message = format!("The {} is too long to be saved.{max}", setting_label(&k));
+            return Err(ApiError::bad_request_json(json!({ "field": k, "message": message, "error": message })));
+        }
+        sealed.push((k, v));
+    }
     let mut tx = ctx.db.begin().await?;
     let mut keys = vec![];
-    for (k, v) in changes {
-        settings::upsert(&mut *tx, &k, &seal_setting(&ctx.creds, &k, &v)?).await?;
+    for (k, v) in sealed {
+        settings::upsert(&mut *tx, &k, &v).await?;
         keys.push(k);
     }
     tx.commit().await?;

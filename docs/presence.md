@@ -50,7 +50,7 @@ already see on the Clients page (each client's connection history), grouped by p
 
 - A device is **home** while it's connected, and for a grace period after it was last seen (10 minutes by
   default). Phones drop off Wi-Fi while they sleep; the grace period keeps that from looking like leaving.
-  Admins change it on the page (**Away after … min**, 1 to 240 minutes). The settings backup doesn't include it.
+  Admins change it on the page (**Away after … min**, 1 to 240 minutes).
 - "Away" can show a little later than the grace period: the poller first has to miss a device on a few
   checks before it marks it as disconnected.
 - A person is home when any of their devices is.

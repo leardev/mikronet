@@ -48,8 +48,7 @@ and only the open browser tab still shows the old version.
 checks. GitHub sees the server's public IP address, the MikroNet version and, for a build
 that isn't a release, possibly the commit it was made from. Nothing about your network, devices or
 settings is sent. The first check runs a minute after the server starts, and a failed one is tried again
-after 30 minutes. The choice isn't part of a [settings backup](backup-and-export.md): set it again on a new
-installation.
+after 30 minutes.
 
 **Builds from source** compare their git commit with the release: GitHub tells whether the commit
 contains it. The images have no git history, so the build has to be told the commit;

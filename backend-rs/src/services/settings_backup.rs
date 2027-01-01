@@ -17,7 +17,7 @@ const KDF: &str = "PBKDF2-HMAC-SHA256";
 /// OWASP's recommendation for PBKDF2-HMAC-SHA256.
 pub const ITERATIONS: u32 = 600_000;
 /// Bounds accepted when opening a file: fewer is too weak to trust, more is a CPU sink.
-const MIN_ITERATIONS: u32 = 100_000;
+pub const MIN_ITERATIONS: u32 = 100_000;
 const MAX_ITERATIONS: u32 = 5_000_000;
 const SALT_LEN: usize = 16;
 const IV_LEN: usize = 16;
@@ -67,7 +67,8 @@ pub fn seal(password: &str, plaintext: &[u8]) -> Envelope {
     seal_with(password, plaintext, ITERATIONS)
 }
 
-fn seal_with(password: &str, plaintext: &[u8], iterations: u32) -> Envelope {
+/// [`seal`] with another number of iterations; fewer make tests faster.
+pub fn seal_with(password: &str, plaintext: &[u8], iterations: u32) -> Envelope {
     let mut salt = [0u8; SALT_LEN];
     let mut iv = [0u8; IV_LEN];
     rand::rng().fill_bytes(&mut salt);

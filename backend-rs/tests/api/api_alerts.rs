@@ -42,7 +42,26 @@ async fn create_rule_with_invalid_event_type_or_channel_is_bad_request() {
     assert_eq!(bad_type.status, StatusCode::BAD_REQUEST);
     let bad_channel = app.post("/api/v1/alerts/rules", json!({ "name": "Bad", "eventType": "DeviceOffline", "channel": "Pigeon" })).await;
     assert_eq!(bad_channel.status, StatusCode::BAD_REQUEST);
+    for name in [" ", &"x".repeat(201)] {
+        let r = app.post("/api/v1/alerts/rules", json!({ "name": name, "eventType": "HighCpu", "channel": "Email" })).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{name}");
+    }
     assert!(rules(&app).await.is_empty());
+}
+
+#[tokio::test]
+async fn settings_too_long_to_store_are_refused() {
+    let app = TestApp::new().await;
+    // The password only gets too long once it is encrypted
+    for (key, value, message) in [
+        ("alert.smtp.password".to_string(), "x".repeat(500), "The SMTP password is too long to be saved."),
+        ("alert.email.to".into(), "x".repeat(501), "The list of email recipients is too long to be saved. Use at most 500 characters."),
+        (format!("alert.{}", "x".repeat(100)), "x".into(), "is too long to be saved."),
+    ] {
+        let r = app.put("/api/v1/alerts/settings", json!({ key.as_str(): value })).await;
+        assert_eq!((r.status, r.json()["field"].as_str()), (StatusCode::BAD_REQUEST, Some(key.as_str())));
+        assert!(r.json()["error"].as_str().unwrap().contains(message), "{}", r.text());
+    }
 }
 
 #[tokio::test]

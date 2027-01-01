@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { mdiDownload, mdiUpload } from '@mdi/js';
-import { api, ApiError, errorMessage, type SettingsImportResultDto } from '../api';
+import { api, ApiError, errorMessage, type SettingsExportResultDto, type SettingsImportResultDto } from '../api';
 import { Button, Card, Input, Modal, Notice } from './ui';
 import { MdiIcon } from './MdiIcon';
 import { useToast } from '../hooks/useToast';
@@ -19,9 +19,9 @@ export function SettingsBackup() {
   return (
     <Card title="Backup" actions={<DocsLink page="backup-and-export.md" topic="backups" />}>
       <p className={styles.intro}>
-        Save your devices, sign-in settings, data retention periods, alert rules and alert channels (email, webhook,
-        Telegram, ntfy, Gotify, Pushover) in one encrypted file, to restore this installation or move it to another server. With sign-in on,
-        the file includes device passwords and alert secrets. Collected data isn't included.
+        Save your configuration in one encrypted file, to restore this installation or move it to another server: devices,
+        the UniFi console, all settings, alerts, shared addresses, targets, mutes, maintenance windows, client names and
+        dashboards. With sign-in on, the file also includes passwords, tokens, users and API keys. Collected data isn't included.
       </p>
       <div className={styles.row}>
         <div className={styles.info}>
@@ -37,8 +37,8 @@ export function SettingsBackup() {
         <div className={styles.info}>
           <span className={styles.label}>Import settings</span>
           <p className={styles.desc}>
-            Adds the file's devices and alert rules, updates the ones that already exist, and replaces sign-in, retention
-            and alert channel settings. Other devices and alert rules stay as they are.
+            Replaces the settings with the file's. Adds its devices, alert rules, users and other entries, and updates the
+            ones that already exist. Entries that aren't in the file stay as they are.
           </p>
         </div>
         <Button variant="secondary" onClick={() => setDialog('import')}>
@@ -65,6 +65,19 @@ function saveFile(content: unknown) {
   }
 }
 
+/** What the export toast says: anything the file lacks, since an admin would otherwise notice only after a restore. */
+function exported({ secretsIncluded, unreadablePasswords, leftOut }: SettingsExportResultDto): string {
+  const some = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', '));
+  const text = [secretsIncluded ? 'Settings exported.' : 'Settings exported without passwords, tokens, users and API keys, because sign-in is off.'];
+  if (unreadablePasswords.length > 0) {
+    text.push(`The passwords or keys of ${some(unreadablePasswords)} can't be decrypted and were left out. Enter them again after importing.`);
+  }
+  if (leftOut.length > 0) text.push(`Left out as not valid: ${some(leftOut)}.`);
+  if (Math.max(unreadablePasswords.length, leftOut.length) > 3) text.push('The audit log names the others.');
+  if (text.length === 1 && secretsIncluded) text.push('Keep the password somewhere safe.');
+  return text.join(' ');
+}
+
 function ExportDialog({ onClose }: { onClose: () => void }) {
   const toast = useToast();
   const { authEnabled } = useAuth();
@@ -73,18 +86,10 @@ function ExportDialog({ onClose }: { onClose: () => void }) {
   const [submitted, setSubmitted] = useState(false);
   const exportMut = useMutation({
     mutationFn: () => api.exportSettings(password),
-    onSuccess: ({ backup, secretsIncluded, unreadablePasswords }) => {
-      saveFile(backup);
-      if (!secretsIncluded) {
-        toast.info('Settings exported without device passwords and alert secrets, because sign-in is off.');
-      } else if (unreadablePasswords.length > 0) {
-        const names = unreadablePasswords.length > 3
-          ? `${unreadablePasswords.slice(0, 3).join(', ')} and ${unreadablePasswords.length - 3} more`
-          : unreadablePasswords.join(', ');
-        toast.warning(`Settings exported without the passwords of ${names}: they can't be decrypted. Enter them again after importing.`);
-      } else {
-        toast.success('Settings exported. Keep the password somewhere safe.');
-      }
+    onSuccess: (r) => {
+      saveFile(r.backup);
+      const incomplete = r.unreadablePasswords.length > 0 || r.leftOut.length > 0;
+      toast[incomplete ? 'warning' : r.secretsIncluded ? 'success' : 'info'](exported(r));
       onClose();
     },
   });
@@ -115,12 +120,12 @@ function ExportDialog({ onClose }: { onClose: () => void }) {
       <form id="settings-export" className={styles.form} onSubmit={submit} noValidate>
         {authEnabled ? (
           <Notice tone="warning">
-            The file contains your device passwords and alert channel secrets. Choose a strong password and store the file safely.
+            The file contains your device passwords, tokens, users and API keys. Choose a strong password and store the file safely.
           </Notice>
         ) : (
           <Notice tone="info" title="Sign-in is off">
-            Device passwords and alert secrets are left out, because anyone on your network could export them, unless
-            the server was started with EXPORT_SECRETS_WITHOUT_SIGN_IN=true. Importing the file keeps the passwords
+            Passwords, tokens, users and API keys are left out, because anyone on your network could export them, unless
+            the server was started with EXPORT_SECRETS_WITHOUT_SIGN_IN=true. Importing the file keeps the ones
             already stored. To include them, turn on sign-in under Settings → Authentication.
           </Notice>
         )}
@@ -148,8 +153,16 @@ function ExportDialog({ onClose }: { onClose: () => void }) {
 
 function summary(r: SettingsImportResultDto): string {
   const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-  const text = `Imported ${n(r.devicesAdded + r.devicesUpdated, 'device', 'devices')} (${r.devicesAdded} new), `
-    + `${n(r.alertRulesRestored, 'alert rule', 'alert rules')} and ${n(r.settingsRestored, 'setting', 'settings')}.`;
+  const parts = [
+    r.devicesAdded + r.devicesUpdated > 0 && `${n(r.devicesAdded + r.devicesUpdated, 'device', 'devices')} (${r.devicesAdded} new)`,
+    r.alertRulesRestored > 0 && n(r.alertRulesRestored, 'alert rule', 'alert rules'),
+    r.settingsRestored > 0 && n(r.settingsRestored, 'setting', 'settings'),
+    r.usersRestored > 0 && n(r.usersRestored, 'user', 'users'),
+    r.otherEntriesRestored > 0 && n(r.otherEntriesRestored, 'other entry', 'other entries'),
+  ].filter(p => p !== false);
+  const last = parts.pop();
+  if (!last) return 'Import finished. The file had no settings or entries.';
+  const text = `Imported ${parts.length > 0 ? `${parts.join(', ')} and ${last}` : last}.`;
   if (r.secretsIncluded) return text;
   return r.devicesAdded > 0
     ? `${text} The file had no passwords: enter them for the new devices.`
@@ -159,6 +172,7 @@ function summary(r: SettingsImportResultDto): string {
 function ImportDialog({ onClose }: { onClose: () => void }) {
   const toast = useToast();
   const queryClient = useQueryClient();
+  const { reinitialize } = useAuth();
   const [file, setFile] = useState<File | null>(null);
   const [password, setPassword] = useState('');
   const [fileError, setFileError] = useState<string>();
@@ -177,10 +191,12 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
     },
     onError: (e) => { if (e instanceof ApiError && e.code === 'setup_code') setNeedsSetupCode(true); },
     onSuccess: (r) => {
-      // Devices, sign-in and retention all may have changed
+      // Anything may have changed
       queryClient.invalidateQueries();
       toast.success(summary(r));
       onClose();
+      // Your own role or name may have changed: the menu and pages follow
+      if (r.usersRestored > 0) reinitialize();
     },
   });
   const err = importMut.error;
@@ -208,8 +224,9 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
     >
       <form id="settings-import" className={styles.form} onSubmit={submit} noValidate>
         <Notice tone="warning">
-          Sign-in, retention and alert channel settings are replaced by the file's. If the file turns sign-in on, you may have
-          to sign in again.
+          All settings are replaced by the file's, including sign-in, so you may have to sign in again. Users you deleted
+          or disabled, passkeys you removed and API keys you revoked since the export work again, and users get back the
+          password and role they had.
         </Notice>
         <Input
           label="Backup file"
@@ -239,7 +256,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
               error={errField === 'setupCode' ? errorMessage(err) : undefined}
             />
             <p className={styles.desc}>
-              This backup changes the sign-in settings, and sign-in is off. Run <code>docker compose logs backend</code> on
+              This backup changes who can sign in, and sign-in is off. Run <code>docker compose logs backend</code> on
               the server and copy the last setup code.
             </p>
           </>

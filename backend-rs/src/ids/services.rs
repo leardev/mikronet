@@ -446,8 +446,7 @@ pub fn parse_key(client: &str, protocol: &str, port: i32) -> Option<ServiceKey> 
 }
 
 /// Names what answers on a port of an address, over TCP and UDP; an empty name removes it. False when nothing changed.
-pub async fn set_name(ctx: &AppCtx, user: &Principal, (client, port): &(String, i32), name: &str) -> anyhow::Result<bool> {
-    let mut tx = ctx.db.begin().await?;
+pub async fn store_name(tx: &mut sqlx::PgConnection, (client, port): &(String, i32), name: &str) -> anyhow::Result<bool> {
     let query = if name.is_empty() {
         sqlx::query(r#"DELETE FROM "ServiceNames" WHERE "ClientIp" = $1 AND "Port" = $2"#).bind(client).bind(port)
     } else {
@@ -459,7 +458,14 @@ pub async fn set_name(ctx: &AppCtx, user: &Principal, (client, port): &(String, 
         .bind(port)
         .bind(name)
     };
-    if query.execute(&mut *tx).await?.rows_affected() == 0 {
+    Ok(query.execute(tx).await?.rows_affected() > 0)
+}
+
+/// [`store_name`] as a change of its own, with its audit entry.
+pub async fn set_name(ctx: &AppCtx, user: &Principal, key: &(String, i32), name: &str) -> anyhow::Result<bool> {
+    let (client, port) = key;
+    let mut tx = ctx.db.begin().await?;
+    if !store_name(&mut tx, key, name).await? {
         return Ok(false);
     }
     let (action, what) = if name.is_empty() { ("Delete", "no longer has a name".to_string()) } else { ("Update", format!("named \"{name}\"")) };
@@ -471,9 +477,7 @@ pub async fn set_name(ctx: &AppCtx, user: &Principal, (client, port): &(String, 
 
 /// Marks a service as public on purpose, or takes the mark back. A mark acknowledges the open incidents that only ask
 /// about it, and those acknowledgements go with it: the service is exposed again. False when nothing changed.
-pub async fn set_public(ctx: &AppCtx, user: &Principal, key: &ServiceKey, public: bool) -> anyhow::Result<bool> {
-    let (client, protocol, port) = key;
-    let mut tx = ctx.db.begin().await?;
+pub async fn store_public(tx: &mut sqlx::PgConnection, user: &Principal, (client, protocol, port): &ServiceKey, public: bool) -> anyhow::Result<bool> {
     let changed_at: Option<Ts> = if public {
         sqlx::query_scalar(
             r#"INSERT INTO "PublicServices" ("ClientIp", "Protocol", "Port", "MarkedBy", "MarkedAt") VALUES ($1, $2, $3, $4, $5)
@@ -509,6 +513,16 @@ pub async fn set_public(ctx: &AppCtx, user: &Principal, key: &ServiceKey, public
     .bind(ANSWERED_RULES)
     .execute(&mut *tx)
     .await?;
+    Ok(true)
+}
+
+/// [`store_public`] as a change of its own, with its audit entry and put into effect.
+pub async fn set_public(ctx: &AppCtx, user: &Principal, key: &ServiceKey, public: bool) -> anyhow::Result<bool> {
+    let (client, protocol, port) = key;
+    let mut tx = ctx.db.begin().await?;
+    if !store_public(&mut tx, user, key, public).await? {
+        return Ok(false);
+    }
     let (action, what) = if public { ("Create", "marked as public") } else { ("Delete", "no longer marked as public") };
     let details = format!("{protocol} {port} on {client} {what}");
     audit_in(&mut tx, user, action, "PublicService", Some(format!("{client} {protocol} {port}")), Some(details)).await?;
