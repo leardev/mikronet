@@ -8,7 +8,7 @@ use std::net::IpAddr;
 use arc_swap::ArcSwap;
 use chrono::Duration;
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
@@ -24,7 +24,7 @@ const HOLDER_HOURS: i64 = 24;
 /// A host seen this recently still has the address: a router drops one that is idle from its tables after a while.
 const CURRENT_MINUTES: i64 = 10;
 
-#[derive(Debug, Clone, FromRow, Serialize)]
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
 #[sqlx(rename_all = "PascalCase")]
 #[serde(rename_all = "camelCase")]
 pub struct SharedAddress {

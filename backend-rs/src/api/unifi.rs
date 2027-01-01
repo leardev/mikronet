@@ -28,7 +28,7 @@ pub fn routes() -> Router<AppCtx> {
         .route("/api/v1/unifi/wifi/broadcasts", get(broadcasts))
 }
 
-async fn load(ctx: &AppCtx) -> anyhow::Result<Option<UnifiConfig>> {
+pub(super) async fn load(ctx: &AppCtx) -> anyhow::Result<Option<UnifiConfig>> {
     Ok(sqlx::query_as::<_, UnifiConfig>(r#"SELECT * FROM "UnifiConfigs" LIMIT 1"#).fetch_optional(&ctx.db).await?)
 }
 
@@ -60,7 +60,7 @@ fn connect(ctx: &AppCtx, host: &str, key: &str, tls: &UnifiTls) -> ApiResult<Uni
     Ok(ctx.ext.unifi.connect(host, key, tls)?)
 }
 
-fn spawn_test(ctx: &AppCtx, c: &UnifiConfig, key: String) {
+pub(super) fn spawn_test(ctx: &AppCtx, c: &UnifiConfig, key: String) {
     let (ctx, id, host, tls) = (ctx.clone(), c.id, c.api_host.clone(), UnifiTls::for_config(c));
     tokio::spawn(async move {
         let status = match connect(&ctx, &host, &key, &tls) {
@@ -75,7 +75,7 @@ fn spawn_test(ctx: &AppCtx, c: &UnifiConfig, key: String) {
 }
 
 /// The console's base URL: HTTPS only, since the API key goes with every request.
-fn console_url(host: &str) -> ApiResult<String> {
+pub(super) fn console_url(host: &str) -> ApiResult<String> {
     let h = host.trim().trim_end_matches('/');
     let https = h.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"));
     if !https || reqwest::Url::parse(h).ok().and_then(|u| u.host_str().map(str::to_string)).is_none() {
@@ -88,7 +88,7 @@ fn console_url(host: &str) -> ApiResult<String> {
 }
 
 /// A pinned fingerprint from the client: SHA-256 as hex, with or without separators.
-fn parse_fingerprint(fp: &str) -> ApiResult<Option<String>> {
+pub(super) fn parse_fingerprint(fp: &str) -> ApiResult<Option<String>> {
     let n = normalize_fingerprint(fp);
     match n.len() {
         0 if fp.trim().is_empty() => Ok(None),

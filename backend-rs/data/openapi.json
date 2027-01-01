@@ -4980,7 +4980,7 @@
         "tags": [
           "Settings"
         ],
-        "summary": "Export devices (with their passwords), sign-in, retention, alert rules and alert channel settings as a password-encrypted backup",
+        "summary": "Export the whole configuration as a password-encrypted backup: devices, the UniFi console, settings, alerts, users, API keys, shared addresses, targets, mutes, maintenance windows, client names and dashboards. Passwords, other secrets, users and API keys are left out while sign-in is off",
         "requestBody": {
           "required": true,
           "content": {
@@ -5013,7 +5013,7 @@
         "tags": [
           "Settings"
         ],
-        "summary": "Import a settings backup: adds devices and alert rules, updates those that exist (devices by host, rules by id), and replaces sign-in, retention and alert channel settings",
+        "summary": "Import a settings backup: replaces the settings, and adds or updates devices (by host), alert rules (by id), users (by id or name) and the other entries. Entries the file lacks stay",
         "requestBody": {
           "required": true,
           "content": {
@@ -14934,7 +14934,7 @@
               "null",
               "string"
             ],
-            "description": "From the server log; needed while sign-in is off and the backup changes the sign-in settings, otherwise the import is refused with code setup_code"
+            "description": "From the server log; needed while sign-in is off and the backup changes the sign-in settings or has users or API keys, otherwise the import is refused with code setup_code"
           }
         },
         "additionalProperties": false
@@ -14958,9 +14958,18 @@
             "type": "integer",
             "format": "int32"
           },
+          "usersRestored": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "otherEntriesRestored": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Everything else in the file: shared addresses, targets, mutes, services, client names, maintenance windows, dashboards, API keys and the UniFi console"
+          },
           "secretsIncluded": {
             "type": "boolean",
-            "description": "False when the file was exported without secrets: stored passwords and alert secrets were kept"
+            "description": "False when the file was exported without secrets: stored passwords, tokens and alert secrets were kept"
           }
         },
         "additionalProperties": false
@@ -14976,7 +14985,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Names of devices whose stored password couldn't be decrypted and was left out"
+            "description": "Devices and services (\"the UniFi console\", \"IPinfo\", \"abuse.ch\") whose stored password or key couldn't be decrypted and was left out"
           },
           "secretsIncluded": {
             "type": "boolean",

@@ -20,7 +20,7 @@ use crate::version::BuildInfo;
 
 pub const GITHUB_API: &str = "https://api.github.com";
 const REPO: &str = "leardev/mikronet";
-const ENABLED_KEY: &str = "updates.enabled";
+pub const ENABLED_KEY: &str = "updates.enabled";
 const RESULT_KEY: &str = "updates.latest";
 
 const INTERVAL: Duration = Duration::from_secs(6 * 3600);

@@ -305,23 +305,33 @@ test('general: a settings backup restores what changed after the export', async 
   const headers = await authHeaders('admin');
   const retention = async () => (await (await request.get('/api/v1/settings', { headers })).json()).retentionLatencyDays;
   const original = await retention();
-  await openSettingsTab(page, 'General');
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
-  const exp = dialog(page, 'Export settings');
-  const password = 'e2e backup password';
-  await exp.getByLabel('Password', { exact: true }).fill(password);
-  await exp.getByLabel('Confirm password').fill(password);
-  const [download] = await Promise.all([page.waitForEvent('download'), exp.getByRole('button', { name: 'Export', exact: true }).click()]);
+  const shared = async (): Promise<{ id: string; name: string }[]> => (await request.get('/api/v1/shared-addresses', { headers })).json();
+  const added = await request.post('/api/v1/shared-addresses', { headers, data: { name: 'e2e ingress', addresses: ['10.99.0.0/28', '2001:db8:99::/120'] } });
+  expect(added.status()).toBe(201);
+  const { id } = await added.json();
+  try {
+    await openSettingsTab(page, 'General');
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const exp = dialog(page, 'Export settings');
+    const password = 'e2e backup password';
+    await exp.getByLabel('Password', { exact: true }).fill(password);
+    await exp.getByLabel('Confirm password').fill(password);
+    const [download] = await Promise.all([page.waitForEvent('download'), exp.getByRole('button', { name: 'Export', exact: true }).click()]);
 
-  expect((await request.put('/api/v1/settings', { headers, data: { retentionLatencyDays: original + 7 } })).ok()).toBe(true);
-  await page.getByRole('button', { name: 'Import', exact: true }).click();
-  const imp = dialog(page, 'Import settings');
-  await imp.getByLabel('Backup file').setInputFiles(await download.path());
-  await imp.getByLabel('Password').fill(password);
-  await imp.getByRole('button', { name: 'Import', exact: true }).click();
-  await expect(imp).toBeHidden();
-  await expect(page.getByText(/^Imported \d+ devices? \(0 new\)/)).toBeVisible();
-  expect(await retention()).toBe(original);
+    expect((await request.put('/api/v1/settings', { headers, data: { retentionLatencyDays: original + 7 } })).ok()).toBe(true);
+    expect((await request.delete(`/api/v1/shared-addresses/${id}`, { headers })).ok()).toBe(true);
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    const imp = dialog(page, 'Import settings');
+    await imp.getByLabel('Backup file').setInputFiles(await download.path());
+    await imp.getByLabel('Password').fill(password);
+    await imp.getByRole('button', { name: 'Import', exact: true }).click();
+    await expect(imp).toBeHidden();
+    await expect(page.getByText(/^Imported \d+ devices? \(0 new\)/)).toBeVisible();
+    expect(await retention()).toBe(original);
+    expect((await shared()).map(s => s.name)).toContain('e2e ingress');
+  } finally {
+    await request.delete(`/api/v1/shared-addresses/${id}`, { headers });
+  }
 });
 
 test('retention: purge, clear and reset everything', async ({ page }) => {

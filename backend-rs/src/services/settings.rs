@@ -7,6 +7,9 @@ use sqlx::{PgExecutor, PgPool};
 
 use crate::services::dataprotection::CredentialProtection;
 
+/// The longest value the table holds, in characters.
+pub const MAX_VALUE: usize = 500;
+
 /// One setting's value, if the row exists.
 pub async fn get(db: &PgPool, key: &str) -> anyhow::Result<Option<String>> {
     Ok(sqlx::query_scalar(r#"SELECT "Value" FROM "AppSettings" WHERE "Key" = $1"#).bind(key).fetch_optional(db).await?)

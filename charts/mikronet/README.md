@@ -113,6 +113,9 @@ httpRoute:
 Live updates use Server-Sent Events on `/api/v1/events`. If your ingress controller buffers
 responses or closes idle connections after a minute, raise its read timeout for this host.
 
+Importing a settings backup sends up to 32 MB. ingress-nginx refuses requests over 1 MB by default: if an
+import fails with "The file is too large", set the annotation `nginx.ingress.kubernetes.io/proxy-body-size: 32m`.
+
 ### Tokens for GeoIP and threat feeds
 
 Both can be saved in the web UI instead. Set here, they win and the UI can't change them.
@@ -350,7 +353,7 @@ The bundled database image stays on the version in the chart's values. Keep its 
 | `backend.image.digest` | `""` | Pin a digest (`sha256:…`); wins over the tag |
 | `backend.image.pullPolicy` | `""` | Empty: Kubernetes' default for the tag |
 | `backend.trustedProxies` | `""` | CIDRs whose `X-Real-IP` the backend believes, see [users' addresses](#users-addresses-audit-log-and-rate-limit) |
-| `backend.exportSecretsWithoutSignIn` | `false` | Lets settings backups include passwords while sign-in is off |
+| `backend.exportSecretsWithoutSignIn` | `false` | Lets settings backups include passwords, other secrets, users and API keys while sign-in is off |
 | `backend.secrets.ipinfoToken` | `""` | IPinfo token (letters and digits) |
 | `backend.secrets.abusechAuthKey` | `""` | abuse.ch Auth-Key (letters and digits) |
 | `backend.secrets.existingSecret` | `""` | Secret with the tokens instead of the two values above |

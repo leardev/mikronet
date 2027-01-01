@@ -42,21 +42,27 @@ fn err(msg: &str) -> ApiError {
     ApiError::bad_request_json(json!({ "error": msg }))
 }
 
-async fn validate(ctx: &AppCtx, mut d: SaveDto) -> ApiResult<SaveDto> {
-    d.name = d.name.trim().to_string();
-    if d.name.is_empty() || d.name.chars().count() > 200 {
+/// The trimmed name of a window that can be saved.
+pub(super) fn checked_name(name: &str, starts_at: Ts, ends_at: Ts) -> ApiResult<String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 200 {
         return Err(err("Enter a name of up to 200 characters"));
     }
-    if d.ends_at <= d.starts_at {
+    if ends_at <= starts_at {
         return Err(err("The end must be after the start"));
     }
-    if d.ends_at <= Utc::now() {
+    if ends_at <= Utc::now() {
         return Err(err("The end must be in the future"));
     }
     // A forgotten window would silence alerts indefinitely
-    if d.ends_at - d.starts_at > Duration::days(MAX_DAYS) {
+    if ends_at - starts_at > Duration::days(MAX_DAYS) {
         return Err(err("A maintenance window can last at most 30 days"));
     }
+    Ok(name.to_string())
+}
+
+async fn validate(ctx: &AppCtx, mut d: SaveDto) -> ApiResult<SaveDto> {
+    d.name = checked_name(&d.name, d.starts_at, d.ends_at)?;
     if d.all_devices {
         d.device_ids.clear();
         return Ok(d);

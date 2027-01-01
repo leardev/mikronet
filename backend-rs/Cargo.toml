@@ -20,7 +20,7 @@ tower-http = { version = "0.7.1", features = ["cors", "set-header"] }
 hyper = "1.13.1"
 http = "1.6.0"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.157", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order", "raw_value"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "chrono", "uuid", "json", "macros"] }
 chrono = { version = "0.4.46", features = ["serde"] }
 uuid = { version = "1.30.0", features = ["v4", "serde"] }
@@ -88,6 +88,12 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Key derivation and password hashing are slow on purpose; unoptimized, they take most of the test time
+[profile.dev.package]
+sha2.opt-level = 3
+argon2.opt-level = 3
+blake2.opt-level = 3
 
 [profile.release]
 lto = "thin"

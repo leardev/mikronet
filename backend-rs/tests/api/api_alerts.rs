@@ -42,6 +42,10 @@ async fn create_rule_with_invalid_event_type_or_channel_is_bad_request() {
     assert_eq!(bad_type.status, StatusCode::BAD_REQUEST);
     let bad_channel = app.post("/api/v1/alerts/rules", json!({ "name": "Bad", "eventType": "DeviceOffline", "channel": "Pigeon" })).await;
     assert_eq!(bad_channel.status, StatusCode::BAD_REQUEST);
+    for name in [" ", &"x".repeat(201)] {
+        let r = app.post("/api/v1/alerts/rules", json!({ "name": name, "eventType": "HighCpu", "channel": "Email" })).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{name}");
+    }
     assert!(rules(&app).await.is_empty());
 }
 

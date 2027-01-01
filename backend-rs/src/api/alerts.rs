@@ -76,12 +76,20 @@ struct AlertRuleCreateDto {
     cooldown_minutes: Option<i32>,
 }
 
+pub(super) fn checked_rule_name(name: &str) -> Result<String, ApiError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 200 {
+        return Err(err("Enter a name of up to 200 characters".into()));
+    }
+    Ok(name.to_string())
+}
+
 async fn create_rule(State(ctx): State<AppCtx>, Admin(user): Admin, Body(dto): Body<AlertRuleCreateDto>) -> ApiResult<Response> {
     let et = parse_enum(ALERT_EVENT_TYPES, &dto.event_type).ok_or_else(|| err(format!("Invalid event type: {}", dto.event_type)))?;
     let ch = parse_enum(ALERT_CHANNELS, &dto.channel).ok_or_else(|| err(format!("Invalid channel: {}", dto.channel)))?;
     let rule = AlertRule {
         id: Uuid::new_v4(),
-        name: dto.name,
+        name: checked_rule_name(&dto.name)?,
         event_type: et.into(),
         channel: ch.into(),
         threshold: dto.threshold,
@@ -132,9 +140,7 @@ async fn update_rule(
     else {
         return Err(ApiError::NotFound);
     };
-    if dto.name.as_ref().is_some_and(|n| n.trim().is_empty()) {
-        return Err(err("Name must not be empty".into()));
-    }
+    let name = dto.name.as_deref().map(checked_rule_name).transpose()?;
     let et = match &dto.event_type {
         Some(e) => Some(parse_enum(ALERT_EVENT_TYPES, e).ok_or_else(|| err(format!("Invalid event type: {e}")))?),
         None => None,
@@ -143,8 +149,8 @@ async fn update_rule(
         Some(c) => Some(parse_enum(ALERT_CHANNELS, c).ok_or_else(|| err(format!("Invalid channel: {c}")))?),
         None => None,
     };
-    if let Some(n) = dto.name {
-        rule.name = n.trim().to_string();
+    if let Some(n) = name {
+        rule.name = n;
     }
     if let Some(e) = et {
         rule.event_type = e.into();

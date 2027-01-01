@@ -330,9 +330,11 @@ async fn a_passkey_is_added_and_signs_in_once_per_challenge() {
     let opts = register_options(&app, &token, PASSWORD).await.ok();
     assert_eq!(opts["publicKey"]["rp"]["id"], RP_ID);
     assert_eq!(opts["publicKey"]["authenticatorSelection"]["userVerification"], "required");
-    let register = registration(&key, &opts);
+    let mut register = registration(&key, &opts);
+    register["name"] = json!(" My\tphone\n");
     let r = app.request_with(Method::POST, "/api/v1/auth/me/passkeys", Some(register.clone()), Some(&token)).await;
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.text());
+    assert_eq!(r.json()["name"], "Myphone");
     assert_eq!(r.json()["host"], RP_ID);
     // The challenge was used up
     let r = app.request_with(Method::POST, "/api/v1/auth/me/passkeys", Some(register), Some(&token)).await;

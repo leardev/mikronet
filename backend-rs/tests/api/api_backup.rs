@@ -3,9 +3,9 @@ use serde_json::{Value, json};
 
 use mikrotik_network::api::devices::load_device;
 use mikrotik_network::services::alerts::open_setting;
-use mikrotik_network::services::settings_backup::{Envelope, open, seal};
+use mikrotik_network::services::settings_backup::{Envelope, MIN_ITERATIONS, open, seal_with};
 
-use crate::common::{As, TestApp};
+use crate::common::{As, NewClient, TestApp, client};
 
 const PASSWORD: &str = "correct horse battery";
 const FINGERPRINT: &str = "ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12";
@@ -22,7 +22,7 @@ fn decrypt(backup: &Value) -> Value {
 }
 
 fn backup_of(contents: Value) -> Value {
-    serde_json::to_value(seal(PASSWORD, contents.to_string().as_bytes())).unwrap()
+    serde_json::to_value(seal_with(PASSWORD, contents.to_string().as_bytes(), MIN_ITERATIONS)).unwrap()
 }
 
 async fn add_device(app: &TestApp, body: Value) {
@@ -85,8 +85,7 @@ async fn export_holds_devices_auth_retention_and_alerts() {
     let rule = &c["alertRules"][0];
     assert_eq!((rule["name"].as_str(), rule["eventType"].as_str(), rule["channel"].as_str()), (Some("CPU hot"), Some("HighCpu"), Some("Telegram")));
     assert_eq!(rule["threshold"], 90.0);
-    // Only devices, sign-in and retention are exported
-    assert!(c["settings"].get("app.instanceName").is_none());
+    assert_eq!(c["settings"]["app.instanceName"], "Lab");
     assert_eq!(audits(&app, "Export").await, 1);
 }
 
@@ -104,7 +103,7 @@ async fn import_restores_and_updates_by_host() {
     app.put(&format!("/api/v1/devices/{id}"), json!({ "name": "Renamed", "password": "new" })).await.ok();
     app.put("/api/v1/settings", json!({ "retentionTrafficDays": 3 })).await.ok();
     app.put(&format!("/api/v1/alerts/rules/{}", rule["id"].as_str().unwrap()), json!({ "name": "Changed", "enabled": false })).await.ok();
-    app.put("/api/v1/alerts/settings", json!({ "alert.smtp.password": "other" })).await;
+    app.put("/api/v1/alerts/settings", json!({ "alert.smtp.password": "newer-pass" })).await;
 
     let r = app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup })).await.ok();
     assert_eq!((r["devicesAdded"].as_i64(), r["devicesUpdated"].as_i64(), r["alertRulesRestored"].as_i64()), (Some(0), Some(1), Some(1)));
@@ -120,7 +119,7 @@ async fn import_restores_and_updates_by_host() {
     // The audit names the changed keys, never their values
     let details = last_audit(&app, "Settings").await.unwrap();
     assert!(details.contains("alert.smtp.password") && details.contains("retention.traffic.days"), "{details}");
-    assert!(!details.contains("mail-pass") && !details.contains("other"), "{details}");
+    assert!(!details.contains("mail-pass") && !details.contains("newer-pass"), "{details}");
 
     // On an empty installation the device is created
     app.delete(&format!("/api/v1/devices/{id}")).await;
@@ -157,11 +156,11 @@ async fn import_validates_the_content_and_changes_nothing_on_error() {
     assert_eq!(app.get("/api/v1/settings").await.ok()["retentionTrafficDays"], 14);
 
     // Retention is clamped like the form; unknown keys are ignored
-    let ok = json!({ "exportedAt": "2026-12-01T00:00:00Z", "settings": { "retention.traffic.days": "99999", "app.instanceName": "Evil", "module.dns": "false" } });
+    let ok = json!({ "exportedAt": "2026-12-01T00:00:00Z", "settings": { "retention.traffic.days": "99999", "app.setupState": "completed", "module.dns": "false" } });
     let r = app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup_of(ok) })).await.ok();
     assert_eq!(r["settingsRestored"], 1);
     assert_eq!(app.get("/api/v1/settings").await.ok()["retentionTrafficDays"], 3650);
-    assert_eq!(app.get("/api/v1/settings/branding").await.ok()["instanceName"], "MikroNet");
+    assert_eq!((setting(&app, "app.setupState").await, setting(&app, "module.dns").await), (None, None));
 }
 
 #[tokio::test]
@@ -383,4 +382,500 @@ async fn push_service_addresses_in_a_file_are_checked_like_the_alerts_form() {
         assert!(r.text().contains("invalid value for alert."), "{}", r.text());
     }
     assert_eq!(setting(&app, "alert.publicUrl").await, None);
+}
+
+/// Tables without a part in the backup: what MikroNet collected, and what it keeps for itself. A new table fails
+/// `every_table_is_backed_up_or_left_out_on_purpose` until it is exported or listed here.
+const NOT_BACKED_UP: &[&str] = &[
+    "AlertNotifications", "ArpEntries", "AuditLogEntries", "BridgeHostEntries", "ClientSessions", "ClientUploadHours", "DeviceConfigChanges", "DeviceConfigs",
+    "DeviceCounterSamples", "DeviceEvents", "DeviceHealthReadings", "DeviceHealthSensors", "DeviceInsightAreas", "DeviceItemStates", "DeviceMetrics",
+    "DevicePortSamples", "DeviceUplinks", "DeviceVlans", "DnsQueries", "FirmwareReleases", "GeoTrafficSummaries", "IconCacheEntries", "IdsIncidents", "Incidents",
+    "LatencyMeasurements", "NetworkReports", "SchemaMigrations", "TopologyLinks", "TrafficEntries", "UnifiClients", "UnifiDevices", "UnifiNetworks",
+    "UnifiWifiBroadcasts", "WanInfos", "WatchdogChecks", "WatchdogEvents",
+];
+const BACKED_UP: &[&str] = &[
+    "AlertRules", "AppSettings", "AuthTokens", "Clients", "DashboardLayouts", "DeviceIgnoredItems", "Devices", "IdsSuppressions", "MaintenanceWindows",
+    "MonitoredHosts", "Passkeys", "PublicServices", "ServiceNames", "SharedAddresses", "UnifiConfigs", "Users", "WatchdogTargets",
+];
+
+#[tokio::test]
+async fn every_table_is_backed_up_or_left_out_on_purpose() {
+    let app = TestApp::new().await;
+    let tables: Vec<String> = sqlx::query_scalar("SELECT tablename::text FROM pg_tables WHERE schemaname = 'public' ORDER BY 1").fetch_all(&app.db).await.unwrap();
+    let mut known: Vec<&str> = NOT_BACKED_UP.iter().chain(BACKED_UP).copied().collect();
+    known.sort_unstable();
+    assert_eq!(tables, known, "add a new table to the settings backup (src/api/backup/), or to NOT_BACKED_UP");
+}
+
+const MAC: &str = "AA:BB:CC:00:11:22";
+
+/// Changes every setting and list an admin can change, except accounts.
+async fn configure(app: &TestApp) {
+    add_device(app, json!({ "name": "Core", "host": "127.0.0.31", "port": 1, "username": "api", "password": "s3cret!", "deviceType": "RouterOsRouter" })).await;
+    let device = app.get("/api/v1/devices").await.ok()[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(app.put(&format!("/api/v1/devices/{device}/health/ignored"), json!({ "sensorKeys": ["fan1-speed"] })).await.status, StatusCode::NO_CONTENT);
+    app.put("/api/v1/settings", json!({ "retentionTrafficDays": 21, "dnsEnrichment": false, "dnsLocalDomains": ["example.com", "lab.example.org"] })).await.ok();
+    app.put("/api/v1/settings/branding", json!({ "instanceName": "Lab" })).await.ok();
+    app.put("/api/v1/settings/updates", json!({ "enabled": false })).await.ok();
+    app.put("/api/v1/settings/geoip", json!({ "token": "geo123" })).await.ok();
+    app.put("/api/v1/settings/setup", json!({ "state": "completed" })).await.ok();
+    app.put("/api/v1/modules", json!({ "modules": { "topology": false } })).await.ok();
+    app.put("/api/v1/presence/settings", json!({ "awayAfterMinutes": 25 })).await.ok();
+    let mut thresholds = app.get("/api/v1/settings/monitoring-thresholds").await.ok();
+    thresholds["cpuTemp"]["warn"] = json!(61.0);
+    app.put("/api/v1/settings/monitoring-thresholds", thresholds).await.ok();
+    app.put("/api/v1/ids/settings", json!({ "addressListPatterns": ["blocked*", "scanners"] })).await.ok();
+    app.put("/api/v1/ids/feeds/abusech-key", json!({ "authKey": "abuse456" })).await.ok();
+    let feed = app.get("/api/v1/ids/feeds").await.ok()[0]["id"].as_str().unwrap().to_string();
+    app.put(&format!("/api/v1/ids/feeds/{feed}?enabled=false"), json!({})).await.ok();
+    app.put("/api/v1/reports/settings", json!({ "enabled": true, "emailTo": "ops@example.org" })).await.ok();
+    let channels = json!({ "alert.publicUrl": "https://mikronet.example.org", "alert.ntfy.url": "https://ntfy.example.org", "alert.ntfy.topic": "home-x",
+                           "alert.smtp.host": "smtp.example.org", "alert.smtp.password": "mail-pass" });
+    assert_eq!(app.put("/api/v1/alerts/settings", channels).await.status, StatusCode::NO_CONTENT);
+    app.post("/api/v1/alerts/rules", json!({ "name": "CPU hot", "eventType": "HighCpu", "channel": "Ntfy", "threshold": 90 })).await;
+
+    let created = |r: crate::common::Resp| assert_eq!(r.status, StatusCode::CREATED, "{}", r.text());
+    created(app.post("/api/v1/shared-addresses", json!({ "name": "Ingress", "addresses": ["10.0.0.192/27", "2001:db8::10-2001:db8::1f"] })).await);
+    created(app.post("/api/v1/latency/hosts", json!({ "host": "2001:db8::53", "label": "DNS" })).await);
+    created(app.post("/api/v1/watchdog/targets", json!({ "label": "Site", "hostname": "www.example.org", "checkType": "Dns", "dnsServer": "192.0.2.53" })).await);
+    created(app.post("/api/v1/ids/suppressions", json!({ "name": "Scanner", "peer": "203.0.113.9", "maxSeverity": "warning", "durationHours": 48 })).await);
+    app.put("/api/v1/ids/services/public", json!({ "client": "10.0.0.200", "protocol": "TCP", "port": 443, "public": true })).await.ok();
+    app.put("/api/v1/ids/services/name", json!({ "client": "10.0.0.200", "port": 443, "name": "Web" })).await.ok();
+    let now = chrono::Utc::now();
+    let window = json!({ "name": "Upgrade", "startsAt": now, "endsAt": now + chrono::Duration::hours(4), "deviceIds": [device] });
+    created(app.post("/api/v1/maintenance", window).await);
+    let layout = json!({ "layoutJson": r#"[{"id":"wan","type":"wan","x":0,"y":0,"w":12,"h":1}]"# });
+    app.put("/api/v1/dashboard/layout", layout).await.ok();
+    created(app.post("/api/v1/unifi/config", json!({ "apiHost": "https://127.0.0.1:1", "apiKey": "unifi-key", "siteName": "s1", "trustSelfSignedCert": true, "tlsFingerprint": FINGERPRINT })).await);
+    let id = client(app, NewClient::new(MAC)).await;
+    app.put(&format!("/api/v1/clients/{id}"), json!({ "displayName": "Ada's phone", "icon": "phone", "trackPresence": true, "person": "Ada" })).await.ok();
+    client(app, NewClient::new("AA:BB:CC:00:11:33")).await;
+}
+
+/// A file's content without what differs between two exports of the same configuration.
+fn comparable(backup: &Value) -> Value {
+    let mut c = decrypt(backup);
+    c.as_object_mut().unwrap().remove("exportedAt");
+    // Listed by name, which a rule without one only gets in the file
+    c["alertRules"].as_array_mut().unwrap().sort_by_key(|r| r["id"].to_string());
+    c
+}
+
+#[tokio::test]
+async fn everything_configurable_moves_to_another_installation() {
+    let old = TestApp::new().await;
+    configure(&old).await;
+    let device = old.get("/api/v1/devices").await.ok()[0]["id"].as_str().unwrap().to_string();
+    for keys in [json!([""]), json!(["x".repeat(129)])] {
+        let r = old.put(&format!("/api/v1/devices/{device}/health/ignored"), json!({ "sensorKeys": keys })).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{keys}");
+    }
+    for to in ["a@example.org\nb@example.org".to_string(), "x".repeat(501)] {
+        assert_eq!(old.put("/api/v1/reports/settings", json!({ "emailTo": to })).await.status, StatusCode::BAD_REQUEST);
+    }
+    // Rows an import would refuse, saved before the forms checked them, don't spoil the file
+    settings_put(&old, "alert.old", "a\nb").await;
+    old.sql(r#"INSERT INTO "DeviceIgnoredItems" ("DeviceId","Area","Item") SELECT "DeviceId","Area",'' FROM "DeviceIgnoredItems""#).await;
+    old.sql(r#"INSERT INTO "AlertRules" ("Id","Name","EventType","Channel","CooldownMinutes","Enabled","CreatedAt") VALUES (gen_random_uuid(),' ','HighCpu','Email',5,true,now())"#).await;
+    old.request(Method::PUT, "/api/v1/dashboard/layout", Some(json!({ "layoutJson": "not json" })), As::Viewer).await.ok();
+    old.sql(r#"INSERT INTO "MonitoredHosts" ("Id","Label","Host","Enabled","SortOrder") VALUES (gen_random_uuid(),'Old','https://x',true,9)"#).await;
+    let backup = export(&old).await;
+    let details = last_audit(&old, "Settings").await.unwrap();
+    assert!(details.contains("no longer valid: alert.old; latency target https://x"), "{details}");
+    let c = decrypt(&backup);
+    assert_eq!(c["dashboardLayouts"].as_array().unwrap().len(), 1);
+    // The client nobody changed anything about stays out
+    assert_eq!(c["clients"].as_array().unwrap().len(), 1);
+    let mut left_out: Vec<String> = sqlx::query_scalar(r#"SELECT "Key" FROM "AppSettings""#).fetch_all(&old.db).await.unwrap();
+    left_out.retain(|k| c["settings"].get(k).is_none());
+    left_out.sort_unstable();
+    assert_eq!(left_out, ["alert.old", "app.setupState"], "add a new setting to the settings backup, or here");
+
+    let new = TestApp::new().await;
+    let r = new.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup })).await.ok();
+    assert_eq!((r["devicesAdded"].as_i64(), r["usersRestored"].as_i64()), (Some(1), Some(0)));
+    assert!(r["otherEntriesRestored"].as_i64().unwrap() >= 10, "{r}");
+    assert_eq!(comparable(&export(&new).await), comparable(&backup));
+
+    // And it is in effect, not just stored
+    assert!(new.ctx.ext.shared_addresses.contains("10.0.0.200"));
+    assert!(!new.ctx.modules.get().await.topology());
+    assert!(new.ctx.ext.ids.intel.has_auth_key());
+    assert!(!new.ctx.ext.ids.intel.status()[0].enabled);
+    assert_eq!(setting(&new, "alert.publicUrl").await.as_deref(), Some("https://mikronet.example.org"));
+    assert_eq!(new.ctx.creds.unprotect(&setting(&new, "geoip.token").await.unwrap()), "geo123");
+    let device = new.get("/api/v1/devices").await.ok()[0]["id"].clone();
+    assert_eq!(new.get("/api/v1/maintenance").await.ok()[0]["deviceIds"], json!([device]));
+    let clients = new.get("/api/v1/clients").await.ok();
+    assert_eq!((clients[0]["displayName"].as_str(), clients[0]["person"].as_str(), clients[0]["isConnected"].as_bool()), (Some("Ada's phone"), Some("Ada"), Some(false)));
+    assert!(last_audit(&new, "Client").await.unwrap().contains("Presence tracking on"));
+    for (entity, named) in [("IdsSuppression", "\"Scanner\""), ("PublicService", "10.0.0.200 TCP 443"), ("UnifiConfig", "https://127.0.0.1:1")] {
+        let details = last_audit(&new, entity).await.unwrap();
+        assert!(details.contains(named), "{details}");
+    }
+
+    // Importing it again updates the same entries
+    let id = &clients[0]["id"];
+    new.put(&format!("/api/v1/clients/{id}"), json!({ "person": "Bob" })).await.ok();
+    new.sql(r#"DELETE FROM "AuditLogEntries""#).await;
+    new.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup })).await.ok();
+    assert_eq!(comparable(&export(&new).await), comparable(&backup));
+    assert_eq!(last_audit(&new, "Client").await.unwrap(), "Presence person changed, by a settings import");
+    // Only mutes and services that changed are on record
+    assert_eq!((last_audit(&new, "IdsSuppression").await, last_audit(&new, "PublicService").await), (None, None));
+}
+
+#[tokio::test]
+async fn entries_the_file_lacks_stay() {
+    let app = TestApp::new().await;
+    configure(&app).await;
+    let before = comparable(&export(&app).await);
+    let file = json!({ "contentVersion": 2, "secretsOmitted": true, "settings": before["settings"],
+                       "sharedAddresses": [{ "id": "6f9619ff-8b86-d011-b42d-00c04fc964ff", "name": "VIP", "addresses": ["10.0.0.5"] }] });
+    let r = app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup_of(file) })).await.ok();
+    assert_eq!(r["otherEntriesRestored"], 1);
+    let after = comparable(&export(&app).await);
+    assert_eq!(after["sharedAddresses"].as_array().unwrap().len(), 2);
+    for list in ["monitoredHosts", "watchdogTargets", "mutes", "publicServices", "serviceNames", "clients", "maintenanceWindows", "dashboardLayouts", "unifi", "devices"] {
+        assert_eq!(after[list], before[list], "{list}");
+    }
+}
+
+#[tokio::test]
+async fn a_file_from_an_earlier_version_keeps_the_settings_it_did_not_have() {
+    let app = TestApp::new().await;
+    configure(&app).await;
+    let file = json!({ "settings": { "retention.traffic.days": "9" } });
+    app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup_of(file) })).await.ok();
+    assert_eq!(app.get("/api/v1/settings").await.ok()["retentionTrafficDays"], 9);
+    assert_eq!(app.get("/api/v1/settings/branding").await.ok()["instanceName"], "Lab");
+    assert!(!app.ctx.modules.get().await.topology());
+    // One from this version replaces them; a service token stays, since the other server may have it in its environment
+    let file = json!({ "contentVersion": 2, "settings": { "retention.traffic.days": "9" } });
+    app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup_of(file) })).await.ok();
+    assert_eq!(app.get("/api/v1/settings/branding").await.ok()["instanceName"], "MikroNet");
+    assert!(app.ctx.modules.get().await.topology());
+    assert!(setting(&app, "geoip.token").await.is_some());
+}
+
+/// Dashboards of `users` users, each just within the limit.
+async fn add_layouts(app: &TestApp, users: i32) {
+    app.sql(&format!(
+        r#"INSERT INTO "DashboardLayouts" ("Username","LayoutJson","UpdatedAt") SELECT 'user' || i, '["' || repeat('x', 65000) || '"]', now() FROM generate_series(1, {users}) i"#
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn a_large_file_can_be_imported() {
+    let old = TestApp::new().await;
+    add_layouts(&old, 40).await;
+    let backup = export(&old).await;
+    assert!(backup.to_string().len() > 3 * 1024 * 1024);
+    let new = TestApp::new().await;
+    let r = new.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup })).await.ok();
+    assert!(r["otherEntriesRestored"].as_i64().unwrap() >= 40, "{r}");
+    assert_eq!(new.count("DashboardLayouts").await, 40);
+}
+
+#[tokio::test]
+async fn an_export_that_could_not_be_imported_is_refused() {
+    let app = TestApp::new().await;
+    let refused = || async {
+        let r = app.post("/api/v1/settings/export", json!({ "password": PASSWORD })).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+        assert!(r.text().contains("too large"), "{}", r.text());
+    };
+    add_layouts(&app, 400).await;
+    refused().await;
+    app.sql(r#"DELETE FROM "DashboardLayouts""#).await;
+    app.sql(r#"INSERT INTO "ServiceNames" ("ClientIp","Port","Name") SELECT '10.0.0.1', i, 'x' FROM generate_series(1, 10001) i"#).await;
+    refused().await;
+    app.sql(r#"DELETE FROM "ServiceNames" WHERE "Port" = 1"#).await;
+    export(&app).await;
+}
+
+#[tokio::test]
+async fn a_file_from_a_newer_version_is_refused() {
+    let app = TestApp::new().await;
+    let file = json!({ "contentVersion": 3, "settings": { "retention.traffic.days": "9" } });
+    let r = app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup_of(file) })).await;
+    assert_eq!((r.status, r.json()["field"].as_str()), (StatusCode::BAD_REQUEST, Some("file")));
+    assert!(r.text().contains("newer version"), "{}", r.text());
+    assert_ne!(setting(&app, "retention.traffic.days").await.as_deref(), Some("9"));
+}
+
+#[tokio::test]
+async fn invalid_entries_are_refused_and_nothing_changes() {
+    let app = TestApp::new().await;
+    let id = "6f9619ff-8b86-d011-b42d-00c04fc964ff";
+    let at = "2026-12-01T00:00:00Z";
+    let target = |check: &str, dns: &str| json!({ "label": "L", "hostname": "h", "checkType": check, "dnsServer": dns, "checkIntervalSeconds": 60, "enabled": true,
+                                                  "sortOrder": 0, "latencyWindowMinutes": 15, "latencyChangePercent": 50.0 });
+    let client = |mac: &str, icon: &str| json!({ "macAddress": mac, "icon": icon, "trackPresence": false, "source": "UniFi", "firstSeenAt": at, "lastSeenAt": at });
+    let user = |hash: &str, role: &str| json!({ "id": id, "username": "ada", "passwordHash": hash, "role": role, "enabled": true, "createdAt": at });
+    let unifi = |host: &str| json!({ "apiHost": host, "apiKey": "k", "enabled": true, "pollingIntervalSeconds": 60, "trustSelfSignedCert": false });
+    for bad in [
+        json!({ "sharedAddresses": [{ "id": id, "name": "All", "addresses": ["10.0.0.0/8"] }] }),
+        json!({ "monitoredHosts": [{ "label": "x", "host": "a b", "enabled": true, "sortOrder": 1 }] }),
+        json!({ "watchdogTargets": [target("Http", "192.0.2.1")] }),
+        json!({ "watchdogTargets": [target("Dns", "nope")] }),
+        json!({ "mutes": [{ "id": id, "enabled": true, "ruleIds": [], "clients": [], "createdAt": at }] }),
+        json!({ "publicServices": [{ "clientIp": "10.0.0.1", "protocol": "ICMP", "port": 1 }] }),
+        json!({ "serviceNames": [{ "clientIp": "10.0.0.1", "port": 0, "name": "x" }] }),
+        json!({ "clients": [client("nope", "phone")] }),
+        json!({ "clients": [client(MAC, "toaster")] }),
+        json!({ "maintenanceWindows": [{ "id": id, "name": "x", "startsAt": "2026-12-01T00:00:00Z", "endsAt": "2099-01-01T00:00:00Z", "allDevices": true, "hosts": [] }] }),
+        json!({ "maintenanceWindows": [{ "id": id, "name": "x", "startsAt": "2098-12-31T00:00:00Z", "endsAt": "2099-01-01T00:00:00Z", "allDevices": false, "hosts": ["127.0.0.99"] }] }),
+        json!({ "dashboardLayouts": [{ "username": "ada", "layoutJson": "{}" }] }),
+        json!({ "unifi": unifi("http://127.0.0.1:1") }),
+        json!({ "users": [user("plain", "admin")] }),
+        json!({ "users": [user("$argon2id$v=19$m=4000000,t=2,p=1$c29tZXNhbHQ$iWh06vD8Fy27wf9npn6FXWiCX4K6pW6Ue1Bnzz07Z8A", "admin")] }),
+        json!({ "apiKeys": [{ "tokenHash": "AAAA", "name": "x", "role": "admin", "createdAt": at, "expiresAt": "2099-01-01T00:00:00Z" }] }),
+        json!({ "settings": { "module.dns.enabled": "maybe" } }),
+        json!({ "settings": { "geoip.token": "a&b" } }),
+        json!({ "settings": { "reports.email.to": "x".repeat(501) } }),
+        json!({ "settings": { "alert.smtp.password": "x".repeat(500) } }),
+        json!({ "settings": { "presence.awayMinutes": "0" } }),
+        json!({ "settings": { "monitoring.thresholds": "{\"cpuTemp\":{\"warn\":90,\"crit\":80}}" } }),
+        json!({ "settings": { "dns.localDomains": "not a domain" } }),
+    ] {
+        // Ahead of it something valid, which must not stay behind
+        let mut file = json!({ "contentVersion": 2, "serviceNames": [{ "clientIp": "10.0.0.7", "port": 80, "name": "Web" }] });
+        file.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        let r = app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup_of(file) })).await;
+        assert_eq!((r.status, r.json()["field"].as_str()), (StatusCode::BAD_REQUEST, Some("file")), "{bad}: {}", r.text());
+    }
+    assert_eq!((app.count("ServiceNames").await, app.count("Users").await), (0, 0));
+    assert_eq!(app.count("MaintenanceWindows").await, 0);
+}
+
+/// Gives a user passkeys with these credential ids (each a hex byte, repeated).
+async fn add_passkeys(app: &TestApp, username: &str, ids: std::ops::Range<u8>) {
+    // A P-256 key: the fixed SubjectPublicKeyInfo header and an uncompressed point
+    let spki = format!("3059301306072a8648ce3d020106082a8648ce3d03010703420004{}", "11".repeat(64));
+    for id in ids {
+        app.sql(&format!(
+            r#"INSERT INTO "Passkeys" ("Id","UserId","Name","CredentialId","PublicKey","Algorithm","RpId","SignCount","CreatedAt")
+               SELECT gen_random_uuid(), "Id", 'Phone', decode(repeat('{id:02x}', 16), 'hex'), decode('{spki}', 'hex'), -7, 'mikronet.example.org', 3, now() FROM "Users" WHERE "Username" = '{username}'"#
+        ))
+        .await;
+    }
+}
+
+async fn login(app: &TestApp, name: &str, password: &str) -> crate::common::Resp {
+    app.request_with(Method::POST, "/api/v1/auth/login", Some(json!({ "username": name, "password": password })), None).await
+}
+
+async fn status_with(app: &TestApp, token: &str) -> StatusCode {
+    app.request_with(Method::GET, "/api/v1/settings", None, Some(token)).await.status
+}
+
+#[tokio::test]
+async fn users_passkeys_and_api_keys_move_to_a_new_server() {
+    let old = TestApp::new().await;
+    for (name, role) in [("Ada", "admin"), ("Bob", "viewer")] {
+        assert_eq!(old.post("/api/v1/users", json!({ "username": name, "password": PASSWORD, "role": role })).await.status, StatusCode::CREATED);
+    }
+    let session = login(&old, "ada", PASSWORD).await.ok()["token"].as_str().unwrap().to_string();
+    let key = old.request_with(Method::POST, "/api/v1/api-keys", Some(json!({ "name": "Script", "role": "admin", "expiresInHours": null })), Some(&session)).await;
+    assert_eq!(key.status, StatusCode::CREATED, "{}", key.text());
+    let key = key.json()["token"].as_str().unwrap().to_string();
+    add_passkeys(&old, "Ada", 0xab..0xac).await;
+    // Saved before control characters were taken out of names
+    old.sql(r#"UPDATE "Passkeys" SET "Name" = E'Pho\tne'"#).await;
+    let backup = export(&old).await;
+    let text = decrypt(&backup).to_string();
+    assert!(!text.contains(PASSWORD) && !text.contains(&key) && !text.contains(&session), "only hashes, and no sessions");
+
+    // A new server without sign-in: accounts turn it on, which needs the setup code
+    let new = TestApp::with_config(|c| c.test_jwt_key = None).await;
+    let import = |body: Value| new.request_with(Method::POST, "/api/v1/settings/import", Some(body), None);
+    let r = import(json!({ "password": PASSWORD, "backup": backup })).await;
+    assert_eq!((r.status, r.json()["code"].as_str()), (StatusCode::BAD_REQUEST, Some("setup_code")));
+    assert_eq!(new.count("Users").await, 0);
+    let r = import(json!({ "password": PASSWORD, "backup": backup, "setupCode": new.ctx.ext.setup_code.as_str() })).await.ok();
+    assert_eq!(r["usersRestored"], 2);
+    let details = last_audit(&new, "User").await.unwrap();
+    assert!(details.contains("added: Ada (role admin, passkeys added: 1); Bob (role viewer).") && details.contains("Script (role admin)"), "{details}");
+    assert_eq!(new.get_as("/api/v1/settings", As::Anonymous).await.status, StatusCode::UNAUTHORIZED);
+    let session = login(&new, "ada", PASSWORD).await.ok()["token"].as_str().unwrap().to_string();
+    assert_eq!((status_with(&new, &session).await, status_with(&new, &key).await), (StatusCode::OK, StatusCode::OK));
+    assert_eq!(new.request_with(Method::GET, "/api/v1/auth/me/passkeys", None, Some(&session)).await.ok()[0]["name"], "Phone");
+    // The key still ends with the account that made it
+    new.sql(r#"UPDATE "Users" SET "Role" = 'admin' WHERE "Username" = 'Bob'"#).await;
+    new.sql(r#"DELETE FROM "Users" WHERE "Username" = 'Ada'"#).await;
+    assert_eq!(status_with(&new, &key).await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn an_import_restores_changed_users_and_keeps_an_administrator() {
+    let app = TestApp::new().await;
+    for (name, role) in [("Ada", "admin"), ("Bob", "viewer")] {
+        assert_eq!(app.post("/api/v1/users", json!({ "username": name, "password": PASSWORD, "role": role })).await.status, StatusCode::CREATED);
+    }
+    let backup = export(&app).await;
+    let ada = login(&app, "ada", PASSWORD).await.ok()["token"].as_str().unwrap().to_string();
+    let bob = login(&app, "bob", PASSWORD).await.ok()["token"].as_str().unwrap().to_string();
+    let import = |backup: &Value| {
+        let body = json!({ "password": PASSWORD, "backup": backup });
+        let (app, ada) = (&app, &ada);
+        async move { app.request_with(Method::POST, "/api/v1/settings/import", Some(body), Some(ada)).await }
+    };
+    // The same accounts: nobody is signed out
+    import(&backup).await.ok();
+    assert_eq!(app.count("Users").await, 2);
+    assert_ne!(status_with(&app, &bob).await, StatusCode::UNAUTHORIZED);
+
+    // Renamed and with another password: restored in place, and sessions from the other password end
+    let id: String = sqlx::query_scalar(r#"SELECT "Id"::text FROM "Users" WHERE "Username" = 'Bob'"#).fetch_one(&app.db).await.unwrap();
+    app.put(&format!("/api/v1/users/{id}"), json!({ "username": "Robert", "password": "another password" })).await.ok();
+    let robert = login(&app, "robert", "another password").await.ok()["token"].as_str().unwrap().to_string();
+    import(&backup).await.ok();
+    assert!(last_audit(&app, "User").await.unwrap().contains("Updated: Ada; Bob (renamed from Robert, password changed)"));
+    assert_eq!(app.count("Users").await, 2);
+    assert_eq!(status_with(&app, &robert).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(login(&app, "bob", PASSWORD).await.status, StatusCode::OK);
+    assert_eq!(status_with(&app, &ada).await, StatusCode::OK);
+
+    // A file that leaves nobody in charge changes nothing
+    let mut c = decrypt(&backup);
+    c["users"][0]["role"] = json!("viewer");
+    let r = import(&backup_of(c)).await;
+    assert_eq!((r.status, r.json()["code"].as_str()), (StatusCode::CONFLICT, Some("last_admin")));
+    assert_eq!(status_with(&app, &ada).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_import_ends_access_the_file_does_not_give() {
+    let app = TestApp::new().await;
+    for (name, role) in [("Ada", "admin"), ("Bob", "viewer"), ("Carl", "viewer")] {
+        assert_eq!(app.post("/api/v1/users", json!({ "username": name, "password": PASSWORD, "role": role })).await.status, StatusCode::CREATED);
+    }
+    add_passkeys(&app, "Bob", 1..2).await;
+    let passkeys = || async { sqlx::query_scalar::<_, String>(r#"SELECT encode(substr("CredentialId", 1, 1), 'hex') FROM "Passkeys" ORDER BY 1"#).fetch_all(&app.db).await.unwrap() };
+    let import = |contents: &Value| app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup_of(contents.clone()) }));
+    let mut file = decrypt(&export(&app).await);
+
+    // With the same password, passkeys made since the export stay; a removed one comes back, which is on record
+    app.sql(r#"DELETE FROM "Passkeys""#).await;
+    add_passkeys(&app, "Bob", 2..3).await;
+    import(&file).await.ok();
+    assert_eq!(passkeys().await, ["01", "02"]);
+    assert!(last_audit(&app, "User").await.unwrap().contains("Bob (passkeys added: 1)"));
+
+    // With another password only the file's passkeys are left
+    let bob: String = sqlx::query_scalar(r#"SELECT "Id"::text FROM "Users" WHERE "Username" = 'Bob'"#).fetch_one(&app.db).await.unwrap();
+    app.put(&format!("/api/v1/users/{bob}"), json!({ "password": "another password" })).await.ok();
+    add_passkeys(&app, "Bob", 3..4).await;
+    import(&file).await.ok();
+    assert_eq!(passkeys().await, ["01"]);
+    assert!(last_audit(&app, "User").await.unwrap().contains("Bob (password changed, passkeys added: 1)"));
+
+    // A user the file disables is signed out
+    let carl = login(&app, "carl", PASSWORD).await.ok()["token"].as_str().unwrap().to_string();
+    file["users"][2]["enabled"] = json!(false);
+    import(&file).await.ok();
+    assert_eq!(status_with(&app, &carl).await, StatusCode::UNAUTHORIZED);
+    assert!(last_audit(&app, "User").await.unwrap().contains("Carl (disabled)"));
+}
+
+#[tokio::test]
+async fn accounts_that_do_not_fit_are_refused() {
+    let app = TestApp::new().await;
+    for (name, role) in [("Ada", "admin"), ("Bob", "viewer")] {
+        assert_eq!(app.post("/api/v1/users", json!({ "username": name, "password": PASSWORD, "role": role })).await.status, StatusCode::CREATED);
+    }
+    add_passkeys(&app, "Bob", 1..11).await;
+    let file = decrypt(&export(&app).await);
+    let refused = |file: Value, why: &'static str| {
+        let app = &app;
+        async move {
+            let r = app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup_of(file) })).await;
+            assert_eq!((r.status, r.json()["field"].as_str()), (StatusCode::BAD_REQUEST, Some("file")));
+            assert!(r.text().contains(why), "{}", r.text());
+        }
+    };
+    // 10 from the file and 11 others
+    app.sql(r#"DELETE FROM "Passkeys""#).await;
+    add_passkeys(&app, "Bob", 20..31).await;
+    refused(file.clone(), "more than 20 passkeys").await;
+    assert_eq!(app.count("Passkeys").await, 11);
+
+    // Bob was renamed, and someone else took the name
+    app.sql(r#"UPDATE "Users" SET "Username" = 'Robert' WHERE "Username" = 'Bob'"#).await;
+    assert_eq!(app.post("/api/v1/users", json!({ "username": "bob", "password": PASSWORD, "role": "viewer" })).await.status, StatusCode::CREATED);
+    refused(file.clone(), "someone else here has that name now").await;
+
+    // Ada was deleted, and Bob got the name: both of the file's users would end up in one account
+    app.sql(r#"DELETE FROM "Users" WHERE "Username" IN ('Ada', 'bob')"#).await;
+    app.sql(r#"UPDATE "Users" SET "Username" = 'Ada', "Role" = 'admin'"#).await;
+    refused(file.clone(), "someone else here has that name now").await;
+    assert_eq!(app.count("Users").await, 1);
+
+    app.sql(r#"UPDATE "Users" SET "Username" = 'Bob'; DELETE FROM "Passkeys""#).await;
+    app.sql(
+        r#"INSERT INTO "Users" ("Id","Username","PasswordHash","Role","Enabled","CreatedAt")
+           SELECT gen_random_uuid(), 'user' || i, "PasswordHash", 'viewer', true, now() FROM "Users", generate_series(1, 499) i"#,
+    )
+    .await;
+    refused(file, "more than 500 users").await;
+    assert_eq!(app.count("Users").await, 500);
+}
+
+#[tokio::test]
+async fn without_sign_in_keys_tokens_and_users_stay_out() {
+    let app = TestApp::new().await;
+    configure(&app).await;
+    let stored = |app: &TestApp| {
+        let (db, creds) = (app.db.clone(), app.ctx.creds.clone());
+        async move {
+            let key: String = sqlx::query_scalar(r#"SELECT "EncryptedApiKey" FROM "UnifiConfigs""#).fetch_one(&db).await.unwrap();
+            creds.unprotect(&key)
+        }
+    };
+    let full = decrypt(&export(&app).await);
+    assert_eq!((full["unifi"]["apiKey"].as_str(), full["settings"]["geoip.token"].as_str()), (Some("unifi-key"), Some("geo123")));
+
+    let open = TestApp::with_config(|c| c.test_jwt_key = None).await;
+    let call = |path: &'static str, body: Value| open.request_with(Method::POST, path, Some(body), None);
+    assert_eq!(call("/api/v1/unifi/config", json!({ "apiHost": "https://127.0.0.1:1", "apiKey": "unifi-key", "siteName": "s1" })).await.status, StatusCode::CREATED);
+    settings_put(&open, "geoip.token", &open.ctx.creds.protect("geo123")).await;
+    let r = call("/api/v1/settings/export", json!({ "password": PASSWORD })).await.ok();
+    let c = decrypt(&r["backup"]);
+    assert_eq!((&c["unifi"]["apiKey"], &c["unifi"]["siteName"], &c["users"]), (&Value::Null, &json!("s1"), &json!([])));
+    assert!(c["settings"].get("geoip.token").is_none());
+
+    // Its import keeps the key stored here, but never for another console or an unconfirmed certificate
+    call("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": r["backup"] })).await.ok();
+    assert_eq!(stored(&open).await, "unifi-key");
+    for (field, value) in [("apiHost", json!("https://127.0.0.2:1")), ("trustSelfSignedCert", json!(true))] {
+        let mut moved = c.clone();
+        moved["unifi"][field] = value;
+        let r = call("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup_of(moved) })).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{field}");
+        assert!(r.text().contains("not its API key"), "{}", r.text());
+    }
+}
+
+#[tokio::test]
+async fn a_unifi_address_from_an_earlier_version_is_left_out() {
+    let app = TestApp::new().await;
+    configure(&app).await;
+    app.sql(r#"UPDATE "UnifiConfigs" SET "ApiHost" = 'http://192.0.2.1'"#).await;
+    let backup = export(&app).await;
+    assert_eq!(decrypt(&backup)["unifi"], Value::Null);
+    assert!(last_audit(&app, "Settings").await.unwrap().contains("UniFi console http://192.0.2.1"));
+    app.post("/api/v1/settings/import", json!({ "password": PASSWORD, "backup": backup })).await.ok();
+}
+
+#[tokio::test]
+async fn keys_that_cannot_be_decrypted_are_named() {
+    let app = TestApp::new().await;
+    configure(&app).await;
+    app.sql(r#"UPDATE "UnifiConfigs" SET "EncryptedApiKey" = 'DPAPI:corrupted'"#).await;
+    app.sql(r#"UPDATE "AppSettings" SET "Value" = 'DPAPI:corrupted' WHERE "Key" = 'geoip.token'"#).await;
+    let r = app.post("/api/v1/settings/export", json!({ "password": PASSWORD })).await.ok();
+    assert_eq!(r["unreadablePasswords"], json!(["the UniFi console", "IPinfo"]));
+    assert!(decrypt(&r["backup"])["settings"].get("geoip.token").is_none());
 }

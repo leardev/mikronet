@@ -160,7 +160,7 @@ Set at least `POSTGRES_PASSWORD` in `.env`. Everything else has a default.
 | `TRUSTED_PROXIES` | `172.16.0.0/12` (empty without Compose) | Networks whose `X-Real-IP` header the backend believes. The default covers the UI container on Docker's bridge network. If your LAN also uses 172.16.0.0/12 and the backend port is published, narrow it to the Docker network |
 | `IPINFO_TOKEN` | empty | Free IPinfo token for the world map and ASN-based classification. You can also save it in **Settings → Traffic**; set here, it wins and the web UI can't change it. See [GeoIP](geoip.md) |
 | `ABUSECH_AUTH_KEY` | empty | Free abuse.ch Auth-Key for the URLhaus and ThreatFox threat feeds. You can also save it on **Security → Threat intel & sources**; set here, it wins and the web UI can't change it |
-| `EXPORT_SECRETS_WITHOUT_SIGN_IN` | `false` | Lets settings backups include passwords while sign-in is off. See [Backup](backup-and-export.md#passwords-while-sign-in-is-off) |
+| `EXPORT_SECRETS_WITHOUT_SIGN_IN` | `false` | Lets settings backups include passwords, other secrets, users and API keys while sign-in is off. See [Backup](backup-and-export.md#passwords-while-sign-in-is-off) |
 | `METRICS_ENABLED` | `false` | Serves Prometheus metrics at `/metrics`, to requests with an API key only. See [Prometheus metrics](metrics.md) |
 
 ### 2. Start it

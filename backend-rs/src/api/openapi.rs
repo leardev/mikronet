@@ -41,9 +41,13 @@ mod tests {
         let method_re = Regex::new(r"\b(get|post|put|delete|patch)\(").unwrap();
         let path_re = Regex::new(r#"^\s*"([^"]+)""#).unwrap();
         let mut out = BTreeSet::new();
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/api");
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let src = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        let mut paths = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src/api")];
+        while let Some(path) = paths.pop() {
+            if path.is_dir() {
+                paths.extend(std::fs::read_dir(path).unwrap().map(|e| e.unwrap().path()));
+                continue;
+            }
+            let src = std::fs::read_to_string(path).unwrap();
             // Production code only (this file's own tests mention `.route(` too)
             let mut rest = src.split("#[cfg(test)]").next().unwrap();
             while let Some(i) = rest.find(".route(") {

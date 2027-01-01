@@ -15,6 +15,8 @@ use crate::state::AppCtx;
 pub struct Ext {
     pub rate_limiter: RateLimiter,
     pub setup_code: crate::auth::SetupCode,
+    /// One settings import at a time: a file can take a lot of memory
+    pub importing_settings: tokio::sync::Mutex<()>,
     pub sign_in_throttle: crate::services::local_auth::SignInThrottle,
     pub passkey_challenges: crate::services::passkeys::Challenges,
     pub polling: PollingService,
@@ -39,6 +41,7 @@ impl Ext {
         Ext {
             rate_limiter: RateLimiter::default(),
             setup_code: Default::default(),
+            importing_settings: Default::default(),
             sign_in_throttle: Default::default(),
             passkey_challenges: Default::default(),
             polling: PollingService::default(),

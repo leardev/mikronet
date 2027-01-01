@@ -167,38 +167,38 @@ fn normalize_dns_server(v: Option<&str>) -> Result<Option<String>, ()> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CreateDto {
-    label: Option<String>,
-    hostname: Option<String>,
+pub(super) struct CreateDto {
+    pub label: Option<String>,
+    pub hostname: Option<String>,
     #[serde(default)]
-    check_type: String,
-    check_interval_seconds: Option<i32>,
-    sort_order: Option<i32>,
-    latency_window_minutes: Option<i32>,
-    latency_change_percent: Option<f64>,
-    dns_server: Option<String>,
+    pub check_type: String,
+    pub check_interval_seconds: Option<i32>,
+    pub sort_order: Option<i32>,
+    pub latency_window_minutes: Option<i32>,
+    pub latency_change_percent: Option<f64>,
+    pub dns_server: Option<String>,
 }
 
-async fn create(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<CreateDto>) -> ApiResult<Response> {
+fn check_lengths(label: &str, hostname: &str) -> Result<(), ApiError> {
+    if label.chars().count() > 200 || hostname.chars().count() > 253 {
+        return Err(err("Use at most 200 characters for the label and 253 for the hostname".into()));
+    }
+    Ok(())
+}
+
+/// A new target that hasn't been checked yet.
+pub(super) fn checked(d: CreateDto) -> Result<WatchdogTarget, ApiError> {
     let Some(label) = d.label.filter(|l| !l.trim().is_empty()) else { return Err(err("Label is required".into())) };
     let Some(host) = d.hostname.filter(|l| !l.trim().is_empty()) else { return Err(err("Hostname is required".into())) };
     let Some(ct) = parse_enum(CHECK_TYPES, &d.check_type) else { return Err(err(format!("Invalid check type: {}", d.check_type))) };
-    let host = host.trim().to_string();
-    let exists: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "WatchdogTargets" WHERE "Hostname" = $1 AND "CheckType" = $2)"#)
-        .bind(&host)
-        .bind(ct)
-        .fetch_one(&ctx.db)
-        .await?;
-    if exists {
-        return Err(ApiError::Conflict(json!({ "error": format!("A {ct} check for '{host}' already exists") })));
-    }
+    check_lengths(label.trim(), host.trim())?;
     let Ok(dns) = normalize_dns_server(d.dns_server.as_deref()) else {
         return Err(err(format!("Invalid DNS server: {}", d.dns_server.unwrap_or_default())));
     };
-    let t = WatchdogTarget {
+    Ok(WatchdogTarget {
         id: Uuid::new_v4(),
         label: label.trim().to_string(),
-        hostname: host,
+        hostname: host.trim().to_string(),
         check_type: ct.into(),
         dns_server: dns,
         check_interval_seconds: d.check_interval_seconds.unwrap_or(180).max(10),
@@ -212,7 +212,19 @@ async fn create(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Cre
         last_error: None,
         last_checked_at: None,
         last_changed_at: None,
-    };
+    })
+}
+
+async fn create(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<CreateDto>) -> ApiResult<Response> {
+    let t = checked(d)?;
+    let exists: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "WatchdogTargets" WHERE "Hostname" = $1 AND "CheckType" = $2)"#)
+        .bind(&t.hostname)
+        .bind(&t.check_type)
+        .fetch_one(&ctx.db)
+        .await?;
+    if exists {
+        return Err(ApiError::Conflict(json!({ "error": format!("A {} check for '{}' already exists", t.check_type, t.hostname) })));
+    }
     sqlx::query(
         r#"INSERT INTO "WatchdogTargets" ("Id","Label","Hostname","CheckType","DnsServer","CheckIntervalSeconds","Enabled","SortOrder","LatencyWindowMinutes","LatencyChangePercent","LastSuccess")
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)"#,
@@ -264,6 +276,7 @@ async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uu
         t.last_value = None;
         t.last_checked_at = None;
     }
+    check_lengths(&t.label, &t.hostname)?;
     if let Some(s) = &d.dns_server {
         let Ok(dns) = normalize_dns_server(Some(s)) else { return Err(err(format!("Invalid DNS server: {s}"))) };
         if dns != t.dns_server {

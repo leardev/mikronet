@@ -22,7 +22,7 @@ use crate::state::AppCtx;
 
 /// Hosts listed per entry; a pool can have hundreds of addresses in use.
 const HOLDERS_LISTED: usize = 100;
-const MAX_ENTRIES: i64 = 100;
+pub(super) const MAX_ENTRIES: i64 = 100;
 const MAX_ADDRESSES: usize = 100;
 
 pub fn routes() -> Router<AppCtx> {
@@ -85,13 +85,13 @@ fn canonical(spec: &str, (first, last): (IpAddr, IpAddr)) -> String {
     }
 }
 
-fn checked(id: Uuid, d: SaveDto) -> Result<SharedAddress, ApiError> {
-    let name = d.name.trim().to_string();
+pub(super) fn checked(s: SharedAddress) -> Result<SharedAddress, ApiError> {
+    let name = s.name.trim().to_string();
     if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
         return Err(field_error("name", "Enter a name of up to 100 characters.".into()));
     }
     let mut addresses: Vec<String> = vec![];
-    for a in d.addresses.iter().map(|a| a.trim()).filter(|a| !a.is_empty()) {
+    for a in s.addresses.iter().map(|a| a.trim()).filter(|a| !a.is_empty()) {
         let shown: String = a.chars().take(100).collect();
         let Some(range) = address_range(a) else {
             return Err(field_error("addresses", format!("{shown} is not an address, a network like 10.0.0.192/27 or a range like 10.0.0.50-10.0.0.69.")));
@@ -114,7 +114,7 @@ fn checked(id: Uuid, d: SaveDto) -> Result<SharedAddress, ApiError> {
     if addresses.is_empty() {
         return Err(field_error("addresses", "Enter at least one address.".into()));
     }
-    Ok(SharedAddress { id, name, addresses })
+    Ok(SharedAddress { id: s.id, name, addresses })
 }
 
 /// Puts a change that is already stored into effect and on record; neither waits for the other to succeed.
@@ -125,7 +125,7 @@ async fn changed(ctx: &AppCtx, user: &Principal, action: &str, s: &SharedAddress
 }
 
 async fn create(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<SaveDto>) -> ApiResult<Response> {
-    let s = checked(Uuid::new_v4(), d)?;
+    let s = checked(SharedAddress { id: Uuid::new_v4(), name: d.name, addresses: d.addresses })?;
     let n = sqlx::query(r#"INSERT INTO "SharedAddresses" ("Id", "Name", "Addresses") SELECT $1, $2, $3 WHERE (SELECT count(*) FROM "SharedAddresses") < $4"#)
         .bind(s.id)
         .bind(&s.name)
@@ -143,7 +143,7 @@ async fn create(State(ctx): State<AppCtx>, Admin(user): Admin, Body(d): Body<Sav
 }
 
 async fn update(State(ctx): State<AppCtx>, Admin(user): Admin, Path(id): Path<Uuid>, Body(d): Body<SaveDto>) -> ApiResult<Response> {
-    let s = checked(id, d)?;
+    let s = checked(SharedAddress { id, name: d.name, addresses: d.addresses })?;
     let n = sqlx::query(r#"UPDATE "SharedAddresses" SET "Name" = $2, "Addresses" = $3 WHERE "Id" = $1"#)
         .bind(id)
         .bind(&s.name)

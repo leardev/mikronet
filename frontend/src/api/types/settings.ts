@@ -110,9 +110,9 @@ export interface SettingsBackupDto {
 
 export interface SettingsExportResultDto {
   backup: SettingsBackupDto;
-  /** False while sign-in is off (unless the server allows it): no device passwords or alert secrets in the file */
+  /** False while sign-in is off (unless the server allows it): no passwords, tokens, users or API keys in the file */
   secretsIncluded: boolean;
-  /** Devices whose stored password couldn't be decrypted; the file has no password for them */
+  /** Devices and services whose stored password or key couldn't be decrypted; the file has none for them */
   unreadablePasswords: string[];
 }
 
@@ -121,6 +121,9 @@ export interface SettingsImportResultDto {
   devicesUpdated: number;
   alertRulesRestored: number;
   settingsRestored: number;
+  usersRestored: number;
+  /** Everything else in the file: shared addresses, targets, mutes, API keys, client names … */
+  otherEntriesRestored: number;
   /** False when the file has no secrets: the passwords and alert secrets stored here were kept */
   secretsIncluded: boolean;
 }

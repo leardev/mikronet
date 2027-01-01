@@ -46,7 +46,7 @@ fn unb64(field: &str, v: &str) -> ApiResult<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(v.trim_end_matches('=')).map_err(|_| field_error(field, "This isn't valid base64url."))
 }
 
-fn is_unique_violation(e: &sqlx::Error) -> bool {
+pub(super) fn is_unique_violation(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(d) if d.is_unique_violation())
 }
 
@@ -309,7 +309,14 @@ struct AddPasskeyDto {
     algorithm: i32,
 }
 
-const MAX_PASSKEYS: i64 = 20;
+pub(super) const MAX_PASSKEYS: i64 = 20;
+
+/// The name a passkey is listed under, from what its owner typed.
+pub(super) fn passkey_name(typed: Option<&str>) -> String {
+    let name: String = typed.unwrap_or_default().chars().filter(|c| !c.is_control()).collect();
+    let name: String = name.trim().chars().take(64).collect();
+    if name.is_empty() { "Passkey".into() } else { name }
+}
 
 async fn add_passkey(State(ctx): State<AppCtx>, Viewer(user): Viewer, Body(dto): Body<AddPasskeyDto>) -> ApiResult<Response> {
     let uid = local_account(&user)?;
@@ -334,7 +341,7 @@ async fn add_passkey(State(ctx): State<AppCtx>, Viewer(user): Viewer, Body(dto):
         tracing::warn!(user = user.name.as_deref().unwrap_or("?"), reason, "Passkey registration refused");
         ApiError::bad_request("This passkey can't be used. Try another one, or a password manager that supports passkeys.")
     })?;
-    let name: String = dto.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or("Passkey").chars().take(64).collect();
+    let name = passkey_name(dto.name.as_deref());
     let mut tx = ctx.db.begin().await?;
     // Counted under the user's row lock, so two registrations at once can't both pass the limit
     sqlx::query(r#"SELECT 1 FROM "Users" WHERE "Id" = $1 FOR UPDATE"#).bind(uid).execute(&mut *tx).await?;
@@ -441,7 +448,7 @@ async fn list_users(State(ctx): State<AppCtx>, Admin(user): Admin) -> ApiResult<
 }
 
 /// A household or a small team; also bounds the list
-const MAX_USERS: i64 = 500;
+pub(super) const MAX_USERS: i64 = 500;
 
 fn username_taken() -> ApiError {
     let message = "That user name is taken.";
@@ -602,7 +609,7 @@ struct ApiKeyDto {
 const API_KEY_SELECT: &str = r#"SELECT "Id","Name","Role","CreatedBy","CreatedAt","ExpiresAt","LastUsedAt" FROM "AuthTokens" WHERE "Kind" = 'apikey'"#;
 /// The longest lifetime a key with an expiry can have; a key may also have none and work until revoked
 pub const MAX_API_KEY_HOURS: i64 = 90 * 24;
-const MAX_API_KEYS: i64 = 100;
+pub(super) const MAX_API_KEYS: i64 = 100;
 
 /// API keys are managed by a signed-in administrator only. While sign-in is off anyone on the network is
 /// an administrator, and a key made then would stay valid after sign-in is turned on.
